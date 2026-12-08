@@ -1,0 +1,3432 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  applyChronicleDiffOps,
+  applyFactOperations,
+  applyProjectHistorySyncDraft,
+  autoCloseParentDefects,
+  buildActiveWindowSkeleton,
+  buildCardMaterialHash,
+  buildChronicleShowcase,
+  buildDeltaShowcase,
+  buildHierarchicalToc,
+  buildLocalPreTurnRadar,
+  buildPolicySignature,
+  callGeminiDecisionGate,
+  callGeminiDecisions,
+  compileCompactInstructions,
+  configureAntigravityRadarHook,
+  countRedactions,
+  createPipelineDecideFilter,
+  DECISIONS_ENDPOINT,
+  DEFAULT_BACKGROUND_CASCADE,
+  DEFAULT_CONFIG,
+  deleteNamedConnection,
+  describeMediaBatchWithProvider,
+  discoverEndpointModels,
+  enrichPendingMedia,
+  estimateModelChunkBudget,
+  executeMemoryPipeline,
+  expandLinkedTopics,
+  extractSmartCompactPlan,
+  filterGroundedLinkedFiles,
+  filterRowsByChroniclePolicy,
+  findDuplicateOpenTopic,
+  findRelatedSessions,
+  getAntigravityRadarHookStatus,
+  getCustomProviderSettings,
+  getGeminiUsageReport,
+  getLastHookContextSnapshot,
+  getLastHookInjectionState,
+  getMediaL1,
+  startHudServer,
+  getMediaStats,
+  getPacificDateKey,
+  importKeysFromToolkit,
+  indexAllSources,
+  isSourceDisabledForProject,
+  listChronicleCardsByPlanes,
+  makeDeterministicHandoffId,
+  normalizeKnownDefects,
+  normalizeLinkedFiles,
+  normalizeOptionBranches,
+  openDatabase,
+  prepareCompactDigest,
+  readLiveCodexActiveRoute,
+  readRolloutLastTokenUsage,
+  readSessionTurns,
+  reassignSessionProject,
+  redactText,
+  refinePreTurnRadarWithDecisions,
+  registerMedia,
+  rerankSearchHitsWithDecisions,
+  resolveChronicleMemoryPolicy,
+  resolveProjectKey,
+  runAsyncCrystallizer,
+  sanitizeGitRemote,
+  saveChronicleCard,
+  saveNamedConnection,
+  scanMediaSources,
+  scanProjectHistoryForSync,
+  searchMedia,
+  searchMemory,
+  setChronicleMemoryPolicy,
+  setEphemeralRadarState,
+  startProjectHistorySyncJob,
+  startWebUiServer,
+  testProviderConnection,
+  upsertChronicleLink,
+  upsertProject,
+} from '../src/index.js';
+import { callJsonLlm, resetMinuteLedgerForTests } from '../src/providers.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+
+function makeTmpDir(prefix = 'crossmem-test-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function cleanupTmpDir(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 60 });
+  } catch {
+    // Windows Defender / WAL mmap can briefly hold temp dir handles past test teardown
+  }
+}
+
+test('redactor masks secrets, URL creds, and strips giant base64 blobs', () => {
+  const fakeImg = 'data:image/png;base64,' + 'A'.repeat(220);
+  const rawBlob = 'B'.repeat(700);
+  const input = [
+    'key1=AIzaSyA1234567890abcdefGHIJKLmnopQRSTUV12',
+    'OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456',
+    'gh=ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD',
+    'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop1234',
+    'url=https://alice:supersecret@github.com/org/repo.git',
+    'PASSWORD=my_very_secret_password_99',
+    `img=${fakeImg}`,
+    `blob=${rawBlob}`,
+  ].join('\n');
+
+  const out = redactText(input);
+  assert.ok(!out.includes('AIzaSyA1234'));
+  assert.ok(!out.includes('sk-proj-abcd'));
+  assert.ok(!out.includes('ghp_12345678'));
+  assert.ok(!out.includes('supersecret'));
+  assert.ok(!out.includes('my_very_secret_password_99'));
+  assert.ok(out.includes('[MEDIA_DATA_URI:image/png:'));
+  assert.ok(out.includes('[BASE64_BLOB:700c]'));
+  assert.ok(countRedactions(out) >= 5);
+
+  assert.equal(sanitizeGitRemote('https://user:pass@github.com/WiseYaroslav28/CrossMem.git'), 'github.com/wiseyaroslav28/crossmem');
+  assert.equal(sanitizeGitRemote('git@github.com:WiseYaroslav28/CrossMem.git'), 'github.com/wiseyaroslav28/crossmem');
+});
+
+test('project_key normalizes paths across slashes and case', () => {
+  const a = resolveProjectKey('C:\\Projects\\MyApp\\', { skipGit: true });
+  const b = resolveProjectKey('c:/projects/myapp', { skipGit: true });
+  assert.equal(a.projectKey, b.projectKey);
+  assert.equal(a.label.toLowerCase(), 'myapp');
+});
+
+test('incremental parsers index AntiGravity, Codex Desktop, and Claude fixtures & link cross-IDE graph', () => {
+  const tmp = makeTmpDir();
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.strictWorkspace = false;
+
+    const projPath = path.join(tmp, 'demo-app');
+    fs.mkdirSync(projPath, { recursive: true });
+
+    // 1. AntiGravity Desktop fixture
+    const agyId = '11111111-2222-4333-8444-555555555555';
+    const agyLog = path.join(tmp, 'agy', agyId, '.system_generated', 'logs', 'transcript.jsonl');
+    fs.mkdirSync(path.dirname(agyLog), { recursive: true });
+    fs.writeFileSync(agyLog, [
+      JSON.stringify({ step_index: 1, type: 'USER_INPUT', created_at: '2026-12-06T10:00:00Z', content: '<USER_REQUEST>Почини авторизацию в token_refresher.js для нашего API</USER_REQUEST><ADDITIONAL_METADATA>noise</ADDITIONAL_METADATA>' }),
+      JSON.stringify({ step_index: 2, type: 'GENERIC', created_at: '2026-12-06T10:00:01Z', content: 'huge tool noise ignored' }),
+      JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', created_at: '2026-12-06T10:01:00Z', content: 'Обновил `refreshSessionToken` в token_refresher.js с exponential backoff.', tool_calls: [{ name: 'edit_file', arguments: { Path: path.join(projPath, 'token_refresher.js') } }] }),
+    ].join('\n') + '\n', 'utf8');
+
+    // 2. Codex Desktop fixture (verified rollout-*.jsonl format)
+    const cdxId = '22222222-3333-4444-8555-666666666666';
+    const cdxHome = path.join(tmp, 'codex');
+    const cdxFile = path.join(cdxHome, 'sessions', '2026', '12', '07', `rollout-2026-12-07T09-00-00-${cdxId}.jsonl`);
+    fs.mkdirSync(path.dirname(cdxFile), { recursive: true });
+    fs.writeFileSync(path.join(cdxHome, 'session_index.jsonl'), JSON.stringify({ id: cdxId, thread_name: 'Fix refresh race in Codex Desktop', updated_at: '2026-12-07T09:10:00Z' }) + '\n', 'utf8');
+    fs.writeFileSync(cdxFile, [
+      JSON.stringify({ timestamp: '2026-12-07T09:00:00Z', ordinal: 0, type: 'session_meta', payload: { session_id: cdxId, cwd: projPath, originator: 'Codex Desktop', source: 'vscode' } }),
+      JSON.stringify({ timestamp: '2026-12-07T09:00:01Z', ordinal: 1, type: 'token_usage_record', payload: { total: 999 } }),
+      JSON.stringify({ timestamp: '2026-12-07T09:01:00Z', ordinal: 2, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check token_refresher.js mutex lock when two requests fire simultaneously' }] } }),
+      JSON.stringify({ timestamp: '2026-12-07T09:02:00Z', ordinal: 3, type: 'response_item', payload: { type: 'function_call', name: 'apply_patch', arguments: JSON.stringify({ file_path: 'token_refresher.js' }) } }),
+      JSON.stringify({ timestamp: '2026-12-07T09:03:00Z', ordinal: 4, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Added single-flight promise lock inside `refreshSessionToken` in token_refresher.js.' }] } }),
+    ].join('\n') + '\n', 'utf8');
+
+    // 3. Claude Code JSONL fixture (same project + NDA project)
+    const cldDir = path.join(tmp, 'claude', 'projects', 'demo-app');
+    fs.mkdirSync(cldDir, { recursive: true });
+    fs.writeFileSync(path.join(cldDir, 'sess-claude-1.jsonl'), [
+      JSON.stringify({ type: 'summary', summary: 'Billing webhook retry audit' }),
+      JSON.stringify({ type: 'user', sessionId: 'sess-claude-1', cwd: projPath, gitBranch: 'main', timestamp: '2026-12-07T11:00:00Z', message: { role: 'user', content: 'Review stripe_webhook_handler.py idempotency keys' } }),
+      JSON.stringify({ type: 'assistant', sessionId: 'sess-claude-1', cwd: projPath, gitBranch: 'main', timestamp: '2026-12-07T11:01:00Z', message: { role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text: 'Verified idempotency storage in stripe_webhook_handler.py and added unit coverage.' }, { type: 'image' }] } }),
+    ].join('\n') + '\n', 'utf8');
+
+    const secretProj = path.join(tmp, 'secret-nda');
+    fs.mkdirSync(secretProj, { recursive: true });
+    const ndaKey = resolveProjectKey(secretProj, { skipGit: true }).projectKey;
+    cfg.isolatedProjects = [ndaKey];
+    fs.writeFileSync(path.join(cldDir, 'sess-nda.jsonl'), [
+      JSON.stringify({ type: 'user', sessionId: 'sess-nda', cwd: secretProj, timestamp: '2026-12-07T12:00:00Z', message: { role: 'user', content: 'Confidential token_refresher.js project codename ZEPHYR' } }),
+    ].join('\n') + '\n', 'utf8');
+
+    const locations = {
+      agy: { brainDir: path.join(tmp, 'agy'), summariesDb: '', exists: true },
+      codex: { home: cdxHome, sessionsDir: path.join(cdxHome, 'sessions'), sessionIndex: path.join(cdxHome, 'session_index.jsonl'), exists: true },
+      claude: { projectsDir: path.join(tmp, 'claude', 'projects'), projectsExist: true },
+    };
+
+    const r1 = indexAllSources(db, cfg, { locations, skipGit: true });
+    assert.equal(r1.totals.updated, 4);
+    assert.equal(r1.bySource.agy.newTurns, 2);
+    assert.equal(r1.bySource.codex.newTurns, 2);
+    assert.equal(r1.bySource.claude.newTurns, 3);
+
+    // Re-indexing unchanged files skips all 4!
+    const r2 = indexAllSources(db, cfg, { locations, skipGit: true });
+    assert.equal(r2.totals.skipped, 4);
+    assert.equal(r2.totals.updated, 0);
+
+    // Append 1 new line to Codex -> incremental read picks up ONLY 1 turn!
+    fs.appendFileSync(cdxFile, JSON.stringify({ timestamp: '2026-12-07T09:05:00Z', ordinal: 5, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Also add regression test for expired refresh token' }] } }) + '\n', 'utf8');
+    const r3 = indexAllSources(db, cfg, { locations, skipGit: true });
+    assert.equal(r3.bySource.codex.updated, 1);
+    assert.equal(r3.bySource.codex.newTurns, 1);
+
+    // Cross-IDE search finds BOTH agy and codex, and EXCLUDES isolated NDA project!
+    const sAll = searchMemory(db, cfg, { query: 'token_refresher.js', scope: 'all', minScore: 0.05 });
+    const srcs = new Set(sAll.hits.map((h) => h.source));
+    assert.ok(srcs.has('agy'));
+    assert.ok(srcs.has('codex'));
+    assert.ok(!sAll.hits.some((h) => h.snippet.includes('ZEPHYR')), 'NDA isolated project leaked into scope=all!');
+
+    // Explicit source filter: codex only
+    const sCdx = searchMemory(db, cfg, { query: 'token_refresher.js', sources: ['codex'], scope: 'all', minScore: 0.05 });
+    assert.ok(sCdx.hits.length >= 1);
+    assert.ok(sCdx.hits.every((h) => h.source === 'codex'));
+
+    // Russian stemming search
+    const sRu = searchMemory(db, cfg, { query: 'авторизация', scope: 'all', minScore: 0.05 });
+    assert.ok(sRu.hits.some((h) => h.sessionUid === `agy:${agyId}`));
+
+    // Cross-IDE IDF Relation Graph links Codex Desktop <-> AntiGravity Desktop via shared file & symbol!
+    const rel = findRelatedSessions(db, { sessionUid: `codex:${cdxId}`, limit: 5 });
+    assert.ok(rel.related.some((r) => r.sessionUid === `agy:${agyId}`), 'Graph should link Codex and AntiGravity sessions!');
+
+    // Read turns
+    const turns = readSessionTurns(db, cfg, { sessionUid: `codex:${cdxId}`, turnFrom: 0, turnTo: 5 });
+    assert.equal(turns.ok, true);
+    assert.equal(turns.turns.length, 3);
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('Chronicle 3-layer cards: superseding, pinned lock, undo, planes, and non-mutating archive revival', () => {
+  const db = openDatabase(':memory:');
+  const cfg = structuredClone(DEFAULT_CONFIG);
+
+  const oldDec = saveChronicleCard(db, cfg, {
+    workspace: 'crossmem',
+    kind: 'decision',
+    title: 'Use flat 7 MCP tools',
+    moduleTag: 'mcp',
+    epistemicStatus: 'user_canon',
+    layer2Summary: 'Fold media into memory_read_turns.',
+    optionBranches: [{ name: '7 tools', status: 'adopted' }],
+  });
+  assert.equal(oldDec.ok, true);
+
+  const newDec = saveChronicleCard(db, cfg, {
+    workspace: 'crossmem',
+    kind: 'decision',
+    title: 'Use 8 explicit MCP tools with memory_media',
+    moduleTag: 'mcp',
+    epistemicStatus: 'user_canon',
+    supersedesTopicId: oldDec.card.topicId,
+    layer2Summary: 'Dedicated memory_media tool prevents guessing in Codex and Claude.',
+    optionBranches: [
+      { name: '8 explicit tools', status: 'adopted_primary' },
+      { name: '7 overloaded tools', status: 'rejected_alternative' },
+    ],
+    pinned: true,
+  });
+  assert.equal(newDec.ok, true);
+
+  // Old card is automatically superseded_archived (NOT deleted!)
+  const oldL3 = buildChronicleShowcase(db, cfg, { focusItemId: oldDec.card.topicId });
+  assert.equal(oldL3.card.state, 'superseded_archived');
+  assert.equal(oldL3.card.supersededBy, newDec.card.topicId);
+
+  // Automated LLM crystallizer CANNOT overwrite a pinned card!
+  const blocked = applyChronicleDiffOps(db, cfg, newDec.card.projectKey, [
+    { op: 'set_state', topic_id: newDec.card.topicId, state: 'rejected_obsolete', reason: 'hallucination' },
+  ], { provider: 'byok-gemini' });
+  assert.equal(blocked.applied.length, 0);
+  assert.equal(blocked.skipped.length, 1);
+
+  // Non-mutating Pre-Turn Radar revives superseded/archived oldDec into Plane 1 temporarily!
+  for (let i = 0; i < 14; i++) {
+    saveChronicleCard(db, cfg, {
+      workspace: 'crossmem',
+      kind: 'topic',
+      title: `Open task #${i + 1}`,
+      state: 'parked_needs_return',
+      layer2Summary: `Must never be forgotten (${i + 1}).`,
+    });
+  }
+  const beforeRevive = buildChronicleShowcase(db, cfg, { workspace: 'crossmem', sessionUid: 'agy:s1' });
+  assert.ok(!beforeRevive.rendered.includes(oldDec.card.topicId));
+  // All 14 parked tasks still preserved on radar (zero loss of open topics!)
+  assert.equal(beforeRevive.counts.plane2 + beforeRevive.counts.plane3 >= 14, true);
+
+  setEphemeralRadarState(db, 'agy:s1', {
+    activated: [oldDec.card.topicId],
+    rationale: 'User asked why we switched from 7 tools',
+  });
+  const revived = buildChronicleShowcase(db, cfg, { workspace: 'crossmem', sessionUid: 'agy:s1' });
+  assert.ok(revived.rendered.includes('REVIVED_FROM_ARCHIVE'));
+  assert.ok(revived.rendered.includes(oldDec.card.topicId));
+  // Confirm DB state was NOT mutated!
+  assert.equal(buildChronicleShowcase(db, cfg, { focusItemId: oldDec.card.topicId }).card.state, 'superseded_archived');
+
+  // Undo restores previous title/summary cleanly
+  const edit = saveChronicleCard(db, cfg, {
+    topicId: newDec.card.topicId,
+    title: 'Accidental bad title',
+    actor: 'agent',
+    changeReason: 'oops',
+  });
+  assert.equal(edit.card.title, 'Accidental bad title');
+  const undone = saveChronicleCard(db, cfg, { action: 'undo', topicId: newDec.card.topicId, actor: 'user' });
+  assert.equal(undone.ok, true);
+  assert.equal(undone.card.title, 'Use 8 explicit MCP tools with memory_media');
+
+  db.close();
+});
+
+test('media_index registers markdown with local L0/L1 outline and deduplicates by SHA-256', () => {
+  const tmp = makeTmpDir();
+  try {
+    const db = openDatabase(':memory:');
+    const mdPath = path.join(tmp, 'architecture.md');
+    fs.writeFileSync(mdPath, '# Overview\nLocal-first memory.\n## Storage\nSQLite WAL mode.\n', 'utf8');
+
+    const reg1 = registerMedia(db, { filePath: mdPath, workspace: 'crossmem' });
+    assert.equal(reg1.ok, true);
+    assert.equal(reg1.status, 'indexed_text');
+    assert.equal(reg1.hasL1, true);
+
+    const found = searchMedia(db, { query: 'SQLite WAL' });
+    assert.equal(found.count, 1);
+
+    const l1 = getMediaL1(db, reg1.sha256.slice(0, 12));
+    assert.equal(l1.ok, true);
+    assert.equal(l1.l1Structure.headings.length, 2);
+    assert.ok(l1.fileUri.startsWith('file:///'));
+    db.close();
+  } finally {
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('memory_pipeline executes declarative chain and rejects unknown ops', async () => {
+  const db = openDatabase(':memory:');
+  const cfg = structuredClone(DEFAULT_CONFIG);
+
+  const bad = await executeMemoryPipeline(db, cfg, [{ op: 'eval_js', code: 'process.exit(1)' }]);
+  assert.equal(bad.ok, false);
+
+  saveChronicleCard(db, cfg, { workspace: 'demo', title: 'Pipeline card', layer2Summary: 'Declarative test.' });
+  const ok = await executeMemoryPipeline(db, cfg, [
+    { op: 'showcase', workspace: 'demo', preset: 'compact' },
+    { op: 'project_fields', fields: ['sessionUid', 'title'], dropTurns: true },
+  ]);
+  assert.equal(ok.ok, true);
+  assert.ok(ok.result.showcase.rendered.includes('Pipeline card'));
+  db.close();
+});
+
+test('Codex Desktop SQLite parser reads state_*.sqlite + thread_history_*.sqlite incrementally', () => {
+  const tmp = makeTmpDir();
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const cdxHome = path.join(tmp, 'CodexHome');
+    fs.mkdirSync(cdxHome, { recursive: true });
+    const sDb = new DatabaseSync(path.join(cdxHome, 'state_5.sqlite'));
+    sDb.exec(`
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER,
+        created_at_ms INTEGER, updated_at_ms INTEGER, source TEXT, thread_source TEXT,
+        originator TEXT, model TEXT, cwd TEXT, title TEXT, name TEXT, first_user_message TEXT,
+        git_branch TEXT, git_origin_url TEXT, attached_thread_parent_id TEXT, archived INTEGER
+      );
+    `);
+    sDb.prepare(`
+      INSERT INTO threads VALUES (
+        't-main-1', '', 1765000000, 1765000100, 1765000000000, 1765000100000,
+        'vscode', 'desktop', 'Codex Desktop', 'gpt-5', '/tmp/myapp', 'Cache invalidation bug',
+        NULL, 'Fix redis cache key', 'main', '', NULL, 0
+      )
+    `).run();
+    sDb.prepare(`
+      INSERT INTO threads VALUES (
+        't-sub-1', '', 1765000000, 1765000100, 1765000000000, 1765000100000,
+        '{"subagent":{"other":"guardian"}}', '', 'Codex Desktop', 'gpt-5', '/tmp/myapp',
+        'Guardian check', NULL, 'audit', 'main', '', 't-main-1', 0
+      )
+    `).run();
+    sDb.close();
+
+    const hDb = new DatabaseSync(path.join(cdxHome, 'thread_history_1.sqlite'));
+    hDb.exec(`
+      CREATE TABLE thread_items (
+        thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER,
+        created_at_ms INTEGER, item_type TEXT, item_json TEXT
+      );
+    `);
+    const ins = hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)');
+    ins.run('t-main-1', 'u1', 'i1', 1, 1765000010000, 'userMessage', JSON.stringify({ content: [{ type: 'input_text', text: 'Fix redis_cache_store.js eviction race' }] }));
+    ins.run('t-main-1', 'u1', 'i2', 2, 1765000020000, 'fileChange', JSON.stringify({ changes: [{ path: 'src/redis_cache_store.js' }] }));
+    ins.run('t-main-1', 'u1', 'i3', 3, 1765000030000, 'agentMessage', JSON.stringify({ text: 'Patched TTL jitter inside redis_cache_store.js.' }));
+    ins.run('t-sub-1', 'u1', 'i4', 1, 1765000040000, 'agentMessage', JSON.stringify({ text: 'Subagent verification ok.' }));
+    hDb.close();
+
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.strictWorkspace = false;
+    const locations = { codex: { home: cdxHome, sessionsDir: path.join(cdxHome, 'sessions'), sessionIndex: '', exists: true } };
+
+    const r1 = indexAllSources(db, cfg, { locations, sources: ['codex'], skipGit: true });
+    assert.equal(r1.bySource.codex.sqliteThreads, 2);
+    assert.equal(r1.bySource.codex.updated, 2);
+    assert.equal(r1.bySource.codex.newTurns, 3);
+
+    // Unchanged pass skips both
+    const r2 = indexAllSources(db, cfg, { locations, sources: ['codex'], skipGit: true });
+    assert.equal(r2.bySource.codex.skipped, 2);
+    assert.equal(r2.bySource.codex.updated, 0);
+
+    // Subagent excluded by default, main thread searchable!
+    const found = searchMemory(db, cfg, { query: 'redis_cache_store.js', scope: 'all', minScore: 0.05 });
+    assert.equal(found.hits.some((h) => h.sessionUid === 'codex:t-main-1'), true);
+    const subHidden = searchMemory(db, cfg, { query: 'Subagent verification', scope: 'all', minScore: 0.05 });
+    assert.equal(subHidden.hits.length, 0);
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('stdio MCP server lists all 8 explicit tools and responds to memory_status', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const child = spawn(process.execPath, [BIN_PATH], {
+      env: { ...process.env, CROSSMEM_HOME: tmp },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const responses = [];
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let nl;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line.startsWith('{')) {
+          try { responses.push(JSON.parse(line)); } catch {}
+        }
+      }
+    });
+
+    const send = (msg) => child.stdin.write(JSON.stringify(msg) + '\n');
+    const waitForId = (id, timeoutMs = 6000) => new Promise((resolve, reject) => {
+      const start = Date.now();
+      const iv = setInterval(() => {
+        const hit = responses.find((r) => r.id === id);
+        if (hit) { clearInterval(iv); resolve(hit); }
+        else if (Date.now() - start > timeoutMs) { clearInterval(iv); reject(new Error(`Timeout waiting for id=${id}`)); }
+      }, 25);
+    });
+
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+    });
+    const initRes = await waitForId(1);
+    assert.equal(initRes.result?.serverInfo?.name, 'crossmem');
+
+    send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    const listRes = await waitForId(2);
+    const names = (listRes.result?.tools || []).map((t) => t.name).sort();
+    assert.deepEqual(names, [
+      'memory_media',
+      'memory_pipeline',
+      'memory_read_turns',
+      'memory_related',
+      'memory_save',
+      'memory_search',
+      'memory_showcase',
+      'memory_status',
+    ]);
+
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_status', arguments: {} } });
+    const stRes = await waitForId(3);
+    const parsed = JSON.parse(stRes.result.content[0].text);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.version, '1.0.0');
+    assert.equal(typeof parsed.media?.total, 'number');
+
+    child.stdin.end();
+    await new Promise((r) => child.once('exit', r));
+  } finally {
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('gemini-decision-1 failover, RPM/TPM guard, RPD reserve & secret redaction', async () => {
+  resetMinuteLedgerForTests();
+  const ptDay = getPacificDateKey();
+  const fakeKey1 = 'AIzaSyFakeKeyOne_1234567890ABCDEF';
+  const fakeKey2 = 'AIzaSyFakeKeyTwo_1234567890ABCDEF';
+  const providers = {
+    rotation: 'failover',
+    softRpdLimit: 100,
+    rpmLimit: 2,
+    tpmLimit: 5000,
+    geminiKeys: [
+      { id: 'k1', label: 'Primary', key: fakeKey1, disabled: false, usageDay: ptDay, rpdUsed: 0 },
+      { id: 'k2', label: 'Backup', key: fakeKey2, disabled: false, usageDay: ptDay, rpdUsed: 0 },
+    ],
+  };
+
+  const calls = [];
+  const mockFetch = async (url, init) => {
+    assert.equal(url, DECISIONS_ENDPOINT);
+    const usedKey = init.headers['x-goog-api-key'];
+    calls.push(usedKey);
+    if (usedKey === fakeKey1) {
+      return {
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ error: { message: `Quota exceeded for key ${fakeKey1}` } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        answers: { q1: { type: 'noul', answer: true, probability: 0.91 } },
+        usage: { total_input_tokens: 120, total_output_tokens: 0 },
+      }),
+    };
+  };
+
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.chronicle.provider = 'byok-gemini';
+
+  const res = await callGeminiDecisions(cfg, {
+    input: 'We switched auth tokens to Ed25519.',
+    questions: { q1: { type: 'noul', instructions: 'Is this a security decision?' } },
+    fetchImpl: mockFetch,
+    providersOverride: providers,
+  });
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(calls, [fakeKey1, fakeKey2]);
+  assert.equal(res.keyUsed.label, 'Backup');
+  assert.ok(!JSON.stringify(res).includes(fakeKey1), 'Primary raw key must never appear in response');
+  assert.ok(!JSON.stringify(res).includes(fakeKey2), 'Backup raw key must never appear in response');
+  assert.ok(!String(providers.geminiKeys[0].lastError || '').includes(fakeKey1), 'Error log must redact key');
+  assert.ok(providers.geminiKeys[0].cooldownUntil > Date.now(), 'Rate-limited key enters cooldown');
+
+  // Second call on Backup succeeds (rpmUsed -> 2 == rpmLimit)
+  const res2 = await callGeminiDecisions(cfg, {
+    input: 'Another turn.',
+    questions: { q1: { type: 'noul', instructions: 'Relevant?' } },
+    fetchImpl: mockFetch,
+    providersOverride: providers,
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.keyUsed.rpmUsed, 2);
+
+  // Third call within same 60s window hits RPM limit cleanly without calling network
+  const beforeCount = calls.length;
+  const res3 = await callGeminiDecisions(cfg, {
+    input: 'Third turn in same minute.',
+    questions: { q1: { type: 'noul', instructions: 'Relevant?' } },
+    fetchImpl: mockFetch,
+    providersOverride: providers,
+  });
+  assert.equal(res3.ok, false);
+  assert.equal(res3.code, 'QUOTA_EXHAUSTED');
+  assert.equal(calls.length, beforeCount, 'RPM guard must stop before HTTP call');
+
+  // RPD safety reserve check
+  resetMinuteLedgerForTests();
+  const reserveRes = await callGeminiDecisions(cfg, {
+    input: 'Test reserve',
+    questions: { q1: { type: 'noul', instructions: 'Ok?' } },
+    minReserveRpd: 250,
+    fetchImpl: mockFetch,
+    providersOverride: {
+      softRpdLimit: 100,
+      geminiKeys: [{ id: 'kr', label: 'Solo', key: fakeKey2, usageDay: ptDay, rpdUsed: 10 }],
+    },
+  });
+  assert.equal(reserveRes.ok, false);
+  assert.equal(reserveRes.code, 'RESERVE_THRESHOLD');
+});
+
+test('decision gate skips Flash on small-talk, passes meaningful turns, and filters memory_pipeline', async () => {
+  resetMinuteLedgerForTests();
+  const tmp = makeTmpDir('crossmem-gate-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    upsertProject(db, { projectKey: 'proj-gate', label: 'GateApp' });
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    cfg.chronicle.decisionGate = true;
+    const providers = {
+      softRpdLimit: 9500,
+      rpmLimit: 180,
+      tpmLimit: 45000,
+      geminiKeys: [{ id: 'kg', label: 'Test', key: 'AIzaSyGateTestKey_1234567890ABCD', usageDay: getPacificDateKey(), rpdUsed: 0 }],
+    };
+
+    const hitUrls = [];
+    const trivialFetch = async (url) => {
+      hitUrls.push(url);
+      assert.equal(url, DECISIONS_ENDPOINT, 'Small-talk must NOT hit generateContent');
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          answers: {
+            meaningful_delta: { score: 0.1 },
+            confirms_existing_topic: { probability: 0.05 },
+          },
+          usage: { total_input_tokens: 45, total_output_tokens: 0 },
+        }),
+      };
+    };
+
+    const skipRes = await runAsyncCrystallizer(db, cfg, {
+      projectKey: 'proj-gate',
+      sessionUid: 'agy:s1',
+      source: 'agy',
+      userText: 'ок, спасибо!',
+      assistantText: 'Пожалуйста!',
+      turnIndex: 1,
+      fetchImpl: trivialFetch,
+      providersOverride: providers,
+    });
+    assert.equal(skipRes.ok, true);
+    assert.equal(skipRes.meaningful, false);
+    assert.equal(skipRes.skippedByGate, true);
+    assert.equal(hitUrls.length, 1);
+
+    // Meaningful turn passes gate -> calls generateContent -> saves Chronicle decision card
+    const fullUrls = [];
+    const meaningfulFetch = async (url) => {
+      fullUrls.push(url);
+      if (url === DECISIONS_ENDPOINT) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            answers: {
+              meaningful_delta: { score: 2.8 },
+              confirms_existing_topic: { probability: 0.2 },
+            },
+            usage: { total_input_tokens: 90, total_output_tokens: 0 },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  meaningful: true,
+                  ops: [{
+                    op: 'record_decision',
+                    title: 'Use SQLite WAL mode for local memory',
+                    module_tag: 'db',
+                    summary: 'WAL avoids read/write contention between MCP and hooks.',
+                    rationale: 'Measured 8ms search latency with concurrent writer.',
+                    epistemic_status: 'verified',
+                  }],
+                }),
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 250 },
+        }),
+      };
+    };
+
+    const applyRes = await runAsyncCrystallizer(db, cfg, {
+      projectKey: 'proj-gate',
+      sessionUid: 'agy:s1',
+      source: 'agy',
+      userText: 'Берём SQLite WAL mode для локальной базы памяти',
+      assistantText: 'Отлично, включаю PRAGMA journal_mode = WAL.',
+      turnIndex: 2,
+      fetchImpl: meaningfulFetch,
+      providersOverride: providers,
+    });
+    assert.equal(applyRes.ok, true);
+    assert.equal(applyRes.meaningful, true);
+    assert.equal(applyRes.applied.length, 1);
+    assert.equal(fullUrls.length, 2);
+
+    // Quick standalone callGeminiDecisionGate check
+    const gateCheck = await callGeminiDecisionGate(cfg, { userText: '', assistantText: '' });
+    assert.equal(gateCheck.meaningful, false);
+
+    // Pipeline decideFilter + rerankSearchHitsWithDecisions
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:p1', 'agy', 'p1', 'proj-gate', 'Quota indicator fix', 'x1', 1, ?, ?),
+             ('codex:p2', 'codex', 'p2', 'proj-gate', 'CSS button color', 'x2', 1, ?, ?)
+    `).run(nowIso, nowIso, nowIso, nowIso);
+    db.prepare(`
+      INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at)
+      VALUES ('agy:p1', 0, 'assistant', 'Replaced quota wscript polling with agy usage json command', 'Quota indicator fix', ?),
+             ('codex:p2', 0, 'assistant', 'Adjusted quota badge hover opacity and padding in CSS', 'CSS button color', ?)
+    `).run(nowIso, nowIso);
+
+    const filterFetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        answers: {
+          h0: { probability: 0.92 },
+          h1: { probability: 0.14 },
+        },
+        usage: { total_input_tokens: 110, total_output_tokens: 0 },
+      }),
+    });
+
+    const pipeRes = await executeMemoryPipeline(db, cfg, [
+      { op: 'search', query: 'quota', scope: 'all', minScore: 0 },
+      { op: 'filter', question: 'Does this explain removing wscript polling?', minConfidence: 0.6 },
+    ], {
+      decideFilter: createPipelineDecideFilter(cfg, { fetchImpl: filterFetch, providersOverride: providers }),
+    });
+    assert.equal(pipeRes.ok, true);
+    assert.equal(pipeRes.result.hits.length, 1);
+    assert.equal(pipeRes.result.hits[0].decisionConfidence, 0.92);
+
+    // Offline provider safely skips decision filter without crashing
+    const offCfg = structuredClone(DEFAULT_CONFIG);
+    offCfg.chronicle.provider = 'off';
+    const offFilter = createPipelineDecideFilter(offCfg);
+    const untouched = await offFilter([{ title: 'A', snippet: 'x' }, { title: 'B', snippet: 'y' }], 'anything', 0.9);
+    assert.equal(untouched.length, 2);
+
+    // Reranker flips order according to calibrated score
+    const rr = await rerankSearchHitsWithDecisions(cfg, {
+      query: 'css opacity',
+      hits: [
+        { sessionUid: 'agy:p1', title: 'Quota polling', snippet: 'wscript removed' },
+        { sessionUid: 'codex:p2', title: 'CSS badge', snippet: 'opacity adjusted' },
+      ],
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          answers: { c0: { score: 0.4 }, c1: { score: 2.9 } },
+          usage: { total_input_tokens: 80, total_output_tokens: 0 },
+        }),
+      }),
+      providersOverride: providers,
+    });
+    assert.equal(rr.ok, true);
+    assert.equal(rr.hits[0].sessionUid, 'codex:p2');
+    assert.equal(rr.hits[0].rerankScore, 2.9);
+  } finally {
+    db.close();
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('media_indexer scans Codex SQLite + AntiGravity uploads (0 API calls) and batches Vision enrichment', async () => {
+  resetMinuteLedgerForTests();
+  const tmp = makeTmpDir('crossmem-media-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const brainDir = path.join(tmp, 'agy', 'brain');
+    const agyUploadDir = path.join(brainDir, 'conv-1', '.user_uploaded');
+    fs.mkdirSync(agyUploadDir, { recursive: true });
+    const agyShot = path.join(agyUploadDir, 'dashboard_bug.png');
+    fs.writeFileSync(agyShot, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    const agyNote = path.join(agyUploadDir, 'spec_notes.md');
+    fs.writeFileSync(agyNote, '# Architecture\nLazy media discovery with zero upfront API calls.\n', 'utf8');
+
+    const excludedDir = path.join(tmp, 'secret-folder');
+    fs.mkdirSync(excludedDir, { recursive: true });
+    const excludedImg = path.join(excludedDir, 'private.png');
+    fs.writeFileSync(excludedImg, Buffer.from('89504e470d0a1a0a1111', 'hex'));
+
+    const codexHome = path.join(tmp, 'codex');
+    const codexWork = path.join(tmp, 'work');
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.mkdirSync(codexWork, { recursive: true });
+    const codexShot = path.join(codexWork, 'codex_error.jpg');
+    fs.writeFileSync(codexShot, Buffer.from('ffd8ffe000104a464946', 'hex'));
+    const codexOldShot = path.join(codexWork, 'old_mockup.png');
+    fs.writeFileSync(codexOldShot, Buffer.from('89504e470d0a1a0a2222', 'hex'));
+    const oldTime = new Date(Date.now() - 40 * 86400_000);
+    fs.utimesSync(codexOldShot, oldTime, oldTime);
+
+    const hDb = new DatabaseSync(path.join(codexHome, 'thread_history_1.sqlite'));
+    try {
+      hDb.exec(`
+        CREATE TABLE thread_items (
+          thread_id TEXT NOT NULL,
+          turn_id TEXT,
+          item_id TEXT,
+          rollout_ordinal INTEGER NOT NULL,
+          item_type TEXT,
+          item_json TEXT
+        );
+      `);
+      const ins = hDb.prepare('INSERT INTO thread_items(thread_id, rollout_ordinal, item_type, item_json) VALUES (?, ?, ?, ?)');
+      ins.run('th-1', 1, 'imageView', JSON.stringify({ path: codexShot }));
+      ins.run('th-1', 2, 'imageView', JSON.stringify({ path: path.join(codexWork, 'deleted_gone.png') }));
+      ins.run('th-1', 3, 'imageView', JSON.stringify({ path: excludedImg }));
+      ins.run('th-1', 4, 'userMessage', JSON.stringify({ content: [{ type: 'localImage', path: 'old_mockup.png' }] }));
+    } finally {
+      hDb.close();
+    }
+
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'proj-m', label: 'MediaApp' });
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, cwd, file_path, started_at, last_activity_at)
+      VALUES ('agy:conv-1', 'agy', 'conv-1', 'proj-m', 'AGY chat', ?, 'f1', ?, ?),
+             ('codex:th-1', 'codex', 'th-1', 'proj-m', 'Codex chat', ?, 'f2', ?, ?)
+    `).run(codexWork, nowIso, nowIso, codexWork, nowIso, nowIso);
+
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.customPaths.agyBrainDir = brainDir;
+    cfg.customPaths.codexHome = codexHome;
+    cfg.excludePaths = ['secret-folder'];
+
+    // First scan: 0 API calls, registers 3 images (pending) + 1 md (indexed_text), skips missing & excluded
+    const scan1 = scanMediaSources(db, cfg);
+    assert.equal(scan1.ok, true);
+    assert.equal(scan1.apiCallsMade, 0);
+    assert.equal(scan1.registered, 4);
+    assert.equal(scan1.missingOnDisk, 1);
+    assert.equal(scan1.skippedExcluded, 1);
+    assert.equal(scan1.stats.pending, 3);
+    assert.equal(scan1.stats.indexedText, 1);
+
+    // Repeat scan skips everything unchanged
+    const scan2 = scanMediaSources(db, cfg);
+    assert.equal(scan2.registered, 0);
+    assert.equal(scan2.alreadyIndexed, 4);
+
+    // Offline enrich cleanly explains provider_off
+    const offEnrich = await enrichPendingMedia(db, cfg, { limit: 5 });
+    assert.equal(offEnrich.ok, false);
+    assert.equal(offEnrich.skipped, 'provider_off');
+
+    // Dry run with onlySince="7d" skips 40-day-old mockup
+    const dry = await enrichPendingMedia(db, cfg, { limit: 5, onlySince: '7d', dryRun: true });
+    assert.equal(dry.ok, true);
+    assert.equal(dry.wouldProcess, 2);
+    assert.equal(dry.skippedOlderThanSince, 1);
+
+    // Mocked batched enrichment + OCR secret redaction
+    cfg.chronicle.provider = 'byok-gemini';
+    const providers = {
+      softRpdLimit: 9500,
+      geminiKeys: [{ id: 'km', label: 'Vision', key: 'AIzaSyVisionTestKey_1234567890AB', usageDay: getPacificDateKey(), rpdUsed: 0 }],
+    };
+    const enr = await enrichPendingMedia(db, cfg, {
+      limit: 1,
+      onlySince: '7d',
+      providersOverride: providers,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  l0_summary: 'Screenshot showing HTTP 502 error and leaked key AIzaSySecretInScreenshot_99999999999',
+                  l1_structure: { keywords: ['502', 'nginx'], visibleText: ['Bad Gateway'] },
+                }),
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 1100 },
+        }),
+      }),
+    });
+    assert.equal(enr.ok, true);
+    assert.equal(enr.enriched, 1);
+    assert.equal(enr.remainingPending, 2);
+    assert.ok(!enr.items[0].l0Summary.includes('AIzaSySecretInScreenshot'), 'OCR secrets must be redacted');
+
+    const stats = getMediaStats(db);
+    assert.equal(stats.indexedVision, 1);
+    assert.equal(stats.pending, 2);
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('prepareCompactDigest splits context into 3 clear buckets with token savings & handoff draft', () => {
+  const tmp = makeTmpDir('crossmem-compact-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    upsertProject(db, { projectKey: 'proj-c', label: 'CompactApp' });
+    const cfg = structuredClone(DEFAULT_CONFIG);
+
+    // 1. Foreground card with open defect -> keepFull
+    saveChronicleCard(db, cfg, {
+      projectKey: 'proj-c',
+      kind: 'topic',
+      title: 'Fix OAuth refresh race',
+      state: 'foreground_active',
+      epistemicStatus: 'verified',
+      layer2Summary: 'Concurrent requests refresh the same token twice.',
+      nextSteps: ['Add mutex around token refresh'],
+      knownDefects: [{ title: 'Double 401 on cold wake', status: 'open' }],
+      linkedFiles: ['src/auth.js'],
+    });
+    // 2. Parked topic -> briefAnchors
+    saveChronicleCard(db, cfg, {
+      projectKey: 'proj-c',
+      kind: 'topic',
+      title: 'Dark theme palette tweak',
+      state: 'parked_needs_return',
+      layer2Summary: 'Return after auth stabilization to adjust sidebar contrast.',
+    });
+    // 3. Closed archived topic -> dropCandidates
+    saveChronicleCard(db, cfg, {
+      projectKey: 'proj-c',
+      kind: 'decision',
+      title: 'Old webpack config experiment',
+      state: 'superseded_archived',
+      layer2Summary: 'Replaced by esbuild.',
+    });
+
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:c1', 'agy', 'c1', 'proj-c', 'Auth debugging session', 'fix/oauth', 'f1', 7, ?, ?)
+    `).run(nowIso, nowIso);
+    const insMsg = db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    insMsg.run('agy:c1', 0, 'user', 'Let us investigate why refresh tokens collide when two browser tabs wake up at the same time in src/auth.js.', 'Auth debugging session', nowIso);
+    insMsg.run('agy:c1', 1, 'assistant', 'Found the race: refreshAccessToken() has no in-flight promise deduplication. '.repeat(12), 'Auth debugging session', nowIso);
+    insMsg.run('agy:c1', 2, 'user', 'ок', 'Auth debugging session', nowIso);
+    insMsg.run('agy:c1', 3, 'assistant', 'спасибо!', 'Auth debugging session', nowIso);
+    insMsg.run('agy:c1', 4, 'checkpoint', 'Older auto-checkpoint summary', 'Auth debugging session', nowIso);
+    insMsg.run('agy:c1', 5, 'user', 'Add the in-flight promise guard now.', 'Auth debugging session', nowIso);
+    insMsg.run('agy:c1', 6, 'assistant', 'Added refreshPromise singleton and unit test; all green.', 'Auth debugging session', nowIso);
+
+    const digest = prepareCompactDigest(db, cfg, { sessionUid: 'agy:c1', recentTurnsKeep: 2 });
+    assert.equal(digest.ok, true);
+    assert.equal(digest.buckets.keepFull.cards.length, 1);
+    assert.equal(digest.buckets.keepFull.recentTurns.length, 2);
+    assert.equal(digest.buckets.keepFull.openDefects.length, 1);
+    assert.equal(digest.buckets.briefAnchors.cards.length, 1);
+    assert.equal(digest.buckets.briefAnchors.turns.length, 2);
+    assert.equal(digest.buckets.dropCandidates.cards.length, 1);
+    assert.equal(digest.buckets.dropCandidates.turns.length, 3); // 'ок', 'спасибо!', checkpoint
+    assert.ok(digest.stats.estimatedSavedTokens > 0);
+    assert.ok(digest.stats.savedPct > 0);
+    assert.ok(digest.compactPrompt.includes('Fix OAuth refresh race'));
+    assert.equal(digest.handoffDraft.kind, 'handoff');
+    assert.deepEqual(digest.handoffDraft.nextSteps, ['Add mutex around token refresh']);
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('importKeysFromToolkit imports enabled keys safely without exposing raw secrets', () => {
+  const tmp = makeTmpDir('crossmem-import-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  try {
+    const rawA = 'AIzaSyToolkitKeyAlpha_1234567890AB';
+    const rawB = 'AIzaSyToolkitKeyBeta__1234567890CD';
+    const src = path.join(tmp, 'byok-secrets.json');
+    fs.writeFileSync(src, JSON.stringify({
+      version: 1,
+      rotationMode: 'round-robin',
+      softRpdLimit: 9000,
+      rpmLimit: 150,
+      tpmLimit: 40000,
+      keys: [
+        { id: 'ka', label: 'Alpha', key: rawA, enabled: true },
+        { id: 'kb', label: 'BetaDisabled', key: rawB, enabled: false },
+      ],
+    }), 'utf8');
+
+    const dry = importKeysFromToolkit({ sourcePath: src, dryRun: true });
+    assert.equal(dry.ok, true);
+    assert.equal(dry.imported, 1);
+    assert.equal(dry.skippedDisabled, 1);
+    assert.ok(!JSON.stringify(dry).includes(rawA), 'Dry run must never print raw key');
+
+    const real = importKeysFromToolkit({ sourcePath: src });
+    assert.equal(real.ok, true);
+    assert.equal(real.imported, 1);
+    assert.ok(!JSON.stringify(real).includes(rawA), 'Import result must never print raw key');
+
+    // Second run deduplicates
+    const dup = importKeysFromToolkit({ sourcePath: src });
+    assert.equal(dup.imported, 0);
+    assert.equal(dup.skippedDuplicates, 1);
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('extractSmartCompactPlan extracts LLM theses, auto-describes media to L0+link, and compiles user edits', async () => {
+  resetMinuteLedgerForTests();
+  const tmp = makeTmpDir('crossmem-sc-llm-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    upsertProject(db, { projectKey: 'proj-sc', label: 'SmartApp' });
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:sc1', 'agy', 'sc1', 'proj-sc', 'Old day-1 title', 'main', 'f1', 5, ?, ?)
+    `).run(nowIso, nowIso);
+    const ins = db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    ins.run('agy:sc1', 0, 'user', 'Very old message before checkpoint', 'Old day-1 title', nowIso);
+    ins.run('agy:sc1', 1, 'checkpoint', 'Summary checkpoint of old history', 'Old day-1 title', nowIso);
+    ins.run('agy:sc1', 2, 'user', 'Сделай умную компактизацию с тезисами и описанием всех картинок плюс ссылки', 'Old day-1 title', nowIso);
+    ins.run('agy:sc1', 3, 'assistant', 'Проверили старый тупик с regex — отказались. Переходим на LLM-тезисы и SHA-256 описания медиа.', 'Old day-1 title', nowIso);
+    ins.run('agy:sc1', 4, 'user', 'Отлично, и добавь возможность дописать свою строчку вручную', 'Old day-1 title', nowIso);
+
+    const shotPath = path.join(tmp, 'ui_mock.png');
+    fs.writeFileSync(shotPath, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    registerMedia(db, {
+      filePath: shotPath,
+      projectKey: 'proj-sc',
+      sourceAnchor: { source: 'agy', sessionUid: 'agy:sc1', fileName: 'ui_mock.png' },
+    });
+
+    // Verify active window slices AFTER checkpoint #1
+    const skel = buildActiveWindowSkeleton(db, 'agy:sc1');
+    assert.equal(skel.lastCheckpointTurn, 1);
+    assert.equal(skel.windowTurnCount, 4);
+    assert.ok(!skel.skeletonText.includes('Very old message before checkpoint'));
+
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    const providers = {
+      softRpdLimit: 9500,
+      geminiKeys: [{ id: 'ksc', label: 'SC', key: 'AIzaSySmartCompactKey_1234567890AB', usageDay: getPacificDateKey(), rpdUsed: 0 }],
+    };
+
+    const mockFetch = async (url, init) => {
+      if (url === DECISIONS_ENDPOINT) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            answers: { th0: { score: 2.8 }, th1: { score: 0.25 } },
+            usage: { total_input_tokens: 90, total_output_tokens: 0 },
+          }),
+        };
+      }
+      const body = JSON.parse(init.body);
+      const isVision = Boolean(body?.contents?.[0]?.parts?.[0]?.inlineData);
+      if (isVision) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    l0_summary: 'Макет окна умного /compact с полоской токенов и кнопками [✓ | ~ | ×].',
+                    l1_structure: { keywords: ['compact', 'макет'] },
+                  }),
+                }],
+              },
+            }],
+            usageMetadata: { promptTokenCount: 1100 },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary_headline: 'Реализация умной компактизации на базе тезисов модели и описаний медиа.',
+                  theses: [
+                    {
+                      id: 't1',
+                      title: 'LLM-тезисы + ручное редактирование',
+                      tag: 'active',
+                      recommended_mode: 'keep',
+                      detail: 'Модель выделяет тезисы активного окна; пользователь меняет режимы и дописывает свои строки.',
+                      brief_line: 'Интерактивные LLM-тезисы с правками пользователя.',
+                      turn_refs: [2, 4],
+                      linked_files: ['src/compact.js'],
+                      weight_pct: 65,
+                      reason: 'Главное требование пользователя',
+                    },
+                    {
+                      id: 't2',
+                      title: 'Отклонённый вариант с regex-разбором',
+                      tag: 'dead_end',
+                      recommended_mode: 'drop',
+                      detail: 'Простой regex не формулирует смысл.',
+                      brief_line: 'Тупик: наивный regex.',
+                      turn_refs: [3],
+                      linked_files: [],
+                      weight_pct: 35,
+                      reason: 'Отвергнутая гипотеза',
+                    },
+                  ],
+                }),
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 320 },
+        }),
+      };
+    };
+
+    const plan = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:sc1',
+      autoDescribeMedia: true,
+      fetchImpl: mockFetch,
+      providersOverride: providers,
+    });
+    assert.equal(plan.ok, true);
+    assert.equal(plan.usedLlm, true);
+    assert.equal(plan.decisionTriaged, true);
+    assert.equal(plan.mediaAutoEnriched, 1);
+    assert.equal(plan.theses.length, 2);
+    assert.equal(plan.theses[0].recommendedMode, 'keep');
+    assert.equal(plan.theses[1].recommendedMode, 'drop');
+    assert.equal(plan.mediaItems.length, 1);
+    assert.equal(plan.mediaItems[0].hasSummary, true);
+    assert.ok(plan.compactPrompt.includes('Макет окна умного /compact'));
+    assert.ok(plan.compactPrompt.includes('file://'));
+
+    // User edits: delete t2, edit t1 title, add custom manual line
+    const compiled = compileCompactInstructions(plan, {
+      editedTitles: { t1: 'Умный /compact с правками' },
+      deletedIds: ['t2'],
+      customNotes: [{ text: 'Не публиковать релиз до финальной проверки macOS', mode: 'keep' }],
+    });
+    assert.ok(compiled.compactPrompt.includes('Умный /compact с правками'));
+    assert.ok(compiled.compactPrompt.includes('Не публиковать релиз до финальной проверки macOS'));
+    assert.ok(compiled.handoffMarkdown.includes('Макет окна умного /compact'));
+    assert.equal(compiled.stats.customNotesCount, 1);
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & never leaks secrets', async () => {
+  const tmp = makeTmpDir('crossmem-webui-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  let started = null;
+  try {
+    const imgPath = path.join(tmp, 'tiny.png');
+    const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    fs.writeFileSync(imgPath, pngBytes);
+    const reg = registerMedia(db, { filePath: imgPath, l0Summary: 'Тестовый скрин панели' });
+
+    const secretKey = 'AIzaSyNeverLeakThisKey_1234567890XYZ';
+    fs.writeFileSync(path.join(tmp, 'providers.json'), JSON.stringify({
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
+    }), 'utf8');
+
+    started = await startWebUiServer({ db, port: 0, version: '1.0.0' });
+
+    // 1. HTML + CSP header
+    const htmlRes = await fetch(`${started.url}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.ok((htmlRes.headers.get('content-security-policy') || '').includes("default-src 'self'"));
+    const htmlText = await htmlRes.text();
+    assert.ok(htmlText.includes('CrossMem'));
+    assert.ok(htmlText.includes('closedby="any"'));
+
+    // 2. Status returns counts + masked key, ZERO raw key
+    const stRes = await fetch(`${started.url}/api/status`);
+    assert.equal(stRes.status, 200);
+    const stText = await stRes.text();
+    assert.ok(!stText.includes(secretKey), 'Web UI /api/status must NEVER leak raw API keys');
+    const st = JSON.parse(stText);
+    assert.equal(st.ok, true);
+    assert.equal(st.keys.length, 1);
+    assert.equal(st.media.total, 1);
+
+    // 3. Cross-origin CSRF rejected with 403
+    const evilRes = await fetch(`${started.url}/api/config`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ strictWorkspace: false }),
+    });
+    assert.equal(evilRes.status, 403);
+
+    // 4. Safe media preview serves registered SHA-256 & 404s unknown hash
+    const okImg = await fetch(`${started.url}/api/media/file/${reg.sha256}`);
+    assert.equal(okImg.status, 200);
+    assert.equal(okImg.headers.get('content-type'), 'image/png');
+    const badImg = await fetch(`${started.url}/api/media/file/deadbeef00000000`);
+    assert.equal(badImg.status, 404);
+  } finally {
+    if (started?.server) await new Promise((r) => started.server.close(r));
+    db.close();
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('per-model independent quota cascade, Gemma prompt formatting & 1-call batch media enrichment', async () => {
+  resetMinuteLedgerForTests();
+  const { callJsonLlm } = await import('../src/providers.js');
+  const tmp = makeTmpDir('crossmem-cascade-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  try {
+    process.env.CROSSMEM_HOME = tmp;
+    const imgA = path.join(tmp, 'a.png');
+    const imgB = path.join(tmp, 'b.png');
+    fs.writeFileSync(imgA, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]));
+    fs.writeFileSync(imgB, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 5, 6, 7, 8]));
+
+    const providers = {
+      rotation: 'failover',
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyCascadeTest_1234567890abcd', disabled: false }],
+    };
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    cfg.chronicle.model = 'auto';
+
+    const seenModels = [];
+    let gemmaSawSystemInstr = false;
+    let gemmaSawMime = false;
+    const mockFetch = async (url, init) => {
+      const m = String(url).match(/models\/([^:]+):generateContent/);
+      const modelId = m ? decodeURIComponent(m[1]) : 'unknown';
+      seenModels.push(modelId);
+      const body = JSON.parse(init.body);
+      if (modelId === 'gemini-3.5-flash-lite' || modelId === 'gemini-3.1-flash-lite') {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => JSON.stringify({ error: { message: 'Quota exceeded for metric RequestsPerDay (500/day)' } }),
+        };
+      }
+      if (modelId === 'gemma-4-31b-it') {
+        gemmaSawSystemInstr = Boolean(body.systemInstruction);
+        gemmaSawMime = Boolean(body.generationConfig?.responseMimeType);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true,"theses":[{"title":"Тест Gemma"}]}' }] } }],
+            usageMetadata: { promptTokenCount: 410 },
+          }),
+        };
+      }
+      return { ok: false, status: 500, text: async () => '{}' };
+    };
+
+    const res = await callJsonLlm(cfg, 'SYSTEM_PROMPT', 'x'.repeat(20_000), 10_000, {
+      fetchImpl: mockFetch,
+      providersOverride: providers,
+      task: 'compact:window',
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.modelUsed, 'gemma-4-31b-it');
+    assert.deepEqual(seenModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-31b-it']);
+    assert.equal(gemmaSawSystemInstr, false, 'Gemma must merge systemInstruction into user prompt');
+    assert.equal(gemmaSawMime, false, 'Gemma must omit responseMimeType');
+
+    assert.equal(providers.geminiKeys[0].exhaustedPtDate, undefined);
+    const report = getGeminiUsageReport(cfg, providers);
+    const r35 = report.models.find((x) => x.id === 'gemini-3.5-flash-lite');
+    const rG4 = report.models.find((x) => x.id === 'gemma-4-31b-it');
+    assert.equal(r35.exhausted, true);
+    assert.equal(rG4.usedToday, 1);
+    assert.equal(rG4.remaining, 14_399);
+    assert.equal(report.recentCalls.length, 3);
+    assert.ok(!JSON.stringify(report).includes('AIzaSyFakeKeyCascadeTest'), 'Usage report must NEVER leak raw key');
+
+    const providers2 = {
+      rotation: 'failover',
+      geminiKeys: [{ id: 'k2', label: 'Primary', key: 'AIzaSyFakeKeyBatchTest_1234567890abcdef', disabled: false }],
+    };
+    let batchCalls = 0;
+    const batchRes = await describeMediaBatchWithProvider(cfg, [
+      { sha256: 'aaa', filePath: imgA, kind: 'image', mime: 'image/png' },
+      { sha256: 'bbb', filePath: imgB, kind: 'image', mime: 'image/png' },
+    ], {
+      lang: 'ru',
+      providersOverride: providers2,
+      fetchImpl: async (_url, init) => {
+        batchCalls++;
+        const b = JSON.parse(init.body);
+        const inlineCount = (b.contents[0].parts || []).filter((p) => p.inlineData).length;
+        assert.equal(inlineCount, 2);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    items: [
+                      { index: 0, l0_summary: 'Первый скриншот интерфейса.' },
+                      { index: 1, l0_summary: 'Второй скриншот таблицы квот.' },
+                    ],
+                  }),
+                }],
+              },
+            }],
+            usageMetadata: { promptTokenCount: 2200 },
+          }),
+        };
+      },
+    });
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchCalls, 1);
+    assert.equal(batchRes.requestsMade, 1);
+    assert.equal(batchRes.results.length, 2);
+    assert.equal(batchRes.results[0].l0Summary, 'Первый скриншот интерфейса.');
+    assert.equal(batchRes.results[1].l0Summary, 'Второй скриншот таблицы квот.');
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('Gemma 4 MINIMAL thinkingConfig, thought filtering, background cascade & local HUD server security', async () => {
+  resetMinuteLedgerForTests();
+  const { callJsonLlm } = await import('../src/providers.js');
+  assert.equal(DEFAULT_BACKGROUND_CASCADE[0], 'gemma-4-31b-it');
+
+  let seenThinkingLevel = null;
+  let firstModel = '';
+  const providers = {
+    rotation: 'failover',
+    geminiKeys: [{ id: 'k_bg', label: 'Primary', key: 'AIzaSyFakeKeyBgTest_1234567890abcdefg', disabled: false }],
+  };
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.chronicle.provider = 'byok-gemini';
+  cfg.chronicle.model = 'auto';
+
+  const bgRes = await callJsonLlm(cfg, 'SYS', 'USER', 8000, {
+    cascadeKind: 'background',
+    task: 'chronicle:crystallize',
+    providersOverride: providers,
+    fetchImpl: async (url, init) => {
+      const m = String(url).match(/models\/([^:]+):generateContent/);
+      firstModel = m ? decodeURIComponent(m[1]) : '';
+      const b = JSON.parse(init.body);
+      seenThinkingLevel = b.generationConfig?.thinkingConfig?.thinkingLevel || null;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [
+                { thought: true, text: 'ignore {broken json inside thought' },
+                { text: '```json\n{"meaningful":true,"ops":[]}\n```' },
+              ],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 150 },
+        }),
+      };
+    },
+  });
+  assert.equal(bgRes.ok, true);
+  assert.equal(firstModel, 'gemma-4-31b-it');
+  assert.equal(seenThinkingLevel, 'MINIMAL');
+  assert.equal(bgRes.json.meaningful, true);
+
+  // Local HUD server: CSP + CSRF + zero secret leaks + pill/panel resize
+  const tmp = makeTmpDir('crossmem-hud-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  let hud = null;
+  try {
+    process.env.CROSSMEM_HOME = tmp;
+    const db = openDatabase(path.join(tmp, 'memory.db'));
+    db.close();
+    fs.writeFileSync(path.join(tmp, 'providers.json'), JSON.stringify(providers), { mode: 0o600 });
+    hud = await startHudServer({ port: 0, writeLock: false });
+    const hRes = await fetch(`${hud.url}/`);
+    assert.equal(hRes.status, 200);
+    assert.ok((hRes.headers.get('content-security-policy') || '').includes("default-src 'self'"));
+    const html = await hRes.text();
+    assert.ok(html.includes('CrossMem HUD'));
+
+    const stRes = await fetch(`${hud.url}/api/hud/state`);
+    assert.equal(stRes.status, 200);
+    const stTxt = await stRes.text();
+    assert.ok(!stTxt.includes('AIzaSyFakeKeyBgTest'), 'HUD /api/hud/state must NEVER leak raw API key');
+
+    const bad = await fetch(`${hud.url}/api/hud/resize`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'panel' }),
+    });
+    assert.equal(bad.status, 403);
+
+    const okR = await fetch(`${hud.url}/api/hud/resize`, {
+      method: 'POST',
+      headers: { Origin: hud.url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'panel', width: 520, height: 640, pinned: true }),
+    });
+    assert.equal(okR.status, 200);
+    const rj = await okR.json();
+    assert.equal(rj.mode, 'panel');
+    assert.equal(rj.pinned, true);
+  } finally {
+    if (hud?.server) await new Promise((r) => hud.server.close(r));
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('full checkpoint recovery (>900 chars), timeline archive sampling, SQLite plan cache & HUD last_activity_at', async () => {
+  resetMinuteLedgerForTests();
+  const { readRecentIndexedSessions } = await import('../src/hud.js');
+  const tmp = makeTmpDir('crossmem-cp-cache-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const logDir = path.join(tmp, 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const compactPath = path.join(logDir, 'transcript.jsonl');
+    const fullPath = path.join(logDir, 'transcript_full.jsonl');
+
+    const longBody = [
+      '# Resuming from a compaction',
+      '',
+      '# User Requests',
+      '1. Initial setup request',
+      '2. Verify checkpoint preservation',
+      '',
+      '<summary>',
+      '## 1. Task Overview',
+      `Ship v5.0.0 with Smart Compact and HUD. ${'AlphaContext '.repeat(120)}`,
+      '',
+      '## 2. Progress',
+      `Completed PR #10 merge and quota bar. ${'ProgressDetail '.repeat(160)}`,
+      '',
+      '## 6. Next Steps',
+      'Verify_UNIQUE_NEXT_STEP_TOKEN_9876 inside balanced checkpoint extraction.',
+      '',
+      '## 7. Commitments & Constraints',
+      'NEVER_FORGET_CONSTRAINT_MARKER_4321 and never leak secrets.',
+      '</summary>',
+      '',
+      '# Artifacts',
+      'Noise artifact list '.repeat(200),
+    ].join('\n');
+
+    fs.writeFileSync(compactPath, [
+      JSON.stringify({ type: 'CHECKPOINT', step_index: 100, content: longBody.slice(0, 600), truncated_fields: ['content'] }),
+      JSON.stringify({ type: 'USER_INPUT', step_index: 101, content: 'Проверь кэширование и чекпоинт', input_tokens: 400_000, cache_read_tokens: 20_000 }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 102, content: 'Ок, проверяю', thinking: 't'.repeat(5000), tool_calls: [{ name: 'read_file', args: 'x'.repeat(8000) }] }),
+      JSON.stringify({ type: 'GENERIC', step_index: 103, content: 'r'.repeat(25_000) }),
+    ].join('\n') + '\n', 'utf8');
+
+    fs.writeFileSync(fullPath, [
+      JSON.stringify({ type: 'USER_INPUT', step_index: 1, content: 'Day 1 start' }),
+      JSON.stringify({ type: 'CHECKPOINT', step_index: 100, content: longBody }),
+      JSON.stringify({ type: 'USER_INPUT', step_index: 101, content: 'Проверь кэширование и чекпоинт' }),
+    ].join('\n') + '\n', 'utf8');
+
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'proj-cp', label: 'CacheProj' });
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:cp1', 'agy', 'cp1', 'proj-cp', 'Long session', 'next/v5', ?, 14, ?, ?)
+    `).run(compactPath, '2026-08-12T10:00:00Z', nowIso);
+
+    const ins = db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    ins.run('agy:cp1', 0, 'user', 'Day 1 origin message about localization', 'Long session', '2026-08-12T10:00:00Z');
+    // Seed 6 checkpoints spanning early -> mid -> late eras
+    for (let c = 1; c <= 5; c++) {
+      ins.run('agy:cp1', c * 2 - 1, 'checkpoint', `# Era ${c} milestone summary ERA_MARKER_${c}`, 'Long session', `2026-0${c + 7 > 9 ? 9 : c + 7}-01T10:00:00Z`);
+      ins.run('agy:cp1', c * 2, 'user', `Turn inside era ${c}`, 'Long session', `2026-0${c + 7 > 9 ? 9 : c + 7}-02T10:00:00Z`);
+    }
+    // Latest checkpoint truncated to 600 chars inside DB (mimicking compact transcript.jsonl)
+    ins.run('agy:cp1', 11, 'checkpoint', longBody.slice(0, 600), 'Long session', nowIso);
+    ins.run('agy:cp1', 12, 'user', 'Проверь кэширование и чекпоинт', 'Long session', nowIso);
+    ins.run('agy:cp1', 13, 'assistant', 'Проверяю восстановление полного чекпоинта и кэш.', 'Long session', nowIso);
+
+    // 1. Verify readRecentIndexedSessions works against real `last_activity_at` column!
+    const recent = readRecentIndexedSessions(db, 10);
+    assert.equal(recent.length, 1);
+    assert.equal(recent[0].sessionUid, 'agy:cp1');
+    assert.ok(recent[0].updatedAtMs > 0);
+
+    // 2. Verify active window recovers full checkpoint (>900 chars) & preserves late sections!
+    const skel = buildActiveWindowSkeleton(db, 'agy:cp1');
+    assert.equal(skel.checkpointRecoveredFromFull, true);
+    assert.ok(skel.skeletonText.length > 3500, `Expected full checkpoint > 3500 chars, got ${skel.skeletonText.length}`);
+    assert.ok(skel.skeletonText.includes('Verify_UNIQUE_NEXT_STEP_TOKEN_9876'));
+    assert.ok(skel.skeletonText.includes('NEVER_FORGET_CONSTRAINT_MARKER_4321'));
+    assert.ok(!skel.skeletonText.includes('Noise artifact list'), 'Must strip trailing # Artifacts boilerplate');
+
+    // 3. Verify honest timeline archive includes early + middle + latest milestones
+    const archSkel = buildActiveWindowSkeleton(db, 'agy:cp1', { fullSession: true });
+    assert.equal(archSkel.coverage.kind, 'checkpoints_timeline');
+    assert.equal(archSkel.coverage.totalCheckpoints, 6);
+    assert.ok(archSkel.skeletonText.includes('ERA_MARKER_1'));
+    assert.ok(archSkel.skeletonText.includes('ERA_MARKER_3'));
+    assert.ok(archSkel.skeletonText.includes('ERA_MARKER_5'));
+    assert.ok(archSkel.skeletonText.includes('NEVER_FORGET_CONSTRAINT_MARKER_4321'));
+
+    // 4. Verify persistent SQLite cache: 1st call hits LLM, 2nd returns cached=true / 0 reqs, media enrich preserves cache, new turn invalidates!
+    const shotPath = path.join(tmp, 'cache_shot.png');
+    fs.writeFileSync(shotPath, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    registerMedia(db, {
+      filePath: shotPath,
+      projectKey: 'proj-cp',
+      sourceAnchor: { source: 'agy', sessionUid: 'agy:cp1', fileName: 'cache_shot.png' },
+    });
+
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    const providers = {
+      rotation: 'failover',
+      geminiKeys: [{ id: 'kcp', label: 'CP', key: 'AIzaSyFakeCacheKeyTest_1234567890abcd', disabled: false }],
+    };
+    let llmCalls = 0;
+    const mockFetch = async () => {
+      llmCalls++;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary_headline: `Run #${llmCalls}: тест кэша и полного чекпоинта.`,
+                  theses: [
+                    { id: 't1', title: 'Чекпоинт сохранён', tag: 'active', recommended_mode: 'keep', detail: 'Полный текст восстановлен.', brief_line: 'Полный чекпоинт.', turn_refs: [11, 12], weight_pct: 60 },
+                    { id: 't2', title: 'Ограничение релиза', tag: 'rule', recommended_mode: 'keep', detail: 'NEVER_FORGET_CONSTRAINT_MARKER_4321', brief_line: 'Правило релиза.', turn_refs: [11], weight_pct: 40 },
+                  ],
+                }),
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 900 },
+        }),
+      };
+    };
+
+    const p1 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:cp1', lang: 'ru', autoDescribeMedia: false, useDecisionTriage: false,
+      fetchImpl: mockFetch, providersOverride: providers,
+    });
+    assert.equal(p1.ok, true);
+    assert.equal(p1.usedLlm, true);
+    assert.equal(p1.cached, false);
+    assert.equal(llmCalls, 1);
+    assert.ok(p1.window.breakdown && p1.window.breakdown.toolAndThinkingPct >= 80);
+    assert.equal(p1.window.breakdown.lastTelemetryTokens, 420_000);
+
+    // Enrich screenshot in DB -> cached plan should hydrate fresh summary with ZERO extra LLM calls!
+    registerMedia(db, { filePath: shotPath, projectKey: 'proj-cp', l0Summary: 'Новое описание скриншота из Vision' });
+    const p2 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:cp1', lang: 'ru', autoDescribeMedia: false, useDecisionTriage: false,
+      fetchImpl: mockFetch, providersOverride: providers,
+    });
+    assert.equal(p2.ok, true);
+    assert.equal(p2.cached, true);
+    assert.equal(p2.requestsMade, 0);
+    assert.equal(llmCalls, 1);
+    assert.equal(p2.mediaItems[0].l0Summary, 'Новое описание скриншота из Vision');
+
+    // Explicit forceRefresh bypasses cache
+    const p3 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:cp1', lang: 'ru', forceRefresh: true, autoDescribeMedia: false, useDecisionTriage: false,
+      fetchImpl: mockFetch, providersOverride: providers,
+    });
+    assert.equal(p3.cached, false);
+    assert.equal(llmCalls, 2);
+
+    // Adding a new chat message automatically invalidates cache
+    ins.run('agy:cp1', 14, 'user', 'Ещё одно свежее сообщение!', 'Long session', nowIso);
+    const p4 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:cp1', lang: 'ru', autoDescribeMedia: false, useDecisionTriage: false,
+      fetchImpl: mockFetch, providersOverride: providers,
+    });
+    assert.equal(p4.cached, false);
+    assert.equal(llmCalls, 3);
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('invisible parallel batch media recognition in Smart Compact & Chronicle background worker', async () => {
+  resetMinuteLedgerForTests();
+  const tmp = makeTmpDir('crossmem-auto-media-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'proj-am', label: 'AutoMediaProj' });
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:am1', 'agy', 'am1', 'proj-am', 'Media test', 'main', 'f1', 2, ?, ?)
+    `).run(nowIso, nowIso);
+    const ins = db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    ins.run('agy:am1', 0, 'user', 'Посмотри 8 скриншотов интерфейса и сожми чат.', 'Media test', nowIso);
+    ins.run('agy:am1', 1, 'assistant', 'Анализирую скриншоты и тезисы.', 'Media test', nowIso);
+
+    // Register 8 distinct pending PNG files (should auto-pack into batches of 6 + 2 = 2 vision calls!)
+    for (let i = 0; i < 8; i++) {
+      const fp = path.join(tmp, `shot_${i}.png`);
+      fs.writeFileSync(fp, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(`unique-img-${i}`)]));
+      registerMedia(db, {
+        filePath: fp,
+        projectKey: 'proj-am',
+        sourceAnchor: { source: 'agy', sessionUid: 'agy:am1', fileName: `shot_${i}.png` },
+      });
+    }
+
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    const providers = {
+      rotation: 'failover',
+      geminiKeys: [{ id: 'kam', label: 'AM', key: 'AIzaSyFakeAutoMediaKey_1234567890abcd', disabled: false }],
+    };
+
+    let textCalls = 0;
+    let visionBatchSizes = [];
+    const mockFetch = async (_url, init) => {
+      const b = JSON.parse(init.body);
+      const parts = b?.contents?.[0]?.parts || [];
+      const inlineCount = parts.filter((p) => p.inlineData).length;
+      if (inlineCount > 0) {
+        visionBatchSizes.push(inlineCount);
+        if (inlineCount === 1) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify({ l0_summary: 'Авто-описание одиночного скриншота.', l1_structure: { keywords: ['ui'] } }) }] } }],
+              usageMetadata: { promptTokenCount: 1100 },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    items: Array.from({ length: inlineCount }, (_, idx) => ({
+                      index: idx,
+                      l0_summary: `Скриншот пакета #${idx + 1}: интерфейс панели.`,
+                      l1_structure: { keywords: ['панель'] },
+                    })),
+                  }),
+                }],
+              },
+            }],
+            usageMetadata: { promptTokenCount: inlineCount * 1100 },
+          }),
+        };
+      }
+      textCalls++;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  summary_headline: 'Разбор 8 скриншотов и тезисов.',
+                  theses: [{ id: 't1', title: 'Обзор UI', tag: 'active', recommended_mode: 'keep', detail: '8 скринов описаны автоматически.', brief_line: '8 скринов.', turn_refs: [0, 1], weight_pct: 100 }],
+                  meaningful: false,
+                  ops: [],
+                }),
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 500 },
+        }),
+      };
+    };
+
+    // 1. Default extractSmartCompactPlan automatically describes ALL 8 images in parallel (6 + 2 = 2 vision calls)!
+    const p1 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:am1',
+      lang: 'ru',
+      useDecisionTriage: false,
+      fetchImpl: mockFetch,
+      providersOverride: providers,
+    });
+    assert.equal(p1.ok, true);
+    assert.equal(p1.mediaAutoEnriched, 8);
+    assert.equal(p1.mediaItems.filter((m) => m.hasSummary).length, 8);
+    assert.equal(p1.mediaItems.filter((m) => m.needsDescription).length, 0);
+    assert.equal(textCalls, 1);
+    assert.deepEqual(visionBatchSizes.sort((a, b) => b - a), [6, 2]);
+
+    // 2. Re-open with zero changes: 0 text calls AND 0 vision calls!
+    const p2 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:am1',
+      lang: 'ru',
+      useDecisionTriage: false,
+      fetchImpl: mockFetch,
+      providersOverride: providers,
+    });
+    assert.equal(p2.cached, true);
+    assert.equal(p2.requestsMade, 0);
+    assert.equal(textCalls, 1);
+    assert.equal(visionBatchSizes.length, 2);
+
+    // 3. Attach 1 brand-new screenshot -> cached text plan stays cached (0 text calls!), only 1 new image enriched!
+    const fp9 = path.join(tmp, 'shot_new.png');
+    fs.writeFileSync(fp9, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('brand-new-9')]));
+    registerMedia(db, {
+      filePath: fp9,
+      projectKey: 'proj-am',
+      sourceAnchor: { source: 'agy', sessionUid: 'agy:am1', fileName: 'shot_new.png' },
+    });
+    const p3 = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:am1',
+      lang: 'ru',
+      useDecisionTriage: false,
+      fetchImpl: mockFetch,
+      providersOverride: providers,
+    });
+    assert.equal(p3.cached, true);
+    assert.equal(p3.mediaAutoEnriched, 1);
+    assert.equal(textCalls, 1);
+    assert.equal(p3.mediaItems.filter((m) => m.hasSummary).length, 9);
+
+    // 4. Chronicle background crystallizer auto-describes fresh pending media too!
+    const fpBg = path.join(tmp, 'shot_bg.png');
+    fs.writeFileSync(fpBg, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('bg-cryst-10')]));
+    registerMedia(db, {
+      filePath: fpBg,
+      projectKey: 'proj-am',
+      sourceAnchor: { source: 'agy', sessionUid: 'agy:am1', fileName: 'shot_bg.png' },
+    });
+    const prevHome = process.env.CROSSMEM_HOME;
+    process.env.CROSSMEM_HOME = tmp;
+    try {
+      const cr = await runAsyncCrystallizer(db, cfg, {
+        projectKey: 'proj-am',
+        sessionUid: 'agy:am1',
+        source: 'agy',
+        userText: 'Добавил новый макет в проект.',
+        assistantText: 'Принял макет, сохраню в памяти.',
+        turnIndex: 2,
+        skipGate: true,
+        fetchImpl: mockFetch,
+        providersOverride: providers,
+      });
+      assert.equal(cr.ok, true);
+      assert.equal(cr.mediaAutoEnriched, 1);
+      assert.equal(getMediaStats(db).pending, 0);
+    } finally {
+      if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+      else process.env.CROSSMEM_HOME = prevHome;
+    }
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('listChronicleCardsByPlanes, seedChronicleFromSession, totalSessionMedia & HUD chronicle endpoints', async () => {
+  resetMinuteLedgerForTests();
+  const { listChronicleCardsByPlanes, seedChronicleFromSession } = await import('../src/index.js');
+  const tmp = makeTmpDir('crossmem-chr-planes-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  let hud = null;
+  try {
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'proj-ch', label: 'ChronicleApp' });
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:ch1', 'agy', 'ch1', 'proj-ch', 'Release planning', 'next/v5', 'f1', 2, ?, ?)
+    `).run(nowIso, nowIso);
+    const ins = db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    ins.run('agy:ch1', 0, 'user', 'Готовим v5.0.0, v4 пропускаем. Не пушь в origin/main без моего слова!', 'Release planning', nowIso);
+    ins.run('agy:ch1', 1, 'assistant', 'Принял, держим локально в next/v5-staging и переносим тесты на macOS позже.', 'Release planning', nowIso);
+
+    // Register 5 media files, request maxMedia: 2 -> totalSessionMedia must honestly report 5!
+    for (let i = 0; i < 5; i++) {
+      const fp = path.join(tmp, `m_${i}.png`);
+      fs.writeFileSync(fp, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(`pic-${i}`)]));
+      registerMedia(db, {
+        filePath: fp, projectKey: 'proj-ch', l0Summary: `Shot ${i}`,
+        sourceAnchor: { source: 'agy', sessionUid: 'agy:ch1', fileName: `m_${i}.png` },
+      });
+    }
+
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    const providers = {
+      rotation: 'failover',
+      geminiKeys: [{ id: 'kch', label: 'CH', key: 'AIzaSyFakeChronicleKey_1234567890abcd', disabled: false }],
+    };
+
+    const seeded = await seedChronicleFromSession(db, cfg, {
+      sessionUid: 'agy:ch1',
+      lang: 'ru',
+      interactive: true,
+      providersOverride: providers,
+      fetchImpl: async () => ({
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  meaningful: true,
+                  ops: [
+                    { action: 'upsert', kind: 'decision', title: 'Не пушить в main без одобрения', state: 'foreground_active', epistemicStatus: 'user_canon', pinned: true, layer2Summary: 'Жёсткое правило пользователя.' },
+                    { action: 'upsert', kind: 'topic', title: 'Проверка macOS позже', state: 'parked_needs_return', epistemicStatus: 'verified', layer2Summary: 'Отложено до релиза.' },
+                    { action: 'upsert', kind: 'topic', title: 'Старый веб-интерфейс', state: 'completed_archived', epistemicStatus: 'verified', layer2Summary: 'Перенесли в нативный UI.' },
+                  ],
+                }),
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 300 },
+        }),
+      }),
+    });
+    assert.equal(seeded.ok, true);
+    assert.equal(seeded.appliedCount, 3);
+
+    const grouped = listChronicleCardsByPlanes(db, { projectKey: 'all' });
+    assert.equal(grouped.counts.plane1, 1);
+    assert.equal(grouped.counts.plane2, 1);
+    assert.equal(grouped.counts.archive, 1);
+    assert.equal(grouped.plane1[0].pinned, true);
+
+    const sc = await extractSmartCompactPlan(db, cfg, {
+      sessionUid: 'agy:ch1', maxMedia: 2, autoDescribeMedia: false, useDecisionTriage: false,
+      providersOverride: providers,
+      fetchImpl: async () => ({
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ summary_headline: 'v5.0.0', theses: [{ id: 't1', title: 'Правило main', tag: 'rule', recommended_mode: 'keep', detail: 'Не пушить', brief_line: 'Не пушить', weight_pct: 100 }] }) }] } }],
+          usageMetadata: { promptTokenCount: 200 },
+        }),
+      }),
+    });
+    assert.equal(sc.mediaItems.length, 2);
+    assert.equal(sc.window.totalSessionMedia, 5);
+
+    // Verify HUD /api/hud/chronicle & /api/hud/open-tab
+    db.close();
+    hud = await startHudServer({ port: 0, writeLock: false });
+    const crRes = await fetch(`${hud.url}/api/hud/chronicle?projectKey=all`);
+    assert.equal(crRes.status, 200);
+    const crJson = await crRes.json();
+    assert.equal(crJson.counts.total, 3);
+
+    const otRes = await fetch(`${hud.url}/api/hud/open-tab`, {
+      method: 'POST',
+      headers: { Origin: hud.url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tab: 'chronicle' }),
+    });
+    assert.equal(otRes.status, 200);
+    const otJson = await otRes.json();
+    assert.equal(otJson.mode, 'panel');
+    assert.equal(otJson.activeTab, 'chronicle');
+  } finally {
+    try { db.close(); } catch {}
+    if (hud?.server) await new Promise((r) => hud.server.close(r));
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('Cyrillic URI decoding, \\\\?\\ prefix, exact rollout token_count, live Codex route, and strict project-scoped Chronicle', async () => {
+  // 1. URL-encoded Cyrillic file:/// URI matches Windows \\?\ path identically
+  const a = resolveProjectKey('file:///C:/Users/Test/Downloads/%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%20%D0%A2%D0%B5%D1%81%D1%82', { skipGit: true });
+  const b = resolveProjectKey('\\\\?\\C:\\Users\\Test\\Downloads\\Проект Тест', { skipGit: true });
+  assert.equal(a.projectKey, b.projectKey);
+  assert.equal(a.label, 'Проект Тест');
+  assert.equal(b.label, 'Проект Тест');
+
+  // 2. Exact rollout last_token_usage + empty rollout => 0%
+  const tmp = makeTmpDir('crossmem-codex-live-');
+  const prevCodex = process.env.CODEX_HOME;
+  try {
+    const emptyFile = path.join(tmp, 'empty.jsonl');
+    fs.writeFileSync(emptyFile, '', 'utf8');
+    const emptyTok = readRolloutLastTokenUsage(emptyFile, 258_400);
+    assert.equal(emptyTok.percent, 0);
+    assert.equal(emptyTok.hasExactTokens, true);
+
+    const liveFile = path.join(tmp, 'live.jsonl');
+    fs.writeFileSync(liveFile, [
+      JSON.stringify({ payload: { type: 'token_count', info: { model_context_window: 258400, last_token_usage: { input_tokens: 1000, output_tokens: 200, total_tokens: 1200 } } } }),
+      JSON.stringify({ payload: { type: 'token_count', info: { model_context_window: 258400, last_token_usage: { input_tokens: 36971, output_tokens: 821, total_tokens: 37792 } } } }),
+    ].join('\n') + '\n', 'utf8');
+    const liveTok = readRolloutLastTokenUsage(liveFile, 258_400);
+    assert.equal(liveTok.tokensUsed, 37792);
+    assert.equal(liveTok.contextLimit, 258400);
+    assert.equal(liveTok.percent, 15);
+    assert.equal(liveTok.hasExactTokens, true);
+
+    // 3. Live Codex route from .codex-global-state.sqlite (thread UUID vs new empty chat "/")
+    const gsPath = path.join(tmp, '.codex-global-state.sqlite');
+    const gDb = new DatabaseSync(gsPath);
+    gDb.exec('CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)');
+    const tid = '33333333-4444-4555-8666-777777777777';
+    gDb.prepare('INSERT INTO settings VALUES (?, ?, ?)').run('electron-owner-atoms:u1', 'desktop-last-route-v1', JSON.stringify(`/local/${tid}`));
+    gDb.prepare('INSERT INTO settings VALUES (?, ?, ?)').run('global', 'local-projects', JSON.stringify({
+      p1: { id: 'p1', name: 'Демо проект', rootPaths: ['C:\\Users\\Test\\Downloads\\Проект Тест'] },
+    }));
+    gDb.prepare('INSERT INTO settings VALUES (?, ?, ?)').run('global', 'electron-owner-value:selected-project:u1', JSON.stringify({ type: 'local', projectId: 'p1' }));
+    gDb.close();
+
+    process.env.CODEX_HOME = tmp;
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.sources = { ...(cfg.sources || {}), codexHome: tmp };
+    const r1 = readLiveCodexActiveRoute(cfg);
+    assert.equal(r1.threadId, tid);
+    assert.equal(r1.isNewEmptyChat, false);
+    assert.equal(r1.projectName, 'Демо проект');
+    assert.equal(r1.projectKey, b.projectKey);
+
+    // Switch route to "/" (new empty chat) and bump mtime so cache refreshes
+    const gDb2 = new DatabaseSync(gsPath);
+    gDb2.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify('/'), 'desktop-last-route-v1');
+    gDb2.close();
+    const tFuture = new Date(Date.now() + 2000);
+    fs.utimesSync(gsPath, tFuture, tFuture);
+    const r2 = readLiveCodexActiveRoute(cfg);
+    assert.equal(r2.isNewEmptyChat, true);
+    assert.equal(r2.threadId, '');
+    assert.equal(r2.projectKey, b.projectKey);
+  } finally {
+    if (prevCodex === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodex;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('M05 v1.30 engine: linkedFiles sanitizer, fact ops, branch evolution, defects, graph cap, 2-phase crystallizer, hooks, OpenRouter/Ollama & active-window handoff', async () => {
+  const db = openDatabase(':memory:');
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  const tmp = makeTmpDir('crossmem-m05-');
+
+  try {
+    // 1. normalizeLinkedFiles kills [object Object], URLs, audio prose & folds abs onto rel
+    const files = normalizeLinkedFiles(
+      ['[object Object]', 'https://example.com/foo.js', 'C:\\projects\\crossmem\\src\\hud.js', '00:12 обсуждение'],
+      ['src/hud.js', { path: 'src/chronicle.js' }, { bad: 1 }, 'bin/crossmem.js']
+    );
+    assert.ok(!files.some((f) => f.includes('[object Object]') || f.includes('http')));
+    assert.equal(files.filter((f) => f.endsWith('src/hud.js')).length, 1);
+    assert.ok(files.includes('src/chronicle.js'));
+    assert.ok(files.includes('bin/crossmem.js'));
+
+    // 2. applyFactOperations: ADD, UPDATE, MERGE, SUPERSEDE with step-number union
+    const f1 = applyFactOperations([], [
+      { op: 'ADD', text: 'Use SQLite FTS5 BM25 index for local search' },
+      { op: 'ADD', text: 'Keep secrets strictly inside 0600 providers.json' },
+      { op: 'ADD', text: 'Temporary stub for old HUD port 39231' },
+    ], 10);
+    assert.equal(f1.facts.length, 3);
+    const f2 = applyFactOperations(f1.facts, [
+      { op: 'UPDATE', targetId: 'F1', text: 'Use SQLite FTS5 BM25+ with 1-hop graph boost' },
+      { op: 'MERGE', targetIds: ['F1', 'F2'], text: 'Local SQLite FTS5 BM25+ search with 0600 secret isolation' },
+      { op: 'SUPERSEDE', targetId: 'F3', text: 'Unified single-window Edge HUD on port 39230' },
+    ], 12);
+    assert.ok(f2.facts.length >= 2);
+    assert.ok(f2.facts.some((x) => x.text.includes('single-window Edge HUD')));
+    assert.ok(f2.facts.some((x) => Array.isArray(x.steps) && x.steps.includes(10) && x.steps.includes(12)));
+
+    // 3. normalizeOptionBranches: single evolving adopted + pros<=5/cons<=3 + unverified rejected downgrade
+    const branches = normalizeOptionBranches(
+      [{ title: 'Two-window HUD', status: 'adopted', pros: ['Simple start'], cons: ['Flicker'] }],
+      [
+        {
+          title: 'Single-window SetWindowRgn HUD',
+          status: 'adopted',
+          pros: ['No flicker', 'Centered', 'Safe right margin', 'Auto-collapse', 'Fast toggle', 'Extra 6th pro trimmed'],
+          cons: ['Win32 region clip', 'Edge --app only', 'One window size', 'Extra 4th con trimmed'],
+        },
+        { title: 'Intermediate draft', status: 'candidate' },
+        { title: 'Electron fork', status: 'rejected_verified', isReasonVerified: false, reason: 'Guess' },
+        { title: 'WebView2 C# binary', status: 'rejected_verified', isReasonVerified: true, reason: 'Extra toolchain' },
+      ],
+      [],
+      5
+    );
+    const adopted = branches.filter((b) => b.status === 'adopted');
+    assert.equal(adopted.length, 1);
+    assert.ok(adopted[0].pros.length <= 5);
+    assert.ok(adopted[0].cons.length <= 3);
+    assert.ok(branches.some((b) => b.title === 'Electron fork' && b.status === 'questioned_needs_proof'));
+    assert.ok(branches.some((b) => b.title === 'WebView2 C# binary' && b.status === 'rejected_verified'));
+    assert.ok(!branches.some((b) => b.title === 'Intermediate draft' && b.status.startsWith('rejected')));
+
+    // 4. normalizeKnownDefects (approvedByOperator guard) + autoCloseParentDefects (preserves parent direct clock!)
+    const defs = normalizeKnownDefects([], [
+      { title: 'Unapproved workaround', status: 'workaround', approvedByOperator: false },
+      { title: 'Approved deferred item', status: 'deferred', approvedByOperator: true },
+    ], 4);
+    assert.equal(defs.find((d) => d.title === 'Unapproved workaround').status, 'open');
+    assert.equal(defs.find((d) => d.title === 'Approved deferred item').status, 'deferred');
+
+    const parent = saveChronicleCard(db, cfg, {
+      workspace: 'm05proj',
+      title: 'Overlay HUD Core',
+      knownDefects: [{ title: 'Titlebar button overlap', status: 'open' }],
+      layer2Summary: 'Core overlay window.',
+    });
+    const parentDirectBefore = parent.card.lastDirectTouchedTurn;
+    const child = saveChronicleCard(db, cfg, {
+      workspace: 'm05proj',
+      title: 'Fix titlebar right margin',
+      parentTopicId: parent.card.topicId,
+      layer2Summary: 'Ensure >=195px right margin.',
+    });
+    const closedRes = autoCloseParentDefects(db, parent.card.topicId, child.card.lastTouchedTurn + 5, child.card.title);
+    assert.equal(closedRes.closed >= 1, true);
+    const parentAfter = db.prepare('SELECT last_direct_touched_turn, layer3_json FROM chronicle_topics WHERE topic_id = ?').get(parent.card.topicId);
+    assert.equal(parentAfter.last_direct_touched_turn, parentDirectBefore);
+    assert.equal(JSON.parse(parentAfter.layer3_json).knownDefects[0].status, 'resolved');
+
+    // 5. upsertChronicleLink: subtopic_of replaces interacts, blocks reverse cycle, symmetric cap <= 4
+    const nodes = [];
+    for (let i = 0; i < 6; i++) {
+      nodes.push(saveChronicleCard(db, cfg, { workspace: 'm05proj', title: `Node ${i}` }).card.topicId);
+    }
+    upsertChronicleLink(db, nodes[1], nodes[0], 'interacts');
+    upsertChronicleLink(db, nodes[1], nodes[0], 'subtopic_of');
+    const rels = db.prepare('SELECT relation FROM chronicle_links WHERE (from_topic_id=? AND to_topic_id=?) OR (from_topic_id=? AND to_topic_id=?)')
+      .all(nodes[1], nodes[0], nodes[0], nodes[1]).map((r) => r.relation);
+    assert.deepEqual(rels, ['subtopic_of']);
+    const cyc = upsertChronicleLink(db, nodes[0], nodes[1], 'subtopic_of');
+    assert.equal(cyc.ok, false);
+    for (let i = 2; i < 6; i++) upsertChronicleLink(db, nodes[0], nodes[i], 'interacts');
+    const latCnt = db.prepare("SELECT COUNT(*) AS c FROM chronicle_links WHERE relation='interacts' AND (from_topic_id=? OR to_topic_id=?)").get(nodes[0], nodes[0]).c;
+    assert.ok(latCnt <= 4);
+    const exp = expandLinkedTopics(db, [nodes[0]]);
+    assert.ok(exp.neighbors.length >= 1);
+
+    // 6. Local Pre-Turn Radar (<25ms, 0 API) + negation filter + planes classification
+    const radar = buildLocalPreTurnRadar(db, cfg, {
+      projectKey: parent.card.projectKey,
+      sessionUid: 'agy:radar-s1',
+      queryText: 'Проверь Fix titlebar right margin пожалуйста, но без Node 5',
+    });
+    assert.equal(radar.ok, true);
+    assert.ok(radar.activated.includes(child.card.topicId));
+    const byPlanes = listChronicleCardsByPlanes(db, { projectKey: parent.card.projectKey, sessionUid: 'agy:radar-s1', cfg });
+    assert.equal(byPlanes.ok, true);
+    assert.ok(typeof byPlanes.counts.plane3 === 'number');
+
+    // 7. 2-phase runAsyncCrystallizer (Decomposer -> Packer) preserving indirect touch clock
+    const prevTouchCard = saveChronicleCard(db, cfg, { workspace: 'm05two', title: 'Auth Session Store', layer2Summary: 'Cookie storage.' }).card;
+    let callNum = 0;
+    const twoPhaseCfg = structuredClone(DEFAULT_CONFIG);
+    twoPhaseCfg.chronicle.provider = 'openrouter';
+    twoPhaseCfg.chronicle.twoPhase = true;
+    twoPhaseCfg.chronicle.decisionGate = false;
+    twoPhaseCfg.chronicle.autoEnrichMedia = false;
+    const mockTwoPhaseFetch = async (url, init) => {
+      callNum++;
+      assert.ok(String(url).includes('chat/completions'));
+      assert.ok(init.headers['HTTP-Referer']);
+      if (callNum === 1) {
+        // Phase 1 Decomposer
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '<think>planning</think>\n```json\n' + JSON.stringify({
+                meaningful: true,
+                pending_proposals_from_prev_assistant: ['Adopt 60 RPM token bucket rate limiter'],
+                indirectly_touched_topic_ids: [prevTouchCard.topicId],
+                thematic_blocks: [{
+                  action_taken: 'CONFIRM_PROPOSAL',
+                  claim_nature: 'OPERATOR_DIRECTIVE',
+                  target_topic_id: '',
+                  parent_topic_id: '',
+                  lateral_related_topic_ids: [],
+                  title: 'Rate Limiter Bucket',
+                  kind: 'decision',
+                  module_tag: 'api',
+                  fragment: 'Confirmed 60 RPM token bucket rate limiter in src/providers.js.',
+                }],
+              }) + '\n```',
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      // Phase 2 Packer
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              title: 'Rate Limiter Bucket',
+              kind: 'decision',
+              state: 'foreground_active',
+              epistemic_status: 'user_canon',
+              layer2_summary: '60 RPM token bucket enforced at edge middleware.',
+              goal: 'Protect upstream quota spikes',
+              fact_ops: [{ op: 'ADD', text: 'Default ceiling is 60 RPM per key' }],
+              linked_files: ['src/providers.js'],
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const crys = await runAsyncCrystallizer(db, twoPhaseCfg, {
+      projectKey: prevTouchCard.projectKey,
+      sessionUid: 'agy:two-1',
+      source: 'agy',
+      prevAssistantText: 'Предлагаю включить token bucket на 60 RPM. Ок?',
+      userText: 'Да',
+      assistantText: 'Принял, фиксирую 60 RPM token bucket в src/providers.js.',
+      turnIndex: 15,
+      fetchImpl: mockTwoPhaseFetch,
+      providersOverride: { openrouterApiKey: 'sk-or-test-key', openrouterBaseUrl: 'https://openrouter.ai/api/v1' },
+    });
+    assert.equal(crys.ok, true);
+    assert.equal(crys.applied.length >= 1, true);
+    const indirectCheck = db.prepare('SELECT last_direct_touched_turn, last_touched_turn FROM chronicle_topics WHERE topic_id = ?').get(prevTouchCard.topicId);
+    assert.equal(indirectCheck.last_direct_touched_turn, prevTouchCard.lastDirectTouchedTurn);
+    assert.ok(indirectCheck.last_touched_turn >= prevTouchCard.lastTouchedTurn);
+
+    // 8. OpenAI-compat 400 retry without response_format + Ollama testProviderConnection
+    let oaTries = 0;
+    const oaRes = await testProviderConnection(cfg, {
+      provider: 'openai-compat',
+      model: 'local-qwen',
+      providersOverride: { openaiBaseUrl: 'http://127.0.0.1:1234/v1', openaiApiKey: '' },
+      fetchImpl: async (_url, init) => {
+        oaTries++;
+        const body = JSON.parse(init.body);
+        if (oaTries === 1 && body.response_format) {
+          return new Response(JSON.stringify({ error: 'response_format unsupported' }), { status: 400 });
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: '{"pong":true}' } }] }), { status: 200 });
+      },
+    });
+    assert.equal(oaRes.ok, true);
+    assert.equal(oaTries, 2);
+
+    const olRes = await testProviderConnection(cfg, {
+      provider: 'ollama',
+      ollamaUrl: 'http://127.0.0.1:11434',
+      fetchImpl: async () => new Response(JSON.stringify({ models: [{ name: 'gemma4:e4b', size: 1234 }] }), { status: 200 }),
+    });
+    assert.equal(olRes.ok, true);
+    assert.equal(olRes.modelCount, 1);
+
+    // 9. configureAntigravityRadarHook temp hooks.json round-trip preserving foreign hooks
+    const hooksPath = path.join(tmp, 'hooks.json');
+    fs.writeFileSync(hooksPath, JSON.stringify({ 'my-custom-hook': { command: 'echo hi' } }, null, 2), 'utf8');
+    const hEvery = configureAntigravityRadarHook('every_turn', { hooksPath, binScript: BIN_PATH });
+    assert.equal(hEvery.ok, true);
+    assert.equal(getAntigravityRadarHookStatus(hooksPath).mode, 'every_turn');
+    assert.ok(JSON.parse(fs.readFileSync(hooksPath, 'utf8'))['my-custom-hook']);
+    configureAntigravityRadarHook('session_start', { hooksPath, binScript: BIN_PATH });
+    assert.equal(getAntigravityRadarHookStatus(hooksPath).mode, 'session_start');
+    configureAntigravityRadarHook('on_demand', { hooksPath, binScript: BIN_PATH });
+    const hOff = getAntigravityRadarHookStatus(hooksPath);
+    assert.equal(hOff.enabled, false);
+    assert.equal(hOff.mode, 'on_demand');
+    assert.ok(JSON.parse(fs.readFileSync(hooksPath, 'utf8'))['my-custom-hook']);
+
+    // 10. Deterministic handoff ID (no duplicate spam) + reassignSessionProject + active-window media filter + mcpRelayPrompt
+    assert.equal(makeDeterministicHandoffId('agy:conv-42'), makeDeterministicHandoffId('agy:conv-42'));
+    assert.ok(makeDeterministicHandoffId('agy:conv-42').startsWith('HND-'));
+    const h1 = saveChronicleCard(db, cfg, { workspace: 'm05proj', kind: 'handoff', sessionUid: 'agy:conv-42', title: 'Handoff v1' });
+    const h2 = saveChronicleCard(db, cfg, { workspace: 'm05proj', kind: 'handoff', sessionUid: 'agy:conv-42', title: 'Handoff v2' });
+    assert.equal(h1.card.topicId, h2.card.topicId);
+
+    const oldImg = path.join(tmp, 'old.png');
+    const freshImg = path.join(tmp, 'fresh.png');
+    fs.writeFileSync(oldImg, 'old-bytes');
+    fs.writeFileSync(freshImg, 'fresh-bytes');
+    const oldMs = Date.now() - 10 * 86400_000;
+    const ckMs = Date.now() - 3600_000;
+    const freshMs = Date.now() - 60_000;
+    fs.utimesSync(oldImg, oldMs / 1000, oldMs / 1000);
+    fs.utimesSync(freshImg, freshMs / 1000, freshMs / 1000);
+
+    upsertProject(db, { projectKey: 'proj-win', label: 'WinProj', rootPaths: [], gitRemote: '' });
+    db.prepare(`INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:w1', 'agy', 'w1', 'proj-win', 'Day-1 Ancient Title', 'next/v5-staging', ?, 4, ?, ?)`)
+      .run(path.join(tmp, 'w1.jsonl'), new Date(oldMs).toISOString(), new Date(freshMs).toISOString());
+    db.prepare(`INSERT INTO messages(session_uid, turn_index, role, text, created_at) VALUES
+      ('agy:w1', 1, 'user', 'ancient msg', ?),
+      ('agy:w1', 2, 'checkpoint', '<summary>checkpoint summary commit 68f2fa3</summary>', ?),
+      ('agy:w1', 3, 'user', 'Fix src/compact.js on branch next/v5-staging', ?),
+      ('agy:w1', 4, 'assistant', 'Committed 818a7af cleanly', ?)`)
+      .run(new Date(oldMs).toISOString(), new Date(ckMs).toISOString(), new Date(freshMs - 10_000).toISOString(), new Date(freshMs).toISOString());
+    const rmOld = registerMedia(db, { filePath: oldImg, kind: 'image', mime: 'image/png', projectKey: 'proj-win', sourceAnchor: { source: 'agy', sessionUid: 'agy:w1' }, l0Summary: 'Stale email screenshot' });
+    const rmFresh = registerMedia(db, { filePath: freshImg, kind: 'image', mime: 'image/png', projectKey: 'proj-win', sourceAnchor: { source: 'agy', sessionUid: 'agy:w1' }, l0Summary: 'Current HUD toolbar' });
+    db.prepare('UPDATE media_index SET updated_at = ? WHERE sha256 = ?').run(new Date(oldMs).toISOString(), rmOld.sha256);
+    db.prepare('UPDATE media_index SET updated_at = ? WHERE sha256 = ?').run(new Date(freshMs).toISOString(), rmFresh.sha256);
+
+    const offCfg = structuredClone(DEFAULT_CONFIG);
+    offCfg.chronicle.provider = 'off';
+    const plan = await extractSmartCompactPlan(db, offCfg, { sessionUid: 'agy:w1', lang: 'ru', autoDescribeMedia: false, forceRefresh: true });
+    assert.equal(plan.ok, true);
+    const mList = plan.mediaItems || [];
+    const mOld = mList.find((m) => m.sha256 === rmOld.sha256);
+    const mFresh = mList.find((m) => m.sha256 === rmFresh.sha256);
+    assert.ok(mOld && mFresh);
+    assert.equal(mOld.recommendedMode, 'drop');
+    assert.equal(mFresh.recommendedMode, 'brief');
+    assert.ok(plan.mcpRelayPrompt && plan.mcpRelayPrompt.includes('memory_showcase'));
+    assert.ok(plan.handoffMarkdown && !plan.handoffMarkdown.startsWith('# Handoff: Day-1 Ancient Title'));
+    assert.ok(plan.handoffDraft.topicId === makeDeterministicHandoffId('agy:w1'));
+
+    const reass = reassignSessionProject(db, cfg, { sessionUid: 'agy:w1', targetProjectKey: 'Renamed Project', moveSessionCards: true });
+    assert.equal(reass.ok, true);
+    assert.equal(reass.sessionUpdated, true);
+  } finally {
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v5 Variant A: Anthropic adapter, named connections masking, model discovery, chunk budgets, proof gate, realistic keepTokens & resumable history_sync', async () => {
+  resetMinuteLedgerForTests();
+  const tmp = makeTmpDir('crossmem-v5a-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    // 1. Named connections + strict secret masking (API key & custom headers never exposed!)
+    const rawKey = 'sk-ant-secret-key-9876543210XYZ';
+    const rawHeaderSecret = 'Bearer super-secret-proxy-token-42';
+    const savedConn = saveNamedConnection({
+      label: 'Work Anthropic',
+      protocol: 'anthropic',
+      baseUrl: 'https://api.anthropic.com/v1',
+      apiKey: rawKey,
+      liveModel: 'claude-haiku-4-5',
+      customHeaders: `X-Proxy-Auth: ${rawHeaderSecret}\nX-Org: acme`,
+      contextWindow: 200000,
+      activate: true,
+    });
+    assert.equal(savedConn.ok, true);
+    assert.ok(savedConn.connection?.id);
+    assert.ok(!JSON.stringify(savedConn).includes(rawKey), 'Raw API key must never leak');
+    assert.ok(!JSON.stringify(savedConn).includes(rawHeaderSecret), 'Custom header secret must never leak');
+    const ps = getCustomProviderSettings();
+    assert.equal(ps.ok, true);
+    assert.equal(ps.connections.length, 1);
+    assert.equal(ps.connections[0].label, 'Work Anthropic');
+    assert.ok(!JSON.stringify(ps).includes(rawKey));
+    assert.ok(!JSON.stringify(ps).includes(rawHeaderSecret));
+
+    // 2. Anthropic adapter in callJsonLlm (headers, fence/think strip, 429 Retry-After, context_length error)
+    let seenHeaders = null;
+    let seenUrl = '';
+    const anthCfg = structuredClone(DEFAULT_CONFIG);
+    anthCfg.chronicle.provider = 'anthropic';
+    anthCfg.chronicle.activeConnectionId = savedConn.connection.id;
+    const mkResp = (obj, status = 200, hdrs = {}) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: new Headers(hdrs),
+      json: async () => obj,
+      text: async () => (typeof obj === 'string' ? obj : JSON.stringify(obj)),
+    });
+    const okAnth = await callJsonLlm(anthCfg, 'sys prompt', 'user prompt', 8000, {
+      fetchImpl: async (url, init) => {
+        seenUrl = String(url);
+        seenHeaders = init.headers;
+        return mkResp({
+          content: [{ type: 'text', text: '<think>hmm</think>\n```json\n{"ok":true,"val":7}\n```' }],
+          usage: { input_tokens: 120, output_tokens: 15 },
+        });
+      },
+    });
+    assert.equal(okAnth.ok, true);
+    assert.equal(okAnth.json?.val, 7);
+    assert.ok(seenUrl.endsWith('/messages'));
+    assert.equal(seenHeaders['x-api-key'], rawKey);
+    assert.equal(seenHeaders['anthropic-version'], '2023-06-01');
+    assert.equal(seenHeaders['X-Org'], 'acme');
+
+    const rlAnth = await callJsonLlm(anthCfg, 'sys', 'user', 8000, {
+      fetchImpl: async () => ({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'retry-after': '17' }),
+        text: async () => JSON.stringify({ error: { message: 'rate_limit_error' } }),
+      }),
+    });
+    assert.equal(rlAnth.ok, false);
+    assert.equal(rlAnth.isRateLimit, true);
+    assert.equal(rlAnth.retryAfterSec, 17);
+
+    const ctxErrAnth = await callJsonLlm(anthCfg, 'sys', 'user', 8000, {
+      fetchImpl: async () => ({
+        ok: false,
+        status: 400,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ error: { message: 'prompt is too long: maximum context length exceeded' } }),
+      }),
+    });
+    assert.equal(ctxErrAnth.ok, false);
+    assert.equal(ctxErrAnth.isContextLengthError, true);
+
+    // Delete connection cleans up safely
+    const delRes = deleteNamedConnection(savedConn.connection.id);
+    assert.equal(delRes.ok, true);
+    assert.equal(getCustomProviderSettings().connections.length, 0);
+
+    // 3. discoverEndpointModels (OpenAI /v1/models, Ollama /api/tags + /api/show num_ctx, Anthropic /v1/models)
+    const oaiDisc = await discoverEndpointModels({ protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test' }, async () =>
+      mkResp({ data: [{ id: 'gpt-4.1-mini', context_length: 128000 }] })
+    );
+    assert.equal(oaiDisc.ok, true);
+    assert.equal(oaiDisc.models[0].name, 'gpt-4.1-mini');
+    assert.equal(oaiDisc.models[0].contextWindow, 128000);
+
+    const olDisc = await discoverEndpointModels({ protocol: 'openai-compat', baseUrl: 'http://127.0.0.1:11434/v1' }, async (url) => {
+      if (String(url).includes('/api/tags')) {
+        return mkResp({ models: [{ name: 'gemma4:e4b' }] });
+      }
+      if (String(url).includes('/api/show')) {
+        return mkResp({ model_info: { 'gemma.context_length': 16384 } });
+      }
+      return mkResp('', 404);
+    });
+    assert.equal(olDisc.ok, true);
+    assert.equal(olDisc.models[0].contextWindow, 16384);
+
+    const antDisc = await discoverEndpointModels({ protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', apiKey: 'sk-ant-t' }, async () =>
+      mkResp({ data: [{ id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5' }] })
+    );
+    assert.equal(antDisc.ok, true);
+    assert.equal(antDisc.models[0].name, 'claude-haiku-4-5');
+
+    // 4. estimateModelChunkBudget (Gemma 4 16k TPM capped far smaller than Flash Lite 250k TPM; Cyrillic < English)
+    const gemmaRu = estimateModelChunkBudget({ model: 'gemma-4-31b-it', sampleText: 'Привет мир, архитектура памяти проекта. '.repeat(20) });
+    const flashRu = estimateModelChunkBudget({ model: 'gemini-3.5-flash-lite', sampleText: 'Привет мир, архитектура памяти проекта. '.repeat(20) });
+    const gemmaEn = estimateModelChunkBudget({ model: 'gemma-4-31b-it', sampleText: 'Hello world project memory architecture. '.repeat(20) });
+    const customSmall = estimateModelChunkBudget({ model: 'local-tiny', contextWindow: 8192, sampleText: 'Hello world. '.repeat(20) });
+    assert.ok(gemmaRu.chunkChars < flashRu.chunkChars, `Expected Gemma (${gemmaRu.chunkChars}) < Flash (${flashRu.chunkChars})`);
+    assert.ok(gemmaRu.chunkChars <= 15000, `Gemma 4 RU chunkChars too high: ${gemmaRu.chunkChars}`);
+    assert.ok(flashRu.chunkChars >= 24000, `Flash Lite RU chunkChars too low: ${flashRu.chunkChars}`);
+    assert.ok(gemmaEn.chunkChars > gemmaRu.chunkChars, 'English text should fit more chars per token than Cyrillic');
+    assert.ok(customSmall.chunkChars <= 16000);
+
+    // 5. Hard epistemic_proof_gate + user_canon directive guard
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    upsertProject(db, { projectKey: 'proj-pg', label: 'ProofGateApp' });
+    const cOpen = saveChronicleCard(db, cfg, {
+      workspace: 'proj-pg',
+      kind: 'topic',
+      title: 'Fix payment retry loop',
+      state: 'foreground_active',
+      knownDefects: [{ title: 'Duplicate charge on 504 timeout', status: 'open' }],
+      actor: 'user:test',
+    });
+    assert.equal(cOpen.ok, true);
+    // Automated set_state close MUST be blocked
+    const blockedSet = saveChronicleCard(db, cfg, {
+      action: 'set_state',
+      topicId: cOpen.card.topicId,
+      state: 'completed_archived',
+      actor: 'crystallizer:auto',
+    });
+    assert.equal(blockedSet.ok, false);
+    assert.equal(blockedSet.blocked, 'open_defects');
+    assert.equal(blockedSet.openDefectsCount, 1);
+
+    // Automated upsert close MUST be downgraded to open with ProofGate lineage
+    const blockedUpsert = saveChronicleCard(db, cfg, {
+      action: 'upsert',
+      topicId: cOpen.card.topicId,
+      workspace: 'proj-pg',
+      title: 'Fix payment retry loop',
+      state: 'completed_archived',
+      actor: 'crystallizer:auto',
+    });
+    assert.equal(blockedUpsert.ok, true);
+    assert.equal(blockedUpsert.blockedByOpenDefects, true);
+    assert.ok(!blockedUpsert.card.state.endsWith('_archived'));
+
+    // Casual exploration MUST NOT become user_canon automatically without isOperatorDirective
+    const casual = saveChronicleCard(db, cfg, {
+      workspace: 'proj-pg',
+      kind: 'exploration',
+      title: 'Maybe try Redis later',
+      epistemicStatus: 'user_canon',
+      actor: 'crystallizer:auto',
+    });
+    assert.equal(casual.ok, true);
+    assert.notEqual(casual.card.epistemicStatus, 'user_canon');
+
+    // Manual user actor CAN still close if desired
+    const manualClose = saveChronicleCard(db, cfg, {
+      action: 'set_state',
+      topicId: cOpen.card.topicId,
+      state: 'completed_archived',
+      actor: 'user:antigravity-ui',
+    });
+    assert.equal(manualClose.ok, true);
+    assert.equal(manualClose.card.state, 'completed_archived');
+
+    // 6. Realistic Smart Compact keepTokens math
+    const mockPlan = {
+      sessionUid: 'agy:math1',
+      projectKey: 'proj-pg',
+      lang: 'ru',
+      window: { totalOrigTokens: 4000, windowTurnCount: 10 },
+      theses: [
+        { id: 't1', title: 'Core architecture', detail: 'Keep clean modular pipeline with SQLite.', tag: 'active', recommendedMode: 'keep', origTokens: 2000 },
+        { id: 't2', title: 'Minor rename', detail: 'Renamed button label.', tag: 'done', recommendedMode: 'brief', origTokens: 1000 },
+        { id: 't3', title: 'Old log dump', detail: 'Stack trace spam.', tag: 'dead_end', recommendedMode: 'drop', origTokens: 1000 },
+      ],
+      mediaItems: [],
+    };
+    const comp = compileCompactInstructions(mockPlan, {});
+    assert.ok(comp && comp.stats, 'compileCompactInstructions must return stats');
+    assert.equal(comp.stats.totalOrigTokens, 4000);
+    assert.ok(comp.stats.afterTokens >= 900 && comp.stats.afterTokens <= 1100, `Expected realistic retention ~900+, got ${comp.stats.afterTokens}`);
+    assert.ok(comp.rendered.includes('~2000 → 900 tok'), 'Rendered markdown should show realistic orig -> keepTokens');
+
+    // 7. Hook injection telemetry reader
+    const locksDir = path.join(tmp, 'locks');
+    fs.mkdirSync(locksDir, { recursive: true });
+    fs.writeFileSync(path.join(locksDir, 'hook-radar-state.json'), JSON.stringify({
+      'agy:sess1': { ts: 1700000000000, event: 'PreInvocation', projectKey: 'proj-pg', p1: 3, p2: 2, p3: 1 },
+    }), 'utf8');
+    const hookInf = getLastHookInjectionState(locksDir, 'agy:sess1', 'proj-pg');
+    assert.equal(hookInf?.p1, 3);
+    assert.equal(hookInf?.p2, 2);
+
+    // 8. Resumable Project History Sync: preserves paired short replies ("Да"/"Ок") + media sha refs,
+    //    splits on context_length (AIMD), retries 429, runs gemini-decision-1 hybrid verification,
+    //    and protects pinned cards on apply!
+    upsertProject(db, { projectKey: 'proj-hs', label: 'SyncProj' });
+    const pinnedCard = saveChronicleCard(db, cfg, {
+      workspace: 'proj-hs',
+      kind: 'decision',
+      title: 'Never push directly to main',
+      layer2Summary: 'Pinned operator canon rule.',
+      pinned: true,
+      epistemicStatus: 'user_canon',
+      actor: 'user:test',
+    });
+    const nowIso = new Date().toISOString();
+    db.prepare(`INSERT INTO sessions(session_uid, source, native_id, project_key, title, git_branch, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('agy:hs1', 'agy', 'hs1', 'proj-hs', 'Billing design', 'main', 'f-hs1', 4, ?, ?)`).run(nowIso, nowIso);
+    const insHs = db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    insHs.run('agy:hs1', 0, 'user', 'Обсудим переход биллинга на Stripe webhooks вместо polling.', 'Billing design', nowIso);
+    insHs.run('agy:hs1', 1, 'assistant', 'Предлагаю перевести биллинг на webhooks и отключить старый polling. Подтверждаешь?', 'Billing design', nowIso);
+    insHs.run('agy:hs1', 2, 'user', 'Да', 'Billing design', nowIso);
+    insHs.run('agy:hs1', 3, 'assistant', 'Принято! Также заметил скриншот схемы БД.', 'Billing design', nowIso);
+
+    const shotHs = path.join(tmp, 'billing.png');
+    fs.writeFileSync(shotHs, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    const regHs = registerMedia(db, { filePath: shotHs, projectKey: 'proj-hs', sourceAnchor: { source: 'agy', sessionUid: 'agy:hs1', fileName: 'billing.png' } });
+
+    const hsCfg = structuredClone(DEFAULT_CONFIG);
+    hsCfg.chronicle.provider = 'byok-gemini';
+    const hsProviders = {
+      softRpdLimit: 9500,
+      geminiKeys: [{ id: 'khs', label: 'HS', key: 'AIzaSyHistorySyncKey_1234567890ABCD', usageDay: getPacificDateKey(), rpdUsed: 0 }],
+    };
+
+    const scan = scanProjectHistoryForSync(db, hsCfg, { projectKey: 'proj-hs', period: 'all', includeChunks: true, providersOverride: hsProviders });
+    assert.equal(scan.ok, true);
+    assert.equal(scan.sessionCount, 1);
+    assert.ok(scan.chunks.length >= 1);
+    assert.ok(scan.chunks[0].text.includes('USER_REPLY (#2): Да'), 'Short confirmation "Да" must stay paired with assistant turn!');
+    assert.ok(scan.chunks[0].text.includes(`[sha:${regHs.sha256.slice(0, 8)}]`), 'Media SHA ref must stay preserved in chunk text!');
+    assert.equal(scan.hasDecisionHybrid, true);
+
+    let llmCalls = 0;
+    let decCalled = false;
+    const hsFetch = async (url) => {
+      if (String(url) === DECISIONS_ENDPOINT) {
+        decCalled = true;
+        return mkResp({
+          answers: {
+            closed_D1: { probability: 0.15, answer: false },
+            closed_D2: { probability: 0.58, answer: true }, // gray zone -> uncertain = true!
+          },
+          usage: { total_input_tokens: 180 },
+        });
+      }
+      llmCalls++;
+      if (llmCalls === 1) {
+        // Trigger 429 retry once
+        return mkResp('quota burst', 429, { 'retry-after': '1' });
+      }
+      return mkResp({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                topics: [
+                  {
+                    draft_id: '', existing_topic_id: '',
+                    title: 'Переход биллинга на Stripe webhooks',
+                    kind: 'decision', state: 'foreground_active',
+                    layer2_summary: 'Пользователь подтвердил переход на webhooks и отказ от polling.',
+                    canon_facts: ['Polling отключён в пользу Stripe webhooks'],
+                    related_titles: ['Схема БД биллинга'],
+                    linked_files: ['src/billing.js'],
+                    linked_media: [regHs.sha256.slice(0, 12)],
+                  },
+                  {
+                    draft_id: '', existing_topic_id: '',
+                    title: 'Схема БД биллинга',
+                    kind: 'topic', state: 'parked_needs_return',
+                    layer2_summary: 'Обсуждали схему таблиц платежей.',
+                    related_titles: ['Переход биллинга на Stripe webhooks'],
+                  },
+                  {
+                    draft_id: '', existing_topic_id: pinnedCard.card.topicId,
+                    title: 'Overwritten pinned rule attempt',
+                    kind: 'decision', state: 'completed_archived',
+                    layer2_summary: 'Should NOT overwrite pinned card!',
+                  },
+                ],
+              }),
+            }],
+          },
+        }],
+      });
+    };
+
+    const runRes = await startProjectHistorySyncJob({
+      db,
+      cfg: hsCfg,
+      projectKey: 'proj-hs',
+      period: 'all',
+      mode: 'merge',
+      providersOverride: hsProviders,
+      fetchImpl: hsFetch,
+      sleepImpl: async () => {},
+      awaitCompletion: true,
+    });
+    assert.equal(runRes.ok, true);
+    assert.equal(runRes.state.status, 'review_ready');
+    assert.equal(decCalled, true, 'gemini-decision-1 hybrid verification must run');
+    assert.equal(runRes.state.decisionVerified, true);
+    const d2 = runRes.state.draftItems.find((x) => x.title.includes('Схема БД'));
+    assert.equal(d2?.uncertain, true, '58% probability must flag card as uncertain');
+
+    // Apply approved draft and verify links created + pinned card untouched!
+    const appRes = applyProjectHistorySyncDraft(db, hsCfg, { projectKey: 'proj-hs' });
+    assert.equal(appRes.ok, true);
+    assert.equal(appRes.created, 2);
+    assert.ok(appRes.linked >= 1, `Expected graph links wired, got ${appRes.linked}`);
+    const pinnedAfter = db.prepare('SELECT title, state FROM chronicle_topics WHERE topic_id = ?').get(pinnedCard.card.topicId);
+    assert.equal(pinnedAfter.title, 'Never push directly to main', 'Pinned card must never be overwritten by sync apply');
+    assert.notEqual(pinnedAfter.state, 'completed_archived');
+  } finally {
+    db.close();
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('PreInvocation hook: zero %20 path encoding, cumulative invocationNum, radar archive revival & snapshot inspection', async () => {
+  const tmp = makeTmpDir('crossmem-hook-space ');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const dbPath = path.join(tmp, 'memory.db');
+  const db = openDatabase(dbPath);
+  try {
+    // 1. configureAntigravityRadarHook MUST NOT emit URL-encoded %20 when directory contains spaces!
+    const hooksPath = path.join(tmp, 'hooks.json');
+    const cfgHook = configureAntigravityRadarHook('every_turn', { hooksPath, backup: false });
+    assert.equal(cfgHook.ok, true);
+    const rawHooks = fs.readFileSync(hooksPath, 'utf8');
+    assert.ok(!rawHooks.includes('%20'), `hooks.json must not contain %20: ${rawHooks}`);
+    assert.ok(rawHooks.includes('crossmem.js'));
+
+    // 2. Write config with injectMode=every_turn and seed active + archived cards
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.injectMode = 'every_turn';
+    fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify(cfg, null, 2), 'utf8');
+    upsertProject(db, { projectKey: 'global-unassigned', label: 'Global / No Workspace' });
+    saveChronicleCard(db, cfg, {
+      workspace: 'global-unassigned',
+      kind: 'topic',
+      title: 'Unified Models tab polish',
+      layer2Summary: 'Active task for neutral API standards.',
+      state: 'foreground_active',
+      actor: 'user:test',
+    });
+    const archCard = saveChronicleCard(db, cfg, {
+      workspace: 'global-unassigned',
+      kind: 'decision',
+      title: 'Legacy QuantumHUD overlay',
+      layer2Summary: 'Deprecated floating window removed in v5.',
+      state: 'completed_archived',
+      actor: 'user:test',
+    });
+
+    // Non-mutating radarOverride preview check
+    const simRadar = buildLocalPreTurnRadar(db, cfg, {
+      projectKey: 'global-unassigned',
+      sessionUid: 'preview:1',
+      queryText: 'вернёмся к QuantumHUD',
+      persist: false,
+    });
+    assert.ok(simRadar.revivedIds.includes(archCard.card.topicId));
+    const simSc = buildChronicleShowcase(db, cfg, { workspace: 'global-unassigned', preset: 'compact', radarOverride: simRadar });
+    assert.ok(simSc.rendered.includes('Legacy QuantumHUD overlay'));
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ephemeral_radar_state').get().n, 0, 'Preview must not persist radar state');
+    db.close();
+
+    const runHook = (payloadObj) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--no-warnings', BIN_PATH, 'hook', '--event', 'PreInvocation'], {
+        env: { ...process.env, CROSSMEM_HOME: tmp },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = ''; let err = '';
+      child.stdout.on('data', (c) => { out += c.toString('utf8'); });
+      child.stderr.on('data', (c) => { err += c.toString('utf8'); });
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code, out: out.trim(), err: err.trim() }));
+      child.stdin.end(JSON.stringify(payloadObj));
+    });
+
+    // Turn 1 (invocationNum: 1) -> injects & saves snapshot
+    const r1 = await runHook({ conversationId: 'conv-hook-1', invocationNum: 1, lastUserInput: 'How is Unified Models tab going?' });
+    assert.equal(r1.code, 0, r1.err);
+    const j1 = JSON.parse(r1.out);
+    assert.ok(j1.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('Unified Models tab polish'));
+    const snap1 = getLastHookContextSnapshot(path.join(tmp, 'locks'), 'agy:conv-hook-1', 'global-unassigned');
+    assert.ok(snap1 && snap1.rendered.includes('Unified Models tab polish'));
+    assert.equal(snap1.skippedUnchanged, false);
+
+    // Multi-tool loop inside Turn 1 (invocationNum: 2, SAME lastUserInput) -> skipped ({})
+    const r1Loop = await runHook({ conversationId: 'conv-hook-1', invocationNum: 2, lastUserInput: 'How is Unified Models tab going?' });
+    assert.equal(r1Loop.out, '{}');
+
+    // Turn 2 with CUMULATIVE invocationNum: 5 + NEW user input mentioning archived topic -> revives & injects!
+    const r2 = await runHook({ conversationId: 'conv-hook-1', invocationNum: 5, lastUserInput: 'Кстати, проверь Legacy QuantumHUD overlay' });
+    assert.equal(r2.code, 0, r2.err);
+    const j2 = JSON.parse(r2.out);
+    assert.ok(j2.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('Legacy QuantumHUD overlay'), 'Cumulative invocationNum with new input must trigger radar revival!');
+    const snap2 = getLastHookContextSnapshot(path.join(tmp, 'locks'), 'agy:conv-hook-1', 'global-unassigned');
+    assert.ok(snap2.revivedIds.includes(archCard.card.topicId));
+    assert.ok(snap2.queryPreview.includes('QuantumHUD'));
+  } finally {
+    try { db.close(); } catch {}
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('semantic Pre-Turn Radar (gemini-decision-1), anti-hallucination guards, dedupe & cross-process RPM skip', async () => {
+  const { callJsonLlm } = await import('../src/providers.js');
+  const tmp = makeTmpDir();
+  const db = openDatabase(path.join(tmp, 'mem.db'));
+  try {
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    upsertProject(db, { projectKey: 'proj-hygiene', label: 'Hygiene Demo' });
+
+    // 1. Seed active topic + archived topic
+    const authCard = saveChronicleCard(db, cfg, {
+      workspace: 'proj-hygiene',
+      kind: 'decision',
+      moduleTag: 'auth',
+      title: 'JWT session token rotation policy',
+      layer2Summary: 'Refresh bearer cookies every 15 minutes with revocation list.',
+      state: 'foreground_active',
+      actor: 'user:test',
+    }).card;
+    const archHud = saveChronicleCard(db, cfg, {
+      workspace: 'proj-hygiene',
+      kind: 'topic',
+      moduleTag: 'hud',
+      title: 'Overlay HUD companion window',
+      layer2Summary: 'Legacy floating toolbar superseded by native panel.',
+      state: 'superseded_archived',
+      actor: 'user:test',
+    }).card;
+
+    // 2. Local radar MUST NOT revive archived card purely from prevAssistantText!
+    const locNoRevive = buildLocalPreTurnRadar(db, cfg, {
+      projectKey: 'proj-hygiene',
+      sessionUid: 'agy:s1',
+      queryText: 'Как сделать двухрядный индикатор недельной квоты внизу чата?',
+      prevAssistantText: 'Ранее мы удалили Overlay HUD companion window и floating toolbar.',
+      persist: false,
+    });
+    assert.equal(locNoRevive.revivedIds.includes(archHud.topicId), false, 'prevAssistantText alone must never revive archived card');
+
+    // 3. Semantic Pre-Turn Radar via gemini-decision-1 catches pure synonym AND drops false archive revival!
+    const fakeLocal = {
+      ok: true,
+      activated: [archHud.topicId],
+      revivedIds: [archHud.topicId],
+      indirectP2: [],
+      indirectP3: [],
+      excluded: [],
+      revivedCount: 1,
+      rationale: 'fake noisy local hit',
+    };
+    const mockProviders = {
+      rotation: 'failover',
+      softRpdLimit: 9500,
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyForSemanticRadarTest12345', disabled: false }],
+      recentCalls: [],
+    };
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const answers = {};
+      for (const [qk, qv] of Object.entries(body.questions || {})) {
+        const instr = String(qv.instructions || '');
+        if (instr.includes(authCard.topicId)) {
+          answers[qk] = { type: 'noul', noul: 0.88, confidence: 0.96 };
+        } else if (instr.includes(archHud.topicId)) {
+          answers[qk] = { type: 'noul', noul: 0.14, confidence: 0.91 };
+        } else {
+          answers[qk] = { type: 'noul', noul: 0.10, confidence: 0.92 };
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ answers, usage: { total_input_tokens: 180, total_output_tokens: 0 } }),
+      };
+    };
+    const sem = await refinePreTurnRadarWithDecisions(db, cfg, {
+      projectKey: 'proj-hygiene',
+      sessionUid: 'agy:s1',
+      queryText: 'Почему пользователей выкидывает при входе в аккаунт через 15 минут?',
+      prevAssistantText: null,
+      localReport: fakeLocal,
+      persist: true,
+      fetchImpl: mockFetch,
+      providersOverride: mockProviders,
+    });
+    assert.equal(sem.ok, true);
+    assert.equal(sem.semanticUsed, true);
+    assert.ok(sem.activated.includes(authCard.topicId), 'Semantic radar should lift pure synonym card via real ans.noul');
+    assert.equal(sem.revivedIds.includes(archHud.topicId), false, 'Semantic radar should drop false archive revival');
+    assert.ok(sem.droppedIds.includes(archHud.topicId));
+
+    // 4. Anti-hallucination linkedFiles guard: canonical_paths_json real file passes, invented/traversal/dir/fake-subdir fail
+    const rootDir = path.join(tmp, 'repo');
+    fs.mkdirSync(path.join(rootDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(rootDir, 'src', 'real_disk.js'), 'export const ok = 1;\n', 'utf8');
+    db.prepare('UPDATE projects SET canonical_paths_json = ? WHERE project_key = ?')
+      .run(JSON.stringify([rootDir]), 'proj-hygiene');
+    const grounded = filterGroundedLinkedFiles(
+      db,
+      'proj-hygiene',
+      ['src/providers.js', 'src/real_disk.js', 'src', '..', '../escape.js', 'src/fake/index.js', 'src/audit_engine.js'],
+      'We patched src\\providers.js and index.js to fix the minute quota window.',
+      []
+    );
+    assert.deepEqual(grounded, ['src/providers.js', 'src/real_disk.js']);
+
+    // 5. Exploration cards NEVER auto-promote to user_canon via automated crystallizer,
+    //    outlier raw turn_index tags like [шаг #1783] are stripped, and semicolons inside parens are NOT split!
+    const expSaved = saveChronicleCard(db, cfg, {
+      workspace: 'proj-hygiene',
+      kind: 'exploration',
+      moduleTag: 'chronicle-ux',
+      title: 'Проактивные подсказки и ревизор Chronicle',
+      layer2Summary: 'Идея на v5.1.0.',
+      canonFacts: [
+        'Автономный ревизор проверяет diff перед сдачей [шаги #3, #1783]',
+        'Длинный факт с пояснением в скобках (первая часть внутри скобок достаточно длинная; вторая часть тоже остаётся внутри этих же скобок без разрыва строки на две части).'
+      ],
+      epistemicStatus: 'user_canon',
+      isOperatorDirective: true,
+      turnSeq: 5,
+      actor: 'crystallizer:byok-gemini',
+    });
+    assert.equal(expSaved.ok, true);
+    assert.notEqual(expSaved.card.epistemicStatus, 'user_canon', 'Automated exploration card must not become user_canon');
+    assert.deepEqual(expSaved.card.layer3.canonFacts[0].steps, [3, 5], 'Outlier step #1783 must be filtered out while keeping [3, curStep=5]');
+    assert.equal(expSaved.card.layer3.canonFacts.length, 2, 'Semicolon inside parentheses must not split fact');
+
+    // 6. Title-similarity dedupe finds near-clone open card, refuses opposing/versioned titles
+    const dupHit = findDuplicateOpenTopic(
+      db,
+      'proj-hygiene',
+      'Автономный ревизор и проактивные подсказки Chronicle',
+      'chronicle-ux',
+      ''
+    );
+    assert.equal(dupHit, expSaved.card.topicId, 'Near-duplicate title should map to existing open card');
+    saveChronicleCard(db, cfg, {
+      workspace: 'proj-hygiene',
+      kind: 'topic',
+      moduleTag: 'auth',
+      title: 'Phase 1 Auth token login',
+      layer2Summary: 'Step 1.',
+      actor: 'user:test',
+    });
+    assert.equal(findDuplicateOpenTopic(db, 'proj-hygiene', 'Phase 2 Auth token login', 'auth', ''), '');
+    assert.equal(findDuplicateOpenTopic(db, 'proj-hygiene', 'Phase 1 Auth token logout', 'auth', ''), '');
+
+    // 7. Readable link titles & subtle attribution tip appear in L3 showcase rendering
+    saveChronicleCard(db, cfg, {
+      action: 'link',
+      fromTopicId: authCard.topicId,
+      toTopicId: expSaved.card.topicId,
+      relation: 'interacts',
+    });
+    const sc = buildChronicleShowcase(db, cfg, { workspace: 'proj-hygiene', preset: 'compact' });
+    assert.ok(
+      sc.rendered.includes('«JWT session token rotation policy»') || sc.rendered.includes('«Проактивные подсказки'),
+      'L3 links should include readable short title'
+    );
+    assert.ok(sc.rendered.includes('из памяти проекта'), 'Showcase header should contain subtle attribution tip');
+
+    // 8. Cross-process persisted 60s RPM sliding window: slotKey isolates duplicate keyLabels, ignores NaN ts,
+    //    AND causes callJsonLlm to skip gemini-3.5-flash-lite BEFORE hitting HTTP 429!
+    const now = Date.now();
+    const busyCalls = [
+      { ts: NaN, model: 'gemini-3.5-flash-lite', keyLabel: 'Primary', slotKey: 'k1', task: 'bad', ok: true, status: 200, tokens: NaN },
+      ...Array.from({ length: 15 }, (_, idx) => ({
+        ts: now - idx * 1000,
+        model: 'gemini-3.5-flash-lite',
+        keyLabel: 'Primary',
+        slotKey: 'k1',
+        task: 'compact',
+        ok: true,
+        status: 200,
+        tokens: 200,
+        ms: 300,
+      })),
+    ];
+    const dupLabelRep = getGeminiUsageReport(cfg, {
+      rotation: 'failover',
+      geminiKeys: [
+        { id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyDupOneTest1234567890', disabled: false },
+        { id: 'k2', label: 'Primary', key: 'AIzaSyFakeKeyDupTwoTest1234567890', disabled: false },
+      ],
+      recentCalls: busyCalls,
+    });
+    const m35Dup = dupLabelRep.models.find((m) => m.id === 'gemini-3.5-flash-lite');
+    assert.equal(m35Dup.rpmUsed, 15, 'Duplicate keyLabels must NOT double-count slotKey-tagged calls');
+    assert.equal(m35Dup.healthyKeys, 1, 'Second key with same label must remain healthy');
+
+    const rpmProviders = {
+      rotation: 'failover',
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyForRpmReportTest12345678', disabled: false }],
+      recentCalls: busyCalls,
+    };
+    const rep = getGeminiUsageReport(cfg, rpmProviders);
+    const m35 = rep.models.find((m) => m.id === 'gemini-3.5-flash-lite');
+    assert.equal(m35.rpmUsed, 15, 'Should aggregate cross-process recentCalls inside last 60s');
+    assert.equal(m35.rpmLimit, 15);
+    assert.equal(m35.healthyKeys, 0, 'Model at 15/15 RPM must report 0 healthy keys');
+
+    const hitUrls = [];
+    const llmRes = await callJsonLlm(cfg, 'Return JSON.', '{"ping":true}', 5000, {
+      cascadeKind: 'text',
+      providersOverride: rpmProviders,
+      fetchImpl: async (url) => {
+        hitUrls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"pong":true}' }] } }] }),
+        };
+      },
+    });
+    assert.equal(llmRes.ok, true);
+    assert.equal(hitUrls.length, 1);
+    assert.ok(hitUrls[0].includes('gemini-3.1-flash-lite'), `Expected proactive jump to 3.1, got ${hitUrls[0]}`);
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('2-Tier Lossless Progressive Disclosure, delta-only PreInvocation & write-side anti-hijack guards', async () => {
+  const tmp = makeTmpDir();
+  const db = openDatabase(path.join(tmp, 'mem.db'));
+  try {
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    upsertProject(db, { projectKey: 'proj-lossless', label: 'Lossless Demo' });
+
+    // 1. Seed a 13-fact card + 8 extra open Plane 3 cards -> compact MUST NOT slice [F1..F8] AND MUST list ALL open cards!
+    const thirteenFacts = Array.from({ length: 13 }, (_, i) => `Фундаментальный канонический факт номер ${i + 1} для проверки целостности.`);
+    const bigCard = saveChronicleCard(db, cfg, {
+      workspace: 'proj-lossless',
+      kind: 'decision',
+      moduleTag: 'core',
+      title: 'Большая карточка архитектуры (13 фактов)',
+      goal: 'Сохранить все 13 фактов без потерь.',
+      rationale: 'Потеря F1 разрушает смысл решения.',
+      layer2Summary: 'Полное решение из 13 фактов.',
+      canonFacts: thirteenFacts,
+      epistemicStatus: 'verified',
+      turnSeq: 20,
+      actor: 'user:test',
+    }).card;
+    for (let i = 0; i < 8; i++) {
+      saveChronicleCard(db, cfg, {
+        workspace: 'proj-lossless',
+        kind: 'topic',
+        moduleTag: `m${i}`,
+        title: `Открытая фоновая тема #${i + 1}`,
+        layer2Summary: `Описание ${i + 1}`,
+        turnSeq: 1,
+        actor: 'user:test',
+      });
+    }
+    const sc1 = buildChronicleShowcase(db, cfg, { workspace: 'proj-lossless', preset: 'compact', stablePrefix: true });
+    assert.ok(sc1.rendered.includes('[F1] Фундаментальный канонический факт номер 1'), 'Lossless L3 must keep [F1] (never slice(-5)!)');
+    assert.ok(sc1.rendered.includes('[F13] Фундаментальный канонический факт номер 13'), 'Lossless L3 must keep [F13]');
+    assert.ok(sc1.rendered.includes('Rationale: Потеря F1 разрушает смысл решения.'), 'Lossless L3 must keep Rationale');
+    for (let i = 0; i < 8; i++) {
+      assert.ok(sc1.rendered.includes(`Открытая фоновая тема #${i + 1}`), `Full L1 Map must never hide open card #${i + 1}`);
+    }
+
+    // 2. Delta showcase: unchanged -> 0 tokens; archived revival -> ONLY revived card in full L3!
+    const dSame = buildDeltaShowcase(sc1, sc1.injectedVersions, sc1.tocMap);
+    assert.equal(dSame.unchanged, true);
+    assert.equal(dSame.rendered, '');
+    assert.equal(dSame.approxTokens, 0);
+
+    const archCard = saveChronicleCard(db, cfg, {
+      workspace: 'proj-lossless',
+      kind: 'decision',
+      moduleTag: 'legacy',
+      title: 'Архивный протокол RPC',
+      layer2Summary: 'Отключён в пользу stdio.',
+      canonFacts: ['Использовался порт 9999', 'Отключён из-за CORS'],
+      state: 'completed_archived',
+      turnSeq: 2,
+      actor: 'user:test',
+    }).card;
+    const scRev = buildChronicleShowcase(db, cfg, {
+      workspace: 'proj-lossless',
+      preset: 'compact',
+      stablePrefix: true,
+      radarOverride: { activated: [archCard.topicId], indirectP2: [], indirectP3: [], excluded: [], shiftedAway: [] },
+    });
+    const dRev = buildDeltaShowcase(scRev, sc1.injectedVersions, sc1.tocMap);
+    assert.equal(dRev.unchanged, false);
+    assert.ok(dRev.rendered.includes('Архивный протокол RPC') && dRev.rendered.includes('Использовался порт 9999'), 'Delta must include full revived L3');
+    assert.equal(dRev.rendered.includes('[F1] Фундаментальный канонический факт номер 1'), false, 'Delta must NOT re-dump already injected bigCard!');
+
+    // 3. Write-side anti-hijack: automated crystallizer CANNOT rename title/kind/moduleTag OR self-stamp `verified`!
+    const autoCreated = saveChronicleCard(db, cfg, {
+      workspace: 'proj-lossless',
+      kind: 'topic',
+      moduleTag: 'auth',
+      title: 'Стандарты подключения ИИ',
+      layer2Summary: 'OpenAI-compat и Anthropic.',
+      epistemicStatus: 'verified',
+      actor: 'crystallizer:byok-gemini',
+    }).card;
+    assert.equal(autoCreated.epistemicStatus, 'unverified', 'Automated crystallizer must NOT self-stamp verified');
+
+    const hijacked = saveChronicleCard(db, cfg, {
+      workspace: 'proj-lossless',
+      topicId: autoCreated.topicId,
+      kind: 'decision',
+      moduleTag: 'quotas',
+      title: 'Оптимизация отклика квот',
+      layer2Summary: 'Попытка переименовать чужую карточку.',
+      epistemicStatus: 'verified',
+      actor: 'crystallizer:byok-gemini',
+    }).card;
+    assert.equal(hijacked.title, 'Стандарты подключения ИИ', 'Automated update must preserve existing title');
+    assert.equal(hijacked.moduleTag, 'auth', 'Automated update must preserve existing moduleTag');
+    assert.equal(hijacked.kind, 'topic', 'Automated update must preserve existing kind');
+    assert.equal(hijacked.epistemicStatus, 'unverified', 'Automated update must NOT upgrade unverified -> verified');
+
+    // Explicit human/agent edit CAN still rename & verify!
+    const manualEdit = saveChronicleCard(db, cfg, {
+      workspace: 'proj-lossless',
+      topicId: autoCreated.topicId,
+      title: 'Стандарты подключения API v2',
+      epistemicStatus: 'verified',
+      actor: 'user:manual',
+    }).card;
+    assert.equal(manualEdit.title, 'Стандарты подключения API v2');
+    assert.equal(manualEdit.epistemicStatus, 'verified');
+
+    // 4. Live runAsyncCrystallizer honors coherence gate (noul < 0.45) & forks new card instead of hijacking!
+    const mockProviders = {
+      rotation: 'failover',
+      softRpdLimit: 9500,
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyCoherenceGateTest123456', disabled: false }],
+      recentCalls: [],
+    };
+    const mockFetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/decisions')) {
+        const body = JSON.parse(init.body);
+        if (body.questions?.same_topic) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ answers: { same_topic: { type: 'noul', noul: 0.12, confidence: 0.95 } } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ answers: { meaningful_delta: { score: 3 }, confirms_existing_topic: { type: 'noul', noul: 0.1 } } }) };
+      }
+      const b = JSON.parse(init.body);
+      const pTxt = JSON.stringify(b);
+      if (pTxt.includes('Phase-1 Chronicle Decomposer')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    meaningful: true,
+                    pending_proposals_from_prev_assistant: [],
+                    thematic_blocks: [{
+                      module_tag: 'quotas',
+                      target_topic_id: autoCreated.topicId, // Decomposer mistakenly targets auth card!
+                      kind: 'topic',
+                      claim_nature: 'TECHNICAL_CLAIM',
+                      action_taken: 'CONTINUE_OR_REFINE',
+                      fragment: 'Ускорено переключение индикатора квот моделей с 10 секунд до 16 миллисекунд.',
+                    }],
+                    indirectly_touched_topic_ids: [],
+                  }),
+                }],
+              },
+            }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  wrong_target: false,
+                  title: 'Мгновенное переключение индикатора квот',
+                  module_tag: 'quotas',
+                  kind: 'topic',
+                  state: 'foreground_active',
+                  epistemic_status: 'verified',
+                  layer2_summary: 'MutationObserver обновляет квоты за <16 мс.',
+                  fact_operations: [{ op: 'ADD', fact_text_ru: 'Добавлен MutationObserver на кнопку выбора модели.' }],
+                }),
+              }],
+            },
+          }],
+        }),
+      };
+    };
+    // Normal <400-char user prompt (no .repeat(3) hack!) must STILL invoke coherence_gate!
+    const cryRes = await runAsyncCrystallizer(db, cfg, {
+      projectKey: 'proj-lossless',
+      sessionUid: 'agy:coh1',
+      source: 'agy',
+      userText: 'Почему при переключении моделей между Gemini и Claude задержка по 10 секунд? Надо ускорить и поменять цвета полосок индикатора квот.',
+      assistantText: 'Добавил MutationObserver на кнопку выбора модели — теперь переключение происходит мгновенно (<16 мс), развёл цвета полосок.',
+      turnIndex: 10,
+      skipMediaEnrich: true,
+      fetchImpl: mockFetch,
+      providersOverride: mockProviders,
+    });
+    assert.equal(cryRes.ok, true);
+    assert.equal(cryRes.applied.length, 1);
+    assert.notEqual(cryRes.applied[0].topicId, autoCreated.topicId, 'Coherence gate must fork new card instead of hijacking unrelated auth card on normal <400-char prompt!');
+    assert.ok(buildCardMaterialHash(bigCard).length === 16);
+    assert.ok(buildCardMaterialHash(null).length === 16);
+
+    // Regression checks from diff audit:
+    // A) Automated update with `unverified` must NOT downgrade existing `user_canon` or `verified` card!
+    const canonCard = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: 'proj-lossless', kind: 'decision', title: 'Неизменяемый канон БД',
+      canonFacts: ['SQLite WAL включён всегда'], epistemicStatus: 'user_canon', actor: 'user',
+    }).card;
+    const afterAutoDowngrade = saveChronicleCard(db, cfg, {
+      action: 'upsert', topicId: canonCard.topicId, workspace: 'proj-lossless',
+      canonFacts: ['Дополнительная заметка'], epistemicStatus: 'unverified', actor: 'crystallizer:gemini',
+    }).card;
+    assert.equal(afterAutoDowngrade.epistemicStatus, 'user_canon', 'Automated unverified touch must preserve user_canon!');
+
+    // B) Unclamped self-stamped `verified` must NOT trigger pruneTransient deletion on an unverified card!
+    const transCard = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: 'proj-lossless', kind: 'topic', title: 'Временная гипотеза кэша',
+      canonFacts: ['Основной факт кэша', 'Временно припаркован до замеров'], epistemicStatus: 'unverified', actor: 'crystallizer:gemini',
+    }).card;
+    const afterSelfVerify = saveChronicleCard(db, cfg, {
+      action: 'upsert', topicId: transCard.topicId, workspace: 'proj-lossless',
+      canonFacts: ['Ещё одна заметка'], epistemicStatus: 'verified', actor: 'crystallizer:gemini',
+    }).card;
+    assert.equal(afterSelfVerify.epistemicStatus, 'unverified');
+    assert.ok(afterSelfVerify.layer3.canonFacts.some((f) => /припаркован/i.test(f.text)), 'Rejected self-verified must NOT prune transient facts!');
+
+    // C) buildDeltaShowcase: reopened card after archive & radar-excluded card NOT labeled closed!
+    const scBase = buildChronicleShowcase(db, cfg, { workspace: 'proj-lossless', preset: 'compact', stablePrefix: true });
+    const exclFake = { ...scBase, tocMap: { ...scBase.tocMap }, _deltaSource: { ...scBase._deltaSource, radarExcluded: [canonCard.topicId] } };
+    delete exclFake.tocMap[canonCard.topicId];
+    const deltaExcl = buildDeltaShowcase(exclFake, scBase.injectedVersions, scBase.tocMap);
+    assert.equal(deltaExcl.unchanged, true, 'Ephemerally radar-excluded card must NOT be labeled Closed/archived!');
+
+    // Close -> reopen cycle must NOT silently swallow the reopened card!
+    saveChronicleCard(db, cfg, { action: 'upsert', topicId: transCard.topicId, workspace: 'proj-lossless', state: 'completed_archived', actor: 'user' });
+    const scClosed = buildChronicleShowcase(db, cfg, { workspace: 'proj-lossless', preset: 'compact', stablePrefix: true });
+    const deltaClosed = buildDeltaShowcase(scClosed, scBase.injectedVersions, scBase.tocMap);
+    assert.equal(deltaClosed.unchanged, false);
+    assert.match(deltaClosed.rendered, new RegExp(transCard.topicId));
+    assert.equal(deltaClosed.injectedVersions[transCard.topicId], undefined, 'Closed card must be deleted from nextVers!');
+    saveChronicleCard(db, cfg, { action: 'upsert', topicId: transCard.topicId, workspace: 'proj-lossless', state: 'foreground_active', actor: 'user' });
+    const scReopen = buildChronicleShowcase(db, cfg, { workspace: 'proj-lossless', preset: 'compact', stablePrefix: true });
+    const deltaReopen = buildDeltaShowcase(scReopen, deltaClosed.injectedVersions, deltaClosed.tocMap);
+    assert.equal(deltaReopen.unchanged, false, 'Reopened card must re-appear in delta!');
+    assert.match(deltaReopen.rendered, new RegExp(transCard.topicId));
+
+    // D) Packer `wrong_target: true` with SUPERSEDE fact_op must normalize to ADD, keep >0 facts & NOT re-merge into rejected target!
+    const wtFetch = async (url, init) => {
+      const bodyStr = String(init?.body || '');
+      if (String(url).includes('/decisions')) {
+        const body = JSON.parse(init.body);
+        if (body.questions?.same_topic) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ answers: { same_topic: { type: 'noul', noul: 0.88, confidence: 0.9 } } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ answers: { meaningful_delta: { score: 3 }, confirms_existing_topic: { type: 'noul', noul: 0.1 } } }) };
+      }
+      if (bodyStr.includes('Phase-1 Chronicle Decomposer')) {
+        return {
+          ok: true, status: 200,
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({
+              meaningful: true,
+              pending_proposals_from_prev_assistant: [],
+              thematic_blocks: [{
+                target_topic_id: canonCard.topicId,
+                kind: 'topic', module_tag: 'db', claim_nature: 'TECHNICAL_CLAIM',
+                action_taken: 'CONTINUE_OR_REFINE',
+                fragment: 'Обновление отдельной очереди экспорта отчётов в CSV.',
+              }],
+              indirectly_touched_topic_ids: [],
+            }) }] } }],
+          }),
+        };
+      }
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({
+            wrong_target: true,
+            title: canonCard.title, // hostile colliding title to verify rejectedTargetIds blocks instant re-merge!
+            module_tag: 'db', kind: 'topic', state: 'foreground_active', epistemic_status: 'verified',
+            layer2_summary: 'Новая очередь экспорта CSV.',
+            fact_operations: [
+              { op: 'DELETE', target_fact_ids: ['F1'] },
+              { op: 'SUPERSEDE', target_fact_ids: ['F1'], fact_text_ru: 'Экспорт CSV вынесен в фоновую очередь.' },
+            ],
+            superseded_topic_ids: [canonCard.topicId],
+          }) }] } }],
+        }),
+      };
+    };
+    const wtRes = await runAsyncCrystallizer(db, cfg, {
+      projectKey: 'proj-lossless', sessionUid: 'agy:wt1', source: 'agy',
+      userText: 'Вынесем экспорт отчётов CSV в отдельную фоновую очередь, чтобы UI не подвисал.',
+      assistantText: 'Сделано: очередь экспорта CSV работает в фоне.',
+      turnIndex: 11, skipMediaEnrich: true, fetchImpl: wtFetch, providersOverride: mockProviders,
+    });
+    assert.equal(wtRes.ok, true);
+    assert.equal(wtRes.applied.length, 1);
+    assert.notEqual(wtRes.applied[0].topicId, canonCard.topicId, 'wrong_target must NEVER re-merge back into rejected target!');
+    const wtForkRow = db.prepare('SELECT layer3_json FROM chronicle_topics WHERE topic_id = ?').get(wtRes.applied[0].topicId);
+    const wtForkFacts = JSON.parse(wtForkRow.layer3_json || '{}').canonFacts || [];
+    assert.ok(wtForkFacts.some((f) => /CSV/i.test(f.text)), 'SUPERSEDE op on wrong_target must be rewritten to ADD so forked card keeps its fact!');
+    const origStillOpen = db.prepare('SELECT state FROM chronicle_topics WHERE topic_id = ?').get(canonCard.topicId);
+    assert.notEqual(origStillOpen.state, 'superseded_archived', 'wrong_target must NOT allow superseding the rejected target!');
+
+    // E) Cooled Plane 2/3 mutation of a previously L3-injected card must emit in delta (never swallowed!)
+    saveChronicleCard(db, cfg, {
+      action: 'upsert', topicId: canonCard.topicId, workspace: 'proj-lossless',
+      state: 'deferred_backlog', canonFacts: ['Перенесено в бэклог с новым ограничением WAL 64MB'], actor: 'user',
+    });
+    const scCooled = buildChronicleShowcase(db, cfg, { workspace: 'proj-lossless', preset: 'compact', stablePrefix: true });
+    const deltaCooled = buildDeltaShowcase(scCooled, { [canonCard.topicId]: buildCardMaterialHash(canonCard) }, scBase.tocMap);
+    assert.equal(deltaCooled.unchanged, false, 'Material update on previously injected card moved to Plane 3 must NOT be swallowed!');
+    assert.match(deltaCooled.rendered, /WAL 64MB/);
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('Chronicle memory policy: project vs isolated chat scope & external IDE source filtering', () => {
+  const tmp = makeTmpDir();
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    let cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle = { ...cfg.chronicle, provider: 'off' };
+    const pk = 'proj-scope-test';
+    const now = new Date().toISOString();
+    upsertProject(db, { projectKey: pk, label: 'Scope Test' }, cfg);
+    const insSess = db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, started_at, last_activity_at, turn_count, is_subagent, file_path)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 2, 0, '')
+    `);
+    const insMsg = db.prepare(`
+      INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    for (const [su, src, nid, ttl] of [
+      ['agy:chat-a', 'agy', 'chat-a', 'AGY Chat A'],
+      ['agy:chat-b', 'agy', 'chat-b', 'AGY Chat B'],
+      ['codex:cx-1', 'codex', 'cx-1', 'Codex Refactor'],
+      ['claude:cl-1', 'claude', 'cl-1', 'Claude Audit'],
+    ]) {
+      insSess.run(su, src, nid, pk, ttl, now, now);
+      insMsg.run(su, 1, 'user', `Вопрос в ${ttl} по архитектуре модуля`, ttl, now);
+      insMsg.run(su, 2, 'assistant', `Подробный ответ в ${ttl} с решением`, ttl, now);
+    }
+
+    const cardAOnly = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Локальная тема только чата A',
+      canonFacts: ['Факт строго из чата A'], source: 'agy', sessionUid: 'agy:chat-a',
+      sourceAnchors: [{ source: 'agy', sessionUid: 'agy:chat-a', turnFrom: 1, turnTo: 2 }], actor: 'user',
+    }).card;
+    const cardSharedAB = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Общая тема A и B',
+      canonFacts: ['Факт из B'], source: 'agy', sessionUid: 'agy:chat-a',
+      sourceAnchors: [
+        { source: 'agy', sessionUid: 'agy:chat-b', turnFrom: 1, turnTo: 2 },
+        { source: 'agy', sessionUid: 'agy:chat-a', turnFrom: 3, turnTo: 4 },
+      ], actor: 'user',
+    }).card;
+    const cardB = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Соседний чат B тема',
+      canonFacts: ['Секрет чата B'], source: 'agy', sessionUid: 'agy:chat-b',
+      sourceAnchors: [{ source: 'agy', sessionUid: 'agy:chat-b', turnFrom: 1, turnTo: 2 }], actor: 'user',
+    }).card;
+    const cardCodex = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Решение из Codex',
+      canonFacts: ['Codex патч'], source: 'codex', sessionUid: 'codex:cx-1',
+      sourceAnchors: [{ source: 'codex', sessionUid: 'codex:cx-1', turnFrom: 1, turnTo: 2 }], actor: 'user',
+    }).card;
+    const cardClaude = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Аудит из Claude',
+      canonFacts: ['Claude отчёт'], source: 'claude', sessionUid: 'claude:cl-1',
+      sourceAnchors: [{ source: 'claude', sessionUid: 'claude:cl-1', turnFrom: 1, turnTo: 2 }], actor: 'user',
+    }).card;
+    saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, kind: 'handoff', title: 'Передача из Codex',
+      canonFacts: ['Продолжить ветку'], source: 'codex', sessionUid: 'codex:cx-1', actor: 'user',
+    });
+
+    // 1. Default project mode: all sources included (AGY + Codex + Claude)
+    const pDefault = resolveChronicleMemoryPolicy(cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy' });
+    assert.equal(pDefault.scope, 'project');
+    assert.equal(pDefault.includeExternal, true);
+    assert.deepEqual(pDefault.allowedSources, ['agy', 'codex', 'claude']);
+    const scAll = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', preset: 'compact' });
+    assert.match(scAll.rendered, /Решение из Codex/);
+    assert.match(scAll.rendered, /Аудит из Claude/);
+    assert.match(scAll.rendered, /Соседний чат B тема/);
+    assert.match(scAll.rendered, /Codex Refactor/);
+
+    // 2. Project mode with ONLY Codex external enabled (Claude disabled)
+    cfg = setChronicleMemoryPolicy({ projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', externalSources: ['codex'] }, { cfg, persist: false }).config;
+    const scCodexOnly = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', preset: 'compact' });
+    assert.match(scCodexOnly.rendered, /Решение из Codex/);
+    assert.doesNotMatch(scCodexOnly.rendered, /Аудит из Claude/);
+    assert.doesNotMatch(scCodexOnly.rendered, /Claude Audit/);
+    assert.notEqual(scCodexOnly.policySig, scAll.policySig, 'policySig must change when external sources change!');
+    const hsCodex = scanProjectHistoryForSync(db, cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy' });
+    assert.equal(hsCodex.sessionCount, 3, 'History sync must include 2 AGY + 1 Codex sessions only');
+
+    // 3. Project mode with ALL external sources disabled (AGY sibling chats only)
+    cfg = setChronicleMemoryPolicy({ projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', includeExternal: false }, { cfg, persist: false }).config;
+    const listAgy = listChronicleCardsByPlanes(db, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', cfg });
+    const idsAgy = [...listAgy.plane1, ...listAgy.plane2, ...listAgy.plane3].map((c) => c.topicId);
+    assert.ok(idsAgy.includes(cardB.topicId), 'Sibling AGY chat card remains visible in project mode');
+    assert.ok(!idsAgy.includes(cardCodex.topicId), 'Codex card hidden when external sources off');
+    assert.ok(!idsAgy.includes(cardClaude.topicId), 'Claude card hidden when external sources off');
+    assert.equal(listAgy.siblingChatsCount, 2, 'Only 2 AGY sessions counted when external off');
+    assert.equal(listAgy.sourceCounts.codex.sessions, 1);
+    assert.equal(listAgy.sourceCounts.claude.sessions, 1);
+
+    // Re-enabling master toggle with empty list restores all available external sources
+    const cfgEmpty = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', externalSources: [] }, { cfg, persist: false }).config;
+    const reEnabled = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', includeExternal: true }, { cfg: cfgEmpty, persist: false });
+    assert.deepEqual(reEnabled.policy.externalSources, ['codex', 'claude']);
+
+    // 4. Isolated single-chat mode on agy:chat-a (does NOT isolate agy:chat-b!)
+    cfg = setChronicleMemoryPolicy({ projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', scope: 'chat' }, { cfg: reEnabled.config, persist: false }).config;
+    const polA = resolveChronicleMemoryPolicy(cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy' });
+    const polB = resolveChronicleMemoryPolicy(cfg, { projectKey: pk, sessionUid: 'agy:chat-b', hostSource: 'agy' });
+    assert.equal(polA.isChatIsolated, true);
+    assert.equal(polA.includeExternal, false);
+    assert.equal(polB.isChatIsolated, false, 'Isolating chat A must NOT isolate sibling chat B!');
+
+    const hsIsoA = scanProjectHistoryForSync(db, cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy' });
+    assert.equal(hsIsoA.sessionCount, 1, 'History sync in isolated chat must scan ONLY that 1 session!');
+
+    // Card created while chat-a is isolated gets scope_session_uid = 'agy:chat-a'
+    const privateA = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Приватный черновик чата A',
+      canonFacts: ['Видно только в чате A'], source: 'agy', sessionUid: 'agy:chat-a',
+      scopeSessionUid: 'agy:chat-a', actor: 'user',
+    }).card;
+
+    const scIsoA = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', preset: 'compact' });
+    assert.match(scIsoA.rendered, /Приватный черновик чата A/);
+    assert.match(scIsoA.rendered, /Локальная тема только чата A/);
+    assert.doesNotMatch(scIsoA.rendered, /Общая тема A и B/, 'Multi-chat shared card must NOT leak into isolated chat!');
+    assert.doesNotMatch(scIsoA.rendered, /Соседний чат B тема/);
+    assert.doesNotMatch(scIsoA.rendered, /Решение из Codex/);
+    assert.doesNotMatch(scIsoA.rendered, /Передача из Codex/, 'Cross-IDE handoffs hidden in isolated chat!');
+    assert.doesNotMatch(scIsoA.rendered, /Parallel Active Chats/);
+    assert.equal(scIsoA.counts.handoffs, 0);
+
+    // Sibling chat-b (in project mode) must NEVER see privateA!
+    const scProjB = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-b', hostSource: 'agy', preset: 'compact' });
+    assert.doesNotMatch(scProjB.rendered, /Приватный черновик чата A/, 'Isolated chat A card must NOT leak to sibling chat B!');
+    assert.match(scProjB.rendered, /Соседний чат B тема/);
+
+    // Write guards: TOC & dedupe & applyChronicleDiffOps in isolated chat-a CANNOT touch shared project cards!
+    const writeTocA = buildHierarchicalToc(db, pk, 50, polA, { forWrite: true });
+    assert.match(writeTocA, new RegExp(privateA.topicId));
+    assert.doesNotMatch(writeTocA, new RegExp(cardAOnly.topicId), 'forWrite TOC in isolated chat must not target shared scope="" rows');
+    assert.equal(findDuplicateOpenTopic(db, pk, 'Соседний чат B тема', '', '', polA), '');
+    const radarA = buildLocalPreTurnRadar(db, cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', queryText: 'Решение Codex патч секрет чата B', persist: false });
+    assert.ok(!radarA.activated.includes(cardCodex.topicId) && !radarA.activated.includes(cardB.topicId));
+
+    const diffRes = applyChronicleDiffOps(db, cfg, pk, [
+      { op: 'upsert', topicId: cardB.topicId, title: 'Попытка переписать B из изолированного A', summary: 'forked' },
+      { op: 'set_state', topicId: cardSharedAB.topicId, state: 'completed_archived' },
+    ], { source: 'agy', sessionUid: 'agy:chat-a', provider: 'test' });
+    assert.notEqual(diffRes.applied[0].topicId, cardB.topicId, 'Isolated applyChronicleDiffOps must fork instead of mutating shared card B!');
+    const forkedRow = db.prepare('SELECT scope_session_uid FROM chronicle_topics WHERE topic_id = ?').get(diffRes.applied[0].topicId);
+    assert.equal(forkedRow.scope_session_uid, 'agy:chat-a');
+    const sharedStillOpen = db.prepare('SELECT state FROM chronicle_topics WHERE topic_id = ?').get(cardSharedAB.topicId);
+    assert.equal(sharedStillOpen.state, 'foreground_active');
+    assert.ok(buildPolicySignature(polA).startsWith('chat:'));
+    assert.equal(filterRowsByChroniclePolicy([], polA).length, 0);
+
+    // 5. Diff-audit regression checks:
+    // (a) Default externalSources=null keeps 'agy' enabled when resolved from Codex or Claude!
+    const freshCfg = structuredClone(DEFAULT_CONFIG);
+    const codexHostPol = resolveChronicleMemoryPolicy(freshCfg, { projectKey: pk, sessionUid: 'codex:cx-1', hostSource: 'codex' });
+    assert.deepEqual(codexHostPol.allowedSources.sort(), ['agy', 'claude', 'codex'], 'Codex host must keep agy enabled by default!');
+    // Disabling claude from AGY writes canonical disabledSources=['claude'], keeping agy alive when Codex reads it!
+    const disClaudeCfg = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', externalSources: ['codex'] }, { cfg: freshCfg, persist: false }).config;
+    const codexAfterDis = resolveChronicleMemoryPolicy(disClaudeCfg, { projectKey: pk, sessionUid: 'codex:cx-1', hostSource: 'codex' });
+    assert.ok(codexAfterDis.allowedSources.includes('agy'), 'Disabling Claude in AGY must NOT drop agy for Codex host!');
+    assert.ok(!codexAfterDis.allowedSources.includes('claude'));
+    assert.equal(isSourceDisabledForProject(disClaudeCfg, pk, 'claude'), true);
+    assert.equal(isSourceDisabledForProject(disClaudeCfg, pk, 'codex'), false);
+
+    // (b) Default scope='project' passed by MCP memory_showcase must NOT bypass isolated sessionScopes!
+    const scMcpProj = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', scope: 'project', preset: 'compact' });
+    assert.equal(scMcpProj.memoryPolicy.isChatIsolated, true, 'Default scope=project must respect chat isolation!');
+    assert.doesNotMatch(scMcpProj.rendered, /Соседний чат B тема/);
+
+    // (c) focusItemId & searchMemory must block cross-chat access to private isolated cards!
+    const crossFocus = buildChronicleShowcase(db, cfg, { focusItemId: privateA.topicId, sessionUid: 'agy:chat-b' });
+    assert.equal(crossFocus.ok, false, 'Sibling chat must NOT drill into private isolated card via focusItemId!');
+    const ownFocus = buildChronicleShowcase(db, cfg, { focusItemId: privateA.topicId, sessionUid: 'agy:chat-a' });
+    assert.equal(ownFocus.ok, true);
+    const searchB = searchMemory(db, cfg, { query: 'Приватный черновик', workspace: pk, sessionUid: 'agy:chat-b' });
+    assert.ok(!(searchB.chronicleHits || []).some((h) => h.topicId === privateA.topicId), 'searchMemory must hide isolated card from sibling chat!');
+
+    // (d) saveChronicleCard must NOT blindly de-isolate an existing private card!
+    const attemptDeIso = saveChronicleCard(db, cfg, {
+      action: 'upsert', topicId: privateA.topicId, workspace: pk, scopeSessionUid: '', canonFacts: ['probe'], actor: 'user',
+    });
+    assert.equal(attemptDeIso.card.scopeSessionUid, 'agy:chat-a', 'scope_session_uid must stay locked unless allowScopeChange=true!');
+
+    // (e) Empty/no-op policy patch rejected cleanly
+    assert.equal(setChronicleMemoryPolicy({}, { cfg, persist: false }).ok, false);
+
+    // (f) Anchorless legacy card touched in chat-a must NOT leak into isolated chat-a
+    const legacyNoAnchor = saveChronicleCard(db, cfg, {
+      action: 'upsert', workspace: pk, title: 'Легаси карточка без якоря',
+      canonFacts: ['Старый факт'], source: 'agy', sessionUid: 'agy:chat-a', sourceAnchors: [], actor: 'user',
+    }).card;
+    const scIsoCheck = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', preset: 'compact' });
+    assert.doesNotMatch(scIsoCheck.rendered, new RegExp(legacyNoAnchor.topicId), 'Anchorless shared card must not leak into isolated chat!');
+  } finally {
+    try { db.close(); } catch {}
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
