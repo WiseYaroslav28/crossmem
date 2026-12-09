@@ -19,6 +19,7 @@ import {
   getPaths,
   loadConfig,
   loadProvidersSafe,
+  saveConfig,
   saveProviders,
   setChronicleMemoryPolicy,
 } from './config.js';
@@ -50,6 +51,7 @@ import {
   getLastHookInjectionState,
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
+import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -121,8 +123,26 @@ export function createSidecarHandlers(opts = {}) {
       return fs.readFileSync(UI_HTML_PATH, 'utf8');
     },
 
+    getI18nScript() {
+      return renderBrowserI18nScript();
+    },
+
+    saveUiPrefs(data = {}) {
+      const uiPatch = {};
+      if (typeof data.lang === 'string' && data.lang.trim()) uiPatch.lang = data.lang.trim().slice(0, 12);
+      if (typeof data.starPromptDone === 'boolean') uiPatch.starPromptDone = data.starPromptDone;
+      if (typeof data.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = data.lastSeenWhatsNewVersion.trim().slice(0, 24);
+      const saved = saveConfig({ ui: uiPatch });
+      return { ok: true, uiPrefs: saved.ui };
+    },
+
     getState(data = {}) {
       const cfg = getCfg();
+      const uiPrefs = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
+      if (!Number(uiPrefs.firstSeenAt)) {
+        uiPrefs.firstSeenAt = Date.now();
+        try { saveConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
+      }
       return withDb((db, dbPath) => {
         const ctx = resolveConv(db, data.conversationId || data.sessionUid || '', data.projectKey || '');
         const chronicle = listChronicleCardsByPlanes(db, {
@@ -175,7 +195,8 @@ export function createSidecarHandlers(opts = {}) {
           curatedCliModels: CURATED_CLI_MODELS,
           desktopApps: detectDesktopApps(cfg),
           antigravityFeatures: detectAntigravityFeaturesInstalled(cfg),
-          config: cfg,
+          config: { ...cfg, ui: uiPrefs },
+          uiPrefs,
         };
       });
     },
@@ -411,6 +432,8 @@ async function runAsSidecar() {
   const convFrom = (data) => data?.conversationId || app.config.conversationId || '';
 
   app.page('/', () => new Response(h.getHtml(), { contentType: 'text/html; charset=utf-8' }));
+  app.page('/i18n.js', () => new Response(h.getI18nScript(), { contentType: 'application/javascript; charset=utf-8' }));
+  app.api('/api/ui-prefs', (d) => h.saveUiPrefs(d), 'POST');
   app.api('/api/state', (d) => h.getState({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/context-preview', (d) => h.getContextPreview({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/chronicle/policy', (d) => h.savePolicy({ ...d, conversationId: convFrom(d) }), 'POST');

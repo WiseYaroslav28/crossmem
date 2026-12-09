@@ -66,7 +66,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_APP_HTML_PATH = path.resolve(__dirname, 'mcp_app.html');
 const BIN_SCRIPT_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
-export const CROSSMEM_VERSION = '1.5.0';
+export const CROSSMEM_VERSION = '1.6.0';
 export const CROSSMEM_APP_URI = 'ui://crossmem/dashboard.html';
 export const CROSSMEM_APP_MIME = 'text/html;profile=mcp-app';
 
@@ -538,15 +538,26 @@ export function createCrossmemServer(opts = {}) {
     `).get() || null;
   };
 
+  const ensureUiFirstSeen = (cfg) => {
+    const ui = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
+    if (!Number(ui.firstSeenAt)) {
+      ui.firstSeenAt = Date.now();
+      try { saveConfig({ ui }); } catch {}
+    }
+    return ui;
+  };
+
   const buildOverviewPayload = (cfg, extra = {}) => {
     const activeSession = resolveActiveSessionContext(extra.initialSessionUid || '');
     const desktopApps = detectDesktopApps(cfg);
+    const uiPrefs = ensureUiFirstSeen(cfg);
     return {
       ok: true,
       version: CROSSMEM_VERSION,
       database: getDatabaseStats(db, dbPath),
       media: getMediaStats(db),
-      config: cfg,
+      config: { ...cfg, ui: uiPrefs },
+      uiPrefs,
       provider: getProviderStatus(cfg),
       usage: getGeminiUsageReport(cfg),
       cliTools: detectInstalledClis({ fetchModels: false }),
@@ -619,6 +630,72 @@ export function createCrossmemServer(opts = {}) {
         ],
       };
     }
+  );
+
+  // Native MCP Prompts (appear directly in the `/` slash menu in Codex, Claude Desktop, Claude Code & Cursor!)
+  server.registerPrompt(
+    'crossmem',
+    {
+      title: 'Open CrossMem Dashboard',
+      description: 'Open the interactive CrossMem panel (Search, Chronicle Memory, Smart /compact, Media, Settings & API Keys).',
+      argsSchema: {
+        tab: z.enum(['chronicle', 'search', 'compact', 'media', 'settings']).optional().describe('Initial tab (default: chronicle)'),
+      },
+    },
+    async ({ tab } = {}) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: `Call the CrossMem MCP tool \`memory_app_open\` with \`tab: "${tab || 'chronicle'}"\` to open the interactive CrossMem dashboard right inside this chat.`,
+          },
+        },
+      ],
+    })
+  );
+
+  server.registerPrompt(
+    'crossmem-compact',
+    {
+      title: 'CrossMem Smart /compact',
+      description: 'Open the Smart /compact thesis builder to compress this conversation cleanly without losing key rules or file paths.',
+    },
+    async () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: 'Call `memory_app_open` with `tab: "compact"` so I can review AI-extracted theses and build a clean `/compact` prompt for this chat.',
+          },
+        },
+      ],
+    })
+  );
+
+  server.registerPrompt(
+    'crossmem-search',
+    {
+      title: 'CrossMem Cross-IDE Search',
+      description: 'Search past decisions, bugs, files, and chats across AntiGravity, Codex, and Claude (<50ms offline).',
+      argsSchema: {
+        query: z.string().optional().describe('Optional search query'),
+      },
+    },
+    async ({ query } = {}) => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: query
+              ? `Call \`memory_app_open\` with \`tab: "search"\` and \`query: ${JSON.stringify(query)}\` (or run \`memory_search\`) to search across AntiGravity, Codex, and Claude.`
+              : 'Call `memory_app_open` with `tab: "search"` to open CrossMem cross-IDE search.',
+          },
+        },
+      ],
+    })
   );
 
   // 9. memory_app_open (MCP App entrypoint: inline in Codex/Claude/Cursor;
@@ -808,10 +885,13 @@ export function createCrossmemServer(opts = {}) {
       description: 'Internal MCP App settings/keys/setup writer (app-only visibility, never echoes raw secrets).',
       inputSchema: {
         action: z.enum([
-          'config', 'add_key', 'toggle_key', 'delete_key', 'policy',
+          'config', 'ui_prefs', 'add_key', 'toggle_key', 'delete_key', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
           'save_card', 'extract_chronicle', 'setup_ide', 'reindex',
         ]),
+        uiLang: z.string().optional(),
+        starPromptDone: z.boolean().optional(),
+        lastSeenWhatsNewVersion: z.string().optional(),
         provider: z.enum(['off', 'byok-gemini', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']).optional(),
         model: z.string().optional(),
         decisionGate: z.boolean().optional(),
@@ -853,6 +933,14 @@ export function createCrossmemServer(opts = {}) {
     },
     async (args) => {
       const current = getCfg();
+      if (args.action === 'ui_prefs') {
+        const uiPatch = {};
+        if (typeof args.uiLang === 'string' && args.uiLang.trim()) uiPatch.lang = args.uiLang.trim().slice(0, 12);
+        if (typeof args.starPromptDone === 'boolean') uiPatch.starPromptDone = args.starPromptDone;
+        if (typeof args.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = args.lastSeenWhatsNewVersion.trim().slice(0, 24);
+        const saved = saveConfig({ ui: uiPatch });
+        return asAppResult({ ok: true, uiPrefs: saved.ui });
+      }
       if (args.action === 'config') {
         const isValidHttpUrl = (u) => {
           const s = String(u || '').trim();

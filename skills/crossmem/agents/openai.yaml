@@ -1,0 +1,6 @@
+interface:
+  display_name: "CrossMem"
+  short_description: "Open CrossMem memory dashboard, cross-IDE search & Smart /compact"
+  icon_small: "./assets/crossmem-small.svg"
+  icon_large: "./assets/crossmem.svg"
+  default_prompt: "Use $crossmem to open the interactive CrossMem dashboard (memory_app_open) for this project."

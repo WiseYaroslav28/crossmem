@@ -1,11 +1,12 @@
 # 🧠 CrossMem — Un único cerebro local para todas tus apps de programación con IA
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#instalación-rápida)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#privacidad-y-seguridad)
+[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
   <strong>🌐 Idiomas del README (12):</strong><br/>
@@ -170,6 +171,17 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Verificado multiplataforma:** Suite automatizada en GitHub Actions (`27` pruebas, incluido MCP stdio en vivo) en **Linux, Windows y macOS** (Node 22 y 24).
 
 ---
+
+---
+
+## 💜 Apoyar el proyecto (Support & Donate)
+
+Si **CrossMem** te ahorra tiempo cada día, deja una ⭐ **estrella en GitHub** o apoya su desarrollo:
+
+- **💳 Tarjetas (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram (Tarjetas y Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 Cripto (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
+
 
 ## 📄 Licencia
 

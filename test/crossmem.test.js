@@ -534,11 +534,24 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     assert.ok(htmlItem.text.length > 5000 && htmlItem.text.length < 10 * 1024 * 1024);
     assert.ok(!/<script[^>]+src=["']https?:/i.test(htmlItem.text), 'MCP App HTML must not load external scripts');
 
-    // Verify memory_app_open works with {} (side pane / sidebar entrypoint launch)
+    // Verify memory_app_open works with {} (side pane / sidebar entrypoint launch) + native MCP prompts!
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.5.0');
+    assert.equal(openRes.result?.structuredContent?.version, '1.6.0');
+    assert.ok(Number(openRes.result?.structuredContent?.uiPrefs?.firstSeenAt) > 0, 'firstSeenAt must auto-stamp for 3-day star prompt');
+
+    send({ jsonrpc: '2.0', id: 231, method: 'prompts/list', params: {} });
+    const promptsRes = await waitForId(231);
+    const promptNames = (promptsRes.result?.prompts || []).map((p) => p.name);
+    assert.ok(promptNames.includes('crossmem'), 'MCP prompt "crossmem" must be registered');
+    assert.ok(promptNames.includes('crossmem-compact'), 'MCP prompt "crossmem-compact" must be registered');
+    assert.ok(promptNames.includes('crossmem-search'), 'MCP prompt "crossmem-search" must be registered');
+
+    send({ jsonrpc: '2.0', id: 232, method: 'tools/call', params: { name: 'memory_app_settings', arguments: { action: 'ui_prefs', uiLang: 'de', lastSeenWhatsNewVersion: '1.6.0' } } });
+    const uiPrefRes = await waitForId(232);
+    assert.equal(uiPrefRes.result?.structuredContent?.ok, true);
+    assert.equal(uiPrefRes.result?.structuredContent?.uiPrefs?.lang, 'de');
 
     // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
     send({
@@ -627,7 +640,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.5.0');
+    assert.equal(parsed.version, '1.6.0');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -4191,6 +4204,73 @@ test('v1.5.2: automated crystallizers can NEVER self-pin cards & openDatabase au
     assert.equal(getPin('TOP-LEGACY-UI-PIN'), 1, 'Crystallizer card pinned via legacy UI click must stay pinned');
     assert.equal(getPin('TOP-HUMAN-PIN'), 1, 'Human-created pinned card must stay pinned');
     assert.equal(getPin(autoCreated.card.topicId), 1, 'Card pinned via user action must stay pinned');
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v1.6.0: 12-language UI i18n, Codex/Claude slash & skill bundle, MCP prompts & Chronicle staleness hygiene', async () => {
+  const { UI_LANGS, UI_STRINGS, resolveUiLang, renderBrowserI18nScript, CROSSMEM_LINKS } = await import('../src/ui_i18n.js');
+  const { autoCoolStaleCards } = await import('../src/chronicle.js');
+
+  // 1. All 12 languages present with complete required keys & donation links
+  assert.equal(UI_LANGS.length, 12);
+  for (const l of UI_LANGS) {
+    const dict = UI_STRINGS[l.code];
+    assert.ok(dict, `Missing UI_STRINGS for ${l.code}`);
+    assert.ok(dict.tabChronicle && dict.whatsNewTitle && dict.starToastTitle && dict.engCliWarn, `Incomplete keys for ${l.code}`);
+  }
+  assert.equal(resolveUiLang('zh_Hant_TW', ''), 'zh-TW');
+  assert.equal(resolveUiLang('', 'pt-PT'), 'pt-BR');
+  assert.equal(resolveUiLang('de-DE', ''), 'de');
+  assert.equal(resolveUiLang('unknown-XX', 'uk-UA'), 'uk');
+  assert.ok(CROSSMEM_LINKS.tributeWeb.includes('tribute.tg'));
+  assert.ok(CROSSMEM_LINKS.cryptoEth.startsWith('0x729D'));
+  const browserScript = renderBrowserI18nScript();
+  assert.ok(browserScript.includes('window.CROSSMEM_I18N='));
+
+  // 2. Codex skill bundle assets & slash prompt exist on disk
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  assert.ok(fs.existsSync(path.join(root, 'skills', 'crossmem', 'agents', 'openai.yaml')));
+  assert.ok(fs.existsSync(path.join(root, 'skills', 'crossmem', 'assets', 'crossmem-small.svg')));
+  assert.ok(fs.existsSync(path.join(root, 'skills', 'crossmem', 'prompts', 'crossmem.md')));
+  assert.ok(fs.existsSync(path.join(root, '.github', 'FUNDING.yml')));
+
+  // 3. Chronicle staleness: autoCoolStaleCards cools ancient unverified cards even with open defect,
+  //    and formatL3Block strips Next steps on archived cards while flagging older unverified Next steps.
+  const tmp = makeTmpDir();
+  const dbPath = path.join(tmp, 'v160.db');
+  const db = openDatabase(dbPath);
+  try {
+    const pk = 'v160-proj';
+    upsertProject(db, { projectKey: pk, label: 'V160' });
+    const oldUnv = saveChronicleCard(db, DEFAULT_CONFIG, {
+      projectKey: pk,
+      title: 'Old unverified defect card',
+      state: 'foreground_active',
+      epistemicStatus: 'unverified',
+      knownDefects: [{ id: 'D1', title: 'Stale bug', status: 'open' }],
+      nextSteps: ['Old release step'],
+    });
+    for (let i = 0; i < 28; i++) {
+      saveChronicleCard(db, DEFAULT_CONFIG, { projectKey: pk, title: `Turn advancer ${i}`, state: 'foreground_active' });
+    }
+    const scOlder = buildChronicleShowcase(db, DEFAULT_CONFIG, {
+      workspace: pk,
+      preset: 'balanced',
+      focusItemId: oldUnv.card.topicId,
+    });
+    assert.ok(scOlder.rendered.includes('Historical next steps (older — verify if still open)'), 'Stale unverified Next steps must be clearly labeled');
+    assert.ok(scOlder.rendered.includes('verify live'), 'Stale unverified open defect must warn to verify live');
+
+    const cooled = autoCoolStaleCards(db, pk, 0, { maxAgeTurns: 24 });
+    assert.ok(cooled.ids.includes(oldUnv.card.topicId), 'Old unverified card with open defect must auto-cool into parked_needs_return');
+
+    // Archived card must never render ghost Next steps
+    saveChronicleCard(db, DEFAULT_CONFIG, { action: 'set_state', topicId: oldUnv.card.topicId, state: 'completed_archived', actor: 'user' });
+    const scArch = buildChronicleShowcase(db, DEFAULT_CONFIG, { workspace: pk, preset: 'balanced', focusItemId: oldUnv.card.topicId });
+    assert.ok(!scArch.rendered.includes('Old release step'), 'Completed archived card must omit ghost Next steps');
   } finally {
     try { db.close(); } catch {}
     cleanupTmpDir(tmp);

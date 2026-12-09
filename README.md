@@ -1,11 +1,12 @@
 # 🧠 CrossMem — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#quick-install)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#privacy--security)
+[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
   <strong>🌐 README Languages (12):</strong><br/>
@@ -120,6 +121,11 @@ Configure inside **`http://127.0.0.1:39229` → `⚙️ Settings`** (keys stored
 | `memory_status` | Index stats per IDE, detected Desktop apps, provider status (zero secrets), and `reindex` |
 
 ---
+### ⚡ 1-Click Launch Inside Codex, Claude & Cursor
+- **Codex Desktop / CLI:** Click the **$crossmem** skill card in the composer picker, type `/prompts:crossmem`, or say *"open CrossMem"*.
+- **Claude Code / Desktop:** Type `/crossmem` (or pick the `crossmem` MCP prompt from `/`) or say *"open CrossMem"*.
+- **12 UI languages:** Built-in language dropdown (`EN, RU, UK, DE, ES, FR, PT, TR, 简中, 繁中, 日本語, 한국어`) synced across MCP App, Sidecar & Web UI.
+
 
 ## 💻 CLI Reference
 
@@ -159,6 +165,20 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Verified cross-platform:** automated GitHub Actions test suite (`27` tests incl. live stdio MCP) on **Linux, Windows, and macOS** (Node 22 & 24).
 
 ---
+
+---
+
+## 💜 Support & Donate
+
+If **CrossMem** saves you time across AntiGravity, Codex, and Claude every day, please give the repo a ⭐ **GitHub Star** or support development from anywhere in the world:
+
+[![Donate via Tribute Web](https://img.shields.io/badge/💳_Bank_Cards_(Global_%26_CIS)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
+[![Donate via Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_%26_Cards-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+
+- **💳 Bank Cards (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram (Cards & Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 Crypto (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
+
 
 ## 📄 License
 

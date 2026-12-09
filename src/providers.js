@@ -3157,6 +3157,8 @@ Return ONLY strict JSON:
 RULES:
 - CRITICAL ANTI-HIJACK RULE: If updating an existing Target Card whose subject/module is DIFFERENT from the Extracted fragment (e.g. quota UI routed into auth standards, or hourglass bug routed into compaction freeze), set "wrong_target": true and populate all fields for a brand-new dedicated card instead of mixing two unrelated topics!
 - CRITICAL ANTI-HALLUCINATION RULE (PLANNED vs IMPLEMENTED): NEVER write "реализовано", "внедрено", "добавлена кнопка", "зеркалируется", "implemented", or "shipped" for ideas, proposals, or features described as planned, optional, deferred, or NOT yet built — prefix such facts explicitly with "[ПЛАН]" / "[PLAN]" or place them only in "next_steps"!
+- CLEAR COMPLETED NEXT STEPS & ARCHIVE FINISHED WORK: Whenever a task, release, audit, or bugfix is confirmed completed/shipped, clear obsolete items from "next_steps" (use [] if done), mark resolved items in "known_defects" as status="resolved", and set state="completed_archived" for finished one-off tasks/releases/audits. NEVER carry over shipped release-prep steps (e.g. "Подготовка v5.0.0") after release!
+- METRIC DIRECTION INTEGRITY: NEVER invert quantitative scores/directions (e.g. if accuracy/recall rose 0/4 -> 3/4, state "accuracy rose 0/4 -> 3/4", NEVER "hallucinations dropped 0/4 -> 3/4")!
 - Every fact slot is ONE atomic thesis (<=380 chars). When a parked/TBD decision becomes adopted, replace old temporary procedural fact slots via UPDATE/SUPERSEDE!
 - Update existing defects to status="resolved" whenever the dialogue confirms they were fixed!
 - Flag suspected_sycophancy_flip=true ONLY if the assistant reversed a prior technical claim 180 degrees purely after user doubt without physical proof.
@@ -3949,7 +3951,7 @@ export async function runAsyncCrystallizer(db, cfg, params = {}) {
     let autoCooled = 0;
     if (applied.length > 0) {
       try {
-        autoCooled = autoCoolStaleCards(db, projectKey, curProjTurn, { maxAgeTurns: Number(cfg?.planes?.autoCoolTurns ?? 35) }).parked;
+        autoCooled = autoCoolStaleCards(db, projectKey, curProjTurn, { maxAgeTurns: Number(cfg?.planes?.autoCoolTurns ?? 24) }).parked;
       } catch {}
     }
 

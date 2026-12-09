@@ -33,6 +33,7 @@ import {
 } from './providers.js';
 import { readSessionTurns, searchMemory } from './search.js';
 import { configureDesktopApps, detectDesktopApps } from './setup.js';
+import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.join(__dirname, 'webui.html');
@@ -137,7 +138,7 @@ export function createWebUiServer(opts = {}) {
   const ownDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
   const getCfg = () => (opts.config ? opts.config : loadConfig());
-  const version = opts.version || '1.5.0';
+  const version = opts.version || '1.6.0';
 
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
@@ -166,7 +167,27 @@ export function createWebUiServer(opts = {}) {
     const pathname = urlObj.pathname;
 
     try {
-      // Static HTML UI
+      // Static HTML UI & shared 12-language dictionary
+      if (method === 'GET' && pathname === '/i18n.js') {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(renderBrowserI18nScript());
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/ui-prefs') {
+        const body = await readJsonBody(req);
+        const uiPatch = {};
+        if (typeof body.lang === 'string' && body.lang.trim()) uiPatch.lang = body.lang.trim().slice(0, 12);
+        if (typeof body.starPromptDone === 'boolean') uiPatch.starPromptDone = body.starPromptDone;
+        if (typeof body.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = body.lastSeenWhatsNewVersion.trim().slice(0, 24);
+        const saved = saveConfig({ ui: uiPatch });
+        return sendJson(res, 200, { ok: true, uiPrefs: saved.ui });
+      }
+
       if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
         const html = fs.readFileSync(UI_HTML_PATH, 'utf8');
         res.writeHead(200, {
@@ -182,6 +203,11 @@ export function createWebUiServer(opts = {}) {
       // Health & Status (zero secrets!)
       if (method === 'GET' && pathname === '/api/status') {
         const cfg = getCfg();
+        const uiPrefs = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
+        if (!Number(uiPrefs.firstSeenAt)) {
+          uiPrefs.firstSeenAt = Date.now();
+          try { saveConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
+        }
         return sendJson(res, 200, {
           ok: true,
           version,
@@ -190,7 +216,8 @@ export function createWebUiServer(opts = {}) {
           provider: getProviderStatus(cfg),
           customProvider: getCustomProviderSettings(cfg),
           keys: listMaskedGeminiKeys(),
-          config: cfg,
+          config: { ...cfg, ui: uiPrefs },
+          uiPrefs,
           desktopApps: detectDesktopApps(cfg),
           toolkitSecretsFound: detectToolkitSecretsCandidates(),
         });

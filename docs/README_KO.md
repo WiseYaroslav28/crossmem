@@ -1,11 +1,12 @@
 # 🧠 CrossMem — 모든 AI 코딩 앱을 위한 하나의 로컬 브레인
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#빠른-설치)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#개인정보-보호-및-보안)
+[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
   <strong>🌐 README 언어 (12개):</strong><br/>
@@ -171,6 +172,17 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **크로스 플랫폼 검증:** **Linux, Windows, macOS**(Node 22 & 24)에서 자동화된 GitHub Actions 테스트 스위트(실시간 stdio MCP 포함 `27`개 테스트)로 검증되었습니다.
 
 ---
+
+---
+
+## 💜 프로젝트 후원 (Support & Donate)
+
+**CrossMem**이 매일 AntiGravity, Codex, Claude에서 시간을 아껴준다면 ⭐ **GitHub Star** 또는 후원으로 개발을 응원해 주세요:
+
+- **💳 카드 결제 (Tribute Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram (카드 및 Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 암호화폐 (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
+
 
 ## 📄 라이선스
 

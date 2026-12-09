@@ -75,6 +75,12 @@ export const DEFAULT_CONFIG = Object.freeze({
     codexHome: '',
     claudeConfigDir: '',
   },
+  ui: {
+    lang: '',
+    firstSeenAt: 0,
+    starPromptDone: false,
+    lastSeenWhatsNewVersion: '',
+  },
 });
 
 export function getCrossmemHome() {

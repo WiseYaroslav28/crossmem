@@ -2098,14 +2098,21 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
     lines.push(`⚠ DISPUTED 180° FLIP (verify with physical proof!): was "${sf.originalClaim}" -> flipped to "${sf.flippedClaim}"`);
   }
   if (c.layer3.knownDefects.length) {
+    const staleUnverified = (c.directStepsAgo ?? 0) > 12 && c.epistemicStatus !== 'user_canon';
     lines.push('Defects:');
     for (const d of c.layer3.knownDefects) {
       if (!d) continue;
-      lines.push(`  - [${d.status || 'open'}] ${d.title}${d.resolutionNote ? ` (${d.resolutionNote})` : ''}`);
+      const st = d.status || 'open';
+      const stLabel = (staleUnverified && st === 'open')
+        ? `open · older ${c.directStepsAgo}t — verify live`
+        : st;
+      lines.push(`  - [${stLabel}] ${d.title}${d.resolutionNote ? ` (${d.resolutionNote})` : ''}`);
     }
   }
-  if (c.layer3.nextSteps.length) {
-    lines.push(`Next steps: ${c.layer3.nextSteps.join(' -> ')}`);
+  const isClosedState = c.state === 'completed_archived' || c.state === 'superseded_archived' || c.state === 'rejected_obsolete';
+  if (c.layer3.nextSteps.length && !isClosedState) {
+    const staleNext = (c.directStepsAgo ?? 0) > 12 && c.epistemicStatus !== 'user_canon';
+    lines.push(`${staleNext ? 'Historical next steps (older — verify if still open)' : 'Next steps'}: ${c.layer3.nextSteps.join(' -> ')}`);
   }
   if (c.links?.length) {
     const activeLinks = c.links.filter((l) => l.relation !== 'supersedes' && l.relation !== 'superseded_by');
@@ -2287,6 +2294,8 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
       return { ok: false, error: `Topic ${params.focusItemId} is isolated to a different chat session.` };
     }
     const card = rowToCard(row);
+    const curProjTurn = Math.max(0, nextProjectTurnSeq(db, card.projectKey) - 1);
+    card.directStepsAgo = Math.max(0, curProjTurn - (card.lastDirectTouchedTurn || card.lastTouchedTurn || 0));
     const exp = expandLinkedTopics(db, [card.topicId]);
     const rawLinks = exp.bySeed.get(card.topicId) || [];
     card.links = rawLinks.filter((l) => {
@@ -2431,7 +2440,7 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     if (eDiff !== 0) return eDiff;
     return (a.card.directStepsAgo ?? 999) - (b.card.directStepsAgo ?? 999);
   });
-  const compactP3DirectLimit = 15;
+  const compactP3DirectLimit = 10;
   for (let i = 0; i < orderedP3All.length; i++) {
     const x = orderedP3All[i];
     if (collapseCompactP3) {
@@ -2495,8 +2504,8 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
           return (a.card.directStepsAgo ?? 999) - (b.card.directStepsAgo ?? 999);
         })
       : plane1;
-    const softL3Tok = Number(params.softTokenBudget || 2200);
-    const hardL3Tok = Number(params.hardTokenBudget || 3200);
+    const softL3Tok = Number(params.softTokenBudget || 1800);
+    const hardL3Tok = Number(params.hardTokenBudget || 2600);
     let l3Count = 0;
     let l3Tokens = 0;
     let p1Chars = 0;
@@ -2834,12 +2843,13 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
  */
 export function autoCoolStaleCards(db, projectKey, currentTurn = 0, opts = {}) {
   if (!projectKey) return { parked: 0, ids: [] };
-  const maxAge = Math.max(12, Number(opts.maxAgeTurns ?? 35));
+  const maxAge = Math.max(12, Number(opts.maxAgeTurns ?? 24));
   const curT = Number(currentTurn) || nextProjectTurnSeq(db, projectKey) - 1;
   if (curT <= maxAge) return { parked: 0, ids: [] };
   const cutoff = curT - maxAge;
+  const hardCutoff = curT - Math.round(maxAge * 1.8);
   const rows = db.prepare(`
-    SELECT topic_id, layer3_json, last_direct_touched_turn, last_touched_turn
+    SELECT topic_id, epistemic_status, layer3_json, last_direct_touched_turn, last_touched_turn
     FROM chronicle_topics
     WHERE project_key = ?
       AND state = 'foreground_active'
@@ -2856,7 +2866,10 @@ export function autoCoolStaleCards(db, projectKey, currentTurn = 0, opts = {}) {
     const openDefs = Array.isArray(l3.knownDefects)
       ? l3.knownDefects.filter((d) => d && d.status !== 'resolved' && d.status !== 'closed').length
       : 0;
-    if (openDefs > 0) continue;
+    const touched = Number(r.last_direct_touched_turn || r.last_touched_turn || 0);
+    const isTrusted = r.epistemic_status === 'user_canon' || r.epistemic_status === 'verified';
+    // Keep trusted cards with open defects warm longer; cool stale unverified or ancient cards cleanly so Plane 1 never rots.
+    if (openDefs > 0 && isTrusted && touched > hardCutoff) continue;
     upd.run(now, r.topic_id);
     parkedIds.push(r.topic_id);
   }

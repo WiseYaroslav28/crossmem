@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>CrossMem — Единая локальная память AI-редакторов</title>
+  <script src="/i18n.js"></script>
   <style>
     :root {
       --bg-light: #f6f7fb;
@@ -19,10 +20,10 @@
       --fg-dark: #e8ecf5;
       --muted-light: #5a647a;
       --muted-dark: #93a0b8;
-      --accent-light: #4f46e5;
-      --accent-dark: #818cf8;
+      --accent-light: #059669;
+      --accent-dark: #10b981;
       --accent-fg-light: #ffffff;
-      --accent-fg-dark: #0b0e18;
+      --accent-fg-dark: #052e1e;
       --ok-light: #15803d;
       --ok-dark: #34d399;
       --warn-light: #b45309;
@@ -267,6 +268,13 @@
       display: none; max-width: 380px;
     }
     .toast.show { display: block; }
+    .wn-banner { border-color: color-mix(in srgb, var(--ok) 48%, transparent); background: color-mix(in srgb, var(--ok) 8%, var(--card)); }
+    .star-banner { border-color: color-mix(in srgb, var(--warn) 48%, transparent); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+    .sup-banner { border-color: color-mix(in srgb, var(--violet) 48%, transparent); background: color-mix(in srgb, var(--violet) 8%, var(--card)); }
+    .eng-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 8px; }
+    .eng-card { padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--sub); font-size: 12.5px; }
+    .eng-card.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+    .eng-card.best { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
   </style>
 </head>
 <body>
@@ -285,10 +293,13 @@
       <span class="pill-stat"><strong id="stMedia">—</strong> <span data-i18n="files">файлов</span></span>
       <span class="pill-stat" id="stProviderPill">off</span>
       <button type="button" class="btn btn-sm" id="btnReindex" data-i18n="reindex">🔄 Обновить базу</button>
-      <button type="button" class="btn btn-sm" id="btnLang">EN</button>
+      <button type="button" class="btn btn-sm" id="btnWhatsNew" title="What's new">✨</button>
+      <select id="selLang" class="btn btn-sm" aria-label="Language" style="padding:4px 8px;font-size:12px;"></select>
       <button type="button" class="btn btn-sm" id="btnTheme" title="Theme">🌓</button>
     </div>
   </header>
+
+  <div id="cmBannersSlot"></div>
 
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" data-tab="search" aria-selected="true">🔍 <span data-i18n="tabSearch">Поиск</span></button>
@@ -678,43 +689,109 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
 }
 
-const I18N = {
-  ru: {
-    subtitle: 'Единая локальная память: AntiGravity · Codex · Claude (только 127.0.0.1)',
-    sessions: 'чатов', turns: 'реплик', files: 'файлов', reindex: '🔄 Обновить базу',
-    tabSearch: 'Поиск', tabCompact: 'Умный /compact', tabChronicle: 'Хроника', tabMedia: 'Медиа и файлы', tabSettings: 'Настройки и лимиты',
-    rerank: 'AI-сортировка', find: 'Найти', analyzeCompact: 'Разобрать на тезисы',
-  },
-  en: {
-    subtitle: 'Unified local memory: AntiGravity · Codex · Claude (127.0.0.1 only)',
-    sessions: 'chats', turns: 'turns', files: 'files', reindex: '🔄 Refresh index',
-    tabSearch: 'Search', tabCompact: 'Smart /compact', tabChronicle: 'Chronicle', tabMedia: 'Media & Files', tabSettings: 'Settings & Limits',
-    rerank: 'AI rerank', find: 'Search', analyzeCompact: 'Extract theses',
-  },
-};
+const I18N_BUNDLE = window.CROSSMEM_I18N || { version: '1.6.0', starMinAgeMs: 259200000, links: {}, langs: [{ code: 'en', short: 'EN', native: 'English' }, { code: 'ru', short: 'RU', native: 'Русский' }], strings: { en: {}, ru: {} } };
+const I18N = I18N_BUNDLE.strings || {};
 
 const TAG_RU = { active: 'активно', rule: 'правило', decision: 'решение', todo: 'в работе', done: 'готово', dead_end: 'тупик', media: 'медиа', note: 'заметка' };
 
-let lang = localStorage.getItem('cm_lang') || 'ru';
+let lang = typeof window.resolveCrossmemLang === 'function'
+  ? window.resolveCrossmemLang(localStorage.getItem('cm_lang') || '', navigator.language || '')
+  : (localStorage.getItem('cm_lang') || 'ru');
 let themeMode = localStorage.getItem('cm_theme') || 'auto';
+let showWhatsNewBanner = false;
+let whatsNewChecked = false;
+let starDismissedWeb = false;
 let appStatus = null;
 let allProjects = [];
 let currentPlan = null;
 let scOverrides = { modes: {}, editedTitles: {}, editedDetails: {}, deletedIds: [], customNotes: [] };
 let scCompiledCache = null;
 
+function tr(k) {
+  const dict = I18N[lang] || I18N.en || {};
+  return dict[k] || (I18N.en && I18N.en[k]) || k;
+}
 function applyTheme() {
   if (themeMode === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.dataset.theme = themeMode;
   document.getElementById('btnTheme').textContent = themeMode === 'dark' ? '🌙' : (themeMode === 'light' ? '☀️' : '🌓');
 }
+function populateLangDropdown() {
+  const sel = document.getElementById('selLang');
+  if (!sel || sel.options.length) return;
+  for (const l of (I18N_BUNDLE.langs || [])) {
+    const o = document.createElement('option');
+    o.value = l.code;
+    o.textContent = `${l.short} · ${l.native}`;
+    sel.appendChild(o);
+  }
+}
 function applyLang() {
-  const dict = I18N[lang] || I18N.ru;
+  populateLangDropdown();
+  const dict = { ...(I18N.en || {}), ...(I18N[lang] || {}) };
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const k = el.dataset.i18n;
+    const mapped = k === 'reindex' ? 'reindexBtn' : (k === 'analyzeCompact' ? 'analyze' : k);
     if (dict[k]) el.textContent = dict[k];
+    else if (dict[mapped]) el.textContent = dict[mapped];
   });
-  document.getElementById('btnLang').textContent = lang === 'ru' ? 'EN' : 'RU';
+  const sel = document.getElementById('selLang');
+  if (sel) sel.value = lang;
+  const wnBtn = document.getElementById('btnWhatsNew');
+  if (wnBtn) wnBtn.title = tr('whatsNewBtn');
+  renderWebBanners();
+}
+function saveWebUiPrefs(patch) {
+  api('/api/ui-prefs', { method: 'POST', body: JSON.stringify(patch) }).then((r) => {
+    if (r && r.ok && r.uiPrefs && appStatus) appStatus.uiPrefs = r.uiPrefs;
+  }).catch(() => {});
+}
+function renderWebBanners() {
+  const slot = document.getElementById('cmBannersSlot');
+  if (!slot) return;
+  slot.innerHTML = '';
+  const links = I18N_BUNDLE.links || {};
+  if (showWhatsNewBanner) {
+    const close = () => { showWhatsNewBanner = false; saveWebUiPrefs({ lastSeenWhatsNewVersion: I18N_BUNDLE.version || '1.6.0' }); renderWebBanners(); };
+    slot.append(el('div', { class: 'card wn-banner' }, [
+      el('div', { class: 'row-between' }, [
+        el('strong', { text: `✨ ${tr('whatsNewTitle')}` }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: '✕', onClick: close }),
+      ]),
+      el('div', { class: 'muted', style: 'margin:4px 0 8px;', text: tr('whatsNewSub') }),
+      el('div', { style: 'font-size:13px;margin-bottom:4px;' }, `✅ ${tr('wnDefaultOn')}`),
+      el('div', { style: 'font-size:13px;margin-bottom:8px;' }, `🔧 ${tr('wnDefaultOff')}`),
+      el('div', { class: 'eng-grid' }, [
+        el('div', { class: 'eng-card' }, [el('strong', { text: `✨ ${tr('engFreeTitle')}` }), el('div', { class: 'muted', text: tr('engFreeDesc') })]),
+        el('div', { class: 'eng-card warn' }, [el('strong', { text: `⚡ ${tr('engCliTitle')}` }), el('div', { class: 'muted', text: tr('engCliDesc') }), el('div', { style: 'color:var(--warn);font-size:11.5px;margin-top:3px;', text: `⚠ ${tr('engCliWarn')}` })]),
+        el('div', { class: 'eng-card best' }, [el('strong', { text: `🚀 ${tr('engComboTitle')}` }), el('div', { class: 'muted', text: tr('engComboDesc') })]),
+      ]),
+      el('div', { class: 'row', style: 'margin-top:10px;' }, [
+        el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: tr('wnCtaSettings'), onClick: () => { close(); document.querySelector('nav.tabs button[data-tab="settings"]')?.click(); } }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: tr('wnCtaGotIt'), onClick: close }),
+        el('a', { class: 'btn btn-sm', href: links.githubRepo || 'https://github.com/WiseYaroslav28/crossmem', target: '_blank', rel: 'noopener', text: `⭐ ${tr('starBtn')}` }),
+        el('a', { class: 'btn btn-sm', href: links.tributeWeb || 'https://web.tribute.tg/d/SGR', target: '_blank', rel: 'noopener', text: `💜 ${tr('donateBtn')}` }),
+      ]),
+    ]));
+    return;
+  }
+  const ui = appStatus?.uiPrefs || appStatus?.config?.ui || {};
+  const first = Number(ui.firstSeenAt || 0);
+  if (!starDismissedWeb && !ui.starPromptDone && first > 0 && (Date.now() - first) >= Number(I18N_BUNDLE.starMinAgeMs || 259200000)) {
+    const done = (thx) => { starDismissedWeb = true; saveWebUiPrefs({ starPromptDone: true }); if (thx) toast(tr('starThanks')); renderWebBanners(); };
+    slot.append(el('div', { class: 'card star-banner' }, [
+      el('div', { class: 'row-between' }, [
+        el('strong', { text: `⭐ ${tr('starToastTitle')}` }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: '✕', onClick: () => done(false) }),
+      ]),
+      el('div', { class: 'muted', style: 'margin:4px 0 8px;', text: tr('starToastBody') }),
+      el('div', { class: 'row' }, [
+        el('a', { class: 'btn btn-primary btn-sm', href: links.githubRepo || 'https://github.com/WiseYaroslav28/crossmem', target: '_blank', rel: 'noopener', text: `⭐ ${tr('starCta')}`, onClick: () => done(true) }),
+        el('a', { class: 'btn btn-sm', href: links.tributeWeb || 'https://web.tribute.tg/d/SGR', target: '_blank', rel: 'noopener', text: `💜 ${tr('donateBtn')}`, onClick: () => done(true) }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: `✓ ${tr('starAlready')}`, onClick: () => done(true) }),
+      ]),
+    ]));
+  }
 }
 applyTheme(); applyLang();
 
@@ -774,10 +851,15 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
   });
 });
 
-document.getElementById('btnLang').addEventListener('click', () => {
-  lang = lang === 'ru' ? 'en' : 'ru';
+document.getElementById('selLang').addEventListener('change', (e) => {
+  lang = e.target.value;
   localStorage.setItem('cm_lang', lang);
+  saveWebUiPrefs({ lang });
   applyLang();
+});
+document.getElementById('btnWhatsNew').addEventListener('click', () => {
+  showWhatsNewBanner = !showWhatsNewBanner;
+  renderWebBanners();
 });
 document.getElementById('btnTheme').addEventListener('click', () => {
   themeMode = themeMode === 'auto' ? 'dark' : (themeMode === 'dark' ? 'light' : 'auto');
@@ -787,6 +869,18 @@ document.getElementById('btnTheme').addEventListener('click', () => {
 
 async function refreshStatus() {
   appStatus = await api('/api/status');
+  const ui = appStatus?.uiPrefs || appStatus?.config?.ui || {};
+  if (ui.lang && !localStorage.getItem('cm_lang') && typeof window.resolveCrossmemLang === 'function') {
+    lang = window.resolveCrossmemLang(ui.lang, '');
+    applyLang();
+  }
+  if (!whatsNewChecked) {
+    whatsNewChecked = true;
+    if (String(ui.lastSeenWhatsNewVersion || '') !== String(I18N_BUNDLE.version || '1.6.0')) {
+      showWhatsNewBanner = true;
+    }
+  }
+  renderWebBanners();
   document.getElementById('hdrVer').textContent = `v${appStatus.version}`;
   const db = appStatus.database || {};
   document.getElementById('stSessions').textContent = fmtNum(db.sessionsTotal ?? db.sessions);
@@ -1671,8 +1765,28 @@ document.getElementById('btnReloadCli')?.addEventListener('click', async () => {
 (async () => {
   const qs = new URLSearchParams(location.search);
   const qLang = qs.get('lang');
-  if (qLang === 'ru' || qLang === 'en') { lang = qLang; applyLang(); }
+  if (qLang && typeof window.resolveCrossmemLang === 'function') {
+    const resolved = window.resolveCrossmemLang(qLang, '');
+    if (resolved) { lang = resolved; applyLang(); }
+  }
   await refreshStatus();
+  // Inject Support & Donate footer card inside Settings tab
+  const tabSet = document.getElementById('tab-settings');
+  if (tabSet && !document.getElementById('cmWebSupportCard')) {
+    const links = I18N_BUNDLE.links || {};
+    tabSet.append(el('div', { id: 'cmWebSupportCard', class: 'card sup-banner' }, [
+      el('div', { style: 'font-weight:700;margin-bottom:6px;', text: `💜 ${tr('supportTitle')}` }),
+      el('div', { class: 'row', style: 'margin-bottom:8px;' }, [
+        el('a', { class: 'btn btn-sm', href: links.githubRepo || 'https://github.com/WiseYaroslav28/crossmem', target: '_blank', rel: 'noopener', text: `⭐ ${tr('starBtn')}` }),
+        el('a', { class: 'btn btn-sm', href: links.tributeWeb || 'https://web.tribute.tg/d/SGR', target: '_blank', rel: 'noopener', text: `💳 ${tr('tributeWeb')}` }),
+        el('a', { class: 'btn btn-sm', href: links.tributeTg || 'https://t.me/tribute/app?startapp=dSGR', target: '_blank', rel: 'noopener', text: `✈️ ${tr('tributeTg')}` }),
+      ]),
+      el('div', { class: 'row-between' }, [
+        el('span', { class: 'mono muted', text: `💎 ${tr('cryptoLbl')}: ${links.cryptoEth || '0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688'}` }),
+        el('button', { type: 'button', class: 'btn btn-sm', text: tr('copyAddr'), onClick: async () => { try { await navigator.clipboard.writeText(links.cryptoEth || '0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688'); toast(tr('addrCopied')); } catch {} } }),
+      ]),
+    ]));
+  }
   await loadProjects();
   const qTab = qs.get('tab');
   const qSession = qs.get('session') || '';

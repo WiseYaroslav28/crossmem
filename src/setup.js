@@ -5,18 +5,55 @@ import { fileURLToPath } from 'node:url';
 import { discoverSourceLocations, loadConfig } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BUNDLED_SKILL_PATH = path.resolve(__dirname, '..', 'skills', 'crossmem', 'SKILL.md');
+const BUNDLED_SKILL_DIR = path.resolve(__dirname, '..', 'skills', 'crossmem');
+const BUNDLED_SKILL_PATH = path.join(BUNDLED_SKILL_DIR, 'SKILL.md');
+const BUNDLED_PROMPT_PATH = path.join(BUNDLED_SKILL_DIR, 'prompts', 'crossmem.md');
+
+function syncExactFile(srcPath, destPath, dryRun = false) {
+  if (!fs.existsSync(srcPath)) return { installed: false, reason: 'source_missing', path: destPath };
+  const src = fs.readFileSync(srcPath, 'utf8');
+  if (fs.existsSync(destPath) && fs.readFileSync(destPath, 'utf8') === src) {
+    return { installed: true, changed: false, path: destPath };
+  }
+  if (dryRun) return { installed: true, changed: true, dryRun: true, path: destPath };
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, src, 'utf8');
+  return { installed: true, changed: true, path: destPath };
+}
 
 function syncSkillFile(destSkillPath, dryRun = false) {
-  if (!fs.existsSync(BUNDLED_SKILL_PATH)) return { installed: false, reason: 'bundled_skill_missing' };
-  const src = fs.readFileSync(BUNDLED_SKILL_PATH, 'utf8');
-  if (fs.existsSync(destSkillPath) && fs.readFileSync(destSkillPath, 'utf8') === src) {
-    return { installed: true, changed: false, path: destSkillPath };
-  }
-  if (dryRun) return { installed: true, changed: true, dryRun: true, path: destSkillPath };
-  fs.mkdirSync(path.dirname(destSkillPath), { recursive: true });
-  fs.writeFileSync(destSkillPath, src, 'utf8');
-  return { installed: true, changed: true, path: destSkillPath };
+  return syncExactFile(BUNDLED_SKILL_PATH, destSkillPath, dryRun);
+}
+
+function syncCodexSkillBundle(codexHome, dryRun = false) {
+  const destDir = path.join(codexHome, 'skills', 'crossmem');
+  const main = syncExactFile(BUNDLED_SKILL_PATH, path.join(destDir, 'SKILL.md'), dryRun);
+  const agentYaml = syncExactFile(
+    path.join(BUNDLED_SKILL_DIR, 'agents', 'openai.yaml'),
+    path.join(destDir, 'agents', 'openai.yaml'),
+    dryRun
+  );
+  const iconSm = syncExactFile(
+    path.join(BUNDLED_SKILL_DIR, 'assets', 'crossmem-small.svg'),
+    path.join(destDir, 'assets', 'crossmem-small.svg'),
+    dryRun
+  );
+  const iconLg = syncExactFile(
+    path.join(BUNDLED_SKILL_DIR, 'assets', 'crossmem.svg'),
+    path.join(destDir, 'assets', 'crossmem.svg'),
+    dryRun
+  );
+  const slashPrompt = syncExactFile(
+    BUNDLED_PROMPT_PATH,
+    path.join(codexHome, 'prompts', 'crossmem.md'),
+    dryRun
+  );
+  return {
+    ...main,
+    changed: Boolean(main.changed || agentYaml.changed || iconSm.changed || iconLg.changed || slashPrompt.changed),
+    codexAgentCard: agentYaml,
+    slashPrompt,
+  };
 }
 
 function backupFile(filePath) {
@@ -295,13 +332,14 @@ export function configureDesktopApps(opts = {}) {
   if (targets.has('codex') && (loc.codex.exists || fs.existsSync(loc.codex.home))) {
     results.codex = patchCodexToml(loc.codex.configToml, command, args, dryRun);
     if (installSkills) {
-      results.codex.skill = syncSkillFile(path.join(loc.codex.home, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+      results.codex.skill = syncCodexSkillBundle(loc.codex.home, dryRun);
     }
   }
   if (targets.has('claude') && loc.claude.desktopInstalled && loc.claude.desktopConfig) {
     results.claude = patchJsonMcpConfig(loc.claude.desktopConfig, { command, args }, dryRun);
     if (installSkills && fs.existsSync(loc.claude.configDir)) {
       results.claude.skill = syncSkillFile(path.join(loc.claude.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+      results.claude.slashCommand = syncExactFile(BUNDLED_PROMPT_PATH, path.join(loc.claude.configDir, 'commands', 'crossmem.md'), dryRun);
     }
   }
   return {

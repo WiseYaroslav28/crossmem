@@ -1,8 +1,9 @@
 # 🧠 CrossMem — Единая локальная память для всех твоих AI-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/CI-3--OS%20(Linux%20%7C%20Win%20%7C%20macOS)-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
+[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Zero Patching](https://img.shields.io/badge/IDE-Без%20патчинга%20бинарников-8b5cf6.svg)](#приватность-и-безопасность)
 
@@ -121,6 +122,20 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 - **3-OS CI:** 27 автотестов (включая живой stdio MCP) на **Linux, Windows и macOS** (Node 22 и 24).
 
 ---
+
+---
+
+## 💜 Поддержать проект (Support & Donate)
+
+Если **CrossMem** экономит вам время в AntiGravity, Codex и Claude — поставьте ⭐ **звезду на GitHub** или поддержите разработку из любой точки мира:
+
+[![Поддержать картой Tribute](https://img.shields.io/badge/💳_Банковские_карты_(РФ_и_мир)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
+[![Поддержать в Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_и_карты-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+
+- **💳 Банковские карты (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram (карты и Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 Крипта (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
+
 
 ## 📄 Лицензия
 

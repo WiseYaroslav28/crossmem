@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>CrossMem</title>
 <script src="/preload.js"></script>
+<script src="/i18n.js"></script>
 <style>
   :root {
     --cm-bg: var(--background, #0e1015);
@@ -105,6 +106,30 @@
   }
   .toast.show { display: block; }
   .toast.err { border-color: rgba(239,68,68,0.65); }
+  .lang-sel { background: var(--cm-sub); color: var(--cm-fg); border: 1px solid var(--cm-border); border-radius: 7px; padding: 3px 6px; font: inherit; font-size: 11px; font-weight: 600; width: auto; max-width: 108px; cursor: pointer; }
+  .pm-row { width: 100%; text-align: left; display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--cm-border); background: rgba(255,255,255,0.02); color: var(--cm-fg); cursor: pointer; font: inherit; transition: border-color .13s, background .13s; }
+  .pm-row:hover { border-color: rgba(52,211,153,0.42); background: rgba(52,211,153,0.05); }
+  .pm-row.is-pinned { border-color: rgba(251,191,36,0.36); }
+  .pm-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: #34d399; }
+  .pm-dot.rule { background: #fbbf24; }
+  .pm-dot.bug { background: #f87171; }
+  .pm-dot.decision { background: #38bdf8; }
+  .pm-dot.idea { background: #a78bfa; }
+  .pm-dot.done { background: #64748b; }
+  .pm-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .pm-title { font-size: 12.2px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pm-sub { font-size: 11px; color: var(--cm-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pm-meta { flex-shrink: 0; font-size: 10.5px; color: var(--cm-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pm-chev { flex-shrink: 0; font-size: 14px; color: var(--cm-muted); }
+  .pill.btn.iso-chat { color: #c7d2fe; border-color: rgba(129,140,248,0.58); background: rgba(129,140,248,0.18); font-weight: 600; }
+  .btn.star { border-color: rgba(251,191,36,0.45); color: #fbbf24; background: rgba(251,191,36,0.10); }
+  .btn.donate { border-color: rgba(167,139,250,0.48); color: #c4b5fd; background: rgba(167,139,250,0.11); }
+  .wn-card { border-color: rgba(52,211,153,0.48); background: rgba(16,185,129,0.07); }
+  .star-card { border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.07); }
+  .sup-card { border-color: rgba(167,139,250,0.4); background: rgba(167,139,250,0.05); }
+  .eng-box { padding: 7px 8px; border-radius: 8px; border: 1px solid var(--cm-border); background: rgba(255,255,255,0.02); }
+  .eng-box.warn { border-color: rgba(251,191,36,0.38); background: rgba(251,191,36,0.04); }
+  .eng-box.best { border-color: rgba(52,211,153,0.42); background: rgba(52,211,153,0.05); }
 </style>
 </head>
 <body>
@@ -118,8 +143,13 @@
   );
   const currentConvId = () => (window.sidecar?.conversationId || qs.get('conversationId') || '').trim();
 
+  const I18N_BUNDLE = window.CROSSMEM_I18N || { version: '1.6.0', starMinAgeMs: 259200000, links: {}, langs: [{ code: 'en', short: 'EN', native: 'English' }, { code: 'ru', short: 'RU', native: 'Русский' }], strings: { en: {}, ru: {} } };
   const S = {
-    lang: (navigator.language || '').toLowerCase().startsWith('en') ? 'en' : 'ru',
+    lang: typeof window.resolveCrossmemLang === 'function' ? window.resolveCrossmemLang('', navigator.language || '') : 'en',
+    langManual: false,
+    showWhatsNew: false,
+    whatsNewChecked: false,
+    starDismissed: false,
     tab: 'chronicle',
     plane: 'plane1',
     data: null,
@@ -144,6 +174,16 @@
   };
 
   function ru() { return S.lang === 'ru'; }
+  function tr(k) {
+    const map = (I18N_BUNDLE.strings && I18N_BUNDLE.strings[S.lang]) || {};
+    const enMap = (I18N_BUNDLE.strings && I18N_BUNDLE.strings.en) || {};
+    return map[k] || enMap[k] || k;
+  }
+  function saveUiPrefs(patch) {
+    api('/api/ui-prefs', { method: 'POST', body: patch }).then((r) => {
+      if (r && r.ok && r.uiPrefs && S.data) S.data.uiPrefs = r.uiPrefs;
+    }).catch(() => {});
+  }
   function toast(msg, err = false) {
     const t = document.getElementById('toast');
     t.textContent = msg;
@@ -194,6 +234,16 @@
       const d = await api(`/api/state${q}`);
       if (d && d.ok) {
         S.data = d;
+        const ui = d.uiPrefs || d.config?.ui || {};
+        if (ui.lang && !S.langManual && typeof window.resolveCrossmemLang === 'function') {
+          S.lang = window.resolveCrossmemLang(ui.lang, '');
+        }
+        if (!S.whatsNewChecked) {
+          S.whatsNewChecked = true;
+          if (String(ui.lastSeenWhatsNewVersion || '') !== String(I18N_BUNDLE.version || '1.6.0')) {
+            S.showWhatsNew = true;
+          }
+        }
         const p1 = Number(d.chronicle?.counts?.plane1 || 0);
         try {
           window.sidecar?.ui?.setTabTitle(d.noActiveChat ? 'CrossMem' : (p1 > 0 ? `CrossMem · ${p1}` : 'CrossMem'));
@@ -365,17 +415,19 @@
     }
     box.append(scopeRow);
 
-    // 4 Plane Tabs
+    // 4 Plane Tabs + 1-line explanation matching AntiGravity Features
     const planes = [
-      ['plane1', ru() ? `В фокусе (${counts.plane1})` : `Focus (${counts.plane1})`],
-      ['plane2', ru() ? `В фоне (${counts.plane2})` : `Background (${counts.plane2})`],
-      ['plane3', ru() ? `Отложенные (${counts.plane3})` : `Deferred (${counts.plane3})`],
-      ['archive', ru() ? `Архив (${counts.archive})` : `Archive (${counts.archive})`],
+      ['plane1', `${tr('p1')} (${counts.plane1})`],
+      ['plane2', `${tr('p2')} (${counts.plane2})`],
+      ['plane3', `${tr('p3')} (${counts.plane3})`],
+      ['archive', `${tr('arch')} (${counts.archive})`],
     ];
     box.append(el('div', { class: 'row' }, planes.map(([k, lbl]) => el('button', {
       type: 'button', class: 'pill btn' + (S.plane === k ? ' on' : ''), text: lbl,
       onClick: () => { S.plane = k; S.selectedCard = null; render(); },
     }))));
+    const pHintKey = S.plane === 'plane1' ? 'p1Hint' : (S.plane === 'plane2' ? 'p2Hint' : (S.plane === 'plane3' ? 'p3Hint' : 'archHint'));
+    box.append(el('div', { class: 'muted', style: 'font-size:11px;', text: tr(pHintKey) }));
 
     // Card Detail view
     if (S.selectedCard) {
@@ -419,19 +471,37 @@
       return box;
     }
 
-    // Cards list
+    // Cards list (1-in-1 AntiGravity Features compact 2-line rows with status dot)
     const list = Array.isArray(ch[S.plane]) ? ch[S.plane] : [];
     if (!list.length) {
-      box.append(el('div', { class: 'card muted', text: ru() ? 'В этой вкладке пока пусто.' : 'No cards in this plane yet.' }));
+      box.append(el('div', { class: 'card muted', text: tr('noCards') }));
     } else {
       for (const c of list) {
-        const fc = Array.isArray(c.layer3?.canonFacts) ? c.layer3.canonFacts.length : 0;
-        box.append(el('div', { class: 'card click', onClick: () => { S.selectedCard = c; render(); } }, [
-          el('div', { class: 'row-b' }, [
-            el('div', { class: 'title', text: `${c.pinned ? '📌 ' : ''}${c.title}` }),
-            el('span', { class: 'mono muted', text: `${fc}f · ${c.lastSource || 'agy'}` }),
+        const l3 = c.layer3 || {};
+        const fc = Array.isArray(l3.canonFacts) ? l3.canonFacts.length : 0;
+        const openDefs = (Array.isArray(l3.knownDefects) ? l3.knownDefects : []).filter((x) => x && x.status !== 'resolved').length;
+        const lc = Array.isArray(c.links) ? c.links.length : 0;
+        const dotCls = (c.pinned || c.epistemicStatus === 'user_canon')
+          ? 'rule'
+          : (c.state === 'active_defect_subtask' || openDefs > 0
+            ? 'bug'
+            : (c.kind === 'decision' ? 'decision' : (c.kind === 'exploration' ? 'idea' : (S.plane === 'archive' ? 'done' : ''))));
+        const bits = [];
+        if (openDefs > 0) bits.push(`!${openDefs}`);
+        if (fc > 0) bits.push(`${fc} ${tr('factsShort')}`);
+        if (lc > 0) bits.push(`${lc} ${tr('linksShort')}`);
+        box.append(el('button', {
+          type: 'button',
+          class: 'pm-row' + (c.pinned ? ' is-pinned' : ''),
+          onClick: () => { S.selectedCard = c; render(); },
+        }, [
+          el('span', { class: 'pm-dot' + (dotCls ? ' ' + dotCls : '') }),
+          el('span', { class: 'pm-body' }, [
+            el('span', { class: 'pm-title', text: `${c.pinned ? '📌 ' : ''}${c.title}` }),
+            c.layer2Summary ? el('span', { class: 'pm-sub', text: c.layer2Summary.replace(/\s+/g, ' ').trim() }) : null,
           ]),
-          el('div', { class: 'muted', text: (c.layer2Summary || '').slice(0, 170) }),
+          bits.length ? el('span', { class: 'pm-meta', style: openDefs > 0 ? 'color:#f87171;' : '', text: bits.join(' · ') }) : null,
+          el('span', { class: 'pm-chev', text: '›' }),
         ]));
       }
     }
@@ -825,7 +895,29 @@
     );
     box.append(cliCard);
 
-    // 4. Optional AntiGravity Features companion notice (ONLY shown when Features isn't installed!)
+    // 4. AI Engine Trade-offs + Support & Donate (12 languages)
+    const links = I18N_BUNDLE.links || {};
+    box.append(el('div', { class: 'card' }, [
+      el('div', { class: 'title', text: `⚡ ${tr('enginesTitle')}` }),
+      el('div', { class: 'eng-box' }, [el('strong', { text: `🟢 ${tr('engOfflineTitle')}` }), el('div', { class: 'muted', text: tr('engOfflineDesc') })]),
+      el('div', { class: 'eng-box' }, [el('strong', { text: `✨ ${tr('engFreeTitle')}` }), el('div', { class: 'muted', text: tr('engFreeDesc') })]),
+      el('div', { class: 'eng-box warn' }, [el('strong', { text: `⚡ ${tr('engCliTitle')}` }), el('div', { class: 'muted', text: tr('engCliDesc') }), el('div', { style: 'font-size:11px;color:#fbbf24;', text: `⚠ ${tr('engCliWarn')}` })]),
+      el('div', { class: 'eng-box best' }, [el('strong', { text: `🚀 ${tr('engComboTitle')}` }), el('div', { class: 'muted', text: tr('engComboDesc') })]),
+    ]));
+    box.append(el('div', { class: 'card sup-card' }, [
+      el('div', { class: 'title', text: `💜 ${tr('supportTitle')}` }),
+      el('div', { class: 'row' }, [
+        el('button', { type: 'button', class: 'btn sm star', text: `⭐ ${tr('starBtn')}`, onClick: () => window.open(links.githubRepo || 'https://github.com/WiseYaroslav28/crossmem', '_blank', 'noopener') }),
+        el('button', { type: 'button', class: 'btn sm donate', text: `💳 ${tr('tributeWeb')}`, onClick: () => window.open(links.tributeWeb || 'https://web.tribute.tg/d/SGR', '_blank', 'noopener') }),
+        el('button', { type: 'button', class: 'btn sm', text: `✈️ ${tr('tributeTg')}`, onClick: () => window.open(links.tributeTg || 'https://t.me/tribute/app?startapp=dSGR', '_blank', 'noopener') }),
+      ]),
+      el('div', { class: 'row-b' }, [
+        el('span', { class: 'mono muted', text: `💎 ${tr('cryptoLbl')}: ${links.cryptoEth || '0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688'}` }),
+        el('button', { type: 'button', class: 'btn sm', text: tr('copyAddr'), onClick: async () => { try { await navigator.clipboard.writeText(links.cryptoEth || '0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688'); toast(tr('addrCopied')); } catch {} } }),
+      ]),
+    ]));
+
+    // 5. Optional AntiGravity Features companion notice (ONLY shown when Features isn't installed!)
     if (!d.antigravityFeatures?.installed) {
       box.append(el('div', { class: 'card' }, [
         el('div', { class: 'title', text: ru() ? '💡 Хотите кнопки прямо в шапке AntiGravity + 12 языков + шкалы квот?' : '💡 Want topbar buttons, 12 languages & 5h/1w quota gauges?' }),
@@ -844,36 +936,103 @@
     return box;
   }
 
+  function renderWhatsNewBanner() {
+    if (!S.showWhatsNew) return null;
+    const close = () => {
+      S.showWhatsNew = false;
+      saveUiPrefs({ lastSeenWhatsNewVersion: I18N_BUNDLE.version || '1.6.0' });
+      render();
+    };
+    return el('div', { class: 'card wn-card' }, [
+      el('div', { class: 'row-b' }, [
+        el('div', { class: 'title', text: `✨ ${tr('whatsNewTitle')}` }),
+        el('button', { type: 'button', class: 'btn sm', text: '✕', onClick: close }),
+      ]),
+      el('div', { class: 'muted', text: tr('whatsNewSub') }),
+      el('div', { style: 'font-size:11.5px;' }, `✅ ${tr('wnDefaultOn')}`),
+      el('div', { style: 'font-size:11.5px;' }, `🔧 ${tr('wnDefaultOff')}`),
+      el('div', { class: 'muted' }, `• ${tr('wnNew1')}`),
+      el('div', { class: 'muted' }, `• ${tr('wnNew2')}`),
+      el('div', { class: 'muted' }, `• ${tr('wnNew3')}`),
+      el('div', { class: 'muted' }, `• ${tr('wnNew4')}`),
+      el('div', { class: 'row', style: 'margin-top:4px;' }, [
+        el('button', { type: 'button', class: 'btn pri sm', text: tr('wnCtaSettings'), onClick: () => { S.tab = 'settings'; close(); } }),
+        el('button', { type: 'button', class: 'btn sm', text: tr('wnCtaGotIt'), onClick: close }),
+      ]),
+    ]);
+  }
+
+  function renderStarBanner() {
+    if (S.starDismissed || S.showWhatsNew) return null;
+    const ui = S.data?.uiPrefs || S.data?.config?.ui || {};
+    if (ui.starPromptDone) return null;
+    const first = Number(ui.firstSeenAt || 0);
+    if (!first || (Date.now() - first) < Number(I18N_BUNDLE.starMinAgeMs || 259200000)) return null;
+    const links = I18N_BUNDLE.links || {};
+    const done = (thx) => {
+      S.starDismissed = true;
+      saveUiPrefs({ starPromptDone: true });
+      if (thx) toast(tr('starThanks'));
+      render();
+    };
+    return el('div', { class: 'card star-card' }, [
+      el('div', { class: 'row-b' }, [
+        el('div', { class: 'title', text: `⭐ ${tr('starToastTitle')}` }),
+        el('button', { type: 'button', class: 'btn sm', text: '✕', onClick: () => done(false) }),
+      ]),
+      el('div', { class: 'muted', text: tr('starToastBody') }),
+      el('div', { class: 'row' }, [
+        el('button', { type: 'button', class: 'btn sm star', text: `⭐ ${tr('starCta')}`, onClick: () => { window.open(links.githubRepo || 'https://github.com/WiseYaroslav28/crossmem', '_blank', 'noopener'); done(true); } }),
+        el('button', { type: 'button', class: 'btn sm donate', text: `💜 ${tr('donateBtn')}`, onClick: () => { window.open(links.tributeWeb || 'https://web.tribute.tg/d/SGR', '_blank', 'noopener'); done(true); } }),
+        el('button', { type: 'button', class: 'btn sm', text: `✓ ${tr('starAlready')}`, onClick: () => done(true) }),
+      ]),
+    ]);
+  }
+
   function render() {
     const root = document.getElementById('app');
     const d = S.data;
     const chTitle = d?.activeSession?.title || (d?.noActiveChat ? (ru() ? 'Чат не выбран' : 'No chat selected') : (currentConvId().slice(0, 12) || '—'));
     const projLbl = d?.activeProjectLabel || '';
+    const langSel = el('select', {
+      class: 'lang-sel',
+      onChange: (e) => {
+        S.langManual = true;
+        S.lang = e.target.value;
+        saveUiPrefs({ lang: S.lang });
+        render();
+      },
+    }, (I18N_BUNDLE.langs || []).map((l) => {
+      const o = el('option', { value: l.code, text: `${l.short} · ${l.native}` });
+      if (l.code === S.lang) o.selected = true;
+      return o;
+    }));
     const hdr = el('header', { class: 'hd' }, [
       el('div', { class: 'hd-top' }, [
         el('div', { class: 'brand' }, [
           el('span', { class: 'dot' + (d?.hasAiProvider ? '' : ' off') }),
           el('strong', { text: 'CrossMem' }),
-          el('span', { class: 'pill', text: `v${d?.version || '1.5.0'}` }),
+          el('span', { class: 'pill', text: `v${d?.version || '1.6.0'}` }),
           el('span', { class: 'pill beta', text: 'BETA' }),
         ]),
         el('div', { class: 'row' }, [
-          el('button', { type: 'button', class: 'btn sm', text: '↻', title: ru() ? 'Обновить' : 'Refresh', onClick: () => refreshState(false) }),
-          el('button', { type: 'button', class: 'btn sm', text: ru() ? 'EN' : 'RU', onClick: () => { S.lang = ru() ? 'en' : 'ru'; render(); } }),
+          el('button', { type: 'button', class: 'btn sm', text: '✨', title: tr('whatsNewBtn'), onClick: () => { S.showWhatsNew = !S.showWhatsNew; render(); } }),
+          el('button', { type: 'button', class: 'btn sm', text: '↻', title: tr('refresh'), onClick: () => refreshState(false) }),
+          langSel,
         ]),
       ]),
       el('div', { class: 'chat-strip' }, [
-        el('span', { class: 'chat-name', text: `${ru() ? 'Чат' : 'Chat'}: ${chTitle}` }),
+        el('span', { class: 'chat-name', text: chTitle }),
         projLbl ? el('span', { class: 'pill', text: projLbl }) : null,
       ]),
     ]);
 
     const tabDefs = [
-      ['chronicle', ru() ? '🧠 Память' : '🧠 Memory'],
-      ['compact', '✂️ /compact'],
-      ['search', ru() ? '🔍 Поиск' : '🔍 Search'],
-      ['media', ru() ? '🖼️ Медиа' : '🖼️ Media'],
-      ['settings', ru() ? '⚙️ Модели' : '⚙️ Models'],
+      ['chronicle', `🧠 ${tr('tabChronicle')}`],
+      ['compact', `✂️ ${tr('tabCompact')}`],
+      ['search', `🔍 ${tr('tabSearch')}`],
+      ['media', `🖼️ ${tr('tabMedia')}`],
+      ['settings', `⚙️ ${tr('tabSettings')}`],
     ];
     const nav = el('nav', { class: 'tabs' }, tabDefs.map(([k, lbl]) => el('button', {
       type: 'button', class: 'tab' + (S.tab === k ? ' active' : ''), text: lbl,
@@ -886,7 +1045,7 @@
       : S.tab === 'media' ? renderMedia()
       : renderSettings();
 
-    root.replaceChildren(hdr, nav, el('main', { class: 'main' }, body));
+    root.replaceChildren(hdr, nav, el('main', { class: 'main' }, [renderWhatsNewBanner(), renderStarBanner(), body].filter(Boolean)));
   }
 
   void refreshState(false);

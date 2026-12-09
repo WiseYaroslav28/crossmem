@@ -1,11 +1,12 @@
 # 🧠 CrossMem — すべての AI コーディングアプリで共有する、ひとつのローカルブレイン
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#クイックインストール)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#プライバシーとセキュリティ)
+[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
   <strong>🌐 README の言語（12 言語）:</strong><br/>
@@ -171,6 +172,17 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **クロスプラットフォーム検証済み:** **Linux・Windows・macOS**（Node 22 ＆ 24）上で、GitHub Actions による自動テストスイート（ライブ stdio MCP を含む `27` テスト）を実行・検証しています。
 
 ---
+
+---
+
+## 💜 支援・寄付 (Support & Donate)
+
+**CrossMem** が日々の開発の時短に役立っているなら、⭐ **GitHub Star** や寄付で開発を応援していただけると嬉しいです：
+
+- **💳 カード決済 (Tribute Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram (カード & Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 暗号資産 (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
+
 
 ## 📄 ライセンス
 

@@ -1,11 +1,12 @@
 # 🧠 CrossMem — 为所有 AI 编程应用打造的统一本地大脑
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#快速安装)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#隐私与安全)
+[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
   <strong>🌐 README 语言（12 种）：</strong><br/>
@@ -171,6 +172,17 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **跨平台 CI 验证：** GitHub Actions 自动化测试套件（`27` 项测试，含实时 stdio MCP 测试）全面覆盖 **Linux、Windows 与 macOS**（Node 22 & 24）。
 
 ---
+
+---
+
+## 💜 支持与赞助 (Support & Donate)
+
+如果 **CrossMem** 每天都在 AntiGravity、Codex 和 Claude 中帮您节省时间，欢迎给仓库点一颗 ⭐ **GitHub Star** 或赞助开源开发：
+
+- **💳 银行卡 (Tribute Web)：** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram (银行卡与 Telegram Stars)：** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 加密货币 (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`)：** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
+
 
 ## 📄 许可证
 
