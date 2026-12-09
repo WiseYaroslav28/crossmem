@@ -559,24 +559,29 @@
         ]));
       }
 
-      const promptTxt = String(comp.compactPrompt || comp.rendered || '');
-      if (promptTxt) {
+      const rawPrompt = String(comp.compactPrompt || comp.rendered || '');
+      const agyPastePrompt = String(comp.agyCompactPrompt || (rawPrompt ? rawPrompt.replace(/^\/compact[ \t]*/i, '[/compact](slashCommand;compact) ') : ''));
+      const handoffMd = String(comp.handoffMarkdown || '');
+      if (agyPastePrompt) {
         box.append(el('div', { class: 'row' }, [
-          window.sidecar?.agent?.sendMessage ? el('button', {
-            type: 'button', class: 'btn pri', text: ru() ? '🚀 Отправить /compact в чат' : '🚀 Send /compact to chat',
+          el('button', {
+            type: 'button', class: 'btn pri', text: ru() ? '📋 Скопировать /compact (Ctrl+V в чат)' : '📋 Copy /compact (Ctrl+V in chat)',
             onClick: async () => {
               try {
-                await window.sidecar.agent.sendMessage(promptTxt, currentConvId());
-                toast(ru() ? 'Отправлено в текущий чат ✓' : 'Sent to current chat ✓');
-              } catch (e) { toast(String(e?.message || e), true); }
-            },
-          }) : null,
-          el('button', {
-            type: 'button', class: 'btn', text: ru() ? '📋 Скопировать' : '📋 Copy',
-            onClick: async () => {
-              try { await navigator.clipboard.writeText(promptTxt); toast(ru() ? 'Скопировано ✓' : 'Copied ✓'); } catch { toast('Clipboard blocked', true); }
+                await navigator.clipboard.writeText(agyPastePrompt);
+                toast(ru() ? 'Скопировано! Вставь (Ctrl+V) в поле чата и нажми Enter ✓' : 'Copied! Paste (Ctrl+V) into chat and press Enter ✓');
+              } catch { toast('Clipboard blocked', true); }
             },
           }),
+          handoffMd ? el('button', {
+            type: 'button', class: 'btn', text: ru() ? '↗ В новый чат' : '↗ Move to new chat',
+            onClick: async () => {
+              try {
+                await navigator.clipboard.writeText(handoffMd);
+                toast(ru() ? 'Конспект для нового чата скопирован ✓' : 'New-chat handoff copied ✓');
+              } catch { toast('Clipboard blocked', true); }
+            },
+          }) : null,
         ]));
       }
     }

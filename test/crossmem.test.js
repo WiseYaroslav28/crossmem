@@ -4086,3 +4086,27 @@ test('v1.5.0: AntiGravity Features detection, chat-bound AUX_PANE Sidecar, exact
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.5.1: formatAgySlashCompact & compileCompactInstructions emit AntiGravity native slashCommand pill token while keeping plain /compact for Codex/Claude', async () => {
+  const { formatAgySlashCompact, compileCompactInstructions } = await import('../src/compact.js');
+  assert.equal(formatAgySlashCompact(''), '[/compact](slashCommand;compact) ');
+  assert.equal(formatAgySlashCompact('/compact'), '[/compact](slashCommand;compact) ');
+  assert.equal(formatAgySlashCompact('/compact \nKeep rules'), '[/compact](slashCommand;compact) \nKeep rules');
+  assert.equal(formatAgySlashCompact('[/compact](slashCommand;compact) \nAlready formatted'), '[/compact](slashCommand;compact) \nAlready formatted');
+  assert.equal(formatAgySlashCompact('Plain body'), '[/compact](slashCommand;compact) \nPlain body');
+
+  const compiled = compileCompactInstructions({
+    sessionUid: 'agy:test-pill-1',
+    sessionSource: 'agy',
+    projectKey: 'demo-proj',
+    headline: 'Fix native /compact trigger',
+    window: { totalOrigTokens: 5000, windowTurnCount: 12 },
+    theses: [
+      { id: 't1', tag: 'active', recommendedMode: 'keep', title: 'Native slash pill', detail: 'Use [/compact](slashCommand;compact) on paste', briefLine: 'Native pill', origTokens: 1000, keepTokens: 80, briefTokens: 20 },
+    ],
+    mediaItems: [],
+  });
+  assert.ok(compiled.compactPrompt.startsWith('/compact \n'), 'Plain compactPrompt must remain /compact for Codex/Claude/preview');
+  assert.ok(compiled.agyCompactPrompt.startsWith('[/compact](slashCommand;compact) \n'), 'agyCompactPrompt must start with AntiGravity scope-item paste token');
+  assert.ok(compiled.agyCompactPrompt.includes('Native slash pill'), 'agyCompactPrompt must keep compiled thesis details');
+});

@@ -1171,8 +1171,14 @@ document.getElementById('btnScToggleRaw').addEventListener('click', () => {
 });
 document.getElementById('btnCopyCompact').addEventListener('click', async () => {
   if (!scCompiledCache) return;
-  await navigator.clipboard.writeText(scCompiledCache.compactPrompt);
-  toast('⚡ Инструкция /compact скопирована — вставь прямо в чат!');
+  const isAgySess = currentPlan?.sessionSource === 'agy' || String(currentPlan?.sessionUid || '').startsWith('agy:');
+  const payload = isAgySess
+    ? (scCompiledCache.agyCompactPrompt || String(scCompiledCache.compactPrompt || '').replace(/^\/compact[ \t]*/i, '[/compact](slashCommand;compact) '))
+    : scCompiledCache.compactPrompt;
+  await navigator.clipboard.writeText(payload);
+  toast(isAgySess
+    ? '⚡ Команда /compact скопирована — вставь (Ctrl+V) в чат AntiGravity и нажми Enter!'
+    : '⚡ Инструкция /compact скопирована — вставь прямо в чат!');
 });
 document.getElementById('btnCopyHandoff').addEventListener('click', async () => {
   if (!scCompiledCache) return;

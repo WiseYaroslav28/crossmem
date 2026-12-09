@@ -1038,6 +1038,7 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
             ...hydrated,
             stats: compiled.stats,
             compactPrompt: compiled.compactPrompt,
+            agyCompactPrompt: compiled.agyCompactPrompt,
             handoffMarkdown: compiled.handoffMarkdown,
             mcpRelayPrompt: compiled.mcpRelayPrompt,
             handoffDraft: compiled.handoffDraft,
@@ -1391,12 +1392,29 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
     ...basePlan,
     stats: compiled.stats,
     compactPrompt: compiled.compactPrompt,
+    agyCompactPrompt: compiled.agyCompactPrompt,
     handoffMarkdown: compiled.handoffMarkdown,
     mcpRelayPrompt: compiled.mcpRelayPrompt,
     handoffDraft: compiled.handoffDraft,
     rendered: compiled.rendered,
     approxTokens: compiled.approxTokens,
   };
+}
+
+/**
+ * Formats a `/compact` instruction string for AntiGravity 2.0's Lexical composer paste handler.
+ * AntiGravity only executes `/compact` when the message contains a native `SlashCommandScopeItem`
+ * pill (not plain text `/compact`). Its built-in clipboard parser converts the exact markdown token
+ * `[/compact](slashCommand;compact)` on paste into a genuine `SlashCommandType.SYSTEM` pill.
+ */
+export function formatAgySlashCompact(promptText) {
+  const raw = String(promptText || '').trim();
+  if (!raw) return '[/compact](slashCommand;compact) ';
+  if (/^\[\/compact\]\(slashCommand;compact\)/i.test(raw)) return raw;
+  if (/^\/compact\b/i.test(raw)) {
+    return raw.replace(/^\/compact[ \t]*/i, '[/compact](slashCommand;compact) ');
+  }
+  return `[/compact](slashCommand;compact) \n${raw}`;
 }
 
 /**
@@ -1621,6 +1639,7 @@ export function compileCompactInstructions(plan, overrides = {}) {
   }
 
   const compactPrompt = `/compact \n${cp.join('\n').trim()}`;
+  const agyCompactPrompt = formatAgySlashCompact(compactPrompt);
 
   // Build sleek, task-driven, concrete New-Chat Handoff Markdown (~1.5–3 KB, ZERO stale screenshot spam!)
   const rawHead = String(plan?.headline || '').trim();
@@ -1785,6 +1804,7 @@ export function compileCompactInstructions(plan, overrides = {}) {
       customNotesCount: customNotes.length,
     },
     compactPrompt,
+    agyCompactPrompt,
     handoffMarkdown: hm,
     mcpRelayPrompt,
     handoffDraft,

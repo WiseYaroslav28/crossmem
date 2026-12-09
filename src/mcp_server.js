@@ -1125,6 +1125,7 @@ export function createCrossmemServer(opts = {}) {
           theses,
           plan,
           compiled,
+          agyCompactPrompt: String(compiledObj?.agyCompactPrompt || plan.agyCompactPrompt || ''),
         });
       }
       const dig = prepareCompactDigest(db, cfg, { sessionUid: sessUid });

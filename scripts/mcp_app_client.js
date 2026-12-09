@@ -1063,9 +1063,13 @@ function renderCompactTab() {
       value: state.compactCompiled,
       oninput: (e) => { state.compactCompiled = e.target.value; },
     });
+    const isAgySess = String(state.compactSessionUid || state.compactData?.plan?.sessionUid || '').startsWith('agy:');
+    const copyPayload = isAgySess
+      ? String(state.compactCompiled || '').replace(/^\/compact[ \t]*/i, '[/compact](slashCommand;compact) ')
+      : state.compactCompiled;
     const foot = el('div', { class: 'cm-row' },
-      el('button', { type: 'button', class: 'cm-btn primary', text: t('copy'), onclick: () => void copyTextSafe(state.compactCompiled) }),
-      state.canMessage ? el('button', {
+      el('button', { type: 'button', class: 'cm-btn primary', text: t('copy'), onclick: () => void copyTextSafe(copyPayload) }),
+      state.canMessage && !isAgySess ? el('button', {
         type: 'button',
         class: 'cm-btn',
         text: t('sendChat'),
