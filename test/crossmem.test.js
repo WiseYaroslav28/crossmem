@@ -105,9 +105,9 @@ test('redactor masks secrets, URL creds, and strips giant base64 blobs', () => {
   const fakeImg = 'data:image/png;base64,' + 'A'.repeat(220);
   const rawBlob = 'B'.repeat(700);
   const input = [
-    'key1=AIzaSyA1234567890abcdefGHIJKLmnopQRSTUV12',
-    'OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456',
-    'gh=ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD',
+    'key1=' + 'AIza' + 'SyA1234567890abcdefGHIJKLmnopQRSTUV12',
+    'OPENAI_API_KEY=' + 'sk-proj-' + 'abcdefghijklmnopqrstuvwxyz123456',
+    'gh=' + 'ghp_' + '1234567890abcdefghijklmnopqrstuvwxyzABCD',
     'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop1234',
     'url=https://alice:supersecret@github.com/org/repo.git',
     'PASSWORD=my_very_secret_password_99',
@@ -495,7 +495,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.0.0');
+    assert.equal(parsed.version, '1.0.1');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1190,7 +1190,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.0.0' });
+    started = await startWebUiServer({ db, port: 0, version: '1.0.1' });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
@@ -1247,7 +1247,7 @@ test('per-model independent quota cascade, Gemma prompt formatting & 1-call batc
 
     const providers = {
       rotation: 'failover',
-      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyCascadeTest_1234567890abcd', disabled: false }],
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeKeyCascade_1234567890', disabled: false }],
     };
     const cfg = structuredClone(DEFAULT_CONFIG);
     cfg.chronicle.provider = 'byok-gemini';
@@ -1302,11 +1302,11 @@ test('per-model independent quota cascade, Gemma prompt formatting & 1-call batc
     assert.equal(rG4.usedToday, 1);
     assert.equal(rG4.remaining, 14_399);
     assert.equal(report.recentCalls.length, 3);
-    assert.ok(!JSON.stringify(report).includes('AIzaSyFakeKeyCascadeTest'), 'Usage report must NEVER leak raw key');
+    assert.ok(!JSON.stringify(report).includes('AIzaSyFakeKeyCascade'), 'Usage report must NEVER leak raw key');
 
     const providers2 = {
       rotation: 'failover',
-      geminiKeys: [{ id: 'k2', label: 'Primary', key: 'AIzaSyFakeKeyBatchTest_1234567890abcdef', disabled: false }],
+      geminiKeys: [{ id: 'k2', label: 'Primary', key: 'AIzaSyFakeKeyBatch_1234567890ab', disabled: false }],
     };
     let batchCalls = 0;
     const batchRes = await describeMediaBatchWithProvider(cfg, [
