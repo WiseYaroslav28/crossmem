@@ -516,7 +516,8 @@ export function createWebUiServer(opts = {}) {
       // Subscription CLI detection, warm pool status & real pong test
       if (method === 'GET' && pathname === '/api/cli/status') {
         const fetchModels = urlObj.searchParams.get('models') !== '0';
-        const cliTools = detectInstalledClis({ fetchModels });
+        const force = urlObj.searchParams.get('force') === '1';
+        const cliTools = detectInstalledClis({ fetchModels, force });
         return sendJson(res, 200, {
           ok: true,
           cliTools,

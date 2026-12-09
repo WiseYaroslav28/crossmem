@@ -1618,7 +1618,7 @@ function renderCliRoutingSection(c, p) {
 
   const tools = cliLiveCache?.cliTools || p?.cliTools || {};
   const hotPool = cliLiveCache?.hotPool || p?.hotPool || {};
-  const defaults = { agy: 'gemini-4-hydrogen-low', codex: 'gpt-5.4-mini', gemini: 'gemini-2.5-flash', claude: 'haiku' };
+  const fallbackDefaults = { agy: 'gemini-4-hydrogen-low', codex: '', gemini: '', claude: 'haiku' };
   const labels = {
     agy: 'AntiGravity CLI (agy · горячий ACP)',
     codex: 'Codex CLI (codex · горячий app-server)',
@@ -1631,14 +1631,31 @@ function renderCliRoutingSection(c, p) {
   for (const runner of ['agy', 'codex', 'gemini', 'claude']) {
     const info = tools[runner] || {};
     const installed = Boolean(info.installed);
-    const modelVal = cliModels[runner] !== undefined ? cliModels[runner] : defaults[runner];
+    const liveList = Array.isArray(info.models) && info.models.length ? info.models : [{ id: '', label: 'Default' }];
+    const recDefault = info.defaultModel !== undefined ? info.defaultModel : fallbackDefaults[runner];
+    const savedVal = cliModels[runner];
+    const modelVal = (savedVal !== undefined && (cliEnabled.has(runner) || liveList.some((m) => m.id === savedVal)))
+      ? savedVal
+      : recDefault;
     const testStatus = el('span', { class: 'muted mono', style: 'font-size:11.5px;' });
     const chk = el('input', { type: 'checkbox', id: `cliEn_${runner}` });
     chk.checked = cliEnabled.has(runner);
-    const modInp = el('input', {
-      type: 'text', id: `cliMod_${runner}`, value: modelVal || '',
-      placeholder: defaults[runner], style: 'width:205px;font-size:12px;',
+    const modInp = el('select', {
+      id: `cliMod_${runner}`,
+      style: 'width:215px;font-size:12px;',
+      title: info.modelsSource ? `Source: ${info.modelsSource}` : '',
     });
+    const hasCurrent = liveList.some((m) => m.id === modelVal);
+    if (!hasCurrent && modelVal) {
+      const customOpt = el('option', { value: modelVal, text: `${modelVal} (saved)` });
+      customOpt.selected = true;
+      modInp.append(customOpt);
+    }
+    for (const m of liveList) {
+      const opt = el('option', { value: m.id, text: m.label || m.id || 'Default' });
+      if (m.id === modelVal) opt.selected = true;
+      modInp.append(opt);
+    }
     const testBtn = el('button', {
       type: 'button', class: 'btn btn-sm', text: 'Тест',
       disabled: !installed,

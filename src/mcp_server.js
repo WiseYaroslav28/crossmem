@@ -560,7 +560,7 @@ export function createCrossmemServer(opts = {}) {
       uiPrefs,
       provider: getProviderStatus(cfg),
       usage: getGeminiUsageReport(cfg),
-      cliTools: detectInstalledClis({ fetchModels: false }),
+      cliTools: detectInstalledClis({ fetchModels: true }),
       hotPool: getHotCliPoolStatus(),
       defaultCliModels: DEFAULT_CLI_MODELS,
       curatedCliModels: CURATED_CLI_MODELS,

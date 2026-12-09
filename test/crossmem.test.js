@@ -4276,3 +4276,96 @@ test('v1.6.0: 12-language UI i18n, Codex/Claude slash & skill bundle, MCP prompt
     cleanupTmpDir(tmp);
   }
 });
+
+import { fetchCodexLiveModels, CURATED_CLI_MODELS } from '../src/cli_pool.js';
+
+test('v1.7.0-beta.2: 408 timeout & 503 high-demand trigger model cooldown and Codex live discovery picks newest fast model', async () => {
+  // 1. 408 timeout + 503 high demand must place models on cooldown so next call skips them immediately
+  resetMinuteLedgerForTests();
+  const mockProviders = {
+    rotation: 'failover',
+    geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyMockCooldownKey_1234567890', enabled: true, models: {} }],
+    recentCalls: [],
+  };
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    chronicle: { ...DEFAULT_CONFIG.chronicle, provider: 'byok-gemini', model: 'auto' },
+  };
+  const hitLog = [];
+  const fakeFetch = async (url) => {
+    const m = String(url).match(/models\/([^:]+):generateContent/);
+    const mid = m ? decodeURIComponent(m[1]) : 'unknown';
+    hitLog.push(mid);
+    if (mid === 'gemma-4-31b-it') {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    if (mid === 'gemma-4-26b-a4b-it') {
+      return {
+        ok: false,
+        status: 503,
+        text: async () => JSON.stringify({ error: { message: 'This model is currently experiencing high demand.' } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        candidates: [{ content: { parts: [{ text: '{"ok":true,"step":1}' }] } }],
+        usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 10 },
+      }),
+    };
+  };
+
+  // Call 1: hits gemma-4-31b-it (408 timeout -> 4m cooldown), gemma-4-26b-a4b-it (503 -> 2m cooldown), succeeds on 3rd model
+  const r1 = await callJsonLlm(cfg, 'Return JSON', 'hello', 5000, {
+    task: 'chronicle:decompose',
+    cascadeKind: 'background',
+    fetchImpl: fakeFetch,
+    providersOverride: mockProviders,
+  });
+  assert.equal(r1.ok, true);
+  assert.ok(mockProviders.geminiKeys[0].models['gemma-4-31b-it']?.cooldownUntil > Date.now() + 180_000, '408 timeout must set ~4m cooldown');
+  assert.ok(mockProviders.geminiKeys[0].models['gemma-4-26b-a4b-it']?.cooldownUntil > Date.now() + 90_000, '503 high demand must set ~2m cooldown');
+
+  // Call 2: MUST skip both cooled-down Gemma models and hit healthy Flash Lite immediately in 1 request!
+  hitLog.length = 0;
+  const r2 = await callJsonLlm(cfg, 'Return JSON', 'hello again', 5000, {
+    task: 'chronicle:pack_l3',
+    cascadeKind: 'background',
+    fetchImpl: fakeFetch,
+    providersOverride: mockProviders,
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(hitLog.length, 1, `Expected 1 direct call skipping cooled-down models, got: ${hitLog.join(', ')}`);
+  assert.ok(!hitLog.includes('gemma-4-31b-it') && !hitLog.includes('gemma-4-26b-a4b-it'));
+
+  // 2. Codex live model discovery reads models_cache.json & config.toml (no dead gpt-5.4-mini!)
+  const tmp = makeTmpDir();
+  const prevCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = tmp;
+  try {
+    fs.writeFileSync(path.join(tmp, 'config.toml'), 'model = "gpt-6.2-astra"\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, 'models_cache.json'), JSON.stringify({
+      models: [
+        { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2-Astra', visibility: 'list', description: 'Most capable model' },
+        { slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', visibility: 'list', description: 'Fast and affordable model for easier tasks.' },
+        { slug: 'gpt-5.6-luna', display_name: 'GPT-5.6-Luna', visibility: 'list', description: 'Legacy fast model for simpler tasks.' },
+        { slug: 'gpt-reserve', display_name: 'GPT-Reserve', visibility: 'hide', description: 'Hidden internal model' },
+      ],
+    }), 'utf8');
+    const codexLive = fetchCodexLiveModels(true);
+    assert.equal(codexLive.live, true);
+    assert.equal(codexLive.defaultModel, 'gpt-6-luna', 'Must auto-recommend non-legacy gpt-6-luna over legacy gpt-5.6-luna');
+    assert.equal(codexLive.models[0].id, '');
+    assert.ok(codexLive.models[0].label.includes('gpt-6.2-astra'));
+    assert.ok(codexLive.models.some((m) => m.id === 'gpt-6-luna'));
+    assert.ok(!codexLive.models.some((m) => m.id === 'gpt-reserve'), 'Hidden models must be filtered out');
+    assert.ok(!JSON.stringify(CURATED_CLI_MODELS.codex).includes('gpt-5.4-mini'), 'Obsolete gpt-5.4-mini must be removed from curated list');
+  } finally {
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodexHome;
+    cleanupTmpDir(tmp);
+  }
+});

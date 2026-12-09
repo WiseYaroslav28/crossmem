@@ -1345,7 +1345,7 @@ function renderSettingsTab() {
   // 2c. Hot Subscription CLI Pool & Per-Task Tandem (v1.4.0+)
   const routing = cp.routing || {};
   const cliTools = ov.cliTools || {};
-  const cliDefs = { agy: 'gemini-4-hydrogen-low', codex: 'gpt-5.4-mini', gemini: 'gemini-2.5-flash', claude: 'haiku' };
+  const cliDefs = { agy: 'gemini-4-hydrogen-low', codex: '', gemini: '', claude: 'haiku' };
   const cliEnSet = new Set(Array.isArray(routing.cliEnabled) ? routing.cliEnabled : []);
   const cliChk = {};
   const cliMod = {};
@@ -1358,9 +1358,21 @@ function renderSettingsTab() {
     el('div', { class: 'cm-muted', text: isRu ? 'Используйте свою подписку agy / Codex / Gemini / Claude без API-ключей — или в тандеме с Gemini Decision API.' : 'Use your agy / Codex / Gemini / Claude subscription with zero API keys — or in tandem with Gemini Decision API.' })
   );
   for (const rk of ['agy', 'codex', 'gemini', 'claude']) {
-    const inst = Boolean(cliTools[rk]?.installed);
+    const info = cliTools[rk] || {};
+    const inst = Boolean(info.installed);
+    const liveList = Array.isArray(info.models) && info.models.length ? info.models : [{ id: '', label: 'Default' }];
+    const recDef = info.defaultModel !== undefined ? info.defaultModel : cliDefs[rk];
+    const savedV = routing.cliModels?.[rk];
+    const curVal = (savedV !== undefined && (cliEnSet.has(rk) || liveList.some((m) => m.id === savedV))) ? savedV : recDef;
     const chk = el('input', { type: 'checkbox', checked: cliEnSet.has(rk) }); cliChk[rk] = chk;
-    const mi = el('input', { class: 'cm-input', style: 'width:155px;padding:3px 7px;', value: String(routing.cliModels?.[rk] ?? cliDefs[rk]) }); cliMod[rk] = mi;
+    const mi = el('select', { class: 'cm-select', style: 'width:175px;max-width:46vw;padding:3px 6px;', title: info.modelsSource ? `Source: ${info.modelsSource}` : '' });
+    if (curVal && !liveList.some((m) => m.id === curVal)) {
+      mi.append(el('option', { value: curVal, text: `${curVal} (saved)`, selected: true }));
+    }
+    for (const m of liveList) {
+      mi.append(el('option', { value: m.id, text: m.label || m.id || 'Default', selected: m.id === curVal }));
+    }
+    cliMod[rk] = mi;
     cliCard.append(el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--cm-border);' },
       el('label', { class: 'cm-chk' }, chk, el('strong', { text: `${rk} CLI` }), el('span', { class: 'cm-card-meta', text: inst ? (isRu ? '· найден' : '· found') : (isRu ? '· не найден' : '· missing') })),
       el('div', { class: 'cm-row', style: 'gap:4px;' },

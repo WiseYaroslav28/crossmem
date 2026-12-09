@@ -714,7 +714,7 @@ export function getCustomProviderSettings(cfg = null, providersOverride = null) 
     realtimeStopHook: ch.realtimeStopHook !== false,
     waitForFreshMemory: Boolean(ch.waitForFreshMemory),
     routing: normalizeRoutingConfig(ch.routing),
-    cliTools: detectInstalledClis({ fetchModels: false }),
+    cliTools: detectInstalledClis({ fetchModels: true }),
     hotPool: getHotCliPoolStatus(),
     recentCalls: (Array.isArray(p.recentCalls) ? p.recentCalls : []).slice(0, 12),
   };
@@ -1238,13 +1238,22 @@ function recordModelUsage(providers, picked, modelId, opts = {}) {
   }
   const k = providers.geminiKeys[picked.index];
   const b = getOrResetModelBucket(k, modelId, ptDay);
+  const errStr = String(error || '');
+  const isTimeout = Boolean(opts.isTimeout || status === 408 || /\btimeout\b|aborted/i.test(errStr));
+  const isOverloaded = Boolean(opts.isOverloaded || status === 503 || status === 502 || status === 504 || /high\s+demand|overloaded|unavailable/i.test(errStr));
   if (isDailyLimit) {
     b.exhaustedPtDate = ptDay;
     b.rpdUsed = Math.max(Number(b.rpdUsed || 0), rpdLimit);
   } else if (isRateLimited) {
-    b.cooldownUntil = now + 62_000;
+    b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 62_000);
+  } else if (isTimeout) {
+    // 4-minute cooldown on 408 timeout so a stalled model (e.g. Gemma 4 31B hanging 42s) doesn't block every step!
+    b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 4 * 60_000);
+  } else if (isOverloaded) {
+    // 2-minute cooldown on 503/502/504 high-demand spikes so cascade skips straight to healthy models!
+    b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 2 * 60_000);
   } else if (isAuthError) {
-    b.cooldownUntil = now + 5 * 60_000;
+    b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 5 * 60_000);
   } else if (!error) {
     b.rpdUsed = Number(b.rpdUsed || 0) + 1;
     b.tokensUsedToday = Number(b.tokensUsedToday || 0) + Math.max(0, Math.round(Number(tokens) || 0));
@@ -2615,7 +2624,10 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
       const cascade = buildModelCascade(requestedModel || 'auto', cascadeKind, opts.allowFallback !== false);
       const attempts = [];
 
-      for (const modelId of cascade) {
+      for (let modelIdx = 0; modelIdx < cascade.length; modelIdx++) {
+        const modelId = cascade[modelIdx];
+        const hasMoreModels = modelIdx < cascade.length - 1;
+        const perModelTimeoutMs = hasMoreModels ? Math.min(timeoutMs, 22_000) : timeoutMs;
         const spec = getModelSpec(modelId);
         // Respect per-model TPM (especially Gemma 4 31B/26B which have 16K TPM!)
         const safeUser = safeUserFull.length > spec.maxSafePromptChars
@@ -2635,7 +2647,7 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
               : skipDiag.reason === 'tpm'
                 ? `минутный лимит ${Math.round(spec.tpm / 1000)}K TPM — превентивный переход`
                 : skipDiag.reason === 'cooldown'
-                  ? 'охлаждение после 429 — превентивный переход'
+                  ? 'временное охлаждение (429/503/таймаут) — превентивный переход'
                   : skipDiag.reason === 'tried'
                     ? 'все доступные ключи уже опробованы'
                     : `дневная квота исчерпана (${spec.rpd}/д)`;
@@ -2645,7 +2657,7 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
           triedSlots.add(picked.slotKey);
           const callStart = Date.now();
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+          const timer = setTimeout(() => ctrl.abort(), perModelTimeoutMs);
           try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
             const bodyPayload = spec.supportsSystemInstruction

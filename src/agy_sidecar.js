@@ -189,7 +189,7 @@ export function createSidecarHandlers(opts = {}) {
           hasAiProvider: hasAi,
           usage: getGeminiUsageReport(cfg),
           keys: listMaskedKeys(),
-          cliTools: detectInstalledClis({ fetchModels: false }),
+          cliTools: detectInstalledClis({ fetchModels: true }),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,

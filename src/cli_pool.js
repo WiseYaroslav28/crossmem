@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -28,13 +28,13 @@ export const SUPPORTED_CLI_RUNNERS = Object.freeze(['agy', 'codex', 'gemini', 'c
 export const DEFAULT_CLI_MODELS = Object.freeze({
   agy: 'gemini-4-hydrogen-low',
   codex: '',
-  gemini: 'gemini-2.5-flash',
+  gemini: '',
   claude: 'haiku',
 });
 
 export const CURATED_CLI_MODELS = Object.freeze({
   agy: [
-    { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low · fastest)' },
+    { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low · fast)' },
     { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
     { id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)' },
     { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
@@ -42,25 +42,28 @@ export const CURATED_CLI_MODELS = Object.freeze({
     { id: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)' },
   ],
   codex: [
-    { id: '', label: 'Default Codex model (config.toml)' },
-    { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini (fast)' },
-    { id: 'gpt-5.3-codex-spark', label: 'Codex Spark (fast)' },
-    { id: 'o4-mini', label: 'o4-mini' },
+    { id: '', label: 'Default Codex (config.toml)' },
   ],
   gemini: [
+    { id: '', label: 'Default Gemini CLI' },
+    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (fast)' },
     { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
     { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
   ],
   claude: [
-    { id: 'haiku', label: 'Claude Haiku (fast)' },
-    { id: 'sonnet', label: 'Claude Sonnet' },
+    { id: 'haiku', label: 'Claude Haiku (fast · latest)' },
+    { id: 'sonnet', label: 'Claude Sonnet (balanced · latest)' },
+    { id: 'opus', label: 'Claude Opus (strongest · latest)' },
+    { id: '', label: 'Default Claude CLI' },
   ],
 });
 
 const IDLE_SLEEP_MS = 15 * 60_000;
+const LIVE_MODELS_TTL_MS = 10 * 60_000;
 let cachedCliDetection = null;
 let cachedCliDetectionAt = 0;
+const liveModelsCache = new Map(); // runner -> { models, defaultModel, live, source, at }
+let agyBgFetchRunning = false;
 
 function resolveExecutable(cmd) {
   const isWin = process.platform === 'win32';
@@ -121,8 +124,40 @@ function resolveExecutable(cmd) {
   return { bin: cmd, prefixArgs: [], found: false };
 }
 
-function fetchAgyLiveModels(resolvedBin) {
-  if (!resolvedBin?.found) return CURATED_CLI_MODELS.agy;
+function parseAgyModelsOutput(out) {
+  const parsed = [];
+  const seen = new Set();
+  for (const ln of String(out || '').split(/\r?\n/)) {
+    const m = ln.trim().match(/^([a-z0-9][a-z0-9._-]+)\t+(.+)$/i);
+    if (!m) continue;
+    const id = m[1].trim();
+    const label = m[2].trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    parsed.push({ id, label });
+  }
+  if (!parsed.length) return [];
+  const rank = (m) => {
+    const id = m.id.toLowerCase();
+    if (id.includes('hydrogen') && id.endsWith('-low')) return 0;
+    if (id.endsWith('-low') && !id.includes('opus')) return 1;
+    if (id.includes('hydrogen') && id.endsWith('-medium')) return 2;
+    if (id.endsWith('-medium') && !id.includes('opus')) return 3;
+    if (id.includes('orchestrator')) return 6;
+    if (id.includes('opus')) return 5;
+    return 4;
+  };
+  parsed.sort((a, b) => rank(a) - rank(b));
+  return parsed;
+}
+
+function fetchAgyLiveModels(resolvedBin, force = false) {
+  const now = Date.now();
+  const cached = liveModelsCache.get('agy');
+  if (!force && cached && (now - cached.at) < LIVE_MODELS_TTL_MS) return cached;
+  if (!resolvedBin?.found) {
+    return { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated', at: now };
+  }
   try {
     const out = execFileSync(resolvedBin.bin, [...resolvedBin.prefixArgs, 'models'], {
       windowsHide: true,
@@ -131,36 +166,222 @@ function fetchAgyLiveModels(resolvedBin) {
       stdio: ['ignore', 'pipe', 'ignore'],
       env: { ...process.env, CROSSMEM_INTERNAL_CALL: '1', CROSSMEM_CLI_CHILD: '1', VITC_INTERNAL_CLI_CALL: '1' },
     });
-    const parsed = [];
-    for (const ln of String(out || '').split(/\r?\n/)) {
-      const m = ln.trim().match(/^([a-z0-9._-]+)\t+(.+)$/i);
-      if (m) parsed.push({ id: m[1].trim(), label: m[2].trim() });
+    const parsed = parseAgyModelsOutput(out);
+    if (parsed.length >= 2) {
+      const def = parsed[0]?.id || DEFAULT_CLI_MODELS.agy;
+      const entry = { models: parsed, defaultModel: def, live: true, source: 'agy models', at: now };
+      liveModelsCache.set('agy', entry);
+      return entry;
     }
-    return parsed.length >= 3 ? parsed : CURATED_CLI_MODELS.agy;
+  } catch {}
+  return cached || { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated', at: now };
+}
+
+function warmAgyModelsInBackground(resolvedBin) {
+  if (agyBgFetchRunning || !resolvedBin?.found) return;
+  const cached = liveModelsCache.get('agy');
+  if (cached && (Date.now() - cached.at) < LIVE_MODELS_TTL_MS) return;
+  agyBgFetchRunning = true;
+  try {
+    execFile(resolvedBin.bin, [...resolvedBin.prefixArgs, 'models'], {
+      windowsHide: true,
+      timeout: 6000,
+      encoding: 'utf8',
+      env: { ...process.env, CROSSMEM_INTERNAL_CALL: '1', CROSSMEM_CLI_CHILD: '1', VITC_INTERNAL_CLI_CALL: '1' },
+    }, (err, stdout) => {
+      agyBgFetchRunning = false;
+      if (err) return;
+      const parsed = parseAgyModelsOutput(stdout);
+      if (parsed.length >= 2) {
+        liveModelsCache.set('agy', { models: parsed, defaultModel: parsed[0].id, live: true, source: 'agy models', at: Date.now() });
+        cachedCliDetection = null;
+      }
+    });
   } catch {
-    return CURATED_CLI_MODELS.agy;
+    agyBgFetchRunning = false;
   }
+}
+
+function findCodexHomeDirs() {
+  const dirs = [];
+  const push = (d) => {
+    if (!d) return;
+    const norm = path.resolve(d);
+    if (!dirs.includes(norm) && fs.existsSync(norm)) dirs.push(norm);
+  };
+  if (process.env.CODEX_HOME) push(process.env.CODEX_HOME);
+  push(path.join(os.homedir(), '.codex'));
+  if (process.platform === 'win32') {
+    push(path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CodexHome'));
+  }
+  return dirs;
+}
+
+function readCodexConfigDefaultModel(dir) {
+  try {
+    const cfgPath = path.join(dir, 'config.toml');
+    if (!fs.existsSync(cfgPath)) return '';
+    const txt = fs.readFileSync(cfgPath, 'utf8');
+    const m = txt.match(/^\s*model\s*=\s*["']([^"']+)["']/m);
+    return m ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function fetchCodexLiveModels(force = false) {
+  const now = Date.now();
+  const cached = liveModelsCache.get('codex');
+  if (!force && cached && (now - cached.at) < LIVE_MODELS_TTL_MS) return cached;
+  const dirs = findCodexHomeDirs();
+  let bestCacheFile = '';
+  let bestMtime = 0;
+  let configuredModel = '';
+  for (const d of dirs) {
+    if (!configuredModel) configuredModel = readCodexConfigDefaultModel(d);
+    const f = path.join(d, 'models_cache.json');
+    try {
+      if (fs.existsSync(f)) {
+        const st = fs.statSync(f);
+        if (st.mtimeMs >= bestMtime) {
+          bestMtime = st.mtimeMs;
+          bestCacheFile = f;
+        }
+      }
+    } catch {}
+  }
+
+  const defEntry = {
+    id: '',
+    label: configuredModel ? `Default Codex (${configuredModel})` : 'Default Codex (config.toml)',
+  };
+
+  if (bestCacheFile) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(bestCacheFile, 'utf8'));
+      const arr = Array.isArray(raw?.models) ? raw.models : (Array.isArray(raw?.data) ? raw.data : []);
+      const visible = arr.filter((m) => m && (m.slug || m.id) && (!m.visibility || m.visibility === 'list'));
+      const list = visible.length ? visible : arr.filter((m) => m && (m.slug || m.id));
+      const items = [];
+      const seen = new Set();
+      for (const m of list) {
+        const id = String(m.slug || m.id).trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const desc = String(m.description || '');
+        const isLegacy = /\blegacy\b/i.test(desc);
+        const isFast = /\bfast\b|\baffordable\b|\bsimpler\b|\beasier\b/i.test(desc) || /luna|mini|spark/i.test(id);
+        const baseName = String(m.display_name || id).trim();
+        const tag = isLegacy ? ' · legacy' : (isFast ? ' · fast' : '');
+        items.push({ id, label: `${baseName}${tag}`, isLegacy, isFast });
+      }
+      if (items.length > 0) {
+        // Put fastest non-legacy economical models near the top, legacy models at the bottom
+        const rank = (it) => {
+          if (it.isFast && !it.isLegacy && /luna|mini|spark/i.test(it.id)) return 0;
+          if (it.isFast && !it.isLegacy) return 1;
+          if (!it.isLegacy) return 2;
+          return 3;
+        };
+        items.sort((a, b) => rank(a) - rank(b));
+        const recommended = items.find((it) => it.isFast && !it.isLegacy && /luna|mini|spark/i.test(it.id))
+          || items.find((it) => it.isFast && !it.isLegacy)
+          || null;
+        const models = [defEntry, ...items.map(({ id, label }) => ({ id, label }))];
+        const entry = {
+          models,
+          defaultModel: recommended ? recommended.id : '',
+          live: true,
+          source: 'models_cache.json',
+          at: now,
+        };
+        liveModelsCache.set('codex', entry);
+        return entry;
+      }
+    } catch {}
+  }
+
+  return {
+    models: [defEntry],
+    defaultModel: '',
+    live: false,
+    source: 'config.toml',
+    at: now,
+  };
+}
+
+function fetchClaudeLiveModels() {
+  const models = [...CURATED_CLI_MODELS.claude];
+  let configured = '';
+  try {
+    const p = path.join(os.homedir(), '.claude', 'settings.json');
+    if (fs.existsSync(p)) {
+      const s = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (typeof s?.model === 'string' && s.model.trim()) configured = s.model.trim();
+    }
+  } catch {}
+  if (configured && !models.some((m) => m.id === configured)) {
+    models.unshift({ id: configured, label: `${configured} (settings.json)` });
+  }
+  return { models, defaultModel: 'haiku', live: Boolean(configured), source: configured ? 'settings.json' : 'aliases', at: Date.now() };
+}
+
+function fetchGeminiCliLiveModels() {
+  const models = [...CURATED_CLI_MODELS.gemini];
+  let configured = '';
+  try {
+    const p = path.join(os.homedir(), '.gemini', 'settings.json');
+    if (fs.existsSync(p)) {
+      const s = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const mv = typeof s?.model === 'string' ? s.model.trim() : (typeof s?.model?.name === 'string' ? s.model.name.trim() : '');
+      if (mv) configured = mv;
+    }
+  } catch {}
+  if (configured && !models.some((m) => m.id === configured)) {
+    models.unshift({ id: configured, label: `${configured} (settings.json)` });
+  }
+  return { models, defaultModel: '', live: Boolean(configured), source: configured ? 'settings.json' : 'curated', at: Date.now() };
 }
 
 export function detectInstalledClis(opts = {}) {
   const now = Date.now();
+  const wantModels = opts.fetchModels !== false;
   if (!opts.force && cachedCliDetection && (now - cachedCliDetectionAt) < 60_000) {
-    return cachedCliDetection;
+    // If caller wants live agy models and cache only had fallback, refresh agy models once!
+    const agyCached = cachedCliDetection.agy;
+    if (!wantModels || !agyCached?.installed || agyCached.liveModels) {
+      return cachedCliDetection;
+    }
   }
   const out = {};
   for (const runner of SUPPORTED_CLI_RUNNERS) {
     const res = resolveExecutable(runner);
     const supportsWarmDaemon = runner === 'agy' || runner === 'codex';
-    const models = (runner === 'agy' && res.found && opts.fetchModels !== false)
-      ? fetchAgyLiveModels(res)
-      : CURATED_CLI_MODELS[runner];
+    let info;
+    if (runner === 'agy') {
+      if (res.found && wantModels) {
+        info = fetchAgyLiveModels(res, Boolean(opts.force));
+      } else {
+        const prev = liveModelsCache.get('agy');
+        if (res.found && !prev) warmAgyModelsInBackground(res);
+        info = prev || { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated' };
+      }
+    } else if (runner === 'codex') {
+      info = fetchCodexLiveModels(Boolean(opts.force));
+    } else if (runner === 'claude') {
+      info = fetchClaudeLiveModels();
+    } else {
+      info = fetchGeminiCliLiveModels();
+    }
     out[runner] = {
       id: runner,
       installed: Boolean(res.found),
       path: res.found ? (res.resolvedPath || res.bin) : '',
       supportsWarmDaemon,
-      defaultModel: DEFAULT_CLI_MODELS[runner],
-      models,
+      defaultModel: info.defaultModel ?? DEFAULT_CLI_MODELS[runner],
+      models: Array.isArray(info.models) && info.models.length ? info.models : CURATED_CLI_MODELS[runner],
+      liveModels: Boolean(info.live),
+      modelsSource: info.source || 'curated',
     };
   }
   cachedCliDetection = out;
