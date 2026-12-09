@@ -525,7 +525,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.2.0');
+    assert.equal(openRes.result?.structuredContent?.version, '1.2.1');
 
     // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
     send({
@@ -614,7 +614,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.2.0');
+    assert.equal(parsed.version, '1.2.1');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1283,6 +1283,7 @@ test('extractSmartCompactPlan extracts LLM theses, auto-describes media to L0+li
       deletedIds: ['t2'],
       customNotes: [{ text: 'Не публиковать релиз до финальной проверки macOS', mode: 'keep' }],
     });
+    assert.ok(compiled.compactPrompt.startsWith('/compact '), 'compactPrompt must keep a space right after /compact so editors never fuse it into /compactContext');
     assert.ok(compiled.compactPrompt.includes('Умный /compact с правками'));
     assert.ok(compiled.compactPrompt.includes('Не публиковать релиз до финальной проверки macOS'));
     assert.ok(compiled.handoffMarkdown.includes('Макет окна умного /compact'));
@@ -1310,7 +1311,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.2.0' });
+    started = await startWebUiServer({ db, port: 0, version: '1.2.1' });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
