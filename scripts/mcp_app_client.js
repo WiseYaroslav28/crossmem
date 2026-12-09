@@ -190,10 +190,14 @@ const state = {
   plane: 'plane1',
   chronicle: null,
   openCardId: '',
+  sessionUid: '',
+  chrDrawer: '', // '' | 'settings' | 'preview' | 'add'
+  previewData: null,
   // Compact
   compactSessionUid: '',
   compactUseAi: true,
   compactData: null,
+  compactModes: {},
   compactKeep: new Set(),
   compactCompiled: '',
   // Media
@@ -203,6 +207,7 @@ const state = {
   mediaL1: {},
   // Settings draft
   provDraft: '',
+  connFormProto: '',
 };
 
 const t = (k) => (I18N[state.lang] || I18N.en)[k] || I18N.en[k] || k;
@@ -256,7 +261,7 @@ function parseToolPayload(res) {
   }
 }
 
-const app = new App({ name: 'CrossMem', version: '1.4.0' }, {});
+const app = new App({ name: 'CrossMem', version: '1.5.0' }, {});
 
 async function callTool(name, args = {}) {
   const res = await app.callServerTool({ name, arguments: args });
@@ -282,18 +287,29 @@ function applyThemeContext(ctx) {
 async function loadOverview(silent = false) {
   if (!silent) { state.busy = true; render(); }
   try {
-    const d = await callTool('memory_app_state', { action: 'overview', projectKey: state.projectKey || undefined });
+    const d = await callTool('memory_app_state', {
+      action: 'overview',
+      projectKey: state.projectKey || undefined,
+      sessionUid: state.sessionUid || undefined,
+    });
     if (!d.ok) {
       showToast(t('errPrefix') + (d.error || 'overview failed'), true);
       return;
     }
     state.overview = d;
-    if (!state.projectKey && Array.isArray(d.projects) && d.projects.length) {
-      const withCards = d.projects.find((p) => Number(p.cardCount || 0) > 0);
-      state.projectKey = (withCards || d.projects[0]).projectKey || 'global-unassigned';
+    if (!state.sessionUid && d.activeSession?.sessionUid) {
+      state.sessionUid = d.activeSession.sessionUid;
     }
-    if (!state.compactSessionUid && Array.isArray(d.recentSessions) && d.recentSessions.length) {
-      state.compactSessionUid = d.recentSessions[0].session_uid || '';
+    if (!state.projectKey) {
+      if (d.activeSession?.projectKey) {
+        state.projectKey = d.activeSession.projectKey;
+      } else if (Array.isArray(d.projects) && d.projects.length) {
+        const withCards = d.projects.find((p) => Number(p.cardCount || 0) > 0);
+        state.projectKey = (withCards || d.projects[0]).projectKey || 'global-unassigned';
+      }
+    }
+    if (!state.compactSessionUid) {
+      state.compactSessionUid = state.sessionUid || d.recentSessions?.[0]?.session_uid || '';
     }
     state.provDraft = String(d.config?.chronicle?.provider || 'off');
   } catch (err) {
@@ -307,13 +323,18 @@ async function loadOverview(silent = false) {
 async function loadChronicle() {
   state.busy = true; render();
   try {
+    const sessRow = (state.overview?.recentSessions || []).find((s) => s.session_uid === state.sessionUid);
+    const hostSrc = sessRow?.source || state.overview?.activeSession?.source || 'agy';
     const d = await callTool('memory_app_state', {
       action: 'chronicle',
       projectKey: state.projectKey || 'all',
+      sessionUid: state.sessionUid || undefined,
+      hostSource: ['agy', 'codex', 'claude'].includes(hostSrc) ? hostSrc : 'agy',
     });
     if (!d.ok) showToast(t('errPrefix') + (d.error || 'chronicle failed'), true);
     else {
       state.chronicle = d;
+      if (!state.sessionUid && d.activeSession?.sessionUid) state.sessionUid = d.activeSession.sessionUid;
       if (state.openCardId) {
         for (const pk of ['plane1', 'plane2', 'plane3', 'archive']) {
           if (Array.isArray(d[pk]) && d[pk].some((c) => c.topicId === state.openCardId)) {
@@ -389,13 +410,15 @@ async function loadMedia() {
 }
 
 async function runCompactAnalyze() {
-  if (!state.compactSessionUid) return;
+  const uid = state.compactSessionUid || state.sessionUid;
+  if (!uid) return;
+  state.compactSessionUid = uid;
   state.busy = true; render();
   try {
     const d = await callTool('memory_app_compact', {
       action: 'analyze',
-      sessionUid: state.compactSessionUid,
-      useAi: state.compactUseAi,
+      sessionUid: uid,
+      useAi: true,
       lang: state.lang,
     });
     if (!d.ok) {
@@ -403,7 +426,9 @@ async function runCompactAnalyze() {
       return;
     }
     state.compactData = d;
-    state.compactKeep = new Set((d.theses || []).map((x) => x.id));
+    state.compactModes = {};
+    for (const x of (d.theses || [])) state.compactModes[x.id] = x.recommendedMode || 'brief';
+    state.compactKeep = new Set((d.theses || []).filter((x) => (x.recommendedMode || 'brief') !== 'drop').map((x) => x.id));
     state.compactCompiled = d.compiled || '';
   } catch (err) {
     showToast(t('errPrefix') + (err?.message || err), true);
@@ -413,10 +438,30 @@ async function runCompactAnalyze() {
 }
 
 async function rebuildCompiledCompact() {
+  const plan = state.compactData?.plan;
+  if (plan) {
+    try {
+      const r = await callTool('memory_app_compact', {
+        action: 'compile',
+        plan,
+        overrides: { modes: state.compactModes },
+      });
+      if (r && r.ok) {
+        state.compactCompiled = String(r.compactPrompt || r.rendered || '');
+        if (state.compactData) {
+          state.compactData.beforeTokens = Number(r.beforeTokens || state.compactData.beforeTokens || 0);
+          state.compactData.afterTokens = Number(r.afterTokens || 0);
+          state.compactData.savedPct = Number(r.savedPct || 0);
+        }
+        render();
+        return;
+      }
+    } catch {}
+  }
   const theses = Array.isArray(state.compactData?.theses) ? state.compactData.theses : [];
   if (!theses.length) return;
-  const kept = theses.filter((x) => state.compactKeep.has(x.id)).map((x) => x.text || x.title);
-  const dropped = theses.filter((x) => !state.compactKeep.has(x.id)).map((x) => x.title || x.text);
+  const kept = theses.filter((x) => (state.compactModes[x.id] || 'brief') !== 'drop').map((x) => x.text || x.title);
+  const dropped = theses.filter((x) => (state.compactModes[x.id] || 'brief') === 'drop').map((x) => x.title || x.text);
   const lines = [
     state.lang === 'ru' ? '/compact Сохрани обязательно:' : '/compact Preserve strictly:',
     ...kept.map((s) => `- ${s}`),
@@ -559,12 +604,46 @@ function renderSearchTab() {
   return wrap;
 }
 
+function fmtTimeShort(ts) {
+  if (!ts) return '';
+  try { return new Date(Number(ts)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
+}
+
+function fmtTokShort(n) {
+  const v = Number(n || 0);
+  return v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : String(v);
+}
+
 function renderChronicleTab() {
   const wrap = el('div', { class: 'cm-sec' });
+  const isRu = state.lang === 'ru';
   const projects = state.chronicle?.projects || state.overview?.projects || [];
-  const topRow = el('div', { class: 'cm-row' });
-  const sel = el('select', {
+  const sessions = state.overview?.recentSessions || [];
+
+  // Active Chat Selector + Project Selector (exact parity so user always knows WHICH chat & project are active!)
+  const sessSel = el('select', {
     class: 'cm-select grow',
+    title: isRu ? 'Активный чат (привязка радара и изоляции)' : 'Active chat (radar & chat-isolation scope)',
+    onchange: (e) => {
+      state.sessionUid = e.target.value;
+      state.compactSessionUid = e.target.value;
+      const hit = sessions.find((s) => s.session_uid === e.target.value);
+      if (hit?.project_key) state.projectKey = hit.project_key;
+      state.openCardId = '';
+      void loadChronicle();
+    },
+  });
+  for (const s of sessions.slice(0, 30)) {
+    sessSel.append(el('option', {
+      value: s.session_uid,
+      text: `[${s.source}] ${(s.title || s.session_uid).slice(0, 52)}`,
+      selected: s.session_uid === state.sessionUid,
+    }));
+  }
+
+  const sel = el('select', {
+    class: 'cm-select',
+    style: 'max-width:190px;',
     onchange: (e) => { state.projectKey = e.target.value; state.openCardId = ''; void loadChronicle(); },
   });
   sel.append(el('option', { value: 'all', text: t('all'), selected: state.projectKey === 'all' }));
@@ -576,8 +655,7 @@ function renderChronicleTab() {
       selected: pr.projectKey === state.projectKey,
     }));
   }
-  topRow.append(sel);
-  wrap.append(topRow);
+  wrap.append(el('div', { class: 'cm-row' }, sessSel, sel));
 
   const ch = state.chronicle;
   if (!ch) {
@@ -585,7 +663,98 @@ function renderChronicleTab() {
     return wrap;
   }
 
-  // External IDE filter chips for selected project (mirrors setChronicleMemoryPolicy contract)
+  const cnt = ch.counts || {};
+  const hk = ch.lastHookInjection || state.overview?.lastHookInjection;
+  const cfgCh = state.overview?.config?.chronicle || {};
+  const cp = state.overview?.customProvider || {};
+  const hasEngine = Boolean(state.overview?.hasAiProvider);
+  const recOn = hasEngine && cfgCh.recordEnabled !== false;
+  const injMode = String(cfgCh.injectMode || 'on_demand');
+  const autoInj = recOn && injMode !== 'on_demand';
+
+  // Status + Action buttons (Agent sees / Extract / Mode settings)
+  const statTxt = isRu
+    ? `Агент видит: ${cnt.plane1 || 0} в фокусе · ${cnt.plane2 || 0} в фоне · ${cnt.plane3 || 0} отлож.${hk?.ts ? ` · хук ${fmtTimeShort(hk.ts)}` : ''}`
+    : `Agent sees: ${cnt.plane1 || 0} focus · ${cnt.plane2 || 0} bg · ${cnt.plane3 || 0} deferred${hk?.ts ? ` · hook ${fmtTimeShort(hk.ts)}` : ''}`;
+  wrap.append(el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;' },
+    el('span', { class: 'cm-muted', text: statTxt }),
+    el('div', { class: 'cm-row', style: 'gap:4px;' },
+      el('button', {
+        type: 'button', class: 'cm-btn sm',
+        text: isRu ? '👁 Контекст агента' : '👁 Agent context',
+        onclick: async () => {
+          state.chrDrawer = state.chrDrawer === 'preview' ? '' : 'preview';
+          if (state.chrDrawer === 'preview') {
+            state.previewData = await callTool('memory_app_state', {
+              action: 'context_preview',
+              projectKey: state.projectKey || undefined,
+              sessionUid: state.sessionUid || undefined,
+            });
+          }
+          render();
+        },
+      }),
+      el('button', {
+        type: 'button', class: 'cm-btn sm', text: '↻',
+        title: isRu ? 'Обновить память из текущего чата' : 'Extract memory from active chat',
+        disabled: state.busy || !hasEngine || !state.sessionUid,
+        onclick: async () => {
+          state.busy = true; render();
+          try {
+            const r = await callTool('memory_app_settings', {
+              action: 'extract_chronicle',
+              sessionUid: state.sessionUid,
+              projectKey: state.projectKey || undefined,
+            });
+            showToast(r.ok ? (isRu ? `Обновлено тем: ${r.appliedCount || 0} ✓` : `Updated ${r.appliedCount || 0} topics ✓`) : (t('errPrefix') + (r.error || 'failed')), !r.ok);
+            await loadChronicle();
+          } finally { state.busy = false; render(); }
+        },
+      }),
+      el('button', {
+        type: 'button', class: 'cm-btn sm', text: '⚙',
+        title: isRu ? 'Режим подачи контекста' : 'Memory mode',
+        onclick: () => { state.chrDrawer = state.chrDrawer === 'settings' ? '' : 'settings'; render(); },
+      })
+    )
+  ));
+
+  // Mode settings drawer
+  if (state.chrDrawer === 'settings') {
+    const saveMode = async (patch, okMsg) => {
+      const r = await callTool('memory_app_settings', { action: 'config', ...patch });
+      showToast(r.ok ? okMsg : (t('errPrefix') + (r.error || 'failed')), !r.ok);
+      await loadOverview(true);
+      await loadChronicle();
+    };
+    const wfmChk = el('input', { type: 'checkbox', checked: Boolean(cp.waitForFreshMemory) });
+    wfmChk.onchange = () => void saveMode({ waitForFreshMemory: wfmChk.checked }, isRu ? 'Сохранено ✓' : 'Saved ✓');
+    wrap.append(el('div', { class: 'cm-card' },
+      el('div', { class: 'cm-card-title', text: isRu ? 'Режим работы памяти' : 'Memory mode' }),
+      el('div', { class: 'cm-pills' },
+        el('button', { type: 'button', class: 'cm-pill' + (autoInj && injMode === 'every_turn' ? ' on' : ''), text: isRu ? 'Каждый ход' : 'Every turn', onclick: () => void saveMode({ recordEnabled: true, injectMode: 'every_turn' }, isRu ? 'Каждый ход ✓' : 'Every turn ✓') }),
+        el('button', { type: 'button', class: 'cm-pill' + (autoInj && injMode === 'session_start' ? ' on' : ''), text: isRu ? 'На старте чата' : 'Session start', onclick: () => void saveMode({ recordEnabled: true, injectMode: 'session_start' }, isRu ? 'На старте чата ✓' : 'Session start ✓') }),
+        el('button', { type: 'button', class: 'cm-pill' + (!autoInj && recOn ? ' on' : ''), text: isRu ? 'Только запись' : 'Record only', onclick: () => void saveMode({ recordEnabled: true, injectMode: 'on_demand' }, isRu ? 'Только запись ✓' : 'Record only ✓') }),
+        el('button', { type: 'button', class: 'cm-pill' + (!recOn ? ' on' : ''), text: isRu ? 'Пауза' : 'Paused', onclick: () => void saveMode({ recordEnabled: false, injectMode: 'on_demand' }, isRu ? 'Пауза' : 'Paused') })
+      ),
+      el('label', { class: 'cm-chk', style: 'margin-top:6px;' }, wfmChk, el('span', { text: isRu ? 'Ждать свежую запись памяти перед новым ходом (до 4 с)' : 'Wait for fresh memory write before next turn (up to 4s)' }))
+    ));
+  }
+
+  // Context preview drawer
+  if (state.chrDrawer === 'preview' && state.previewData) {
+    const last = state.previewData.lastInjected;
+    wrap.append(el('div', { class: 'cm-card' },
+      el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
+        el('div', { class: 'cm-card-title', text: isRu ? 'Что реально видит агент' : 'What the agent sees' }),
+        el('button', { type: 'button', class: 'cm-btn sm', text: '✕', onclick: () => { state.chrDrawer = ''; render(); } })
+      ),
+      el('div', { class: 'cm-card-meta', text: last?.ts ? `${isRu ? 'Последний хук' : 'Last hook'}: ${fmtTimeShort(last.ts)} · ~${last.approxTokens || 0} tok` : `${isRu ? 'Текущий срез' : 'Live preview'}: ~${state.previewData.currentTokens || 0} tok` }),
+      el('div', { class: 'cm-pre', style: 'max-height:240px;overflow:auto;', text: last?.rendered || state.previewData.currentRendered || '(empty)' })
+    ));
+  }
+
+  // Scope (Full project vs This chat only) + External IDE chips (hidden in chat-only mode!)
   const pol = ch.memoryPolicy;
   if (pol && state.projectKey && state.projectKey !== 'all') {
     const extNames = { agy: 'AntiGravity', codex: 'Codex', claude: 'Claude' };
@@ -594,35 +763,57 @@ function renderChronicleTab() {
       ? pol.availableExternalSources.filter((s) => s !== hostKey)
       : ['agy', 'codex', 'claude'].filter((s) => s !== hostKey);
     const activeExt = new Set(pol.includeExternal && Array.isArray(pol.externalSources) ? pol.externalSources : []);
-    const extRow = el('div', { class: 'cm-pills' }, el('span', { class: 'cm-muted', text: `${t('extSources')} +` }));
-    for (const sk of availExt) {
-      const on = activeExt.has(sk);
-      extRow.append(el('button', {
+    const scopeRow = el('div', { class: 'cm-pills' },
+      el('button', {
         type: 'button',
-        class: 'cm-pill' + (on ? ' on' : ''),
-        text: extNames[sk] || sk,
+        class: 'cm-pill' + (!pol.isChatIsolated ? ' on' : ''),
+        text: isRu ? 'Весь проект' : 'Full project',
         onclick: async () => {
-          try {
-            const nextExt = availExt.filter((x) => (x === sk ? !on : activeExt.has(x)));
-            const r = await callTool('memory_app_settings', {
-              action: 'policy',
-              projectKey: state.projectKey,
-              hostSource: hostKey,
-              includeExternal: nextExt.length > 0,
-              externalSources: nextExt,
-            });
-            if (r.ok) void loadChronicle();
-            else showToast(t('errPrefix') + (r.error || 'policy error'), true);
-          } catch (err) {
-            showToast(t('errPrefix') + (err?.message || err), true);
-          }
+          await callTool('memory_app_settings', { action: 'policy', projectKey: state.projectKey, sessionUid: state.sessionUid || undefined, scope: 'project', hostSource: hostKey });
+          void loadChronicle();
         },
-      }));
+      }),
+      el('button', {
+        type: 'button',
+        class: 'cm-pill' + (pol.isChatIsolated ? ' on' : ''),
+        text: isRu ? 'Только чат' : 'This chat only',
+        disabled: !state.sessionUid,
+        onclick: async () => {
+          await callTool('memory_app_settings', { action: 'policy', projectKey: state.projectKey, sessionUid: state.sessionUid, scope: 'chat', hostSource: hostKey });
+          void loadChronicle();
+        },
+      })
+    );
+    if (!pol.isChatIsolated) {
+      scopeRow.append(el('span', { class: 'cm-muted', text: '· +' }));
+      for (const sk of availExt) {
+        const on = activeExt.has(sk);
+        scopeRow.append(el('button', {
+          type: 'button',
+          class: 'cm-pill' + (on ? ' on' : ''),
+          text: extNames[sk] || sk,
+          onclick: async () => {
+            try {
+              const nextExt = availExt.filter((x) => (x === sk ? !on : activeExt.has(x)));
+              const r = await callTool('memory_app_settings', {
+                action: 'policy',
+                projectKey: state.projectKey,
+                sessionUid: state.sessionUid || undefined,
+                hostSource: hostKey,
+                includeExternal: nextExt.length > 0,
+                externalSources: nextExt,
+              });
+              if (r.ok) void loadChronicle();
+              else showToast(t('errPrefix') + (r.error || 'policy error'), true);
+            } catch (err) {
+              showToast(t('errPrefix') + (err?.message || err), true);
+            }
+          },
+        }));
+      }
     }
-    wrap.append(extRow);
+    wrap.append(scopeRow);
   }
-
-  const cnt = ch.counts || {};
   const tabs = el('div', { class: 'cm-pills' });
   for (const [pk, lbl] of [
     ['plane1', `${t('p1')} (${cnt.plane1 || 0})`],
@@ -744,6 +935,41 @@ function renderChronicleTab() {
     }
     wrap.append(cardBox);
   }
+
+  // Inline "+ Add topic"
+  if (state.chrDrawer === 'add') {
+    const tInp = el('input', { class: 'cm-input', placeholder: isRu ? 'Заголовок темы / правила…' : 'Topic / rule title…' });
+    const sInp = el('textarea', { class: 'cm-textarea', rows: 3, placeholder: isRu ? 'Суть (2–3 предложения)…' : 'Concise summary…' });
+    wrap.append(el('div', { class: 'cm-card' },
+      el('div', { class: 'cm-card-title', text: isRu ? '+ Новая карточка памяти' : '+ New memory card' }),
+      tInp, sInp,
+      el('div', { class: 'cm-row' },
+        el('button', {
+          type: 'button', class: 'cm-btn primary sm', text: t('save'),
+          onclick: async () => {
+            if (!tInp.value.trim()) return showToast(isRu ? 'Укажите заголовок' : 'Enter a title', true);
+            const r = await callTool('memory_app_settings', {
+              action: 'save_card',
+              card: {
+                workspace: state.projectKey || 'global-unassigned',
+                title: tInp.value.trim(),
+                layer2Summary: sInp.value.trim(),
+                state: 'foreground_active',
+                kind: 'decision',
+                ...(pol?.isChatIsolated && state.sessionUid ? { scopeSessionUid: state.sessionUid } : {}),
+              },
+            });
+            showToast(r.ok ? t('saved') : (t('errPrefix') + (r.error || 'failed')), !r.ok);
+            state.chrDrawer = '';
+            void loadChronicle();
+          },
+        }),
+        el('button', { type: 'button', class: 'cm-btn sm', text: isRu ? 'Отмена' : 'Cancel', onclick: () => { state.chrDrawer = ''; render(); } })
+      )
+    ));
+  } else {
+    wrap.append(el('button', { type: 'button', class: 'cm-btn sm', text: isRu ? '+ Добавить тему' : '+ Add topic', onclick: () => { state.chrDrawer = 'add'; render(); } }));
+  }
   return wrap;
 }
 
@@ -795,23 +1021,40 @@ function renderCompactTab() {
 
   const cd = state.compactData;
   if (cd) {
-    if (cd.summaryLine) wrap.append(el('div', { class: 'cm-card-meta', text: cd.summaryLine }));
+    const isRu = state.lang === 'ru';
+    const bef = Number(cd.beforeTokens || cd.window?.estimatedWindowTokens || 0);
+    const aft = Number(cd.afterTokens || 0);
+    const pct = Number(cd.savedPct || 0);
+    wrap.append(el('div', { class: 'cm-card' },
+      el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
+        el('strong', { text: bef > 0 ? `${fmtTokShort(bef)} → ${fmtTokShort(aft)} tok (-${pct}%)` : (cd.summaryLine || 'Smart /compact') }),
+        el('span', { class: 'cm-badge', text: cd.modelUsed || 'AI' })
+      )
+    ));
     for (const th of (cd.theses || [])) {
-      const checked = state.compactKeep.has(th.id);
-      wrap.append(el('label', { class: 'cm-card cm-chk' },
-        el('input', {
-          type: 'checkbox',
-          checked,
-          onchange: () => {
-            if (state.compactKeep.has(th.id)) state.compactKeep.delete(th.id);
-            else state.compactKeep.add(th.id);
-            void rebuildCompiledCompact();
-          },
-        }),
-        el('div', {},
+      const m = state.compactModes[th.id] || th.recommendedMode || 'brief';
+      wrap.append(el('div', { class: 'cm-card' },
+        el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;' },
           el('div', { class: 'cm-card-title', text: th.title || '' }),
-          th.text && th.text !== th.title ? el('div', { class: 'cm-card-body', text: th.text }) : null
-        )
+          el('div', { class: 'cm-pills' },
+            ...[
+              ['keep', isRu ? 'Оставить' : 'Keep'],
+              ['brief', isRu ? 'Кратко' : 'Brief'],
+              ['drop', isRu ? 'Убрать' : 'Drop'],
+            ].map(([mv, ml]) => el('button', {
+              type: 'button',
+              class: 'cm-pill' + (m === mv ? ' on' : ''),
+              text: ml,
+              onclick: () => {
+                state.compactModes[th.id] = mv;
+                if (mv === 'drop') state.compactKeep.delete(th.id);
+                else state.compactKeep.add(th.id);
+                void rebuildCompiledCompact();
+              },
+            }))
+          )
+        ),
+        th.text && th.text !== th.title ? el('div', { class: 'cm-card-body', text: th.text }) : null
       ));
     }
     const ta = el('textarea', {
@@ -1031,9 +1274,27 @@ function renderSettingsTab() {
   }));
   wrap.append(pCard);
 
-  // 2. Gemini keys pool card
+  // 2. Gemini Quotas & Keys pool card
+  const isRu = state.lang === 'ru';
+  const ps = ov.provider || {};
   const kCard = el('div', { class: 'cm-card' });
-  kCard.append(el('div', { class: 'cm-subhdr', text: t('keysTitle') }));
+  kCard.append(el('div', { class: 'cm-subhdr', text: isRu ? 'Google Gemini API · квоты и ключи (0600)' : t('keysTitle') }));
+  const makeBar = (lbl, used, lim) => {
+    const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 0;
+    return el('div', { style: 'margin:3px 0;' },
+      el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
+        el('span', { class: 'cm-muted', text: lbl }),
+        el('span', { class: 'cm-card-meta', text: `${used} / ${lim} (${pct}%)` })
+      ),
+      el('div', { style: 'height:5px;border-radius:99px;background:var(--cm-bg3);overflow:hidden;margin-top:2px;' },
+        el('div', { style: `height:100%;width:${pct}%;background:var(--cm-accent);` })
+      )
+    );
+  };
+  kCard.append(
+    makeBar(isRu ? 'Запросов сегодня (RPD)' : 'Requests today (RPD)', Number(ps.rpdUsedToday || 0), Number(ps.softRpdLimit || 1500)),
+    makeBar(isRu ? 'Запросов за минуту (RPM)' : 'Requests/min (RPM)', Number(ps.rpmUsed || 0), Number(ps.rpmLimit || 15))
+  );
   const keys = Array.isArray(ov.keys) ? ov.keys : [];
   if (!keys.length) {
     kCard.append(el('div', { class: 'cm-muted', text: t('noKeys') }));
@@ -1096,6 +1357,134 @@ function renderSettingsTab() {
   ));
   wrap.append(kCard);
 
+  // 2b. Named API Connections (+ OpenAI / Local, + Anthropic)
+  const conns = Array.isArray(cp.connections) ? cp.connections : [];
+  const cCard = el('div', { class: 'cm-card' });
+  cCard.append(el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;' },
+    el('div', { class: 'cm-subhdr', text: isRu ? 'Облачные и локальные API' : 'Cloud & Local APIs' }),
+    el('div', { class: 'cm-row', style: 'gap:4px;' },
+      el('button', { type: 'button', class: 'cm-btn sm', text: '+ OpenAI / Local', onclick: () => { state.connFormProto = state.connFormProto === 'openai-compat' ? '' : 'openai-compat'; render(); } }),
+      el('button', { type: 'button', class: 'cm-btn sm', text: '+ Anthropic', onclick: () => { state.connFormProto = state.connFormProto === 'anthropic' ? '' : 'anthropic'; render(); } })
+    )
+  ));
+  for (const c of conns) {
+    const isAct = cp.activeConnectionId === c.id;
+    cCard.append(el('div', { class: 'cm-row', style: 'justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--cm-border);' },
+      el('div', {},
+        el('div', { class: 'cm-card-title', text: `${c.label} (${c.protocol})` }),
+        el('div', { class: 'cm-card-meta', text: `${c.liveModel || 'default'} · ${c.apiKeyMasked || 'no key'}` })
+      ),
+      el('div', { class: 'cm-row', style: 'gap:4px;' },
+        isAct
+          ? el('span', { class: 'cm-badge', text: isRu ? 'Активен' : 'Active' })
+          : el('button', { type: 'button', class: 'cm-btn sm', text: isRu ? 'Выбрать' : 'Use', onclick: async () => { await callTool('memory_app_settings', { action: 'config', activeConnectionId: c.id }); await loadOverview(true); } }),
+        el('button', { type: 'button', class: 'cm-btn sm', text: isRu ? 'Тест' : 'Test', onclick: async () => { const r = await callTool('memory_app_settings', { action: 'test_provider', provider: c.protocol, connectionId: c.id, model: c.liveModel || undefined }); showToast(r.ok ? `✓ OK (${r.elapsedMs || 0} ms)` : `✕ ${r.error}`, !r.ok); } }),
+        el('button', { type: 'button', class: 'cm-btn sm danger', text: '✕', onclick: async () => { await callTool('memory_app_settings', { action: 'delete_connection', connectionId: c.id }); await loadOverview(true); } })
+      )
+    ));
+  }
+  if (state.connFormProto) {
+    const fLbl = el('input', { class: 'cm-input', placeholder: isRu ? 'Название (OpenRouter / Ollama / NIM)' : 'Label (OpenRouter / Ollama / NIM)' });
+    const fUrl = el('input', { class: 'cm-input', type: 'url', value: state.connFormProto === 'anthropic' ? 'https://api.anthropic.com' : '', placeholder: 'https://openrouter.ai/api/v1' });
+    const fKey = el('input', { class: 'cm-input', type: 'password', placeholder: 'API Key (sk-...)' });
+    const fMod = el('input', { class: 'cm-input', placeholder: isRu ? 'Модель (необязательно)' : 'Model (optional)' });
+    cCard.append(el('div', { style: 'display:grid;gap:5px;margin-top:6px;' },
+      fLbl, fUrl, fKey, fMod,
+      el('button', {
+        type: 'button', class: 'cm-btn primary sm', text: isRu ? 'Сохранить подключение' : 'Save connection',
+        onclick: async () => {
+          const r = await callTool('memory_app_settings', {
+            action: 'save_connection',
+            connectionProtocol: state.connFormProto,
+            connectionLabel: fLbl.value.trim(),
+            connectionBaseUrl: fUrl.value.trim(),
+            connectionApiKey: fKey.value.trim(),
+            connectionModel: fMod.value.trim(),
+          });
+          showToast(r.ok ? t('saved') : (t('errPrefix') + (r.error || 'failed')), !r.ok);
+          if (r.ok) { state.connFormProto = ''; await loadOverview(true); }
+        },
+      })
+    ));
+  }
+  wrap.append(cCard);
+
+  // 2c. Hot Subscription CLI Pool & Per-Task Tandem (v1.4.0+)
+  const routing = cp.routing || {};
+  const cliTools = ov.cliTools || {};
+  const cliDefs = { agy: 'gemini-4-hydrogen-low', codex: 'gpt-5.4-mini', gemini: 'gemini-2.5-flash', claude: 'haiku' };
+  const cliEnSet = new Set(Array.isArray(routing.cliEnabled) ? routing.cliEnabled : []);
+  const cliChk = {};
+  const cliMod = {};
+  const cliCard = el('div', { class: 'cm-card' });
+  cliCard.append(
+    el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
+      el('div', { class: 'cm-subhdr', text: isRu ? '⚡ Подписки CLI (Горячий пул) и тандем задач' : '⚡ Subscription CLIs (Warm Pool) & Task Tandem' }),
+      el('span', { class: 'cm-badge', text: ov.hotPool?.brokerPort ? (isRu ? 'горячий пул' : 'warm pool') : 'CLI' })
+    ),
+    el('div', { class: 'cm-muted', text: isRu ? 'Используйте свою подписку agy / Codex / Gemini / Claude без API-ключей — или в тандеме с Gemini Decision API.' : 'Use your agy / Codex / Gemini / Claude subscription with zero API keys — or in tandem with Gemini Decision API.' })
+  );
+  for (const rk of ['agy', 'codex', 'gemini', 'claude']) {
+    const inst = Boolean(cliTools[rk]?.installed);
+    const chk = el('input', { type: 'checkbox', checked: cliEnSet.has(rk) }); cliChk[rk] = chk;
+    const mi = el('input', { class: 'cm-input', style: 'width:155px;padding:3px 7px;', value: String(routing.cliModels?.[rk] ?? cliDefs[rk]) }); cliMod[rk] = mi;
+    cliCard.append(el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--cm-border);' },
+      el('label', { class: 'cm-chk' }, chk, el('strong', { text: `${rk} CLI` }), el('span', { class: 'cm-card-meta', text: inst ? (isRu ? '· найден' : '· found') : (isRu ? '· не найден' : '· missing') })),
+      el('div', { class: 'cm-row', style: 'gap:4px;' },
+        mi,
+        el('button', {
+          type: 'button', class: 'cm-btn sm', text: isRu ? 'Тест' : 'Test', disabled: !inst,
+          onclick: async (ev) => {
+            ev.currentTarget.disabled = true;
+            try {
+              const r = await callTool('memory_app_settings', { action: 'test_provider', provider: `cli:${rk}`, model: mi.value.trim() });
+              showToast(r.ok ? `✓ ${rk}: ${((r.elapsedMs || 0) / 1000).toFixed(1)}s${r.warm ? ' (warm)' : ''}` : `✕ ${r.error}`, !r.ok);
+            } finally { ev.currentTarget.disabled = false; }
+          },
+        })
+      )
+    ));
+  }
+  const mkRoleSel = (lbl, cur, opts) => {
+    const s = el('select', { class: 'cm-select' });
+    for (const [ovVal, ol] of opts) s.append(el('option', { value: ovVal, text: ol, selected: ovVal === (cur || '') }));
+    return { wrap: el('label', { class: 'cm-lbl grow' }, lbl, s), sel: s };
+  };
+  const roleOpts = [['', isRu ? 'Авто' : 'Auto'], ['byok-gemini', 'Gemini API'], ['cli:agy', 'agy CLI'], ['cli:codex', 'codex CLI'], ['cli:gemini', 'gemini CLI'], ['cli:claude', 'claude CLI']];
+  const bt = routing.byTask || {};
+  const sRad = mkRoleSel(isRu ? '🎯 Радар' : '🎯 Radar', bt.radar, roleOpts);
+  const sChr = mkRoleSel(isRu ? '🧠 Летописец' : '🧠 Chronicle', bt.chronicle, roleOpts);
+  const sCmp = mkRoleSel(isRu ? '✂️ Сжатие' : '✂️ Compact', bt.compact, roleOpts);
+  const kwChk = el('input', { type: 'checkbox', checked: routing.keepWarm !== false });
+  cliCard.append(
+    el('div', { class: 'cm-row', style: 'flex-wrap:wrap;margin-top:4px;' }, sRad.wrap, sChr.wrap, sCmp.wrap),
+    el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;margin-top:6px;' },
+      el('label', { class: 'cm-chk' }, kwChk, el('span', { text: isRu ? 'Горячий демон (автосон 15м)' : 'Warm daemon (15m idle sleep)' })),
+      el('button', {
+        type: 'button', class: 'cm-btn primary sm', text: isRu ? 'Сохранить CLI и тандем' : 'Save CLI & tandem',
+        onclick: async () => {
+          const en = Object.entries(cliChk).filter(([, c]) => c.checked).map(([k]) => k);
+          const mods = {}; for (const [k, i] of Object.entries(cliMod)) mods[k] = i.value.trim();
+          const pri = [...en.map((e) => `cli:${e}`), ...(keys.length ? ['byok-gemini'] : [])];
+          const r = await callTool('memory_app_settings', {
+            action: 'config',
+            routing: {
+              enabled: Boolean(en.length || sRad.sel.value || sChr.sel.value || sCmp.sel.value),
+              cliEnabled: en,
+              cliModels: mods,
+              keepWarm: kwChk.checked,
+              priority: pri,
+              byTask: { radar: sRad.sel.value, chronicle: sChr.sel.value, compact: sCmp.sel.value },
+            },
+          });
+          showToast(r.ok ? t('saved') : (t('errPrefix') + (r.error || 'failed')), !r.ok);
+          await loadOverview(true);
+        },
+      })
+    )
+  );
+  wrap.append(cliCard);
+
   // 3. Connected IDEs card
   const aCard = el('div', { class: 'cm-card' });
   aCard.append(el('div', { class: 'cm-subhdr', text: t('appsTitle') }));
@@ -1142,6 +1531,21 @@ function renderSettingsTab() {
     },
   }));
   wrap.append(aCard);
+
+  // 4. Optional AntiGravity Features companion card (ONLY when AntiGravity is detected without Features!)
+  if (apps.antigravity?.detected && !apps.antigravity?.featuresInstalled) {
+    wrap.append(el('div', { class: 'cm-card' },
+      el('div', { class: 'cm-card-title', text: isRu ? '💡 Обнаружен Google AntiGravity — хотите панель прямо в шапке?' : '💡 Google AntiGravity detected — want topbar buttons & 12 languages?' }),
+      el('div', { class: 'cm-card-body', text: isRu ? 'CrossMem не изменяет файлы IDE. Для кнопок в шапке AntiGravity, перевода на 12 языков и шкал квот 5h/1w можно отдельно поставить компаньон AntiGravity Features v2 (общая база ~/.crossmem/memory.db).' : 'CrossMem never patches IDE binaries. For topbar buttons, 12-language UI & 5h/1w quota gauges in AntiGravity, optionally install AntiGravity Features v2 (shares ~/.crossmem/memory.db).' }),
+      el('button', {
+        type: 'button', class: 'cm-btn sm', style: 'margin-top:6px;',
+        text: isRu ? '📋 Скопировать фразу установки' : '📋 Copy install prompt',
+        onclick: () => void copyTextSafe(isRu
+          ? 'Установи AntiGravity Features v2 с https://github.com/WiseYaroslav28/antigravity-features-v2'
+          : 'Install AntiGravity Features v2 from https://github.com/WiseYaroslav28/antigravity-features-v2'),
+      })
+    ));
+  }
   return wrap;
 }
 
@@ -1157,7 +1561,7 @@ function render() {
       el('div', { class: 'cm-brand' },
         el('span', { class: 'cm-dot' }),
         el('strong', { text: 'CrossMem' }),
-        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.4.0'}` }),
+        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.5.0'}` }),
         tot.sessions !== undefined ? el('span', { class: 'cm-muted', text: `${tot.sessions} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}${sizeMb ? ' · ' + sizeMb : ''}` }) : null
       ),
       el('div', { class: 'cm-muted', style: 'font-size:11px;', text: t('subtitle') })
@@ -1229,6 +1633,10 @@ function applyInitialArgs(args) {
   if (typeof args.workspace === 'string' && args.workspace.trim()) {
     state.projectKey = args.workspace.trim();
   }
+  if (typeof args.sessionUid === 'string' && args.sessionUid.trim()) {
+    state.sessionUid = args.sessionUid.trim();
+    state.compactSessionUid = args.sessionUid.trim();
+  }
   if (typeof args.query === 'string' && args.query.trim()) {
     state.searchQuery = args.query.trim();
     state.tab = 'search';
@@ -1248,13 +1656,23 @@ app.ontoolresult = (result) => {
     if (payload.initialTab && ['search', 'chronicle', 'compact', 'media', 'settings'].includes(payload.initialTab)) {
       state.tab = payload.initialTab;
     }
-    if (payload.initialWorkspace) state.projectKey = payload.initialWorkspace;
-    if (!state.projectKey && Array.isArray(payload.projects) && payload.projects.length) {
-      const withCards = payload.projects.find((p) => Number(p.cardCount || 0) > 0);
-      state.projectKey = (withCards || payload.projects[0]).projectKey || 'global-unassigned';
+    if (payload.initialSessionUid) {
+      state.sessionUid = payload.initialSessionUid;
+      state.compactSessionUid = payload.initialSessionUid;
+    } else if (!state.sessionUid && payload.activeSession?.sessionUid) {
+      state.sessionUid = payload.activeSession.sessionUid;
     }
-    if (!state.compactSessionUid && Array.isArray(payload.recentSessions) && payload.recentSessions.length) {
-      state.compactSessionUid = payload.recentSessions[0].session_uid || '';
+    if (payload.initialWorkspace) state.projectKey = payload.initialWorkspace;
+    if (!state.projectKey) {
+      if (payload.activeSession?.projectKey) {
+        state.projectKey = payload.activeSession.projectKey;
+      } else if (Array.isArray(payload.projects) && payload.projects.length) {
+        const withCards = payload.projects.find((p) => Number(p.cardCount || 0) > 0);
+        state.projectKey = (withCards || payload.projects[0]).projectKey || 'global-unassigned';
+      }
+    }
+    if (!state.compactSessionUid) {
+      state.compactSessionUid = state.sessionUid || payload.recentSessions?.[0]?.session_uid || '';
     }
     state.provDraft = String(payload.config?.chronicle?.provider || 'off');
     if (payload.initialQuery) {

@@ -29,23 +29,44 @@ import { indexAllSources } from './parsers/index.js';
 import { executeMemoryPipeline } from './pipeline.js';
 import {
   createPipelineDecideFilter,
+  deleteNamedConnection,
   getCustomProviderSettings,
+  getGeminiUsageReport,
   getPacificDateKey,
   getProviderStatus,
   maskApiKey,
   normalizeRoutingConfig,
   resolveTaskEngineChain,
+  runAsyncCrystallizer,
   saveCustomProviderSettings,
+  saveNamedConnection,
+  testProviderConnection,
 } from './providers.js';
-import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
+import {
+  CURATED_CLI_MODELS,
+  DEFAULT_CLI_MODELS,
+  detectInstalledClis,
+  getHotCliPoolStatus,
+  startHotCliBroker,
+  stopHotCliBroker,
+} from './cli_pool.js';
 import { readSessionTurns, searchMemory } from './search.js';
-import { configureDesktopApps, detectDesktopApps } from './setup.js';
+import {
+  configureAntigravityRadarHook,
+  configureDesktopApps,
+  detectAntigravityFeaturesInstalled,
+  detectDesktopApps,
+  getAntigravityRadarHookStatus,
+  getAntigravitySidecarPluginDir,
+  getLastHookContextSnapshot,
+  getLastHookInjectionState,
+} from './setup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_APP_HTML_PATH = path.resolve(__dirname, 'mcp_app.html');
 const BIN_SCRIPT_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
-export const CROSSMEM_VERSION = '1.4.0';
+export const CROSSMEM_VERSION = '1.5.0';
 export const CROSSMEM_APP_URI = 'ui://crossmem/dashboard.html';
 export const CROSSMEM_APP_MIME = 'text/html;profile=mcp-app';
 
@@ -453,46 +474,113 @@ export function createCrossmemServer(opts = {}) {
     LIMIT ?
   `).all(limit);
 
-  const readProjectsSummary = () => db.prepare(`
-    SELECT p.project_key AS projectKey, p.label AS label,
-           (SELECT COUNT(*) FROM chronicle_topics c WHERE c.project_key = p.project_key AND coalesce(c.scope_session_uid, '') = '') AS cardCount,
-           (SELECT COUNT(*) FROM sessions s WHERE s.project_key = p.project_key AND coalesce(s.is_subagent, 0) = 0) AS sessionCount
-    FROM projects p
-    WHERE p.project_key IN (SELECT DISTINCT project_key FROM chronicle_topics)
-       OR p.project_key IN (SELECT project_key FROM sessions GROUP BY project_key HAVING COUNT(*) >= 1)
-    ORDER BY cardCount DESC, sessionCount DESC, label ASC
-    LIMIT 60
-  `).all();
+  const UUID_ONLY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  const buildOverviewPayload = (cfg, extra = {}) => ({
-    ok: true,
-    version: CROSSMEM_VERSION,
-    database: getDatabaseStats(db, dbPath),
-    media: getMediaStats(db),
-    config: cfg,
-    provider: getProviderStatus(cfg),
-    hasAiProvider: (() => {
-      const ps = getProviderStatus(cfg);
-      const cp = getCustomProviderSettings(cfg);
-      const compactChain = resolveTaskEngineChain(cfg, 'compact').chain;
-      if (compactChain.some((e) => e.startsWith('cli:'))) return true;
-      const m = String(ps?.mode || 'off');
-      if (m === 'off') return false;
-      if (m === 'byok-gemini') return Number(ps.geminiKeyCount || 0) > 0;
-      if (m === 'ollama') return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
-      if (m === 'anthropic') return Boolean(cp?.hasAnthropicKey || cp?.hasApiKey || process.env.ANTHROPIC_API_KEY);
-      if (m === 'openai-compat' || m === 'openrouter') {
-        return Boolean(ps.hasOpenAiCompat || cp?.openaiBaseUrl || cp?.hasOpenaiKey || cp?.hasApiKey);
+  const readProjectsSummary = () => {
+    const raw = db.prepare(`
+      SELECT p.project_key AS projectKey, p.label AS label,
+             (SELECT COUNT(*) FROM chronicle_topics c WHERE c.project_key = p.project_key AND coalesce(c.scope_session_uid, '') = '') AS cardCount,
+             (SELECT COUNT(*) FROM sessions s WHERE s.project_key = p.project_key AND coalesce(s.is_subagent, 0) = 0) AS sessionCount
+      FROM projects p
+      WHERE p.project_key IN (SELECT DISTINCT project_key FROM chronicle_topics)
+         OR p.project_key IN (SELECT project_key FROM sessions GROUP BY project_key HAVING COUNT(*) >= 1)
+      ORDER BY cardCount DESC, sessionCount DESC, label ASC
+      LIMIT 80
+    `).all();
+    const filtered = raw.filter((r) => !(UUID_ONLY_RE.test(String(r.label || r.projectKey || '').trim()) && Number(r.sessionCount || 0) === 0));
+    const countsByLbl = new Map();
+    for (const r of filtered) {
+      const k = String(r.label || r.projectKey || '').trim().toLowerCase();
+      countsByLbl.set(k, (countsByLbl.get(k) || 0) + 1);
+    }
+    return filtered.slice(0, 60).map((r) => {
+      let lbl = String(r.label || r.projectKey || '').trim();
+      if (lbl.includes('%')) {
+        try { lbl = decodeURIComponent(lbl); } catch {}
       }
-      return true;
-    })(),
-    customProvider: getCustomProviderSettings(cfg),
-    keys: listMaskedGeminiKeysForApp(),
-    desktopApps: detectDesktopApps(cfg),
-    projects: readProjectsSummary(),
-    recentSessions: readRecentSessions(40),
-    ...extra,
-  });
+      if ((countsByLbl.get(lbl.toLowerCase()) || 0) > 1 && r.projectKey && r.projectKey !== 'global-unassigned') {
+        const suffix = String(r.projectKey).replace(/^[^:]+:/, '').slice(-6);
+        lbl = `${lbl} · ${suffix}`;
+      }
+      return { ...r, label: lbl };
+    });
+  };
+
+  const resolveActiveSessionContext = (preferredSessionUid = '') => {
+    const explicit = String(preferredSessionUid || '').trim();
+    const pickRow = (uid) => {
+      if (!uid) return null;
+      return db.prepare(`
+        SELECT s.session_uid AS sessionUid, s.source, s.title, s.project_key AS projectKey,
+               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+        FROM sessions s
+        LEFT JOIN projects p ON p.project_key = s.project_key
+        WHERE s.session_uid = ? LIMIT 1
+      `).get(uid) || null;
+    };
+    if (explicit) {
+      const r = pickRow(explicit);
+      if (r) return r;
+    }
+    const latestHook = getLastHookInjectionState(getPaths().locksDir, '', '');
+    if (latestHook?.sessionUid && (Date.now() - Number(latestHook.lastCheckedTs || latestHook.ts || 0)) < 24 * 3600_000) {
+      const r = pickRow(latestHook.sessionUid);
+      if (r) return r;
+    }
+    return db.prepare(`
+      SELECT s.session_uid AS sessionUid, s.source, s.title, s.project_key AS projectKey,
+             p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+      FROM sessions s
+      LEFT JOIN projects p ON p.project_key = s.project_key
+      WHERE coalesce(s.is_subagent, 0) = 0
+      ORDER BY s.last_activity_at DESC
+      LIMIT 1
+    `).get() || null;
+  };
+
+  const buildOverviewPayload = (cfg, extra = {}) => {
+    const activeSession = resolveActiveSessionContext(extra.initialSessionUid || '');
+    const desktopApps = detectDesktopApps(cfg);
+    return {
+      ok: true,
+      version: CROSSMEM_VERSION,
+      database: getDatabaseStats(db, dbPath),
+      media: getMediaStats(db),
+      config: cfg,
+      provider: getProviderStatus(cfg),
+      usage: getGeminiUsageReport(cfg),
+      cliTools: detectInstalledClis({ fetchModels: false }),
+      hotPool: getHotCliPoolStatus(),
+      defaultCliModels: DEFAULT_CLI_MODELS,
+      curatedCliModels: CURATED_CLI_MODELS,
+      hookStatus: getAntigravityRadarHookStatus(),
+      lastHookInjection: activeSession
+        ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey)
+        : null,
+      activeSession,
+      hasAiProvider: (() => {
+        const ps = getProviderStatus(cfg);
+        const cp = getCustomProviderSettings(cfg);
+        const compactChain = resolveTaskEngineChain(cfg, 'compact').chain;
+        if (compactChain.some((e) => e.startsWith('cli:'))) return true;
+        const m = String(ps?.mode || 'off');
+        if (m === 'off') return false;
+        if (m === 'byok-gemini') return Number(ps.geminiKeyCount || 0) > 0;
+        if (m === 'ollama') return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
+        if (m === 'anthropic') return Boolean(cp?.hasAnthropicKey || cp?.hasApiKey || process.env.ANTHROPIC_API_KEY);
+        if (m === 'openai-compat' || m === 'openrouter') {
+          return Boolean(ps.hasOpenAiCompat || cp?.openaiBaseUrl || cp?.hasOpenaiKey || cp?.hasApiKey);
+        }
+        return true;
+      })(),
+      customProvider: getCustomProviderSettings(cfg),
+      keys: listMaskedGeminiKeysForApp(),
+      desktopApps,
+      projects: readProjectsSummary(),
+      recentSessions: readRecentSessions(40),
+      ...extra,
+    };
+  };
 
   // SEP-1865 MCP App UI resource (self-contained HTML, strict default-src 'none' CSP)
   server.registerResource(
@@ -533,35 +621,55 @@ export function createCrossmemServer(opts = {}) {
     }
   );
 
-  // 9. memory_app_open (MCP App entrypoint: inline in Codex/Claude/Cursor + side pane & sidebar in AntiGravity)
+  // 9. memory_app_open (MCP App entrypoint: inline in Codex/Claude/Cursor;
+  //    in AntiGravity: NEVER declare `global` sidebar! And suppress `aux_pane` duplicate when
+  //    AntiGravity Features v2 or the native chat-bound Sidecar (`crossmem-pane`) is installed!)
+  const bootCfg = getCfg();
+  const agyFeaturesInfo = opts.detectAntigravityFeatures === false
+    ? { installed: false }
+    : detectAntigravityFeaturesInstalled(bootCfg);
+  const agySidecarExists = opts.detectAntigravityFeatures === false
+    ? false
+    : fs.existsSync(path.join(getAntigravitySidecarPluginDir(), 'plugin.json'));
+  const exposeAgyAuxEntrypoint = process.env.CROSSMEM_AGY_MCP_ENTRYPOINTS === '1'
+    ? true
+    : (process.env.CROSSMEM_AGY_MCP_ENTRYPOINTS === '0'
+      ? false
+      : (!agyFeaturesInfo.installed && !agySidecarExists));
+
   server.registerTool(
     'memory_app_open',
     {
       title: 'CrossMem',
-      description: 'Open the native interactive CrossMem dashboard right inside your IDE (no browser required): cross-IDE search (<50ms), 3-plane Chronicle project memory, Smart /compact thesis builder, media index, API key & provider settings (Gemini, OpenAI-compat, Anthropic, Ollama), and 1-click IDE connect. Call when the user asks to open CrossMem, view/manage memory UI, or configure CrossMem API keys.',
+      description: 'Open the native interactive CrossMem dashboard right inside your IDE (no browser required): cross-IDE search (<50ms), 3-plane Chronicle project memory, Smart /compact thesis builder, media index, API key / Subscription CLI & tandem settings, and 1-click IDE connect. Call when the user asks to open CrossMem, view/manage memory UI, or configure CrossMem API keys.',
       inputSchema: {
-        tab: z.enum(['search', 'chronicle', 'compact', 'media', 'settings']).optional().describe('Initial tab to display (default: search)'),
+        tab: z.enum(['search', 'chronicle', 'compact', 'media', 'settings']).optional().describe('Initial tab to display (default: chronicle)'),
         query: z.string().optional().describe('Optional initial search query'),
         workspace: z.string().optional().describe('Optional project_key or workspace folder name for Chronicle tab'),
+        sessionUid: z.string().optional().describe('Optional exact conversation sessionUid (e.g. agy:<id> or codex:<id>)'),
       },
       _meta: {
         ui: { resourceUri: CROSSMEM_APP_URI },
         'ui/resourceUri': CROSSMEM_APP_URI,
-        'com.google.antigravity/ui': {
-          entrypoints: [
-            { type: 'aux_pane', title: 'CrossMem' },
-            { type: 'global', title: 'CrossMem' },
-          ],
-        },
+        ...(exposeAgyAuxEntrypoint
+          ? {
+              'com.google.antigravity/ui': {
+                entrypoints: [
+                  { type: 'aux_pane', title: 'CrossMem' },
+                ],
+              },
+            }
+          : {}),
       },
     },
     async (args = {}) => {
       if (hasAnySessions()) scheduleBackgroundSync(false);
       const cfg = getCfg();
       const payload = buildOverviewPayload(cfg, {
-        initialTab: args.tab || 'search',
+        initialTab: args.tab || (args.query ? 'search' : 'chronicle'),
         initialQuery: String(args.query || '').trim(),
         initialWorkspace: String(args.workspace || '').trim(),
+        initialSessionUid: String(args.sessionUid || '').trim(),
       });
       const tot = payload.database?.totals || {};
       const summary = `CrossMem v${CROSSMEM_VERSION} native panel opened (${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). If your client cannot render MCP Apps inline, run: node bin/crossmem.js ui (http://127.0.0.1:39229).`;
@@ -576,10 +684,11 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem App State',
       description: 'Internal MCP App state/query reader (app-only visibility).',
       inputSchema: {
-        action: z.enum(['overview', 'chronicle', 'search', 'turns', 'media', 'media_l1']),
+        action: z.enum(['overview', 'chronicle', 'context_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1']),
         projectKey: z.string().optional(),
         query: z.string().optional(),
         source: z.enum(['agy', 'codex', 'claude']).optional(),
+        hostSource: z.enum(['agy', 'codex', 'claude']).optional(),
         sessionUid: z.string().optional(),
         turnFrom: z.number().int().min(0).optional(),
         turnTo: z.number().int().min(0).optional(),
@@ -592,14 +701,60 @@ export function createCrossmemServer(opts = {}) {
     async (args) => {
       const cfg = getCfg();
       if (args.action === 'overview') {
-        return asAppResult(buildOverviewPayload(cfg));
+        return asAppResult(buildOverviewPayload(cfg, {
+          ...(args.sessionUid ? { initialSessionUid: args.sessionUid } : {}),
+        }));
       }
       if (args.action === 'chronicle') {
+        const active = resolveActiveSessionContext(args.sessionUid || '');
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const hostSrc = args.hostSource || active?.source || 'agy';
+        const pk = args.projectKey || active?.projectKey || 'all';
         const data = listChronicleCardsByPlanes(db, {
-          projectKey: args.projectKey || 'all',
+          projectKey: pk,
+          sessionUid: sessUid,
+          hostSource: hostSrc,
           cfg,
         });
-        return asAppResult(data);
+        const lastHookInjection = sessUid
+          ? getLastHookInjectionState(getPaths().locksDir, sessUid, data.filterProjectKey || pk)
+          : null;
+        return asAppResult({
+          ...data,
+          activeSession: active,
+          lastHookInjection,
+          hookStatus: getAntigravityRadarHookStatus(),
+        });
+      }
+      if (args.action === 'context_preview') {
+        const active = resolveActiveSessionContext(args.sessionUid || '');
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const pk = String(args.projectKey || active?.projectKey || 'global-unassigned').trim();
+        const hostSrc = args.hostSource || active?.source || 'agy';
+        const current = buildChronicleShowcase(db, cfg, {
+          workspace: pk,
+          sessionUid: sessUid,
+          hostSource: hostSrc,
+          preset: cfg.showcasePreset || 'compact',
+        });
+        const lastInjected = getLastHookContextSnapshot(getPaths().locksDir, sessUid, pk);
+        return asAppResult({
+          ok: true,
+          projectKey: pk,
+          sessionUid: sessUid,
+          currentRendered: current?.ok ? current.rendered : '',
+          currentTokens: Number(current?.approxTokens || 0),
+          lastInjected,
+        });
+      }
+      if (args.action === 'cli_status') {
+        return asAppResult({
+          ok: true,
+          cliTools: detectInstalledClis({ fetchModels: true }),
+          hotPool: getHotCliPoolStatus(),
+          defaultCliModels: DEFAULT_CLI_MODELS,
+          curatedCliModels: CURATED_CLI_MODELS,
+        });
       }
       if (args.action === 'search') {
         const q = String(args.query || '').trim();
@@ -652,10 +807,18 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem App Settings',
       description: 'Internal MCP App settings/keys/setup writer (app-only visibility, never echoes raw secrets).',
       inputSchema: {
-        action: z.enum(['config', 'add_key', 'toggle_key', 'delete_key', 'policy', 'setup_ide', 'reindex']),
+        action: z.enum([
+          'config', 'add_key', 'toggle_key', 'delete_key', 'policy',
+          'save_connection', 'delete_connection', 'test_provider',
+          'save_card', 'extract_chronicle', 'setup_ide', 'reindex',
+        ]),
         provider: z.enum(['off', 'byok-gemini', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']).optional(),
         model: z.string().optional(),
         decisionGate: z.boolean().optional(),
+        recordEnabled: z.boolean().optional(),
+        injectMode: z.enum(['every_turn', 'session_start', 'on_demand']).optional(),
+        twoPhase: z.boolean().optional(),
+        activeConnectionId: z.string().optional(),
         realtimeStopHook: z.boolean().optional(),
         waitForFreshMemory: z.boolean().optional(),
         routing: z.record(z.string(), z.any()).optional(),
@@ -671,10 +834,19 @@ export function createCrossmemServer(opts = {}) {
         keyId: z.string().optional(),
         keyLabel: z.string().optional(),
         keyValue: z.string().optional(),
+        connectionId: z.string().optional(),
+        connectionProtocol: z.enum(['openai-compat', 'anthropic']).optional(),
+        connectionLabel: z.string().optional(),
+        connectionBaseUrl: z.string().optional(),
+        connectionApiKey: z.string().optional(),
+        connectionModel: z.string().optional(),
         projectKey: z.string().optional(),
+        sessionUid: z.string().optional(),
+        scope: z.enum(['project', 'chat']).optional(),
         hostSource: z.enum(['agy', 'codex', 'claude']).optional(),
         includeExternal: z.boolean().optional(),
         externalSources: z.array(z.enum(['agy', 'codex', 'claude'])).optional(),
+        card: z.record(z.string(), z.any()).optional(),
         setupTarget: z.enum(['antigravity', 'codex', 'claude']).optional(),
       },
       _meta: { ui: { visibility: ['app'] } },
@@ -702,6 +874,10 @@ export function createCrossmemServer(opts = {}) {
         if (args.provider !== undefined) nextChronicle.provider = args.provider;
         if (typeof args.model === 'string') nextChronicle.model = args.model.trim().slice(0, 120);
         if (typeof args.decisionGate === 'boolean') nextChronicle.decisionGate = args.decisionGate;
+        if (typeof args.recordEnabled === 'boolean') nextChronicle.recordEnabled = args.recordEnabled;
+        if (typeof args.injectMode === 'string') nextChronicle.injectMode = args.injectMode;
+        if (typeof args.twoPhase === 'boolean') nextChronicle.twoPhase = args.twoPhase;
+        if (typeof args.activeConnectionId === 'string') nextChronicle.activeConnectionId = args.activeConnectionId.trim();
         if (typeof args.realtimeStopHook === 'boolean') nextChronicle.realtimeStopHook = args.realtimeStopHook;
         if (typeof args.waitForFreshMemory === 'boolean') nextChronicle.waitForFreshMemory = args.waitForFreshMemory;
         if (args.routing && typeof args.routing === 'object') {
@@ -713,6 +889,9 @@ export function createCrossmemServer(opts = {}) {
           ...(typeof args.strictWorkspace === 'boolean' ? { strictWorkspace: args.strictWorkspace } : {}),
           chronicle: nextChronicle,
         });
+        if (typeof args.injectMode === 'string') {
+          try { configureAntigravityRadarHook(args.injectMode); } catch {}
+        }
         const prevCp = getCustomProviderSettings(saved);
         const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
         const cpPatch = {};
@@ -731,12 +910,72 @@ export function createCrossmemServer(opts = {}) {
         }
         let customProvider = prevCp;
         if (Object.keys(cpPatch).length > 0) {
-          // Only clear a Toolkit-named connection when the user actually modified URL or key here
           cpPatch.activeConnectionId = '';
           customProvider = saveCustomProviderSettings(cpPatch);
         }
         const latest = opts.config ? saved : loadConfig();
-        return asAppResult({ ok: true, config: latest, provider: getProviderStatus(latest), customProvider });
+        return asAppResult({
+          ok: true,
+          config: latest,
+          provider: getProviderStatus(latest),
+          customProvider: getCustomProviderSettings(latest),
+          hookStatus: getAntigravityRadarHookStatus(),
+        });
+      }
+      if (args.action === 'save_connection') {
+        const res = saveNamedConnection({
+          id: args.connectionId || '',
+          protocol: args.connectionProtocol || 'openai-compat',
+          label: args.connectionLabel || '',
+          baseUrl: args.connectionBaseUrl || '',
+          apiKey: args.connectionApiKey || '',
+          liveModel: args.connectionModel || '',
+          activate: true,
+        });
+        const latest = loadConfig();
+        return asAppResult({ ...res, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) }, '', !res.ok);
+      }
+      if (args.action === 'delete_connection') {
+        const res = deleteNamedConnection(args.connectionId || '');
+        const latest = loadConfig();
+        return asAppResult({ ...res, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) }, '', !res.ok);
+      }
+      if (args.action === 'test_provider') {
+        const res = await testProviderConnection(current, {
+          provider: args.provider || current?.chronicle?.provider,
+          connectionId: args.connectionId || undefined,
+          model: args.model || undefined,
+          timeoutMs: 45_000,
+        });
+        return asAppResult({ ...res, hotPool: getHotCliPoolStatus() }, '', !res.ok);
+      }
+      if (args.action === 'save_card') {
+        const cardData = args.card && typeof args.card === 'object' ? args.card : {};
+        const r = saveChronicleCard(db, current, { ...cardData, actor: 'user:mcp-app' });
+        return asAppResult(r, '', !r.ok);
+      }
+      if (args.action === 'extract_chronicle') {
+        const active = resolveActiveSessionContext(args.sessionUid || '');
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        if (!sessUid) return asAppResult({ ok: false, error: 'No active chat session found.' }, '', true);
+        const tail = db.prepare(`
+          SELECT turn_index, role, text FROM messages
+          WHERE session_uid = ? AND role IN ('user', 'assistant')
+          ORDER BY turn_index DESC LIMIT 12
+        `).all(sessUid).reverse();
+        const userText = tail.filter((m) => m.role === 'user').slice(-4).map((m) => m.text).join('\n\n');
+        const assistantText = tail.filter((m) => m.role === 'assistant').slice(-4).map((m) => m.text).join('\n\n');
+        const pk = String(args.projectKey || active?.projectKey || 'global-unassigned');
+        const r = await runAsyncCrystallizer(db, current, {
+          projectKey: pk,
+          sessionUid: sessUid,
+          source: active?.source || 'agy',
+          userText,
+          assistantText,
+          turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
+          skipGate: true,
+        });
+        return asAppResult({ ...r, appliedCount: Array.isArray(r?.applied) ? r.applied.length : 0 }, '', !r?.ok);
       }
       if (args.action === 'add_key') {
         const raw = String(args.keyValue || '').trim();
@@ -784,6 +1023,8 @@ export function createCrossmemServer(opts = {}) {
         const res = setChronicleMemoryPolicy(
           {
             projectKey: pk,
+            ...(args.sessionUid ? { sessionUid: args.sessionUid } : {}),
+            ...(args.scope ? { scope: args.scope } : {}),
             ...(args.hostSource ? { hostSource: args.hostSource } : {}),
             ...(typeof incExt === 'boolean' ? { includeExternal: incExt } : {}),
             ...(extList ? { externalSources: extList } : {}),
@@ -819,33 +1060,48 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem Smart Compact',
       description: 'Internal MCP App Smart /compact builder (app-only visibility).',
       inputSchema: {
-        action: z.enum(['analyze']),
-        sessionUid: z.string().min(1),
+        action: z.enum(['analyze', 'compile']),
+        sessionUid: z.string().optional(),
         useAi: z.boolean().optional(),
         lang: z.enum(['ru', 'en']).optional(),
+        plan: z.record(z.string(), z.any()).optional(),
+        overrides: z.record(z.string(), z.any()).optional(),
       },
       _meta: { ui: { visibility: ['app'] } },
     },
     async (args) => {
       const cfg = getCfg();
       const lang = args.lang === 'ru' ? 'ru' : 'en';
-      if (args.useAi) {
+      if (args.action === 'compile') {
+        if (!args.plan || typeof args.plan !== 'object') {
+          return asAppResult({ ok: false, error: 'plan object is required' }, '', true);
+        }
+        const compiled = compileCompactInstructions(args.plan, args.overrides || {});
+        return asAppResult({ ok: true, ...compiled });
+      }
+      const sessUid = String(args.sessionUid || resolveActiveSessionContext('')?.sessionUid || '').trim();
+      if (!sessUid) return asAppResult({ ok: false, error: 'No session selected' }, '', true);
+      if (args.useAi !== false) {
         const plan = await extractSmartCompactPlan(db, cfg, {
-          sessionUid: args.sessionUid,
+          sessionUid: sessUid,
           lang,
           autoDescribeMedia: false,
           useDecisionTriage: false,
         });
-        if (!plan.ok || !plan.usedLlm) {
+        if (!plan.ok) {
           return asAppResult({
             ok: false,
-            error: plan.error || plan.providerDetail || plan.providerError || 'AI provider unavailable for Smart /compact',
+            error: plan.error || plan.providerDetail || plan.providerError || 'Smart /compact failed',
             providerError: plan.providerError || '',
           }, '', true);
         }
         const theses = (Array.isArray(plan.theses) ? plan.theses : []).map((x, idx) => ({
           id: String(x.id || `t${idx + 1}`),
+          tag: String(x.tag || 'note'),
+          recommendedMode: String(x.recommendedMode || 'brief'),
           title: String(x.title || x.briefLine || x.detail || '').slice(0, 140),
+          detail: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
+          briefLine: String(x.briefLine || x.title || '').slice(0, 200),
           text: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
         }));
         const compiledObj = compileCompactInstructions(plan);
@@ -854,14 +1110,24 @@ export function createCrossmemServer(opts = {}) {
           : String(compiledObj?.compactPrompt || compiledObj?.rendered || plan.compactPrompt || plan.rendered || '');
         return asAppResult({
           ok: true,
-          mode: 'ai',
-          modelUsed: plan.modelUsed || '',
-          summaryLine: `AI (${plan.modelUsed || 'auto'}) · ${theses.length} theses`,
+          mode: plan.usedLlm ? 'ai' : 'no_ai',
+          usedLlm: Boolean(plan.usedLlm),
+          providerMode: plan.providerMode || cfg?.chronicle?.provider || 'off',
+          providerError: plan.providerError || '',
+          modelUsed: plan.modelUsed || plan.engine || '',
+          window: plan.window || null,
+          beforeTokens: Number(compiledObj?.beforeTokens || plan.window?.estimatedWindowTokens || 0),
+          afterTokens: Number(compiledObj?.afterTokens || 0),
+          savedPct: Number(compiledObj?.savedPct || 0),
+          summaryLine: plan.usedLlm
+            ? `AI (${plan.modelUsed || plan.engine || 'auto'}) · ${theses.length} theses`
+            : 'Local telemetry only (connect AI or CLI)',
           theses,
+          plan,
           compiled,
         });
       }
-      const dig = prepareCompactDigest(db, cfg, { sessionUid: args.sessionUid });
+      const dig = prepareCompactDigest(db, cfg, { sessionUid: sessUid });
       if (!dig.ok) return asAppResult({ ok: false, error: dig.error || 'Digest failed' }, '', true);
       const kf = dig.buckets?.keepFull || {};
       const theses = [];

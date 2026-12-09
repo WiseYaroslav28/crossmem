@@ -76,12 +76,139 @@ function patchCodexToml(configTomlPath, command, args, dryRun = false) {
   return { changed: true, path: configTomlPath, backup };
 }
 
+const CROSSMEM_SIDECAR_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3A3.5 3.5 0 0 0 6 6.5a3 3 0 0 0-2.5 3A3.5 3.5 0 0 0 5 15.8V17a3 3 0 0 0 3 3h1.5V3Z"/><path d="M14.5 3A3.5 3.5 0 0 1 18 6.5a3 3 0 0 1 2.5 3A3.5 3.5 0 0 1 19 15.8V17a3 3 0 0 1-3 3h-1.5V3Z"/><path d="M9.5 9h5"/><path d="M9.5 14h5"/></svg>\n`;
+
+export function getAntigravitySidecarPluginDir(customHome = '') {
+  const home = customHome || os.homedir();
+  return path.join(home, '.gemini', 'config', 'plugins', 'crossmem-pane');
+}
+
+/**
+ * Detects whether AntiGravity Features v2 (Toolkit) is already installed on this machine
+ * by checking AntiGravity's MCP config (`antigravity-features-v2` entry) and verifying its folder.
+ */
+export function detectAntigravityFeaturesInstalled(cfg = loadConfig(), opts = {}) {
+  const home = opts.homedir || os.homedir();
+  const mcpCandidates = opts.mcpConfigPath
+    ? [opts.mcpConfigPath]
+    : (opts.homedir
+      ? [
+          path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+          path.join(home, '.gemini', 'config', 'mcp_config.json'),
+        ]
+      : [
+          discoverSourceLocations(cfg)?.agy?.mcpConfig || '',
+          path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+          path.join(home, '.gemini', 'config', 'mcp_config.json'),
+        ].filter(Boolean));
+
+  for (const cfgPath of new Set(mcpCandidates)) {
+    if (!fs.existsSync(cfgPath)) continue;
+    try {
+      const obj = JSON.parse(fs.readFileSync(cfgPath, 'utf8') || '{}');
+      const servers = obj?.mcpServers && typeof obj.mcpServers === 'object' ? obj.mcpServers : {};
+      for (const [name, def] of Object.entries(servers)) {
+        const args = Array.isArray(def?.args) ? def.args.map(String) : [];
+        const isFeaturesName = /antigravity-features/i.test(name);
+        const scriptArg = args.find((a) => /antigravity-features/i.test(a) && /\.m?js$/i.test(a));
+        if (!isFeaturesName && !scriptArg) continue;
+        const entryPath = scriptArg || args.find((a) => /\.m?js$/i.test(a)) || '';
+        const dir = entryPath ? path.dirname(path.resolve(entryPath)) : '';
+        if (dir && !fs.existsSync(dir)) continue;
+        let version = '';
+        if (dir) {
+          for (const vf of ['version.json', 'package.json']) {
+            try {
+              const p = path.join(dir, vf);
+              if (fs.existsSync(p)) {
+                const parsed = JSON.parse(fs.readFileSync(p, 'utf8') || '{}');
+                if (parsed?.version) { version = String(parsed.version).trim(); break; }
+              }
+            } catch {}
+          }
+        }
+        return { installed: true, version, dir, mcpConfig: cfgPath };
+      }
+    } catch {}
+  }
+  return { installed: false, version: '', dir: '', mcpConfig: '' };
+}
+
+/**
+ * Installs or cleanly removes the chat-bound AntiGravity Sidecar plugin (`~/.gemini/config/plugins/crossmem-pane/`).
+ * - Uses ONLY `SIDECAR_UI_ENTRYPOINT_AUX_PANE` (strictly chat-bound like Swarm/«Рой», NEVER global sidebar!).
+ * - Automatically removed when AntiGravity Features v2 is installed so the user never sees duplicate UI!
+ */
+export function syncAntigravitySidecarPlugin(opts = {}) {
+  const pluginDir = opts.pluginDir || getAntigravitySidecarPluginDir(opts.homedir);
+  const dryRun = Boolean(opts.dryRun);
+  const remove = Boolean(opts.remove);
+
+  if (remove) {
+    const existed = fs.existsSync(pluginDir);
+    if (existed && !dryRun) {
+      try { fs.rmSync(pluginDir, { recursive: true, force: true }); } catch {}
+    }
+    return { ok: true, action: existed ? 'removed' : 'absent', pluginDir, dryRun };
+  }
+
+  const appRoot = opts.appRoot ? path.resolve(opts.appRoot) : path.resolve(__dirname, '..');
+  const sidecarEntry = path.join(appRoot, 'src', 'agy_sidecar.js');
+  if (!fs.existsSync(sidecarEntry)) {
+    return { ok: false, action: 'skipped', reason: 'sidecar_entry_missing', pluginDir, sidecarEntry };
+  }
+
+  const pluginJson = {
+    name: 'crossmem-pane',
+    displayName: 'CrossMem',
+    description: 'Chat-bound CrossMem project memory, Smart /compact & cross-IDE search.',
+    logo: 'assets/logo.svg',
+  };
+  const sidecarJson = {
+    command: process.execPath,
+    args: ['--no-warnings', sidecarEntry],
+    restart_policy: 'always',
+    display_name: 'CrossMem',
+    description: 'Live chat-bound CrossMem Chronicle memory, Smart /compact, search and model settings for the current conversation.',
+    has_web_ui: true,
+    agent_permissions: {
+      allows_user_interactions: true,
+    },
+    ui_config: {
+      display_name: 'CrossMem',
+      views: [
+        {
+          path: '/',
+          entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE',
+          title: 'CrossMem',
+        },
+      ],
+    },
+  };
+
+  if (dryRun) {
+    return { ok: true, action: 'would_install', pluginDir, sidecarEntry, dryRun: true };
+  }
+
+  const assetsDir = path.join(pluginDir, 'assets');
+  const sidecarDir = path.join(pluginDir, 'sidecars', 'crossmem_panel');
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.mkdirSync(sidecarDir, { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'plugin.json'), JSON.stringify(pluginJson, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(path.join(assetsDir, 'logo.svg'), CROSSMEM_SIDECAR_LOGO_SVG, 'utf8');
+  fs.writeFileSync(path.join(sidecarDir, 'sidecar.json'), JSON.stringify(sidecarJson, null, 2) + '\n', 'utf8');
+  return { ok: true, action: 'installed', pluginDir, sidecarEntry };
+}
+
 /**
  * Inspect installed Desktop apps (AntiGravity, Codex Desktop, Claude Desktop incl. Windows MSIX)
  * and optionally register `crossmem` MCP server safely (always creates a timestamped backup first).
  */
 export function detectDesktopApps(cfg = loadConfig()) {
   const loc = discoverSourceLocations(cfg);
+  const agyFeatures = detectAntigravityFeaturesInstalled(cfg);
+  const sidecarDir = getAntigravitySidecarPluginDir();
+  const sidecarInstalled = fs.existsSync(path.join(sidecarDir, 'plugin.json'));
   return {
     antigravity: {
       detected: loc.agy.exists || fs.existsSync(path.dirname(loc.agy.mcpConfig)),
@@ -89,6 +216,11 @@ export function detectDesktopApps(cfg = loadConfig()) {
       mcpConfigured: hasJsonKey(loc.agy.mcpConfig, 'crossmem'),
       historyDir: loc.agy.brainDir,
       historyAvailable: loc.agy.exists,
+      featuresInstalled: agyFeatures.installed,
+      featuresVersion: agyFeatures.version,
+      featuresDir: agyFeatures.dir,
+      sidecarInstalled,
+      sidecarPluginDir: sidecarDir,
     },
     codex: {
       detected: loc.codex.exists || fs.existsSync(loc.codex.home),
@@ -140,10 +272,24 @@ export function configureDesktopApps(opts = {}) {
   const results = {};
   const installSkills = opts.skills !== false;
   const home = os.homedir();
+  const agyFeatures = detectAntigravityFeaturesInstalled(cfg);
+  const appRoot = binScript ? path.resolve(path.dirname(binScript), '..') : path.resolve(__dirname, '..');
+
   if (targets.has('antigravity') && (loc.agy.exists || fs.existsSync(path.dirname(loc.agy.mcpConfig)))) {
     results.antigravity = patchJsonMcpConfig(loc.agy.mcpConfig, { command, args }, dryRun);
+    results.antigravity.featuresInstalled = agyFeatures.installed;
+    results.antigravity.featuresVersion = agyFeatures.version;
     if (installSkills) {
       results.antigravity.skill = syncSkillFile(path.join(home, '.gemini', 'config', 'skills', 'crossmem', 'SKILL.md'), dryRun);
+    }
+    // Install chat-bound AUX_PANE Sidecar ONLY when AntiGravity Features is NOT installed;
+    // remove any stale Sidecar when AntiGravity Features IS installed (zero duplicate UI!).
+    if (opts.sidecar !== false) {
+      results.antigravity.sidecar = syncAntigravitySidecarPlugin({
+        appRoot,
+        dryRun,
+        remove: agyFeatures.installed,
+      });
     }
   }
   if (targets.has('codex') && (loc.codex.exists || fs.existsSync(loc.codex.home))) {
@@ -158,7 +304,14 @@ export function configureDesktopApps(opts = {}) {
       results.claude.skill = syncSkillFile(path.join(loc.claude.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
     }
   }
-  return { ok: true, dryRun, command, args, results };
+  return {
+    ok: true,
+    dryRun,
+    command,
+    args,
+    antigravityFeatures: agyFeatures,
+    results,
+  };
 }
 
 /**

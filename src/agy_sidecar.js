@@ -1,0 +1,440 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  buildChronicleShowcase,
+  listChronicleCardsByPlanes,
+  saveChronicleCard,
+} from './chronicle.js';
+import {
+  CURATED_CLI_MODELS,
+  DEFAULT_CLI_MODELS,
+  detectInstalledClis,
+  getHotCliPoolStatus,
+  startHotCliBroker,
+  stopHotCliBroker,
+} from './cli_pool.js';
+import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
+import {
+  getPaths,
+  loadConfig,
+  loadProvidersSafe,
+  saveProviders,
+  setChronicleMemoryPolicy,
+} from './config.js';
+import { getDatabaseStats, openDatabase } from './db.js';
+import { getMediaL1, searchMedia } from './media.js';
+import { getMediaStats } from './media_indexer.js';
+import { indexAllSources } from './parsers/index.js';
+import {
+  deleteNamedConnection,
+  getCustomProviderSettings,
+  getGeminiUsageReport,
+  getPacificDateKey,
+  getProviderStatus,
+  maskApiKey,
+  resolveTaskEngineChain,
+  runAsyncCrystallizer,
+  saveCustomProviderSettings,
+  saveNamedConnection,
+  testProviderConnection,
+} from './providers.js';
+import { readSessionTurns, searchMemory } from './search.js';
+import {
+  configureAntigravityRadarHook,
+  configureDesktopApps,
+  detectAntigravityFeaturesInstalled,
+  detectDesktopApps,
+  getAntigravityRadarHookStatus,
+  getLastHookContextSnapshot,
+  getLastHookInjectionState,
+} from './setup.js';
+import { CROSSMEM_VERSION } from './mcp_server.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const UI_HTML_PATH = path.join(__dirname, 'agy_sidecar_ui.html');
+const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+
+function listMaskedKeys() {
+  const p = loadProvidersSafe();
+  const ptDay = getPacificDateKey();
+  const keys = Array.isArray(p.geminiKeys) ? p.geminiKeys : [];
+  return keys.map((k, idx) => ({
+    id: String(k?.id || `k_${idx}`),
+    label: String(k?.label || `Key #${idx + 1}`),
+    masked: maskApiKey(k?.key || ''),
+    disabled: Boolean(k?.disabled),
+    usedToday: k?.usageDay === ptDay ? Number(k.rpdUsed || 0) : 0,
+  }));
+}
+
+function normalizeSessionUid(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s.includes(':') ? s : `agy:${s}`;
+}
+
+/**
+ * Pure testable handler suite for the AntiGravity chat-bound AUX_PANE Sidecar.
+ * Receives the exact `conversationId` pushed by AntiGravity (`window.sidecar.conversationId`)
+ * so plane counts, active radar lifts, scope isolation and Smart /compact match 1-in-1!
+ */
+export function createSidecarHandlers(opts = {}) {
+  const getCfg = () => (opts.config ? opts.config : loadConfig());
+  const withDb = (fn) => {
+    const dbPath = opts.dbPath || getPaths().dbPath;
+    const db = opts.db || openDatabase(dbPath);
+    try {
+      return fn(db, dbPath);
+    } finally {
+      if (!opts.db) {
+        try { db.close(); } catch {}
+      }
+    }
+  };
+  const getLocksDir = () => opts.locksDir || getPaths().locksDir;
+
+  const resolveConv = (db, rawConvId, overrideProjectKey = '') => {
+    const sessionUid = normalizeSessionUid(rawConvId);
+    let session = null;
+    if (sessionUid) {
+      session = db.prepare(`
+        SELECT s.session_uid AS sessionUid, s.source, s.title, s.project_key AS projectKey,
+               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+        FROM sessions s
+        LEFT JOIN projects p ON p.project_key = s.project_key
+        WHERE s.session_uid = ? LIMIT 1
+      `).get(sessionUid) || null;
+    }
+    const noActiveChat = !sessionUid;
+    const activeProjectKey = session?.projectKey || 'global-unassigned';
+    const wantProj = String(overrideProjectKey || '').trim();
+    const filterKey = noActiveChat
+      ? '__agy_no_active_chat__'
+      : ((!wantProj || wantProj === 'current') ? activeProjectKey : wantProj);
+    return { sessionUid, session, noActiveChat, activeProjectKey, filterKey };
+  };
+
+  return {
+    getHtml() {
+      return fs.readFileSync(UI_HTML_PATH, 'utf8');
+    },
+
+    getState(data = {}) {
+      const cfg = getCfg();
+      return withDb((db, dbPath) => {
+        const ctx = resolveConv(db, data.conversationId || data.sessionUid || '', data.projectKey || '');
+        const chronicle = listChronicleCardsByPlanes(db, {
+          projectKey: ctx.filterKey,
+          sessionUid: ctx.sessionUid,
+          hostSource: 'agy',
+          cfg,
+        });
+        const activeLabelRaw = ctx.noActiveChat ? '' : (chronicle.filterProjectLabel || ctx.session?.projectLabel || ctx.activeProjectKey);
+        let activeProjectLabel = String(activeLabelRaw || '');
+        if (activeProjectLabel.includes('%')) {
+          try { activeProjectLabel = decodeURIComponent(activeProjectLabel); } catch {}
+        }
+        const lastHookInjection = !ctx.noActiveChat
+          ? getLastHookInjectionState(getLocksDir(), ctx.sessionUid, chronicle.filterProjectKey || ctx.activeProjectKey)
+          : null;
+        const ps = getProviderStatus(cfg);
+        const cp = getCustomProviderSettings(cfg);
+        const compactChain = resolveTaskEngineChain(cfg, 'compact').chain;
+        const hasAi = Boolean(
+          compactChain.some((e) => e.startsWith('cli:'))
+          || (ps.mode === 'byok-gemini' && Number(ps.geminiKeyCount || 0) > 0)
+          || (ps.mode === 'ollama' && Boolean(ps.ollamaUrl || cp.ollamaUrl))
+          || (ps.mode === 'anthropic' && Boolean(cp.hasAnthropicKey || cp.hasApiKey || process.env.ANTHROPIC_API_KEY))
+          || ((ps.mode === 'openai-compat' || ps.mode === 'openrouter') && Boolean(ps.hasOpenAiCompat || cp.openaiBaseUrl || cp.hasOpenaiKey || cp.hasApiKey))
+          || (ps.mode !== 'off' && ps.mode !== 'byok-gemini')
+        );
+        return {
+          ok: true,
+          version: CROSSMEM_VERSION,
+          noActiveChat: ctx.noActiveChat,
+          conversationId: String(data.conversationId || '').trim(),
+          sessionUid: ctx.sessionUid,
+          activeSession: ctx.session,
+          activeProjectKey: ctx.noActiveChat ? '' : (chronicle.filterProjectKey || ctx.activeProjectKey),
+          activeProjectLabel: ctx.noActiveChat ? '' : (activeProjectLabel === 'global-unassigned' ? 'Без папки' : activeProjectLabel),
+          chronicle,
+          lastHookInjection,
+          hookStatus: getAntigravityRadarHookStatus(),
+          database: getDatabaseStats(db, dbPath),
+          mediaStats: getMediaStats(db),
+          provider: ps,
+          customProvider: cp,
+          hasAiProvider: hasAi,
+          usage: getGeminiUsageReport(cfg),
+          keys: listMaskedKeys(),
+          cliTools: detectInstalledClis({ fetchModels: false }),
+          hotPool: getHotCliPoolStatus(),
+          defaultCliModels: DEFAULT_CLI_MODELS,
+          curatedCliModels: CURATED_CLI_MODELS,
+          desktopApps: detectDesktopApps(cfg),
+          antigravityFeatures: detectAntigravityFeaturesInstalled(cfg),
+          config: cfg,
+        };
+      });
+    },
+
+    getContextPreview(data = {}) {
+      const cfg = getCfg();
+      return withDb((db) => {
+        const ctx = resolveConv(db, data.conversationId || data.sessionUid || '', data.projectKey || '');
+        if (ctx.noActiveChat) return { ok: true, noActiveChat: true, currentRendered: '', lastInjected: null };
+        const pk = ctx.filterKey === '__agy_no_active_chat__' ? ctx.activeProjectKey : ctx.filterKey;
+        const sc = buildChronicleShowcase(db, cfg, {
+          workspace: pk,
+          sessionUid: ctx.sessionUid,
+          hostSource: 'agy',
+          preset: cfg.showcasePreset || 'compact',
+        });
+        const lastInjected = getLastHookContextSnapshot(getLocksDir(), ctx.sessionUid, pk);
+        return {
+          ok: true,
+          projectKey: pk,
+          sessionUid: ctx.sessionUid,
+          currentRendered: sc?.ok ? sc.rendered : '',
+          currentTokens: Number(sc?.approxTokens || 0),
+          lastInjected,
+        };
+      });
+    },
+
+    savePolicy(data = {}) {
+      const cfg = getCfg();
+      const pk = String(data.projectKey || '').trim();
+      if (!pk || pk === 'all') return { ok: false, error: 'projectKey is required' };
+      const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
+      const extList = Array.isArray(data.externalSources) ? data.externalSources : undefined;
+      const incExt = typeof data.includeExternal === 'boolean'
+        ? data.includeExternal
+        : (extList ? extList.length > 0 : undefined);
+      return setChronicleMemoryPolicy(
+        {
+          projectKey: pk,
+          ...(sessionUid ? { sessionUid } : {}),
+          ...(data.scope ? { scope: data.scope } : {}),
+          hostSource: data.hostSource || 'agy',
+          ...(typeof incExt === 'boolean' ? { includeExternal: incExt } : {}),
+          ...(extList ? { externalSources: extList } : {}),
+        },
+        { cfg }
+      );
+    },
+
+    saveCard(data = {}) {
+      const cfg = getCfg();
+      return withDb((db) => saveChronicleCard(db, cfg, { ...data, actor: 'user:agy-sidecar' }));
+    },
+
+    async extractChronicle(data = {}) {
+      const cfg = getCfg();
+      return withDb(async (db) => {
+        const ctx = resolveConv(db, data.conversationId || data.sessionUid || '');
+        if (!ctx.sessionUid) return { ok: false, error: 'Откройте чат для обновления памяти.' };
+        try { indexAllSources(db, cfg, { sources: ['agy'], skipGit: true }); } catch {}
+        const tail = db.prepare(`
+          SELECT turn_index, role, text FROM messages
+          WHERE session_uid = ? AND role IN ('user', 'assistant')
+          ORDER BY turn_index DESC LIMIT 12
+        `).all(ctx.sessionUid).reverse();
+        const userText = tail.filter((m) => m.role === 'user').slice(-4).map((m) => m.text).join('\n\n');
+        const assistantText = tail.filter((m) => m.role === 'assistant').slice(-4).map((m) => m.text).join('\n\n');
+        const res = await runAsyncCrystallizer(db, cfg, {
+          projectKey: ctx.activeProjectKey,
+          sessionUid: ctx.sessionUid,
+          source: 'agy',
+          userText,
+          assistantText,
+          turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
+          skipGate: true,
+        });
+        return { ...res, appliedCount: Array.isArray(res?.applied) ? res.applied.length : 0 };
+      });
+    },
+
+    async compactPlan(data = {}) {
+      const cfg = getCfg();
+      const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
+      if (!sessionUid) return { ok: false, error: 'Откройте чат для запуска /compact.' };
+      return withDb(async (db) => {
+        const plan = await extractSmartCompactPlan(db, cfg, {
+          sessionUid,
+          lang: data.lang === 'en' ? 'en' : 'ru',
+          forceRefresh: Boolean(data.forceRefresh),
+          autoDescribeMedia: false,
+          useDecisionTriage: true,
+        });
+        if (!plan.ok) return plan;
+        const compiled = compileCompactInstructions(plan);
+        return { ...plan, compiled };
+      });
+    },
+
+    compactCompile(data = {}) {
+      if (!data.plan || typeof data.plan !== 'object') return { ok: false, error: 'plan is required' };
+      return { ok: true, ...compileCompactInstructions(data.plan, data.overrides || {}) };
+    },
+
+    search(data = {}) {
+      const cfg = getCfg();
+      const q = String(data.q || data.query || '').trim();
+      if (!q) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
+      const src = String(data.source || '').trim();
+      return withDb((db) => searchMemory(db, cfg, {
+        query: q,
+        sources: src && src !== 'all' ? [src] : undefined,
+        scope: 'all',
+        limit: Math.max(1, Math.min(30, Number(data.limit || 16))),
+        includeChronicle: true,
+        includeMedia: true,
+      }));
+    },
+
+    turns(data = {}) {
+      const cfg = getCfg();
+      const from = Number(data.turnFrom || 0);
+      const to = data.turnTo !== undefined ? Number(data.turnTo) : from + 11;
+      return withDb((db) => readSessionTurns(db, cfg, {
+        sessionUid: String(data.sessionUid || '').trim(),
+        turnFrom: from,
+        turnTo: to,
+        maxChars: 24_000,
+      }));
+    },
+
+    media(data = {}) {
+      return withDb((db) => {
+        if (data.sha256) return getMediaL1(db, String(data.sha256).trim());
+        return searchMedia(db, {
+          query: String(data.q || data.query || '').trim(),
+          kind: data.kind && data.kind !== 'all' ? String(data.kind) : undefined,
+          limit: Math.max(1, Math.min(40, Number(data.limit || 24))),
+        });
+      });
+    },
+
+    saveProviders(data = {}) {
+      const saved = saveCustomProviderSettings(data || {});
+      let hookStatus = null;
+      if (data && typeof data.injectMode === 'string') {
+        try { hookStatus = configureAntigravityRadarHook(data.injectMode); } catch {}
+      }
+      const cfg = loadConfig();
+      return {
+        ...saved,
+        providerStatus: getProviderStatus(cfg),
+        hookStatus: hookStatus || getAntigravityRadarHookStatus(),
+      };
+    },
+
+    async testProvider(data = {}) {
+      const cfg = getCfg();
+      const res = await testProviderConnection(cfg, {
+        provider: data.provider || (data.runner ? `cli:${data.runner}` : cfg?.chronicle?.provider),
+        connectionId: data.connectionId || undefined,
+        model: data.model || undefined,
+        timeoutMs: 45_000,
+      });
+      return { ...res, hotPool: getHotCliPoolStatus() };
+    },
+
+    saveConnection(data = {}) {
+      return saveNamedConnection(data || {});
+    },
+
+    deleteConnection(data = {}) {
+      return deleteNamedConnection(String(data.id || '').trim());
+    },
+
+    manageKeys(data = {}) {
+      const action = String(data.action || '').toLowerCase();
+      const p = loadProvidersSafe();
+      if (!Array.isArray(p.geminiKeys)) p.geminiKeys = [];
+      if (action === 'add') {
+        const raw = String(data.keyValue || data.apiKey || '').trim();
+        if (raw.length < 10) return { ok: false, error: 'Ключ слишком короткий.' };
+        if (!p.geminiKeys.some((k) => String(k?.key || '').trim() === raw)) {
+          p.geminiKeys.push({
+            id: `k_${Date.now().toString(36)}`,
+            label: String(data.label || `Key #${p.geminiKeys.length + 1}`).trim().slice(0, 32),
+            key: raw,
+            disabled: false,
+            usageDay: getPacificDateKey(),
+            rpdUsed: 0,
+            addedAt: Date.now(),
+          });
+          saveProviders(p);
+        }
+        return { ok: true, keys: listMaskedKeys() };
+      }
+      if (action === 'toggle') {
+        const hit = p.geminiKeys.find((k) => String(k?.id) === String(data.id || ''));
+        if (!hit) return { ok: false, error: 'Key not found' };
+        hit.disabled = !hit.disabled;
+        saveProviders(p);
+        return { ok: true, keys: listMaskedKeys() };
+      }
+      if (action === 'delete' || action === 'remove') {
+        p.geminiKeys = p.geminiKeys.filter((k) => String(k?.id) !== String(data.id || ''));
+        saveProviders(p);
+        return { ok: true, keys: listMaskedKeys() };
+      }
+      return { ok: false, error: 'Unknown key action' };
+    },
+
+    setupIde(data = {}) {
+      const targets = Array.isArray(data.targets) ? data.targets : (data.target ? [data.target] : []);
+      return configureDesktopApps({ targets, binScript: BIN_PATH });
+    },
+
+    reindex() {
+      const cfg = getCfg();
+      return withDb((db) => indexAllSources(db, cfg, { force: false, skipGit: true }));
+    },
+  };
+}
+
+async function runAsSidecar() {
+  const { SidecarApp, Response } = await import('sidecar_sdk');
+  const app = new SidecarApp();
+  const h = createSidecarHandlers();
+
+  startHotCliBroker().catch(() => {});
+  process.once('SIGTERM', () => { try { stopHotCliBroker(); } catch {} process.exit(0); });
+  process.once('SIGINT', () => { try { stopHotCliBroker(); } catch {} process.exit(0); });
+
+  const convFrom = (data) => data?.conversationId || app.config.conversationId || '';
+
+  app.page('/', () => new Response(h.getHtml(), { contentType: 'text/html; charset=utf-8' }));
+  app.api('/api/state', (d) => h.getState({ ...d, conversationId: convFrom(d) }), 'GET');
+  app.api('/api/context-preview', (d) => h.getContextPreview({ ...d, conversationId: convFrom(d) }), 'GET');
+  app.api('/api/chronicle/policy', (d) => h.savePolicy({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/chronicle/save', (d) => h.saveCard(d), 'POST');
+  app.api('/api/chronicle/extract', (d) => h.extractChronicle({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/compact/plan', (d) => h.compactPlan({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/compact/compile', (d) => h.compactCompile(d), 'POST');
+  app.api('/api/search', (d) => h.search(d), 'GET');
+  app.api('/api/turns', (d) => h.turns(d), 'GET');
+  app.api('/api/media', (d) => h.media(d), 'GET');
+  app.api('/api/providers', (d) => h.saveProviders(d), 'POST');
+  app.api('/api/providers/test', (d) => h.testProvider(d), 'POST');
+  app.api('/api/connections/save', (d) => h.saveConnection(d), 'POST');
+  app.api('/api/connections/delete', (d) => h.deleteConnection(d), 'POST');
+  app.api('/api/keys', (d) => h.manageKeys(d), 'POST');
+  app.api('/api/setup', (d) => h.setupIde(d), 'POST');
+  app.api('/api/reindex', () => h.reindex(), 'POST');
+
+  await app.run();
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  runAsSidecar().catch((err) => {
+    console.error('[crossmem-sidecar] fatal:', err?.message || err);
+    process.exit(1);
+  });
+}

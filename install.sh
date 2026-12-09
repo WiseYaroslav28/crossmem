@@ -92,8 +92,15 @@ node "$APP_DIR/bin/crossmem.js" status
 
 echo ""
 echo "=== CrossMem is installed and ready! ==="
-echo "  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the 8 MCP tools."
+echo "  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools."
 echo "  2) Fast cross-IDE search (< 50 ms) works immediately with 0 API keys."
-echo "  3) Optional Web UI (search, Smart /compact, Chronicle, API keys):"
+echo "  3) Optional Web UI (search, Smart /compact, Chronicle, Subscription CLIs & API keys):"
 echo "       node \"$APP_DIR/bin/crossmem.js\" ui   -> http://127.0.0.1:39229"
+AGY_TIP="$(node -e "import('$APP_DIR/src/setup.js').then(m=>{const a=m.detectDesktopApps().antigravity; if(a.featuresInstalled){console.log('AGY_FEATURES:'+a.featuresVersion)}else if(a.detected){console.log('AGY_PLAIN')}}).catch(()=>{})" 2>/dev/null || true)"
+if [[ "$AGY_TIP" == AGY_FEATURES:* ]]; then
+  echo "  [AntiGravity Features ${AGY_TIP#AGY_FEATURES:} detected] Shared ~/.crossmem/memory.db is active; no duplicate AntiGravity UI was added."
+elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
+  echo "  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE patching)."
+  echo "  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2"
+fi
 echo ""

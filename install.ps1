@@ -136,8 +136,17 @@ Set-Content -Path $cmdPath -Value $cmdBody -Encoding ASCII
 
 Write-Host ''
 Write-Host '=== CrossMem is installed and ready! ===' -ForegroundColor Green
-Write-Host '  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the 8 MCP tools.' -ForegroundColor White
+Write-Host '  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools.' -ForegroundColor White
 Write-Host '  2) Fast cross-IDE search (< 50 ms) works immediately with 0 API keys.' -ForegroundColor White
+Write-Host '  3) Optional AI Memory & Smart /compact: connect a Subscription CLI (agy/Codex/Gemini/Claude) or free Gemini API key.' -ForegroundColor White
+$agyTip = & node -e "import('$($AppDir.Replace('\','/'))/src/setup.js').then(m=>{const a=m.detectDesktopApps().antigravity; if(a.featuresInstalled){console.log('AGY_FEATURES:'+a.featuresVersion)}else if(a.detected){console.log('AGY_PLAIN')}}).catch(()=>{})" 2>$null
+if ($agyTip -like 'AGY_FEATURES:*') {
+  $fv = $agyTip.Substring(13)
+  Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db is already active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
+} elseif ($agyTip -eq 'AGY_PLAIN') {
+  Write-Host '  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE binary patching).' -ForegroundColor Cyan
+  Write-Host '  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2' -ForegroundColor DarkGray
+}
 Write-Host "  3) Optional AI Chronicle / Smart /compact / API keys UI: double-click $cmdPath" -ForegroundColor White
 Write-Host "     or run:  node `"$AppDir\bin\crossmem.js`" ui" -ForegroundColor DarkGray
 Write-Host ''

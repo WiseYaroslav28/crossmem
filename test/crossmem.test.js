@@ -28,6 +28,7 @@ import {
   DEFAULT_BACKGROUND_CASCADE,
   DEFAULT_CONFIG,
   deleteNamedConnection,
+  detectAntigravityFeaturesInstalled,
   describeMediaBatchWithProvider,
   discoverEndpointModels,
   enrichPendingMedia,
@@ -87,11 +88,13 @@ import {
   startProjectHistorySyncJob,
   startWebUiServer,
   stopHotCliBroker,
+  syncAntigravitySidecarPlugin,
   testProviderConnection,
   upsertChronicleLink,
   upsertProject,
 } from '../src/index.js';
 import { callJsonLlm, resetMinuteLedgerForTests } from '../src/providers.js';
+import { createSidecarHandlers } from '../src/agy_sidecar.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
@@ -508,7 +511,9 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const openTool = tools.find((t) => t.name === 'memory_app_open');
     assert.equal(openTool?._meta?.ui?.resourceUri, 'ui://crossmem/dashboard.html');
     assert.equal(openTool?._meta?.['ui/resourceUri'], 'ui://crossmem/dashboard.html');
-    assert.ok(Array.isArray(openTool?._meta?.['com.google.antigravity/ui']?.entrypoints));
+    // NEVER declare global sidebar entrypoint (must stay chat-bound; suppressed when AntiGravity Features is installed!)
+    const agyEps = openTool?._meta?.['com.google.antigravity/ui']?.entrypoints || [];
+    assert.equal(agyEps.some((e) => e?.type === 'global'), false, 'CrossMem must NEVER declare a global sidebar entrypoint');
     for (const appOnlyName of ['memory_app_state', 'memory_app_settings', 'memory_app_compact']) {
       const tt = tools.find((t) => t.name === appOnlyName);
       assert.deepEqual(tt?._meta?.ui?.visibility, ['app']);
@@ -533,7 +538,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.4.0');
+    assert.equal(openRes.result?.structuredContent?.version, '1.5.0');
 
     // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
     send({
@@ -622,7 +627,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.4.0');
+    assert.equal(parsed.version, '1.5.0');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1319,7 +1324,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.4.0', disableCliBroker: true });
+    started = await startWebUiServer({ db, port: 0, version: '1.5.0', disableCliBroker: true });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
@@ -3986,6 +3991,96 @@ test('v1.4.0: Hot CLI broker auth, per-task tandem routing, cascade fallback & s
     try { stopHotCliBroker(); } catch {}
     if (prevChild === undefined) delete process.env.CROSSMEM_CLI_CHILD;
     else process.env.CROSSMEM_CLI_CHILD = prevChild;
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v1.5.0: AntiGravity Features detection, chat-bound AUX_PANE Sidecar, exact 1-in-1 counts & zero duplicate UI', async () => {
+  const tmp = makeTmpDir('crossmem-v150-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const dbPath = path.join(tmp, 'memory.db');
+  const db = openDatabase(dbPath);
+  try {
+    // 1. detectAntigravityFeaturesInstalled detects mcp_config.json entry & reads version; returns false when absent
+    const fakeHome = path.join(tmp, 'fakehome');
+    const fakeFeaturesDir = path.join(tmp, 'antigravity-features-v2');
+    fs.mkdirSync(path.join(fakeHome, '.gemini', 'antigravity'), { recursive: true });
+    fs.mkdirSync(fakeFeaturesDir, { recursive: true });
+    fs.writeFileSync(path.join(fakeFeaturesDir, 'version.json'), JSON.stringify({ version: '5.2.2' }), 'utf8');
+    const fakeMcpPath = path.join(fakeHome, '.gemini', 'antigravity', 'mcp_config.json');
+    assert.equal(detectAntigravityFeaturesInstalled(DEFAULT_CONFIG, { homedir: fakeHome, mcpConfigPath: fakeMcpPath }).installed, false);
+    fs.writeFileSync(fakeMcpPath, JSON.stringify({
+      mcpServers: {
+        'antigravity-features-v2': { command: 'node', args: [path.join(fakeFeaturesDir, 'index.js')] },
+      },
+    }), 'utf8');
+    const det = detectAntigravityFeaturesInstalled(DEFAULT_CONFIG, { homedir: fakeHome, mcpConfigPath: fakeMcpPath });
+    assert.equal(det.installed, true);
+    assert.equal(det.version, '5.2.2');
+
+    // 2. syncAntigravitySidecarPlugin installs ONLY AUX_PANE (never global!) and removes cleanly when Features is installed
+    const pluginDir = path.join(fakeHome, '.gemini', 'config', 'plugins', 'crossmem-pane');
+    const inst = syncAntigravitySidecarPlugin({ pluginDir, appRoot: path.resolve(__dirname, '..'), remove: false });
+    assert.equal(inst.ok, true);
+    assert.equal(inst.action, 'installed');
+    const scJson = JSON.parse(fs.readFileSync(path.join(pluginDir, 'sidecars', 'crossmem_panel', 'sidecar.json'), 'utf8'));
+    assert.equal(scJson.ui_config.views.length, 1);
+    assert.equal(scJson.ui_config.views[0].entrypoint, 'SIDECAR_UI_ENTRYPOINT_AUX_PANE');
+
+    const rem = syncAntigravitySidecarPlugin({ pluginDir, remove: true });
+    assert.equal(rem.ok, true);
+    assert.equal(rem.action, 'removed');
+    assert.equal(fs.existsSync(pluginDir), false);
+
+    // 3. Chat-bound Sidecar handlers return noActiveChat=true without conversationId,
+    //    and 1-in-1 identical plane counts (respecting active ephemeral radar!) WITH conversationId!
+    const pk = 'proj-v150-parity';
+    upsertProject(db, { projectKey: pk, label: 'ParityApp' });
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, title, project_key, file_path, turn_count, is_subagent, started_at, last_activity_at)
+      VALUES ('agy:conv-exact-1', 'agy', 'conv-exact-1', 'Exact Chat Parity', ?, 'mem://p1', 10, 0, ?, ?)
+    `).run(pk, nowIso, nowIso);
+    const cActive = saveChronicleCard(db, DEFAULT_CONFIG, {
+      workspace: pk, title: 'Active rule', state: 'foreground_active', kind: 'decision', layer2Summary: 'Always verify', actor: 'test',
+    }).card;
+    const cParked = saveChronicleCard(db, DEFAULT_CONFIG, {
+      workspace: pk, title: 'Parked migration', state: 'parked_needs_return', kind: 'topic', layer2Summary: 'Parked card lifted into Focus by active chat radar', actor: 'test',
+    }).card;
+    setEphemeralRadarState(db, 'agy:conv-exact-1', {
+      activated: [cParked.topicId],
+      revivedIds: [],
+      indirectP2: [],
+      indirectP3: [],
+      excluded: [],
+    });
+
+    const handlers = createSidecarHandlers({ db, dbPath, config: DEFAULT_CONFIG, locksDir: path.join(tmp, 'locks') });
+    assert.ok(handlers.getHtml().includes('window.sidecar'));
+
+    const blank = handlers.getState({});
+    assert.equal(blank.ok, true);
+    assert.equal(blank.noActiveChat, true);
+    assert.equal(blank.chronicle.counts.plane1, 0, 'Must never dump unrelated project cards when no chat is open');
+
+    const bound = handlers.getState({ conversationId: 'conv-exact-1' });
+    const directWithSess = listChronicleCardsByPlanes(db, { projectKey: pk, sessionUid: 'agy:conv-exact-1', hostSource: 'agy', cfg: DEFAULT_CONFIG });
+    const directNoSess = listChronicleCardsByPlanes(db, { projectKey: pk, hostSource: 'agy', cfg: DEFAULT_CONFIG });
+    assert.equal(bound.ok, true);
+    assert.equal(bound.noActiveChat, false);
+    assert.equal(bound.activeSession.title, 'Exact Chat Parity');
+    assert.deepEqual(bound.chronicle.counts, directWithSess.counts, 'Sidecar counts must match AntiGravity Features 1-in-1!');
+    assert.equal(directNoSess.counts.plane1, 1, 'Without sessionUid, parked card stays out of Focus');
+    assert.equal(bound.chronicle.counts.plane1, 2, 'With conversationId, radar-lifted parked card moves into Focus (matching AntiGravity Features!)');
+
+    const prev = handlers.getContextPreview({ conversationId: 'conv-exact-1' });
+    assert.equal(prev.ok, true);
+    assert.ok(prev.currentRendered.includes('Active rule'));
+  } finally {
+    try { db.close(); } catch {}
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
     else process.env.CROSSMEM_HOME = prevHome;
     cleanupTmpDir(tmp);

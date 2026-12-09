@@ -74,12 +74,15 @@ Tell the user:
 4. **What works RIGHT NOW (0 API keys, 100% offline):**
    - Restart the IDE once so it loads the new `crossmem` MCP server.
    - Instant `< 50 ms` cross-IDE search across AntiGravity, Codex & Claude (`memory_search`, `memory_related`, `memory_read_turns`, `memory_media`).
-5. **How to optionally enable AI Project Memory (Chronicle) & Smart `/compact`:**
-   - Start the local bilingual (EN/RU) Web UI (`http://127.0.0.1:39229`):
-     - Command: `node ~/.crossmem/app/bin/crossmem.js ui`
-     - On Windows, the user can also double-click `%USERPROFILE%\.crossmem\Start-CrossMem-UI.cmd`.
-   - Open the **Settings / Настройки** tab to paste a free **Google Gemini API** key (https://aistudio.google.com/apikey), or connect **Ollama** (local), **OpenAI-compatible** (OpenRouter / NVIDIA NIM / DeepSeek / LM Studio), or **Anthropic Claude**.
-6. Ask if the user wants you to start the local Web UI (`http://127.0.0.1:39229`) right now so they can inspect search results or add an API key.
+5. **Check AntiGravity Features v2 status from `crossmem status` / `setup` output:**
+   - **If `antigravity.featuresInstalled` is `true`:** clearly inform the user that **AntiGravity Features v2** is already installed on this machine and already shares the exact same `~/.crossmem/memory.db` database — CrossMem avoided creating any duplicate UI inside AntiGravity and simply connected Codex / Claude to the shared memory!
+   - **If `antigravity.detected` is `true` AND `antigravity.featuresInstalled` is `false`:** tell the user that CrossMem installed a 100% read-only chat-bound side panel inside AntiGravity (`Overview → Plugins → CrossMem`, zero `app.asar` patching), AND ask **one explicit opt-in question**:
+     > *"Google AntiGravity was detected on your PC. Would you also like to install the optional free **AntiGravity Features v2** companion (adds native topbar memory & Smart `/compact` buttons, 12-language UI, and `5h / 1w` quota gauges)? (This modifies AntiGravity's UI bundle; say yes only if you want it.)"*
+     - **NEVER** install `AntiGravity Features v2` silently without the user's explicit "yes".
+6. **How to optionally enable AI Project Memory (Chronicle) & Smart `/compact`:**
+   - Either use your existing **Subscription CLI** (`agy` AntiGravity CLI / `codex` CLI / `gemini` CLI / `claude` CLI — zero API keys needed!) OR paste a free **Google Gemini API** key (https://aistudio.google.com/apikey), or combine both in **Tandem** (`Gemini Decision API` 0.4s for radar + warm CLI daemon for Chronicle & `/compact`).
+   - Open the native CrossMem panel (`memory_app_open` in Codex/Claude, `Overview → Plugins → CrossMem` in AntiGravity) or local Web UI (`node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`).
+7. Ask if the user wants you to open the CrossMem panel or configure a Subscription CLI / API key right now.
 
 ---
 
