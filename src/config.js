@@ -34,6 +34,24 @@ export const DEFAULT_CONFIG = Object.freeze({
     realtimeStopHook: true,     // detached near-realtime crystallization on AntiGravity Stop (fullyIdle)
     waitForFreshMemory: false,  // opt-in strict wait (up to 3.2s) if Stop worker is still writing
     radarRotateSteps: 15,
+    routing: {
+      enabled: false,
+      cliEnabled: [], // e.g. ['agy', 'codex', 'gemini', 'claude']
+      cliModels: {
+        agy: 'gemini-4-hydrogen-low',
+        codex: '',
+        gemini: 'gemini-2.5-flash',
+        claude: 'haiku',
+      },
+      keepWarm: true,
+      priority: [], // ordered engine fallback chain e.g. ['cli:agy', 'byok-gemini', 'ollama']
+      byTask: {
+        radar: '',       // '' = auto (gemini-decision-1), or 'byok-gemini' | 'cli:agy' ...
+        chronicle: '',   // '' = priority/default provider, or 'cli:agy' | 'byok-gemini' ...
+        compact: '',     // '' = priority/default provider, or 'cli:agy' | 'byok-gemini' ...
+        historySync: '', // '' = priority/default provider, or 'cli:agy' | 'byok-gemini' ...
+      },
+    },
     autoIndexMediaText: true,
     autoEnrichMedia: true,
     defaultScope: 'project',               // 'project' | 'chat'
@@ -440,6 +458,8 @@ export function discoverSourceLocations(cfg = loadConfig()) {
 export function isPathExcluded(targetPath, cfg) {
   if (!targetPath) return false;
   const norm = String(targetPath).replace(/\\/g, '/').toLowerCase();
+  // Always exclude CrossMem's internal hot CLI worker sandboxes so synthetic JSON prompts never leak into user memory!
+  if (norm.includes('crossmem-cli-sandbox') || norm.includes('crossmem-cli-worker')) return true;
   const list = Array.isArray(cfg?.excludePaths) ? cfg.excludePaths : [];
   for (const pat of list) {
     const clean = String(pat || '').trim().replace(/\\/g, '/').toLowerCase();

@@ -13,7 +13,7 @@ import { getDatabaseStats, openDatabase } from '../src/db.js';
 import { CROSSMEM_VERSION, startStdioMcpServer } from '../src/mcp_server.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/media_indexer.js';
 import { indexAllSources } from '../src/parsers/index.js';
-import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
+import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps } from '../src/setup.js';
 import { DEFAULT_WEBUI_PORT, startWebUiServer } from '../src/webui.js';
@@ -274,7 +274,8 @@ Usage:
       const sessionUid = String(getFlag('--session', '')).trim();
       const projectKeyFlag = String(getFlag('--project', '')).trim();
       const sourceFlag = String(getFlag('--source', 'agy')).trim() || 'agy';
-      if (!sessionUid || cfg.chronicle?.provider === 'off' || cfg.chronicle?.recordEnabled === false) return;
+      const hasCrystEngine = resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0;
+      if (!sessionUid || !hasCrystEngine || cfg.chronicle?.recordEnabled === false) return;
       const locksDir = getPaths().locksDir;
       fs.mkdirSync(locksDir, { recursive: true });
       const lockHash = crypto.createHash('sha1').update(sessionUid).digest('hex').slice(0, 12);
@@ -710,10 +711,13 @@ Usage:
             prevAssistantText: prevAsst,
             persist: false,
           });
+          const radarRoute = resolveTaskEngineChain(cfg, 'radar');
+          const explicitCliRadar = String(radarRoute.routing?.byTask?.radar || '').startsWith('cli:');
           if (
             process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
             && cfg.chronicle?.radarSemantic !== false
-            && cfg.chronicle?.provider === 'byok-gemini'
+            && !explicitCliRadar
+            && radarRoute.chain.includes('byok-gemini')
           ) {
             try {
               const refined = await refinePreTurnRadarWithDecisions(db, cfg, {
@@ -726,6 +730,30 @@ Usage:
                 persist: true,
               });
               if (refined && refined.ok && refined.semanticUsed) radarInfo = refined;
+            } catch {}
+          } else if (
+            process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
+            && cfg.chronicle?.radarSemantic !== false
+            && explicitCliRadar
+          ) {
+            try {
+              const cliRadar = await runPreTurnRadar(db, cfg, {
+                projectKey,
+                sessionUid: effectiveSessionUid,
+                queryText,
+                prevAssistantText: prevAsst,
+              });
+              if (cliRadar && cliRadar.ok && cliRadar.report) {
+                radarInfo = {
+                  ok: true,
+                  ...cliRadar.report,
+                  revivedIds: [],
+                  revivedCount: 0,
+                  semanticUsed: true,
+                  semanticMs: 0,
+                  engine: cliRadar.provider || radarRoute.routing.byTask.radar,
+                };
+              }
             } catch {}
           }
           if (!radarInfo) {
@@ -770,11 +798,12 @@ Usage:
         // and surface explicit freshness corrections for any outdated claim in the checkpoint!
         let checkpointDiff = null;
         const rawIsPostCompact = Boolean(payload.compacted || payload.isPostCompaction || checkpointAdvanced);
+        const cpRadarRoute = resolveTaskEngineChain(cfg, 'radar');
         if (
           rawIsPostCompact
           && liveMeta.checkpointText
           && process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
-          && cfg.chronicle?.provider === 'byok-gemini'
+          && cpRadarRoute.chain.includes('byok-gemini')
         ) {
           try {
             const cpRes = await diffCheckpointAgainstChronicle(db, cfg, {
@@ -912,11 +941,12 @@ Usage:
               if (subRow && Number(subRow.is_subagent) === 1) isSub = true;
             } catch {}
           }
+          const hasStopCrystEngine = resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0;
           if (
             isFinalReply
             && !isSub
             && sessionUid
-            && cfg.chronicle?.provider !== 'off'
+            && hasStopCrystEngine
             && cfg.chronicle?.recordEnabled !== false
           ) {
             try {
@@ -942,7 +972,7 @@ Usage:
           return;
         }
         indexAllSources(db, cfg, { skipGit: true });
-        if (cfg.chronicle?.provider !== 'off' && cfg.chronicle?.recordEnabled !== false && projectKey && (payload.userText || payload.assistantText)) {
+        if (resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0 && cfg.chronicle?.recordEnabled !== false && projectKey && (payload.userText || payload.assistantText)) {
           await runAsyncCrystallizer(db, cfg, {
             projectKey,
             sessionUid,

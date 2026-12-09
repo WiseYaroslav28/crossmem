@@ -749,6 +749,12 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
   const mediaEnrichLimit = Math.max(0, Math.min(48, Number(opts.mediaEnrichLimit ?? 24)));
   const useDecisionTriage = opts.useDecisionTriage !== false;
   const mode = String(cfg?.chronicle?.provider || 'off');
+  const routingCliActive = Boolean(
+    Array.isArray(cfg?.chronicle?.routing?.cliEnabled) && cfg.chronicle.routing.cliEnabled.length > 0
+    || cfg?.chronicle?.routing?.byTask?.compact
+    || (Array.isArray(cfg?.chronicle?.routing?.priority) && cfg.chronicle.routing.priority.length > 0)
+  );
+  const canUseLlm = mode !== 'off' || routingCliActive;
 
   let sessionRow = null;
   if (sessionUid) {
@@ -989,7 +995,7 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
 
   const mediaPromise = startMediaEnrich();
 
-  const allowCache = opts.useCache !== false && !opts.forceRefresh && mode !== 'off';
+  const allowCache = opts.useCache !== false && !opts.forceRefresh && canUseLlm;
   if (allowCache) {
     ensureCompactCacheTable(db);
     try {
@@ -1083,7 +1089,7 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
   let decisionTriaged = false;
 
   // 4. Primary mode: run LLM thesis extraction & parallel batch media recognition TOGETHER!
-  const llmPromise = (mode !== 'off' && (skeleton.skeletonText || cards.length > 0))
+  const llmPromise = (canUseLlm && (skeleton.skeletonText || cards.length > 0))
     ? callJsonLlm(cfg, systemPrompt, userPrompt, Number(opts.timeoutMs || 38_000), {
         model: opts.model || undefined,
         allowFallback: opts.allowFallback !== false,
@@ -2049,6 +2055,12 @@ Rules:
  */
 export async function seedChronicleFromSession(db, cfg, opts = {}) {
   const mode = String(cfg?.chronicle?.provider || 'off');
+  const routingCliActive = Boolean(
+    Array.isArray(cfg?.chronicle?.routing?.cliEnabled) && cfg.chronicle.routing.cliEnabled.length > 0
+    || cfg?.chronicle?.routing?.byTask?.compact
+    || (Array.isArray(cfg?.chronicle?.routing?.priority) && cfg.chronicle.routing.priority.length > 0)
+  );
+  const canUseLlm = mode !== 'off' || routingCliActive;
   if (mode === 'off') return { ok: false, skipped: 'provider_off', error: 'Провайдер ИИ выключен.' };
   const sessionUid = String(opts.sessionUid || '').trim();
   const sessionRow = sessionUid

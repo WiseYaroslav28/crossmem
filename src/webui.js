@@ -10,14 +10,26 @@ import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
 import { indexAllSources } from './parsers/index.js';
 import {
+  CURATED_CLI_MODELS,
+  DEFAULT_CLI_MODELS,
+  SUPPORTED_CLI_RUNNERS,
+  detectInstalledClis,
+  getHotCliPoolStatus,
+  startHotCliBroker,
+  stopHotCliBroker,
+} from './cli_pool.js';
+import {
   describeMediaWithProvider,
   getCustomProviderSettings,
   getPacificDateKey,
   getProviderStatus,
   importKeysFromToolkit,
   maskApiKey,
+  normalizeRoutingConfig,
   rerankSearchHitsWithDecisions,
+  resolveTaskEngineChain,
   saveCustomProviderSettings,
+  testProviderConnection,
 } from './providers.js';
 import { readSessionTurns, searchMemory } from './search.js';
 import { configureDesktopApps, detectDesktopApps } from './setup.js';
@@ -125,7 +137,7 @@ export function createWebUiServer(opts = {}) {
   const ownDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
   const getCfg = () => (opts.config ? opts.config : loadConfig());
-  const version = opts.version || '1.3.0';
+  const version = opts.version || '1.4.0';
 
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
@@ -255,7 +267,7 @@ export function createWebUiServer(opts = {}) {
           limit: doRerank ? Math.max(limit, 12) : limit,
         });
         let rerankMeta = null;
-        if (doRerank && resSearch.ok && resSearch.hits?.length >= 2 && cfg.chronicle?.provider === 'byok-gemini') {
+        if (doRerank && resSearch.ok && resSearch.hits?.length >= 2 && resolveTaskEngineChain(cfg, 'radar').chain.includes('byok-gemini')) {
           const rr = await rerankSearchHitsWithDecisions(cfg, {
             query,
             hits: resSearch.hits,
@@ -474,6 +486,34 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, 200, { ok: true, ...compiled });
       }
 
+      // Subscription CLI detection, warm pool status & real pong test
+      if (method === 'GET' && pathname === '/api/cli/status') {
+        const fetchModels = urlObj.searchParams.get('models') !== '0';
+        const cliTools = detectInstalledClis({ fetchModels });
+        return sendJson(res, 200, {
+          ok: true,
+          cliTools,
+          hotPool: getHotCliPoolStatus(),
+          curatedModels: CURATED_CLI_MODELS,
+          defaultModels: DEFAULT_CLI_MODELS,
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/cli/test') {
+        const body = await readJsonBody(req);
+        const runner = String(body.runner || '').trim().toLowerCase();
+        if (!SUPPORTED_CLI_RUNNERS.includes(runner)) {
+          return sendJson(res, 400, { ok: false, error: `Unsupported CLI runner: ${runner}` });
+        }
+        const model = typeof body.model === 'string' ? body.model.trim().slice(0, 120) : '';
+        const r = await testProviderConnection(getCfg(), {
+          provider: `cli:${runner}`,
+          model,
+          timeoutMs: 45_000,
+        });
+        return sendJson(res, r.ok ? 200 : 400, { ...r, hotPool: getHotCliPoolStatus() });
+      }
+
       // Settings & Provider Keys (NEVER return raw key strings!)
       if (method === 'POST' && pathname === '/api/config') {
         const body = await readJsonBody(req);
@@ -486,12 +526,21 @@ export function createWebUiServer(opts = {}) {
         if (['compact', 'balanced', 'deep'].includes(body.showcasePreset)) patch.showcasePreset = body.showcasePreset;
         if (body.chronicle && typeof body.chronicle === 'object') {
           patch.chronicle = {};
-          if (['off', 'byok-gemini', 'native-light', 'openai-compat', 'anthropic', 'ollama'].includes(body.chronicle.provider)) {
+          const allowedProvs = ['off', 'byok-gemini', 'native-light', 'openai-compat', 'anthropic', 'ollama', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude'];
+          if (allowedProvs.includes(body.chronicle.provider)) {
             patch.chronicle.provider = body.chronicle.provider;
           }
           if (typeof body.chronicle.model === 'string') patch.chronicle.model = body.chronicle.model.trim().slice(0, 80);
           if (typeof body.chronicle.radarEnabled === 'boolean') patch.chronicle.radarEnabled = body.chronicle.radarEnabled;
           if (typeof body.chronicle.decisionGate === 'boolean') patch.chronicle.decisionGate = body.chronicle.decisionGate;
+          if (typeof body.chronicle.realtimeStopHook === 'boolean') patch.chronicle.realtimeStopHook = body.chronicle.realtimeStopHook;
+          if (typeof body.chronicle.waitForFreshMemory === 'boolean') patch.chronicle.waitForFreshMemory = body.chronicle.waitForFreshMemory;
+          if (body.chronicle.routing && typeof body.chronicle.routing === 'object') {
+            patch.chronicle.routing = normalizeRoutingConfig({
+              ...(current.chronicle?.routing || {}),
+              ...body.chronicle.routing,
+            });
+          }
         }
         const saved = saveConfig({ ...current, ...patch, chronicle: { ...current.chronicle, ...(patch.chronicle || {}) } });
         let customProvider = getCustomProviderSettings(saved);
@@ -619,6 +668,16 @@ export async function startWebUiServer(opts = {}) {
     server.once('error', reject);
     server.listen(port, host, resolve);
   });
+  let startedBroker = false;
+  if (opts.disableCliBroker !== true) {
+    try {
+      const br = await startHotCliBroker();
+      startedBroker = Boolean(br?.ok && !br?.alreadyRunning);
+    } catch {}
+  }
+  if (startedBroker) {
+    server.on('close', () => { try { stopHotCliBroker(); } catch {} });
+  }
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { callCliJson, DEFAULT_CLI_MODELS, detectInstalledClis, getHotCliPoolStatus, SUPPORTED_CLI_RUNNERS } from './cli_pool.js';
 import { getPaths, isSourceDisabledForProject, loadConfig, loadProvidersSafe, resolveChronicleMemoryPolicy, saveConfig, saveProviders } from './config.js';
 import {
   autoCoolStaleCards,
@@ -710,8 +711,80 @@ export function getCustomProviderSettings(cfg = null, providersOverride = null) 
     anthropicKeyMasked: antKey ? maskApiKey(antKey) : '',
     ollamaUrl: String(p.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434'),
     nativeLightRunner: String(p.nativeLightRunner || 'agy'),
+    realtimeStopHook: ch.realtimeStopHook !== false,
+    waitForFreshMemory: Boolean(ch.waitForFreshMemory),
+    routing: normalizeRoutingConfig(ch.routing),
+    cliTools: detectInstalledClis({ fetchModels: false }),
+    hotPool: getHotCliPoolStatus(),
     recentCalls: (Array.isArray(p.recentCalls) ? p.recentCalls : []).slice(0, 12),
   };
+}
+
+export function normalizeRoutingConfig(raw) {
+  const r = (raw && typeof raw === 'object') ? raw : {};
+  const cliEnabled = Array.isArray(r.cliEnabled)
+    ? [...new Set(r.cliEnabled.map((x) => String(x || '').toLowerCase()).filter((x) => SUPPORTED_CLI_RUNNERS.includes(x)))]
+    : [];
+  const rawModels = (r.cliModels && typeof r.cliModels === 'object') ? r.cliModels : {};
+  const cliModels = {
+    agy: String(rawModels.agy ?? DEFAULT_CLI_MODELS.agy).trim().slice(0, 120),
+    codex: String(rawModels.codex ?? DEFAULT_CLI_MODELS.codex).trim().slice(0, 120),
+    gemini: String(rawModels.gemini ?? DEFAULT_CLI_MODELS.gemini).trim().slice(0, 120),
+    claude: String(rawModels.claude ?? DEFAULT_CLI_MODELS.claude).trim().slice(0, 120),
+  };
+  const validEngine = (e) => {
+    const s = String(e || '').trim().toLowerCase();
+    if (!s) return false;
+    if (['byok-gemini', 'openrouter', 'openai-compat', 'anthropic', 'ollama', 'native-light'].includes(s)) return true;
+    if (s.startsWith('cli:') && SUPPORTED_CLI_RUNNERS.includes(s.slice(4))) return true;
+    return false;
+  };
+  const priority = Array.isArray(r.priority)
+    ? [...new Set(r.priority.map((x) => String(x || '').trim().toLowerCase()).filter(validEngine))]
+    : [];
+  const bt = (r.byTask && typeof r.byTask === 'object') ? r.byTask : {};
+  const cleanRole = (v) => {
+    const s = String(v || '').trim().toLowerCase();
+    return validEngine(s) ? s : '';
+  };
+  return {
+    enabled: Boolean(r.enabled || cliEnabled.length > 0 || priority.length > 0 || Object.values(bt).some(Boolean)),
+    cliEnabled,
+    cliModels,
+    keepWarm: r.keepWarm !== false,
+    priority,
+    byTask: {
+      radar: cleanRole(bt.radar),
+      chronicle: cleanRole(bt.chronicle),
+      compact: cleanRole(bt.compact),
+      historySync: cleanRole(bt.historySync),
+    },
+  };
+}
+
+export function resolveTaskEngineChain(cfg, taskName = '') {
+  const ch = cfg?.chronicle || {};
+  const baseMode = String(ch.provider || 'off').trim().toLowerCase();
+  const routing = normalizeRoutingConfig(ch.routing);
+  const tLow = String(taskName || '').toLowerCase();
+  let role = 'chronicle';
+  if (tLow.startsWith('compact')) role = 'compact';
+  else if (tLow.startsWith('history_sync') || tLow.startsWith('history')) role = 'historySync';
+  else if (tLow.includes('radar') || tLow.includes('decision') || tLow.includes('checkpoint')) role = 'radar';
+
+  const chain = [];
+  const pushUnique = (eng) => {
+    if (!eng || eng === 'off') return;
+    if (!chain.includes(eng)) chain.push(eng);
+  };
+
+  if (routing.enabled) {
+    if (routing.byTask[role]) pushUnique(routing.byTask[role]);
+    for (const pEng of routing.priority) pushUnique(pEng);
+    for (const cliR of routing.cliEnabled) pushUnique(`cli:${cliR}`);
+  }
+  pushUnique(baseMode);
+  return { role, routing, chain };
 }
 
 /**
@@ -801,7 +874,7 @@ export function deleteNamedConnection(id) {
  * Never echoes raw secrets. Ignores masked placeholder strings containing `•` / `...`.
  */
 export function saveCustomProviderSettings(patch = {}) {
-  const allowedProviders = new Set(['off', 'byok-gemini', 'openrouter', 'openai-compat', 'anthropic', 'ollama', 'native-light']);
+  const allowedProviders = new Set(['off', 'byok-gemini', 'openrouter', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']);
   const cfg = loadConfig();
   cfg.chronicle = cfg.chronicle || {};
 
@@ -831,6 +904,17 @@ export function saveCustomProviderSettings(patch = {}) {
   if (typeof patch.recordEnabled === 'boolean') cfg.chronicle.recordEnabled = patch.recordEnabled;
   if (typeof patch.twoPhase === 'boolean') cfg.chronicle.twoPhase = patch.twoPhase;
   if (typeof patch.radarEnabled === 'boolean') cfg.chronicle.radarEnabled = patch.radarEnabled;
+  if (typeof patch.realtimeStopHook === 'boolean') cfg.chronicle.realtimeStopHook = patch.realtimeStopHook;
+  if (typeof patch.waitForFreshMemory === 'boolean') cfg.chronicle.waitForFreshMemory = patch.waitForFreshMemory;
+  if (patch.routing && typeof patch.routing === 'object') {
+    const prevR = normalizeRoutingConfig(cfg.chronicle.routing);
+    cfg.chronicle.routing = normalizeRoutingConfig({
+      ...prevR,
+      ...patch.routing,
+      cliModels: { ...prevR.cliModels, ...(patch.routing.cliModels || {}) },
+      byTask: { ...prevR.byTask, ...(patch.routing.byTask || {}) },
+    });
+  }
   if (patch.injectMode !== undefined) {
     const im = String(patch.injectMode).trim();
     if (['on_demand', 'session_start', 'every_turn'].includes(im)) {
@@ -901,8 +985,35 @@ export async function testProviderConnection(cfg = null, opts = {}) {
     if (!list.ok) return { ok: false, provider: 'ollama', error: list.error, elapsedMs: Date.now() - t0 };
     return { ok: true, provider: 'ollama', modelCount: list.models.length, models: list.models.slice(0, 12), elapsedMs: Date.now() - t0 };
   }
+  if (mode.startsWith('cli:')) {
+    const runner = mode.slice(4).trim().toLowerCase();
+    const routing = normalizeRoutingConfig(c?.chronicle?.routing);
+    const model = String(opts.model || routing.cliModels?.[runner] || DEFAULT_CLI_MODELS[runner] || '').trim();
+    const res = await callCliJson({
+      runner,
+      model,
+      systemPrompt: 'Return strict JSON only: {"pong": true}',
+      userPrompt: 'ping',
+      timeoutMs: Number(opts.timeoutMs || 45_000),
+      keepWarm: routing.keepWarm !== false,
+    });
+    return res.ok
+      ? {
+          ok: true,
+          provider: mode,
+          modelUsed: res.modelUsed || model,
+          elapsedMs: Date.now() - t0,
+          warm: Boolean(res.warm),
+          viaBroker: Boolean(res.viaBroker),
+        }
+      : { ok: false, provider: mode, error: res.detail || res.reason || 'cli_failed', elapsedMs: Date.now() - t0 };
+  }
   const testCfg = structuredClone(c);
-  testCfg.chronicle = { ...(testCfg.chronicle || {}), provider: mode };
+  testCfg.chronicle = {
+    ...(testCfg.chronicle || {}),
+    provider: mode,
+    routing: { enabled: false, cliEnabled: [], priority: [], byTask: {} },
+  };
   if (opts.connectionId !== undefined) testCfg.chronicle.activeConnectionId = String(opts.connectionId || '');
   if (opts.model) testCfg.chronicle.liveModel = String(opts.model);
   const res = await callJsonLlm(
@@ -1365,6 +1476,9 @@ export function getProviderStatus(cfg, providersOverride = null) {
     if (win.rpmUsed < rpmLimit && win.tpmUsed < tpmLimit) healthyKeys = 1;
   }
 
+  const routingCfg = normalizeRoutingConfig(cfg?.chronicle?.routing);
+  const installedClis = detectInstalledClis({ fetchModels: false });
+  const enabledClis = routingCfg.cliEnabled.filter((r) => installedClis[r]?.installed);
   return {
     mode,
     model: cfg?.chronicle?.model || defaultModelForMode(mode),
@@ -1384,6 +1498,13 @@ export function getProviderStatus(cfg, providersOverride = null) {
     tpmUsed,
     hasOpenAiCompat: Boolean(p.openaiBaseUrl || process.env.CROSSMEM_OPENAI_BASE_URL),
     ollamaUrl: p.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
+    routing: routingCfg,
+    enabledCliCount: enabledClis.length,
+    enabledClis,
+    cliTools: installedClis,
+    hotPool: getHotCliPoolStatus(),
+    realtimeStopHook: cfg?.chronicle?.realtimeStopHook !== false,
+    waitForFreshMemory: Boolean(cfg?.chronicle?.waitForFreshMemory),
   };
 }
 
@@ -2412,7 +2533,32 @@ export async function describeMediaBatchWithProvider(cfg, items = [], opts = {})
 }
 
 export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_000, opts = {}) {
-  const mode = String(cfg?.chronicle?.provider || 'off');
+  const taskName = String(opts.task || 'compact');
+  // Multi-engine per-task priority routing (Stage 2: Hot Subscription CLI tandem + API fallback!)
+  if (!opts._routedEngine) {
+    const { chain, routing } = resolveTaskEngineChain(cfg, taskName);
+    if (!chain.length) return { ok: false, reason: 'provider_off' };
+    if (chain.length > 1 || chain[0] !== String(cfg?.chronicle?.provider || 'off').toLowerCase()) {
+      const chainAttempts = [];
+      let lastRes = { ok: false, reason: 'provider_off' };
+      for (const eng of chain) {
+        const subCfg = structuredClone(cfg);
+        subCfg.chronicle = { ...(subCfg.chronicle || {}), provider: eng };
+        const subTimeout = eng.startsWith('cli:') ? Math.max(timeoutMs, 35_000) : timeoutMs;
+        const r = await callJsonLlm(subCfg, systemPrompt, userPrompt, subTimeout, { ...opts, _routedEngine: eng, _routing: routing });
+        if (r?.ok) {
+          if (chainAttempts.length) r.attempts = [...chainAttempts, ...(Array.isArray(r.attempts) ? r.attempts : [])];
+          return r;
+        }
+        chainAttempts.push(`${eng}: ${r?.detail || r?.reason || 'failed'}`);
+        lastRes = r || lastRes;
+        if (opts.allowFallback === false) break;
+      }
+      return { ...lastRes, attempts: [...chainAttempts, ...(Array.isArray(lastRes.attempts) ? lastRes.attempts : [])] };
+    }
+  }
+
+  const mode = String(opts._routedEngine || cfg?.chronicle?.provider || 'off');
   const cascadeKind = opts.cascadeKind === 'background' ? 'background' : (opts.cascadeKind === 'vision' ? 'vision' : 'text');
   const explicitOrRole = String(
     opts.model
@@ -2424,9 +2570,36 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
   const model = resolveModelForTask(cfg, mode, { ...opts, cascadeKind });
   const safeUserFull = redactText(userPrompt, { maxLen: 46_000 });
   const fetchImpl = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch;
-  const taskName = String(opts.task || 'compact');
 
   if (mode === 'off') return { ok: false, reason: 'provider_off' };
+
+  if (mode.startsWith('cli:')) {
+    const cliRunner = mode.slice(4);
+    const routing = opts._routing || normalizeRoutingConfig(cfg?.chronicle?.routing);
+    const cliModel = String(opts.cliModel || (opts.model && opts.model !== 'auto' ? opts.model : '') || routing.cliModels[cliRunner] || '').trim();
+    const res = await callCliJson({
+      runner: cliRunner,
+      model: cliModel,
+      systemPrompt,
+      userPrompt: safeUserFull,
+      timeoutMs: Math.max(timeoutMs, 35_000),
+      keepWarm: routing.keepWarm !== false,
+    });
+    if (!opts.providersOverride) {
+      const pLog = loadProvidersSafe();
+      appendRecentCall(pLog, {
+        model: `${mode}:${res.modelUsed || cliModel || 'default'}`,
+        keyLabel: res.warm ? 'hot-cli' : 'cli',
+        task: taskName,
+        ok: Boolean(res.ok),
+        status: res.ok ? 200 : 500,
+        latencyMs: Number(res.elapsedMs || 0),
+        error: res.ok ? undefined : String(res.reason || '').slice(0, 120),
+      });
+      try { saveProviders(pLog); } catch {}
+    }
+    return res;
+  }
 
   try {
     if (mode === 'byok-gemini') {
@@ -2800,43 +2973,17 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
     }
 
     if (mode === 'native-light') {
-      if (process.env.CROSSMEM_INTERNAL_CALL === '1') {
-        return { ok: false, reason: 'anti_recursion_guard' };
-      }
       const p = opts.providersOverride || loadProvidersSafe();
       const runner = String(p.nativeLightRunner || 'agy');
-      const prompt = `${systemPrompt}\n\nReturn ONLY raw JSON without markdown fences.\n\n${safeUser}`;
-      const bin = runner === 'codex' ? 'codex' : (runner === 'claude' ? 'claude' : 'agy');
-      const args = runner === 'agy'
-        ? ['-p', prompt, '--model', model === 'auto-light' ? 'hydrogen' : model, '--effort', 'low', '--output-format', 'json']
-        : runner === 'codex'
-          ? ['exec', '--model', model === 'auto-light' ? 'luna' : model, prompt]
-          : ['-p', prompt, '--model', model === 'auto-light' ? 'haiku' : model, '--output-format', 'json'];
-
-      const raw = await new Promise((resolve, reject) => {
-        execFile(bin, args, {
-          shell: false,
-          windowsHide: true,
-          timeout: timeoutMs,
-          maxBuffer: 2 * 1024 * 1024,
-          env: {
-            ...process.env,
-            CROSSMEM_INTERNAL_CALL: '1',
-            VITC_INTERNAL_CLI_CALL: '1',
-          },
-        }, (err, stdout) => {
-          if (err) reject(err);
-          else resolve(String(stdout || ''));
-        });
+      const cliModel = model === 'auto-light' ? '' : model;
+      return callCliJson({
+        runner,
+        model: cliModel,
+        systemPrompt,
+        userPrompt: safeUser,
+        timeoutMs: Math.max(timeoutMs, 35_000),
+        keepWarm: true,
       });
-
-      const match = raw.match(/\{[\s\S]*\}/);
-      if (!match) return { ok: false, reason: 'native_light_no_json' };
-      const parsed = JSON.parse(match[0]);
-      const inner = typeof parsed.response === 'string'
-        ? JSON.parse((parsed.response.match(/\{[\s\S]*\}/) || ['{}'])[0])
-        : parsed;
-      return { ok: true, json: inner, provider: `native-light:${runner}` };
     }
 
     return { ok: false, reason: `unknown_provider_${mode}` };
@@ -3272,7 +3419,8 @@ export async function runAsyncCrystallizer(db, cfg, params = {}) {
     providersOverride,
     skipGate = false,
   } = params;
-  if (!projectKey || cfg?.chronicle?.provider === 'off' || cfg?.chronicle?.recordEnabled === false) {
+  const hasCrystEngine = resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0;
+  if (!projectKey || !hasCrystEngine || cfg?.chronicle?.recordEnabled === false) {
     return { ok: false, skipped: cfg?.chronicle?.recordEnabled === false ? 'record_disabled' : 'provider_off' };
   }
 
@@ -3827,7 +3975,8 @@ export async function runAsyncCrystallizer(db, cfg, params = {}) {
 export async function runPreTurnRadar(db, cfg, params = {}) {
   const { projectKey, sessionUid, queryText = '', prevAssistantText = '', fetchImpl, providersOverride } = params;
   if (!projectKey || !sessionUid || !queryText.trim()) return { ok: false, skipped: 'missing_args' };
-  if (cfg?.chronicle?.provider === 'off' || cfg?.chronicle?.radarEnabled === false) {
+  const hasRadarEngine = resolveTaskEngineChain(cfg, 'radar').chain.length > 0;
+  if (!hasRadarEngine || cfg?.chronicle?.radarEnabled === false) {
     return { ok: false, skipped: 'radar_disabled' };
   }
 
@@ -4165,7 +4314,8 @@ export async function diffCheckpointAgainstChronicle(db, cfg, opts = {}) {
   if (!cleanCp || cleanCp.length < 80) {
     return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: 'no_checkpoint' };
   }
-  if (cfg?.chronicle?.provider !== 'byok-gemini' && !providersOverride) {
+  const radarChain = resolveTaskEngineChain(cfg, 'radar').chain;
+  if (!radarChain.includes('byok-gemini') && !providersOverride) {
     return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: 'non_gemini' };
   }
 

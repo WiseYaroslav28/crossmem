@@ -256,7 +256,7 @@ function parseToolPayload(res) {
   }
 }
 
-const app = new App({ name: 'CrossMem', version: '1.3.0' }, {});
+const app = new App({ name: 'CrossMem', version: '1.4.0' }, {});
 
 async function callTool(name, args = {}) {
   const res = await app.callServerTool({ name, arguments: args });
@@ -929,6 +929,10 @@ function renderSettingsTab() {
   },
     el('option', { value: 'off', text: 'off — 100% offline (0 network calls)', selected: pv === 'off' }),
     el('option', { value: 'byok-gemini', text: 'byok-gemini — Google AI Studio (free tier)', selected: pv === 'byok-gemini' }),
+    el('option', { value: 'cli:agy', text: 'cli:agy — AntiGravity CLI (warm subscription)', selected: pv === 'cli:agy' }),
+    el('option', { value: 'cli:codex', text: 'cli:codex — Codex CLI (warm subscription)', selected: pv === 'cli:codex' }),
+    el('option', { value: 'cli:gemini', text: 'cli:gemini — Gemini CLI (subscription)', selected: pv === 'cli:gemini' }),
+    el('option', { value: 'cli:claude', text: 'cli:claude — Claude Code CLI (subscription)', selected: pv === 'cli:claude' }),
     el('option', { value: 'openai-compat', text: 'openai-compat — OpenAI / OpenRouter / NVIDIA NIM / DeepSeek', selected: pv === 'openai-compat' }),
     el('option', { value: 'anthropic', text: 'anthropic — Anthropic Claude API', selected: pv === 'anthropic' }),
     el('option', { value: 'ollama', text: 'ollama — local PC model (127.0.0.1:11434)', selected: pv === 'ollama' }),
@@ -1153,7 +1157,7 @@ function render() {
       el('div', { class: 'cm-brand' },
         el('span', { class: 'cm-dot' }),
         el('strong', { text: 'CrossMem' }),
-        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.3.0'}` }),
+        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.4.0'}` }),
         tot.sessions !== undefined ? el('span', { class: 'cm-muted', text: `${tot.sessions} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}${sizeMb ? ' · ' + sizeMb : ''}` }) : null
       ),
       el('div', { class: 'cm-muted', style: 'font-size:11px;', text: t('subtitle') })

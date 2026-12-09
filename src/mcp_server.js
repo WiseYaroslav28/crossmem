@@ -33,8 +33,11 @@ import {
   getPacificDateKey,
   getProviderStatus,
   maskApiKey,
+  normalizeRoutingConfig,
+  resolveTaskEngineChain,
   saveCustomProviderSettings,
 } from './providers.js';
+import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
 import { readSessionTurns, searchMemory } from './search.js';
 import { configureDesktopApps, detectDesktopApps } from './setup.js';
 
@@ -42,7 +45,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_APP_HTML_PATH = path.resolve(__dirname, 'mcp_app.html');
 const BIN_SCRIPT_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
-export const CROSSMEM_VERSION = '1.3.0';
+export const CROSSMEM_VERSION = '1.4.0';
 export const CROSSMEM_APP_URI = 'ui://crossmem/dashboard.html';
 export const CROSSMEM_APP_MIME = 'text/html;profile=mcp-app';
 
@@ -471,6 +474,8 @@ export function createCrossmemServer(opts = {}) {
     hasAiProvider: (() => {
       const ps = getProviderStatus(cfg);
       const cp = getCustomProviderSettings(cfg);
+      const compactChain = resolveTaskEngineChain(cfg, 'compact').chain;
+      if (compactChain.some((e) => e.startsWith('cli:'))) return true;
       const m = String(ps?.mode || 'off');
       if (m === 'off') return false;
       if (m === 'byok-gemini') return Number(ps.geminiKeyCount || 0) > 0;
@@ -648,9 +653,12 @@ export function createCrossmemServer(opts = {}) {
       description: 'Internal MCP App settings/keys/setup writer (app-only visibility, never echoes raw secrets).',
       inputSchema: {
         action: z.enum(['config', 'add_key', 'toggle_key', 'delete_key', 'policy', 'setup_ide', 'reindex']),
-        provider: z.enum(['off', 'byok-gemini', 'openai-compat', 'anthropic', 'ollama', 'native-light']).optional(),
+        provider: z.enum(['off', 'byok-gemini', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']).optional(),
         model: z.string().optional(),
         decisionGate: z.boolean().optional(),
+        realtimeStopHook: z.boolean().optional(),
+        waitForFreshMemory: z.boolean().optional(),
+        routing: z.record(z.string(), z.any()).optional(),
         strictWorkspace: z.boolean().optional(),
         enabledSources: z.array(z.enum(['agy', 'codex', 'claude'])).optional(),
         openaiBaseUrl: z.string().optional(),
@@ -694,6 +702,11 @@ export function createCrossmemServer(opts = {}) {
         if (args.provider !== undefined) nextChronicle.provider = args.provider;
         if (typeof args.model === 'string') nextChronicle.model = args.model.trim().slice(0, 120);
         if (typeof args.decisionGate === 'boolean') nextChronicle.decisionGate = args.decisionGate;
+        if (typeof args.realtimeStopHook === 'boolean') nextChronicle.realtimeStopHook = args.realtimeStopHook;
+        if (typeof args.waitForFreshMemory === 'boolean') nextChronicle.waitForFreshMemory = args.waitForFreshMemory;
+        if (args.routing && typeof args.routing === 'object') {
+          nextChronicle.routing = normalizeRoutingConfig({ ...(current.chronicle?.routing || {}), ...args.routing });
+        }
         const saved = saveConfig({
           ...current,
           ...(Array.isArray(args.enabledSources) ? { enabledSources: args.enabledSources } : {}),
@@ -910,7 +923,11 @@ export async function startStdioMcpServer(opts = {}) {
   const { server, db } = createCrossmemServer(opts);
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  if (opts.disableCliBroker !== true) {
+    startHotCliBroker().catch(() => {});
+  }
   const cleanup = () => {
+    try { stopHotCliBroker(); } catch {}
     try { db.close(); } catch {}
     process.exit(0);
   };

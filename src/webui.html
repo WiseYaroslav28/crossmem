@@ -479,10 +479,14 @@
             <select id="cfgProvider" style="width:100%;margin-top:4px;">
               <option value="off">off — 100% офлайн (0 запросов в сеть)</option>
               <option value="byok-gemini">byok-gemini — Google AI Studio (бесплатный ключ)</option>
+              <option value="cli:agy">cli:agy — AntiGravity CLI (твоя подписка, горячий режим)</option>
+              <option value="cli:codex">cli:codex — Codex CLI (твоя подписка, горячий режим)</option>
+              <option value="cli:gemini">cli:gemini — Gemini CLI (твоя подписка)</option>
+              <option value="cli:claude">cli:claude — Claude Code CLI (твоя подписка)</option>
               <option value="ollama">ollama — локальная модель на ПК</option>
               <option value="openai-compat">openai-compat — OpenRouter / NVIDIA NIM / DeepSeek / OpenAI</option>
               <option value="anthropic">anthropic — Anthropic Claude API</option>
-              <option value="native-light">native-light — лёгкая модель подписки CLI</option>
+              <option value="native-light">native-light — автовыбор подписки CLI</option>
             </select>
           </label>
           <label class="muted">Модель (пусто = по умолчанию)
@@ -498,6 +502,12 @@
           </div>
           <label class="row" style="gap:6px;cursor:pointer;font-size:13px;">
             <input type="checkbox" id="cfgGate" /> Быстрый фильтр «ок / спасибо» (gemini-decision-1, 0 выходных токенов)
+          </label>
+          <label class="row" style="gap:6px;cursor:pointer;font-size:13px;">
+            <input type="checkbox" id="cfgRealtimeStop" /> Обновлять память сразу после ответа агента (Stop-хук, без задержки 2–3 мин)
+          </label>
+          <label class="row" style="gap:6px;cursor:pointer;font-size:13px;">
+            <input type="checkbox" id="cfgWaitFresh" /> Ждать свежую запись памяти перед новым сообщением (до 4 с)
           </label>
           <label class="row" style="gap:6px;cursor:pointer;font-size:13px;">
             <input type="checkbox" id="cfgStrictWs" /> Строгая изоляция проектов по умолчанию
@@ -527,6 +537,65 @@
         <div id="importToolkitWrap" style="margin-top:8px;display:none;">
           <button type="button" class="btn btn-sm btn-ok" id="btnImportToolkit">📥 Импортировать ключи из AntiGravity Features</button>
         </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px;">
+      <div class="row-between" style="margin-bottom:8px;">
+        <h3 style="margin:0;font-size:15px;">⚡ Подписки CLI (Горячий режим) и тандем задач</h3>
+        <button type="button" class="btn btn-sm" id="btnReloadCli">🔄 Проверить CLI</button>
+      </div>
+      <div class="muted" style="font-size:12.5px;margin-bottom:10px;">
+        Используй свою подписку AntiGravity / Codex / Gemini / Claude вместо ключей API — или в <strong>тандеме</strong> (например, быстрый Gemini Decision API 0.4 с для радара + горячий AntiGravity Hydrogen для Летописца и Сжатия).
+      </div>
+      <div id="cliRunnersBox" style="display:grid;gap:8px;margin-bottom:12px;"></div>
+      <label class="row" style="gap:6px;cursor:pointer;font-size:13px;margin-bottom:10px;">
+        <input type="checkbox" id="cfgCliKeepWarm" /> Держать демон CLI горячим в памяти (~3.5 с вместо ~10 с; автосон через 15 мин простоя)
+      </label>
+      <div class="grid-2" style="gap:10px;margin-bottom:10px;">
+        <label class="muted">🎯 Быстрый радар (перед отправкой)
+          <select id="cfgRoleRadar" style="width:100%;margin-top:4px;">
+            <option value="">Авто (Gemini API если есть, иначе точные ссылки)</option>
+            <option value="byok-gemini">Gemini Decision API (0.4–1 с, 0 вых. токенов)</option>
+            <option value="cli:agy">AntiGravity CLI (agy)</option>
+            <option value="cli:codex">Codex CLI</option>
+            <option value="cli:gemini">Gemini CLI</option>
+            <option value="cli:claude">Claude Code CLI</option>
+          </select>
+        </label>
+        <label class="muted">🧠 Летописец (запись и разбор карточек)
+          <select id="cfgRoleChronicle" style="width:100%;margin-top:4px;">
+            <option value="">Авто (по приоритету / провайдеру)</option>
+            <option value="cli:agy">AntiGravity CLI (agy)</option>
+            <option value="cli:codex">Codex CLI</option>
+            <option value="cli:gemini">Gemini CLI</option>
+            <option value="cli:claude">Claude Code CLI</option>
+            <option value="byok-gemini">Gemini API (BYOK)</option>
+            <option value="openai-compat">OpenAI-compat / OpenRouter / NIM</option>
+            <option value="anthropic">Anthropic API</option>
+            <option value="ollama">Ollama (локально)</option>
+          </select>
+        </label>
+        <label class="muted">✂️ Умное сжатие (/compact)
+          <select id="cfgRoleCompact" style="width:100%;margin-top:4px;">
+            <option value="">Авто (по приоритету / провайдеру)</option>
+            <option value="cli:agy">AntiGravity CLI (agy)</option>
+            <option value="cli:codex">Codex CLI</option>
+            <option value="cli:gemini">Gemini CLI</option>
+            <option value="cli:claude">Claude Code CLI</option>
+            <option value="byok-gemini">Gemini API (BYOK)</option>
+            <option value="openai-compat">OpenAI-compat / OpenRouter / NIM</option>
+            <option value="anthropic">Anthropic API</option>
+            <option value="ollama">Ollama (локально)</option>
+          </select>
+        </label>
+        <label class="muted">📋 Порядок приоритета (каскад при сбое)
+          <input id="cfgPriorityOrder" type="text" style="width:100%;margin-top:4px;" placeholder="cli:agy, byok-gemini, ollama" />
+        </label>
+      </div>
+      <div class="row-between">
+        <span id="cliPoolInfo" class="muted mono" style="font-size:12px;"></span>
+        <button type="button" class="btn btn-primary btn-sm" id="btnSaveRouting">💾 Сохранить тандем и CLI</button>
       </div>
     </div>
 
@@ -725,8 +794,17 @@ async function refreshStatus() {
   document.getElementById('stMedia').textContent = fmtNum(appStatus.media?.total);
   const p = appStatus.provider || {};
   const pill = document.getElementById('stProviderPill');
-  pill.textContent = p.mode === 'off' ? '🔒 offline' : `✨ ${p.mode} (${p.rpdUsedToday}/${p.softRpdLimit})`;
-  pill.style.color = p.mode === 'off' ? 'var(--muted)' : 'var(--ok)';
+  const cliList = Array.isArray(p.enabledClis) ? p.enabledClis : [];
+  if (p.mode === 'off' && cliList.length === 0) {
+    pill.textContent = '🔒 offline';
+    pill.style.color = 'var(--muted)';
+  } else if (String(p.mode || '').startsWith('cli:') || (p.mode === 'off' && cliList.length > 0)) {
+    pill.textContent = `⚡ CLI (${cliList.join('+') || String(p.mode).slice(4)})`;
+    pill.style.color = 'var(--ok)';
+  } else {
+    pill.textContent = `✨ ${p.mode}${cliList.length ? ` + CLI(${cliList.join('+')})` : ''} (${p.rpdUsedToday}/${p.softRpdLimit})`;
+    pill.style.color = 'var(--ok)';
+  }
 }
 
 async function loadProjects() {
@@ -1331,7 +1409,10 @@ function renderSettings() {
   provSel.onchange = syncCustomProvFields;
   syncCustomProvFields();
   document.getElementById('cfgGate').checked = c.chronicle?.decisionGate !== false;
+  document.getElementById('cfgRealtimeStop').checked = c.chronicle?.realtimeStopHook !== false;
+  document.getElementById('cfgWaitFresh').checked = Boolean(c.chronicle?.waitForFreshMemory);
   document.getElementById('cfgStrictWs').checked = Boolean(c.strictWorkspace);
+  renderCliRoutingSection(c, appStatus.provider || {});
   const srcs = new Set(c.enabledSources || ['agy', 'codex', 'claude']);
   document.getElementById('srcAgy').checked = srcs.has('agy');
   document.getElementById('srcCodex').checked = srcs.has('codex');
@@ -1412,7 +1493,127 @@ document.getElementById('btnAddKey').addEventListener('click', () => {
   keyAction({ action: 'add', apiKey, label });
 });
 document.getElementById('btnImportToolkit').addEventListener('click', () => keyAction({ action: 'import-toolkit' }));
-document.getElementById('btnSaveConfig').addEventListener('click', async () => {
+let cliLiveCache = null;
+
+function renderCliRoutingSection(c, p) {
+  const routing = (c.chronicle && c.chronicle.routing) || (p && p.routing) || {};
+  const cliEnabled = new Set(Array.isArray(routing.cliEnabled) ? routing.cliEnabled : []);
+  const cliModels = routing.cliModels || {};
+  const byTask = routing.byTask || {};
+  const keepWarmEl = document.getElementById('cfgCliKeepWarm');
+  if (keepWarmEl) keepWarmEl.checked = routing.keepWarm !== false;
+  const rRad = document.getElementById('cfgRoleRadar');
+  const rChr = document.getElementById('cfgRoleChronicle');
+  const rCmp = document.getElementById('cfgRoleCompact');
+  const rPri = document.getElementById('cfgPriorityOrder');
+  if (rRad) rRad.value = byTask.radar || '';
+  if (rChr) rChr.value = byTask.chronicle || '';
+  if (rCmp) rCmp.value = byTask.compact || '';
+  if (rPri) rPri.value = Array.isArray(routing.priority) ? routing.priority.join(', ') : '';
+
+  const tools = cliLiveCache?.cliTools || p?.cliTools || {};
+  const hotPool = cliLiveCache?.hotPool || p?.hotPool || {};
+  const defaults = { agy: 'gemini-4-hydrogen-low', codex: 'gpt-5.4-mini', gemini: 'gemini-2.5-flash', claude: 'haiku' };
+  const labels = {
+    agy: 'AntiGravity CLI (agy · горячий ACP)',
+    codex: 'Codex CLI (codex · горячий app-server)',
+    gemini: 'Gemini CLI (stdin)',
+    claude: 'Claude Code CLI (stdin)',
+  };
+  const box = document.getElementById('cliRunnersBox');
+  if (!box) return;
+  const frag = document.createDocumentFragment();
+  for (const runner of ['agy', 'codex', 'gemini', 'claude']) {
+    const info = tools[runner] || {};
+    const installed = Boolean(info.installed);
+    const modelVal = cliModels[runner] !== undefined ? cliModels[runner] : defaults[runner];
+    const testStatus = el('span', { class: 'muted mono', style: 'font-size:11.5px;' });
+    const chk = el('input', { type: 'checkbox', id: `cliEn_${runner}` });
+    chk.checked = cliEnabled.has(runner);
+    const modInp = el('input', {
+      type: 'text', id: `cliMod_${runner}`, value: modelVal || '',
+      placeholder: defaults[runner], style: 'width:205px;font-size:12px;',
+    });
+    const testBtn = el('button', {
+      type: 'button', class: 'btn btn-sm', text: 'Тест',
+      disabled: !installed,
+      onClick: async () => {
+        testBtn.disabled = true;
+        testStatus.textContent = '⏳ запуск...';
+        try {
+          const r = await api('/api/cli/test', {
+            method: 'POST',
+            body: JSON.stringify({ runner, model: modInp.value.trim() }),
+          });
+          if (r.ok) {
+            testStatus.textContent = `✅ ${(r.elapsedMs / 1000).toFixed(1)} с${r.warm ? ' (горячий)' : ''}${r.viaBroker ? ' · broker' : ''}`;
+            testStatus.style.color = 'var(--ok)';
+          } else {
+            testStatus.textContent = `❌ ${r.error || 'ошибка'}`;
+            testStatus.style.color = 'var(--err)';
+          }
+        } catch (err) {
+          testStatus.textContent = `❌ ${err.message}`;
+          testStatus.style.color = 'var(--err)';
+        } finally {
+          testBtn.disabled = false;
+        }
+      },
+    });
+    frag.append(el('div', {
+      class: 'row-between',
+      style: 'padding:8px 10px;border:1px solid var(--border);border-radius:10px;gap:8px;flex-wrap:wrap;',
+    }, [
+      el('label', { class: 'row', style: 'gap:8px;cursor:pointer;font-size:13px;' }, [
+        chk,
+        el('span', { text: labels[runner] }),
+        el('span', {
+          class: 'badge',
+          style: installed ? 'color:var(--ok);' : 'color:var(--muted);',
+          text: installed ? 'найден' : 'не найден',
+        }),
+      ]),
+      el('div', { class: 'row', style: 'gap:6px;' }, [modInp, testBtn, testStatus]),
+    ]));
+  }
+  box.replaceChildren(frag);
+  const poolInfo = document.getElementById('cliPoolInfo');
+  if (poolInfo) {
+    const active = Object.entries(hotPool.workers || {}).filter(([, w]) => w && w.alive).map(([k]) => k);
+    poolInfo.textContent = active.length
+      ? `Горячие демоны: ${active.join(', ')}${hotPool.brokerPort ? ` · broker :${hotPool.brokerPort}` : ''}`
+      : (hotPool.brokerPort ? `Брокер CLI готов (:127.0.0.1:${hotPool.brokerPort}, демоны спят — 0 RAM)` : 'Демоны спят (0 RAM до первого вызова)');
+  }
+}
+
+function collectRoutingPayload() {
+  const cliEnabled = [];
+  const cliModels = {};
+  for (const r of ['agy', 'codex', 'gemini', 'claude']) {
+    if (document.getElementById(`cliEn_${r}`)?.checked) cliEnabled.push(r);
+    const mv = document.getElementById(`cliMod_${r}`)?.value;
+    if (typeof mv === 'string') cliModels[r] = mv.trim();
+  }
+  const byTask = {
+    radar: document.getElementById('cfgRoleRadar')?.value || '',
+    chronicle: document.getElementById('cfgRoleChronicle')?.value || '',
+    compact: document.getElementById('cfgRoleCompact')?.value || '',
+  };
+  const priority = String(document.getElementById('cfgPriorityOrder')?.value || '')
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+  return {
+    enabled: Boolean(cliEnabled.length || priority.length || Object.values(byTask).some(Boolean)),
+    cliEnabled,
+    cliModels,
+    keepWarm: document.getElementById('cfgCliKeepWarm')?.checked !== false,
+    priority,
+    byTask,
+  };
+}
+
+async function saveAllConfig() {
   const enabledSources = [];
   if (document.getElementById('srcAgy').checked) enabledSources.push('agy');
   if (document.getElementById('srcCodex').checked) enabledSources.push('codex');
@@ -1439,12 +1640,25 @@ document.getElementById('btnSaveConfig').addEventListener('click', async () => {
         provider: pv,
         model: document.getElementById('cfgModel').value.trim(),
         decisionGate: document.getElementById('cfgGate').checked,
+        realtimeStopHook: document.getElementById('cfgRealtimeStop').checked,
+        waitForFreshMemory: document.getElementById('cfgWaitFresh').checked,
+        routing: collectRoutingPayload(),
       },
       ...(Object.keys(customProvider).length ? { customProvider } : {}),
     }),
   });
   if (r.ok) { await refreshStatus(); renderSettings(); toast('Настройки сохранены ✅'); }
   else { toast(r.error || 'Ошибка сохранения настроек ❌'); }
+}
+
+document.getElementById('btnSaveConfig').addEventListener('click', saveAllConfig);
+document.getElementById('btnSaveRouting')?.addEventListener('click', saveAllConfig);
+document.getElementById('btnReloadCli')?.addEventListener('click', async () => {
+  try {
+    cliLiveCache = await api('/api/cli/status');
+    renderSettings();
+    toast('Статус CLI обновлён ✅');
+  } catch (err) { toast(`Ошибка: ${err.message}`); }
 });
 
 // Boot (+ deep-link support: ?tab=compact&session=agy:<uuid>&lang=ru|en)

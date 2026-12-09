@@ -48,14 +48,17 @@ import {
   startHudServer,
   getMediaStats,
   getPacificDateKey,
+  getHotCliPoolStatus,
   importKeysFromToolkit,
   indexAllSources,
+  isPathExcluded,
   isSourceDisabledForProject,
   listChronicleCardsByPlanes,
   makeDeterministicHandoffId,
   normalizeKnownDefects,
   normalizeLinkedFiles,
   normalizeOptionBranches,
+  normalizeRoutingConfig,
   openDatabase,
   prepareCompactDigest,
   readLiveCodexActiveRoute,
@@ -68,9 +71,11 @@ import {
   rerankSearchHitsWithDecisions,
   resolveChronicleMemoryPolicy,
   resolveProjectKey,
+  resolveTaskEngineChain,
   runAsyncCrystallizer,
   sanitizeGitRemote,
   saveChronicleCard,
+  saveCustomProviderSettings,
   saveNamedConnection,
   scanMediaSources,
   scanProjectHistoryForSync,
@@ -78,8 +83,10 @@ import {
   searchMemory,
   setChronicleMemoryPolicy,
   setEphemeralRadarState,
+  startHotCliBroker,
   startProjectHistorySyncJob,
   startWebUiServer,
+  stopHotCliBroker,
   testProviderConnection,
   upsertChronicleLink,
   upsertProject,
@@ -526,7 +533,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.3.0');
+    assert.equal(openRes.result?.structuredContent?.version, '1.4.0');
 
     // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
     send({
@@ -615,7 +622,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.3.0');
+    assert.equal(parsed.version, '1.4.0');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1312,7 +1319,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.3.0' });
+    started = await startWebUiServer({ db, port: 0, version: '1.4.0', disableCliBroker: true });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
@@ -3855,6 +3862,130 @@ test('v1.3.0: Stop hook, Supersedes visibility, Quality Gate, 55-card semantic r
     assert.equal(qgState.activated.length, 0, 'Quality Gate must block fuzzy keyword auto-lifts when no semantic judge is available');
   } finally {
     try { db.close(); } catch {}
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v1.4.0: Hot CLI broker auth, per-task tandem routing, cascade fallback & sandbox exclusion', async () => {
+  const tmp = makeTmpDir('crossmem-v140-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  const prevChild = process.env.CROSSMEM_CLI_CHILD;
+  process.env.CROSSMEM_HOME = tmp;
+  let startedWeb = null;
+  try {
+    // 1. Synthetic CLI sandbox & worker dirs are ALWAYS excluded from memory indexing
+    assert.equal(isPathExcluded('/tmp/crossmem-cli-sandbox/work', DEFAULT_CONFIG), true);
+    assert.equal(isPathExcluded('C:\\Users\\demo\\.gemini\\crossmem-cli-worker\\brain\\abc', DEFAULT_CONFIG), true);
+    assert.equal(isPathExcluded('C:\\Projects\\real-app\\src\\index.js', DEFAULT_CONFIG), false);
+
+    // 2. Per-task Tandem routing & priority deduplication
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    cfg.chronicle.routing = normalizeRoutingConfig({
+      enabled: true,
+      cliEnabled: ['agy', 'codex'],
+      cliModels: { agy: 'gemini-4-hydrogen-low', codex: 'gpt-5.4-mini' },
+      keepWarm: true,
+      priority: ['cli:agy', 'byok-gemini'],
+      byTask: {
+        radar: 'byok-gemini',
+        chronicle: 'cli:agy',
+        compact: 'cli:codex',
+      },
+    });
+    const radarChain = resolveTaskEngineChain(cfg, 'chronicle:radar').chain;
+    const crystChain = resolveTaskEngineChain(cfg, 'chronicle:step1').chain;
+    const compactChain = resolveTaskEngineChain(cfg, 'compact:extract').chain;
+    assert.deepEqual(radarChain, ['byok-gemini', 'cli:agy', 'cli:codex']);
+    assert.deepEqual(crystChain, ['cli:agy', 'byok-gemini', 'cli:codex']);
+    assert.deepEqual(compactChain, ['cli:codex', 'cli:agy', 'byok-gemini']);
+
+    // 3. Cascade fallback: when CLI engine fails (recursion guard), callJsonLlm falls back to byok-gemini cleanly!
+    process.env.CROSSMEM_CLI_CHILD = '1';
+    let hitGemini = false;
+    const mockFetch = async () => {
+      hitGemini = true;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"ok":true,"via":"gemini-fallback"}' }] } }],
+          usageMetadata: { totalTokenCount: 42 },
+        }),
+      };
+    };
+    const fbRes = await callJsonLlm(cfg, 'Return JSON', 'hello', 5000, {
+      task: 'chronicle:step1',
+      fetchImpl: mockFetch,
+      providersOverride: {
+        geminiKeys: [{ id: 'kfb', label: 'FB', key: 'AIzaSyFakeFallbackKey_1234567890abcd', disabled: false }],
+      },
+    });
+    assert.equal(fbRes.ok, true, 'Must seamlessly fall back to byok-gemini when cli:agy fails');
+    assert.equal(hitGemini, true);
+    assert.equal(fbRes.json?.via, 'gemini-fallback');
+    delete process.env.CROSSMEM_CLI_CHILD;
+
+    // 4. Hot CLI Broker loopback HTTP + Bearer token security & clean shutdown
+    const br = await startHotCliBroker();
+    assert.equal(br.ok, true);
+    assert.ok(br.port > 0);
+    const metaPath = path.join(tmp, 'locks', 'cli-broker.json');
+    assert.equal(fs.existsSync(metaPath), true);
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    assert.ok(meta.token && meta.token.length >= 32);
+
+    // Reject missing Bearer token with 401
+    const unauth = await fetch(`http://127.0.0.1:${br.port}/health`);
+    assert.equal(unauth.status, 401);
+
+    // Accept valid Bearer token with 200
+    const authOk = await fetch(`http://127.0.0.1:${br.port}/health`, {
+      headers: { Authorization: `Bearer ${meta.token}` },
+    });
+    assert.equal(authOk.status, 200);
+    const hJson = await authOk.json();
+    assert.equal(hJson.ok, true);
+    assert.equal(hJson.brokerPort, br.port);
+    assert.equal(getHotCliPoolStatus().brokerPort, br.port);
+
+    stopHotCliBroker();
+    assert.equal(fs.existsSync(metaPath), false, 'Broker metadata must be cleaned up on stop');
+
+    // 5. Settings persistence via saveCustomProviderSettings + Web UI /api/cli/status & /api/config
+    const savedCp = saveCustomProviderSettings({
+      provider: 'cli:agy',
+      realtimeStopHook: true,
+      waitForFreshMemory: true,
+      routing: {
+        cliEnabled: ['agy'],
+        cliModels: { agy: 'gemini-4-hydrogen-low' },
+        byTask: { radar: 'byok-gemini', chronicle: 'cli:agy', compact: 'cli:agy' },
+        priority: ['cli:agy', 'byok-gemini'],
+      },
+    });
+    assert.equal(savedCp.provider, 'cli:agy');
+    assert.equal(savedCp.waitForFreshMemory, true);
+    assert.equal(savedCp.routing.byTask.radar, 'byok-gemini');
+    assert.deepEqual(savedCp.routing.cliEnabled, ['agy']);
+
+    const db = openDatabase(path.join(tmp, 'memory.db'));
+    try {
+      startedWeb = await startWebUiServer({ db, port: 0, disableCliBroker: true });
+      const cliSt = await fetch(`${startedWeb.url}/api/cli/status?models=0`).then((r) => r.json());
+      assert.equal(cliSt.ok, true);
+      assert.ok(cliSt.cliTools && 'agy' in cliSt.cliTools && 'codex' in cliSt.cliTools);
+      assert.ok(cliSt.defaultModels?.agy === 'gemini-4-hydrogen-low');
+    } finally {
+      if (startedWeb) await new Promise((r) => startedWeb.server.close(r));
+      db.close();
+    }
+  } finally {
+    try { stopHotCliBroker(); } catch {}
+    if (prevChild === undefined) delete process.env.CROSSMEM_CLI_CHILD;
+    else process.env.CROSSMEM_CLI_CHILD = prevChild;
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
     else process.env.CROSSMEM_HOME = prevHome;
     cleanupTmpDir(tmp);

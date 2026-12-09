@@ -4,6 +4,7 @@ export {
   ensureCrossmemDirs,
   getCrossmemHome,
   getPaths,
+  isPathExcluded,
   isSourceDisabledForProject,
   KNOWN_CHRONICLE_SOURCES,
   loadConfig,
@@ -51,6 +52,16 @@ export { indexAllSources } from './parsers/index.js';
 export { executeMemoryPipeline } from './pipeline.js';
 export { resolveProjectKey } from './project_key.js';
 export {
+  callCliJson,
+  CURATED_CLI_MODELS,
+  DEFAULT_CLI_MODELS,
+  detectInstalledClis,
+  getHotCliPoolStatus,
+  startHotCliBroker,
+  stopHotCliBroker,
+  SUPPORTED_CLI_RUNNERS,
+} from './cli_pool.js';
+export {
   applyChronicleDiffOps,
   buildModelCascade,
   callGeminiDecisionGate,
@@ -80,8 +91,10 @@ export {
   importKeysFromToolkit,
   listOllamaModels,
   maskApiKey,
+  normalizeRoutingConfig,
   refinePreTurnRadarWithDecisions,
   rerankSearchHitsWithDecisions,
+  resolveTaskEngineChain,
   runAsyncCrystallizer,
   runPreTurnRadar,
   sanitizeErrorMessage,
