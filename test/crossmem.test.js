@@ -525,7 +525,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.2.1');
+    assert.equal(openRes.result?.structuredContent?.version, '1.2.2');
 
     // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
     send({
@@ -614,7 +614,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.2.1');
+    assert.equal(parsed.version, '1.2.2');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1311,7 +1311,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.2.1' });
+    started = await startWebUiServer({ db, port: 0, version: '1.2.2' });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
@@ -3639,6 +3639,55 @@ test('v1.2.0 audit fixes: XML tag escape, trust sort, bounded Plane 3, autoCool,
     const dig = prepareCompactDigest(db, cfg, { sessionUid: 'agy:s-mid', lang: 'ru' });
     assert.equal(dig.handoffDraft.epistemicStatus, 'unverified', 'Offline handoffDraft must not auto-stamp verified');
     assert.ok(dig.compactPrompt.includes('4819') && dig.compactPrompt.includes('архивные счета биллинга') && dig.compactPrompt.includes('Recent active turns:'), 'Offline digest must preserve high-signal (Cyrillic & ASCII) & recent turns!');
+
+    // 6. v1.2.2 anti-broken-telephone Priority & Filter Map, dropped-branch file isolation & live-chat precedence guard
+    const { compileCompactInstructions } = await import('../src/compact.js');
+    const mockPlan = {
+      sessionUid: 'agy:s-v122',
+      projectKey: pk,
+      headline: 'Telegram-бот отложен, фокус на биллинге',
+      concreteRefs: {
+        shas: [],
+        branches: [],
+        paths: ['src/auth/jwt_verify.js', 'src/bot/tg_webhook.js'],
+        fileLineRefs: ['src/auth/jwt_verify.js:184', 'src/bot/tg_webhook.js:42'],
+      },
+      theses: [
+        {
+          id: 't1',
+          tag: 'rule',
+          title: 'Запрет удаления legacy_orders',
+          detail: 'Запрещено удалять legacy_orders, потому что ночной биллинг 1C читает её в 03:00.',
+          briefLine: 'Не удалять legacy_orders (1C).',
+          recommendedMode: 'keep',
+          linkedFiles: ['src/auth/jwt_verify.js'],
+          turnRefs: [10, 11],
+        },
+        {
+          id: 't2',
+          tag: 'dead_end',
+          title: 'Замороженный Telegram-бот',
+          detail: 'Вебхук на порту 9911 в src/bot/tg_webhook.js отложен.',
+          briefLine: 'Отложен Telegram-бот.',
+          recommendedMode: 'drop',
+          linkedFiles: ['src/bot/tg_webhook.js'],
+          turnRefs: [20, 21],
+        },
+      ],
+      mediaItems: [],
+    };
+    const comp122 = compileCompactInstructions(mockPlan, {});
+    assert.ok(comp122.compactPrompt.startsWith('/compact \n'), 'Must keep trailing space after /compact');
+    assert.ok(comp122.compactPrompt.includes('PRIORITY & FILTER MAP FOR /compact:'), 'Must emit anti-broken-telephone directive');
+    assert.ok(comp122.compactPrompt.includes('SILENTLY OMIT FROM SUMMARY'), 'Must instruct silent omission of dropped branches');
+    assert.ok(comp122.compactPrompt.includes('src/auth/jwt_verify.js:184'), 'Kept file:line anchor must stay intact');
+    assert.ok(!comp122.compactPrompt.includes('tg_webhook.js'), 'Dropped-branch file path must NEVER leak into Exact anchors!');
+    assert.ok(!comp122.compactPrompt.includes('Context focus: Telegram'), 'Headline echoing dropped topic must be suppressed!');
+    assert.ok(!comp122.compactPrompt.includes('[turns: 10,11]'), 'KEEP IN FULL must not emit redundant [turns: ...] noise');
+
+    assert.ok(scTrust.rendered.includes('Latest turns in THIS live chat always supersede earlier background cards'), 'Showcase must include live-chat precedence guard');
+    const deltaGuard = buildDeltaShowcase(scTrust, {}, {});
+    assert.ok(String(deltaGuard.rendered || '').includes('Latest turns in THIS live chat always supersede earlier background cards'), 'Delta showcase must include live-chat precedence guard');
   } finally {
     try { db.close(); } catch {}
     cleanupTmpDir(tmp);

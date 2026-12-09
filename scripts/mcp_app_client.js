@@ -256,7 +256,7 @@ function parseToolPayload(res) {
   }
 }
 
-const app = new App({ name: 'CrossMem', version: '1.2.1' }, {});
+const app = new App({ name: 'CrossMem', version: '1.2.2' }, {});
 
 async function callTool(name, args = {}) {
   const res = await app.callServerTool({ name, arguments: args });
@@ -1153,7 +1153,7 @@ function render() {
       el('div', { class: 'cm-brand' },
         el('span', { class: 'cm-dot' }),
         el('strong', { text: 'CrossMem' }),
-        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.2.1'}` }),
+        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.2.2'}` }),
         tot.sessions !== undefined ? el('span', { class: 'cm-muted', text: `${tot.sessions} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}${sizeMb ? ' · ' + sizeMb : ''}` }) : null
       ),
       el('div', { class: 'cm-muted', style: 'font-size:11px;', text: t('subtitle') })
