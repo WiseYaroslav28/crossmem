@@ -752,7 +752,7 @@ function renderWebBanners() {
   slot.innerHTML = '';
   const links = I18N_BUNDLE.links || {};
   if (showWhatsNewBanner) {
-    const close = () => { showWhatsNewBanner = false; saveWebUiPrefs({ lastSeenWhatsNewVersion: I18N_BUNDLE.version || '1.6.0' }); renderWebBanners(); };
+    const close = () => { showWhatsNewBanner = false; saveWebUiPrefs({ lastSeenWhatsNewVersion: I18N_BUNDLE.spotlightId || I18N_BUNDLE.version || '1.6.0' }); renderWebBanners(); };
     slot.append(el('div', { class: 'card wn-banner' }, [
       el('div', { class: 'row-between' }, [
         el('strong', { text: `✨ ${tr('whatsNewTitle')}` }),
@@ -876,7 +876,12 @@ async function refreshStatus() {
   }
   if (!whatsNewChecked) {
     whatsNewChecked = true;
-    if (String(ui.lastSeenWhatsNewVersion || '') !== String(I18N_BUNDLE.version || '1.6.0')) {
+    const isPre = String(appStatus?.version || '').includes('-');
+    const firstSeen = Number(ui.firstSeenAt || 0);
+    const oldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= Number(I18N_BUNDLE.spotlightMinAgeMs || 86400000);
+    const seen = String(ui.lastSeenWhatsNewVersion || '');
+    const sid = String(I18N_BUNDLE.spotlightId || '');
+    if (I18N_BUNDLE.spotlightAutoPopup && sid && !isPre && oldEnough && seen !== sid && seen !== String(I18N_BUNDLE.version || '1.6.0')) {
       showWhatsNewBanner = true;
     }
   }

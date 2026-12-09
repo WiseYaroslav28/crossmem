@@ -66,7 +66,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_APP_HTML_PATH = path.resolve(__dirname, 'mcp_app.html');
 const BIN_SCRIPT_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
-export const CROSSMEM_VERSION = '1.6.0';
+export const CROSSMEM_VERSION = '1.7.0-beta.1';
 export const CROSSMEM_APP_URI = 'ui://crossmem/dashboard.html';
 export const CROSSMEM_APP_MIME = 'text/html;profile=mcp-app';
 

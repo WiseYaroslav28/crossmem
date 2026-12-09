@@ -138,7 +138,7 @@ export function createWebUiServer(opts = {}) {
   const ownDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
   const getCfg = () => (opts.config ? opts.config : loadConfig());
-  const version = opts.version || '1.6.0';
+  const version = opts.version || '1.7.0-beta.1';
 
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();

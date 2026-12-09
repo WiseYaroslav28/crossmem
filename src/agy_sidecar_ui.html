@@ -240,7 +240,12 @@
         }
         if (!S.whatsNewChecked) {
           S.whatsNewChecked = true;
-          if (String(ui.lastSeenWhatsNewVersion || '') !== String(I18N_BUNDLE.version || '1.6.0')) {
+          const isPre = String(d.version || '').includes('-');
+          const firstSeen = Number(ui.firstSeenAt || 0);
+          const oldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= Number(I18N_BUNDLE.spotlightMinAgeMs || 86400000);
+          const seen = String(ui.lastSeenWhatsNewVersion || '');
+          const sid = String(I18N_BUNDLE.spotlightId || '');
+          if (I18N_BUNDLE.spotlightAutoPopup && sid && !isPre && oldEnough && seen !== sid && seen !== String(I18N_BUNDLE.version || '1.6.0')) {
             S.showWhatsNew = true;
           }
         }
@@ -940,7 +945,7 @@
     if (!S.showWhatsNew) return null;
     const close = () => {
       S.showWhatsNew = false;
-      saveUiPrefs({ lastSeenWhatsNewVersion: I18N_BUNDLE.version || '1.6.0' });
+      saveUiPrefs({ lastSeenWhatsNewVersion: I18N_BUNDLE.spotlightId || I18N_BUNDLE.version || '1.6.0' });
       render();
     };
     return el('div', { class: 'card wn-card' }, [

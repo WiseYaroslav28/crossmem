@@ -6,6 +6,9 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 import {
   CROSSMEM_LINKS,
+  CROSSMEM_SPOTLIGHT_AUTO_POPUP,
+  CROSSMEM_SPOTLIGHT_ID,
+  CROSSMEM_SPOTLIGHT_MIN_AGE_MS,
   CROSSMEM_STAR_MIN_AGE_MS,
   CROSSMEM_WHATS_NEW_VERSION,
   UI_LANGS,
@@ -140,7 +143,11 @@ function applyUiPrefsFromOverview(ov) {
   }
   if (!state.whatsNewChecked && ov?.ok) {
     state.whatsNewChecked = true;
-    if (String(ui.lastSeenWhatsNewVersion || '') !== CROSSMEM_WHATS_NEW_VERSION) {
+    const isPre = String(ov.version || '').includes('-');
+    const firstSeen = Number(ui.firstSeenAt || 0);
+    const oldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= CROSSMEM_SPOTLIGHT_MIN_AGE_MS;
+    const seen = String(ui.lastSeenWhatsNewVersion || '');
+    if (CROSSMEM_SPOTLIGHT_AUTO_POPUP && CROSSMEM_SPOTLIGHT_ID && !isPre && oldEnough && seen !== CROSSMEM_SPOTLIGHT_ID && seen !== CROSSMEM_WHATS_NEW_VERSION) {
       state.showWhatsNew = true;
     }
   }
@@ -1520,7 +1527,7 @@ function renderWhatsNewCard() {
   if (!state.showWhatsNew) return null;
   const dismiss = () => {
     state.showWhatsNew = false;
-    void saveUiPrefsPatch({ lastSeenWhatsNewVersion: CROSSMEM_WHATS_NEW_VERSION });
+    void saveUiPrefsPatch({ lastSeenWhatsNewVersion: CROSSMEM_SPOTLIGHT_ID });
     render();
   };
   return el('div', { class: 'cm-card cm-wn-card' },

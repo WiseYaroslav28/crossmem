@@ -538,7 +538,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.6.0');
+    assert.equal(openRes.result?.structuredContent?.version, '1.7.0-beta.1');
     assert.ok(Number(openRes.result?.structuredContent?.uiPrefs?.firstSeenAt) > 0, 'firstSeenAt must auto-stamp for 3-day star prompt');
 
     send({ jsonrpc: '2.0', id: 231, method: 'prompts/list', params: {} });
@@ -640,7 +640,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.6.0');
+    assert.equal(parsed.version, '1.7.0-beta.1');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
