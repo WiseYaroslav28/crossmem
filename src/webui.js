@@ -33,6 +33,7 @@ import {
 } from './providers.js';
 import { readSessionTurns, searchMemory } from './search.js';
 import { configureDesktopApps, detectDesktopApps } from './setup.js';
+import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -138,7 +139,7 @@ export function createWebUiServer(opts = {}) {
   const ownDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
   const getCfg = () => (opts.config ? opts.config : loadConfig());
-  const version = opts.version || '1.7.0-beta.1';
+  const version = opts.version || CROSSMEM_VERSION;
 
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();

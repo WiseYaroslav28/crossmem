@@ -2541,6 +2541,112 @@ export async function describeMediaBatchWithProvider(cfg, items = [], opts = {})
   return { ok: false, code: 'QUOTA_EXHAUSTED', error: attempts.join(' · ') || 'Batch media enrichment failed.', attempts };
 }
 
+/**
+ * Reads a Gemini/Gemma response over Server-Sent Events (`:streamGenerateContent?alt=sse`)
+ * with a live chunk heartbeat watchdog, or seamlessly falls back to standard JSON responses
+ * (non-200 errors and non-streaming test mocks).
+ *
+ * Heartbeat contract:
+ * - Alive streaming models reset `chunkIdleTimeoutMs` on EVERY incoming chunk, so long outputs
+ *   (e.g. 25–55s) are NEVER aborted mid-generation.
+ * - Truly stalled/frozen streams abort after `chunkIdleTimeoutMs` of silence and yield cleanly
+ *   to the next healthy model in the cascade.
+ */
+async function readGeminiSseOrJson(res, ctrl, opts = {}) {
+  const chunkIdleTimeoutMs = Math.max(40, Number(opts.chunkIdleTimeoutMs || 12_000));
+  const contentType = String(res?.headers?.get?.('content-type') || '').toLowerCase();
+  const isSse = Boolean(
+    res?.ok &&
+    res?.body &&
+    typeof res.body.getReader === 'function' &&
+    (contentType.includes('text/event-stream') || opts.expectSseStream)
+  );
+
+  if (!isSse) {
+    const textBody = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
+    let data = null;
+    try { data = JSON.parse(textBody); } catch {}
+    return { isSse: false, data, rawText: '', usageMeta: data?.usageMetadata || {}, chunks: 0 };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buf = '';
+  let textOut = '';
+  let usageMeta = {};
+  let chunks = 0;
+  let idleTimer = null;
+  let timedOut = false;
+  let rejectAbort = null;
+  const abortPromise = new Promise((_, rej) => { rejectAbort = rej; });
+  const triggerAbort = () => {
+    timedOut = true;
+    const err = new Error('Stream idle timeout');
+    err.name = 'AbortError';
+    if (rejectAbort) rejectAbort(err);
+    try { ctrl.abort(); } catch {}
+    try { void reader.cancel(err); } catch {}
+  };
+  const onExternalAbort = () => triggerAbort();
+  try { ctrl.signal.addEventListener('abort', onExternalAbort, { once: true }); } catch {}
+
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(triggerAbort, chunkIdleTimeoutMs);
+  };
+
+  const processLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let obj = null;
+    try { obj = JSON.parse(payload); } catch { return; }
+    chunks++;
+    if (obj?.usageMetadata) usageMeta = { ...usageMeta, ...obj.usageMetadata };
+    const parts = Array.isArray(obj?.candidates?.[0]?.content?.parts) ? obj.candidates[0].content.parts : [];
+    for (const p of parts) {
+      if (p && !p.thought && typeof p.text === 'string') {
+        textOut += p.text;
+      }
+    }
+  };
+
+  armIdle();
+  try {
+    while (true) {
+      const { value, done } = await Promise.race([reader.read(), abortPromise]);
+      if (timedOut) {
+        const err = new Error('Stream idle timeout');
+        err.name = 'AbortError';
+        throw err;
+      }
+      if (done) break;
+      // Live heartbeat: bytes arrived -> model is alive -> reset idle stall timer!
+      armIdle();
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const ln of lines) processLine(ln);
+    }
+    if (timedOut) {
+      const err = new Error('Stream idle timeout');
+      err.name = 'AbortError';
+      throw err;
+    }
+    buf += decoder.decode();
+    if (buf.trim()) {
+      for (const ln of buf.split(/\r?\n/)) processLine(ln);
+    }
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    try { ctrl.signal.removeEventListener('abort', onExternalAbort); } catch {}
+    try { reader.releaseLock(); } catch {}
+  }
+
+  return { isSse: true, data: null, rawText: textOut.trim(), usageMeta, chunks };
+}
+
 export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_000, opts = {}) {
   const taskName = String(opts.task || 'compact');
   // Multi-engine per-task priority routing (Stage 2: Hot Subscription CLI tandem + API fallback!)
@@ -2627,7 +2733,15 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
       for (let modelIdx = 0; modelIdx < cascade.length; modelIdx++) {
         const modelId = cascade[modelIdx];
         const hasMoreModels = modelIdx < cascade.length - 1;
-        const perModelTimeoutMs = hasMoreModels ? Math.min(timeoutMs, 22_000) : timeoutMs;
+        const firstTokenTimeoutMs = Number(opts.firstTokenTimeoutMs) > 0
+          ? Number(opts.firstTokenTimeoutMs)
+          : (hasMoreModels ? Math.min(timeoutMs, 14_000) : timeoutMs);
+        const chunkIdleTimeoutMs = Number(opts.chunkIdleTimeoutMs) > 0
+          ? Number(opts.chunkIdleTimeoutMs)
+          : (hasMoreModels ? 12_000 : Math.min(timeoutMs, 20_000));
+        const maxTotalTimeoutMs = Number(opts.maxTotalTimeoutMs) > 0
+          ? Number(opts.maxTotalTimeoutMs)
+          : Math.max(timeoutMs, 90_000);
         const spec = getModelSpec(modelId);
         // Respect per-model TPM (especially Gemma 4 31B/26B which have 16K TPM!)
         const safeUser = safeUserFull.length > spec.maxSafePromptChars
@@ -2657,9 +2771,13 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
           triedSlots.add(picked.slotKey);
           const callStart = Date.now();
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), perModelTimeoutMs);
+          let firstTokenTimer = setTimeout(() => ctrl.abort(), firstTokenTimeoutMs);
+          const hardCapTimer = setTimeout(() => ctrl.abort(), maxTotalTimeoutMs);
           try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
+            const useSse = opts.useSse !== false;
+            const url = useSse
+              ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`
+              : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
             const bodyPayload = spec.supportsSystemInstruction
               ? {
                   systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -2692,13 +2810,18 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
               },
               body: JSON.stringify(bodyPayload),
             });
-            const textBody = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
-            let data = null;
-            try { data = JSON.parse(textBody); } catch {}
+            if (firstTokenTimer) { clearTimeout(firstTokenTimer); firstTokenTimer = null; }
+
+            const parsedResp = await readGeminiSseOrJson(res, ctrl, {
+              chunkIdleTimeoutMs,
+              expectSseStream: false,
+            });
+            const data = parsedResp.data;
+            const errObj = Array.isArray(data) ? data[0]?.error : data?.error;
             const callMs = Date.now() - callStart;
 
             if (res.status === 429) {
-              const rawErr = data?.error?.message || 'HTTP 429';
+              const rawErr = errObj?.message || 'HTTP 429';
               const isDaily = /per\s*day|daily|rpd|requestsperday/i.test(rawErr);
               recordModelUsage(providers, picked, modelId, {
                 isRateLimited: true,
@@ -2718,22 +2841,25 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
               continue;
             }
             if (!res.ok) {
-              const safeErr = sanitizeErrorMessage(data?.error?.message || `HTTP ${res.status}`, picked.apiKey);
+              const safeErr = sanitizeErrorMessage(errObj?.message || `HTTP ${res.status}`, picked.apiKey);
               recordModelUsage(providers, picked, modelId, { tokens: estTokens, status: res.status, task: taskName, ms: callMs, error: safeErr, persist: persistUsage });
               attempts.push(`${spec.label} (${picked.label}): HTTP ${res.status}`);
               break;
             }
 
-            const usageMeta = data?.usageMetadata || {};
+            const usageMeta = parsedResp.usageMeta || data?.usageMetadata || {};
             const realTokens = Number(usageMeta.promptTokenCount || estTokens)
               + Number(usageMeta.candidatesTokenCount || 0)
               + Number(usageMeta.thoughtsTokenCount || 0);
-            const respParts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
-            const rawText = respParts
-              .filter((p) => p && !p.thought && typeof p.text === 'string')
-              .map((p) => p.text)
-              .join('')
-              .trim();
+            let rawText = parsedResp.isSse ? parsedResp.rawText : '';
+            if (!parsedResp.isSse) {
+              const respParts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
+              rawText = respParts
+                .filter((p) => p && !p.thought && typeof p.text === 'string')
+                .map((p) => p.text)
+                .join('')
+                .trim();
+            }
             const m = rawText.match(/\{[\s\S]*\}/);
             let parsedJson;
             try {
@@ -2754,6 +2880,8 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
               tokensUsed: realTokens,
               quota,
               elapsedMs: callMs,
+              streamed: Boolean(parsedResp.isSse),
+              streamChunks: parsedResp.chunks || 0,
               attempts,
             };
           } catch (err) {
@@ -2770,7 +2898,8 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
             attempts.push(`${spec.label} (${picked.label}): ${isAbort ? 'таймаут' : errTxt}`);
             break;
           } finally {
-            clearTimeout(timer);
+            if (firstTokenTimer) clearTimeout(firstTokenTimer);
+            clearTimeout(hardCapTimer);
           }
         }
       }

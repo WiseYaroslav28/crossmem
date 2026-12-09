@@ -66,7 +66,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_APP_HTML_PATH = path.resolve(__dirname, 'mcp_app.html');
 const BIN_SCRIPT_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
-export const CROSSMEM_VERSION = '1.7.0-beta.1';
+function readPackageVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
+    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
+  } catch {}
+  return '1.7.0';
+}
+
+export const CROSSMEM_VERSION = readPackageVersion();
 export const CROSSMEM_APP_URI = 'ui://crossmem/dashboard.html';
 export const CROSSMEM_APP_MIME = 'text/html;profile=mcp-app';
 

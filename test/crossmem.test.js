@@ -538,7 +538,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.7.0-beta.1');
+    assert.equal(openRes.result?.structuredContent?.version, CROSSMEM_VERSION);
     assert.ok(Number(openRes.result?.structuredContent?.uiPrefs?.firstSeenAt) > 0, 'firstSeenAt must auto-stamp for 3-day star prompt');
 
     send({ jsonrpc: '2.0', id: 231, method: 'prompts/list', params: {} });
@@ -640,7 +640,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.7.0-beta.1');
+    assert.equal(parsed.version, CROSSMEM_VERSION);
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1404,7 +1404,7 @@ test('per-model independent quota cascade, Gemma prompt formatting & 1-call batc
     let gemmaSawSystemInstr = false;
     let gemmaSawMime = false;
     const mockFetch = async (url, init) => {
-      const m = String(url).match(/models\/([^:]+):generateContent/);
+      const m = String(url).match(/models\/([^:]+):(?:streamGenerateContent|generateContent)/);
       const modelId = m ? decodeURIComponent(m[1]) : 'unknown';
       seenModels.push(modelId);
       const body = JSON.parse(init.body);
@@ -1521,7 +1521,7 @@ test('Gemma 4 MINIMAL thinkingConfig, thought filtering, background cascade & lo
     task: 'chronicle:crystallize',
     providersOverride: providers,
     fetchImpl: async (url, init) => {
-      const m = String(url).match(/models\/([^:]+):generateContent/);
+      const m = String(url).match(/models\/([^:]+):(?:streamGenerateContent|generateContent)/);
       firstModel = m ? decodeURIComponent(m[1]) : '';
       const b = JSON.parse(init.body);
       seenThinkingLevel = b.generationConfig?.thinkingConfig?.thinkingLevel || null;
@@ -4293,7 +4293,7 @@ test('v1.7.0-beta.2: 408 timeout & 503 high-demand trigger model cooldown and Co
   };
   const hitLog = [];
   const fakeFetch = async (url) => {
-    const m = String(url).match(/models\/([^:]+):generateContent/);
+    const m = String(url).match(/models\/([^:]+):(?:streamGenerateContent|generateContent)/);
     const mid = m ? decodeURIComponent(m[1]) : 'unknown';
     hitLog.push(mid);
     if (mid === 'gemma-4-31b-it') {
@@ -4368,4 +4368,103 @@ test('v1.7.0-beta.2: 408 timeout & 503 high-demand trigger model cooldown and Co
     else process.env.CODEX_HOME = prevCodexHome;
     cleanupTmpDir(tmp);
   }
+});
+
+import { CROSSMEM_VERSION } from '../src/mcp_server.js';
+
+test('v1.7.0-beta.3: SSE live heartbeat keeps slow alive streams running, aborts frozen streams fast & reads CROSSMEM_VERSION from package.json', async () => {
+  resetMinuteLedgerForTests();
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const pkgVer = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  assert.equal(CROSSMEM_VERSION, pkgVer, 'CROSSMEM_VERSION must dynamically match package.json');
+
+  const enc = new TextEncoder();
+  const sseChunk = (obj) => enc.encode(`data: ${JSON.stringify(obj)}\n\n`);
+
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    chronicle: { ...DEFAULT_CONFIG.chronicle, provider: 'byok-gemini', model: 'auto' },
+  };
+
+  // Case A: Alive streaming model taking 320ms (> firstTokenTimeoutMs=140ms AND > chunkIdleTimeoutMs=120ms)
+  // because heartbeat chunks arrive every 55ms -> MUST NOT abort!
+  const provAlive = {
+    rotation: 'failover',
+    geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyMockSseAliveKey_1234567890', enabled: true, models: {} }],
+    recentCalls: [],
+  };
+  const aliveFetch = async (url) => {
+    assert.ok(String(url).includes(':streamGenerateContent?alt=sse'), 'Must call SSE streaming endpoint');
+    const chunks = [
+      { candidates: [{ content: { parts: [{ thought: true, text: 'internal reasoning to ignore' }] } }] },
+      { candidates: [{ content: { parts: [{ text: '{"alive":' }] } }] },
+      { candidates: [{ content: { parts: [{ text: 'true,' }] } }] },
+      { candidates: [{ content: { parts: [{ text: '"heartbeat":' }] } }] },
+      { candidates: [{ content: { parts: [{ text: '"ok"}' }] } }], usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 12 } },
+    ];
+    let i = 0;
+    const body = new ReadableStream({
+      async pull(controller) {
+        if (i >= chunks.length) { controller.close(); return; }
+        await new Promise((r) => setTimeout(r, 55));
+        controller.enqueue(sseChunk(chunks[i++]));
+      },
+    });
+    return { ok: true, status: 200, headers: new Headers({ 'content-type': 'text/event-stream' }), body };
+  };
+
+  const rAlive = await callJsonLlm(cfg, 'Return JSON', 'ping', 5000, {
+    task: 'chronicle:pack_l3',
+    cascadeKind: 'background',
+    firstTokenTimeoutMs: 140,
+    chunkIdleTimeoutMs: 120,
+    fetchImpl: aliveFetch,
+    providersOverride: provAlive,
+  });
+  assert.equal(rAlive.ok, true);
+  assert.equal(rAlive.streamed, true);
+  assert.equal(rAlive.streamChunks, 5);
+  assert.deepEqual(rAlive.json, { alive: true, heartbeat: 'ok' });
+  assert.equal(rAlive.tokensUsed, 52);
+
+  // Case B: Frozen stream (headers arrive, then silence > chunkIdleTimeoutMs=110ms) -> aborts fast,
+  // sets 4m cooldown on stalled model #1, and falls back to healthy SSE model #2!
+  const provStall = {
+    rotation: 'failover',
+    geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyMockSseStallKey_1234567890', enabled: true, models: {} }],
+    recentCalls: [],
+  };
+  const seenModels = [];
+  const stallFetch = async (url) => {
+    const m = String(url).match(/models\/([^:]+):(?:streamGenerateContent|generateContent)/);
+    const mid = m ? decodeURIComponent(m[1]) : 'unknown';
+    seenModels.push(mid);
+    if (seenModels.length === 1) {
+      const body = new ReadableStream({ start() {} });
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'text/event-stream' }), body };
+    }
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(sseChunk({ candidates: [{ content: { parts: [{ text: '{"fallback":true}' }] } }], usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 5 } }));
+        controller.close();
+      },
+    });
+    return { ok: true, status: 200, headers: new Headers({ 'content-type': 'text/event-stream' }), body };
+  };
+
+  const t0 = Date.now();
+  const rStall = await callJsonLlm(cfg, 'Return JSON', 'ping', 5000, {
+    task: 'chronicle:decompose',
+    cascadeKind: 'background',
+    firstTokenTimeoutMs: 140,
+    chunkIdleTimeoutMs: 110,
+    fetchImpl: stallFetch,
+    providersOverride: provStall,
+  });
+  const elapsed = Date.now() - t0;
+  assert.equal(rStall.ok, true);
+  assert.deepEqual(rStall.json, { fallback: true });
+  assert.equal(seenModels.length, 2, 'Must fail over from stalled model #1 to healthy model #2');
+  assert.ok(elapsed < 1500, `Expected fast idle abort + fallback, took ${elapsed}ms`);
+  assert.ok(provStall.geminiKeys[0].models[seenModels[0]]?.cooldownUntil > Date.now() + 180_000, 'Stalled stream must trigger 4m cooldown');
 });
