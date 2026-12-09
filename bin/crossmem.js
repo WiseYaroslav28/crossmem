@@ -296,27 +296,40 @@ Usage:
         fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: Date.now(), sessionUid, projectKey: projectKeyFlag }), 'utf8');
       } catch {}
       try {
-        try { indexAllSources(db, cfg, { sources: [sourceFlag], skipGit: true }); } catch {}
-        const sRow = db.prepare('SELECT session_uid, source, project_key, turn_count, is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-        if (!sRow || Number(sRow.is_subagent) === 1 || Number(sRow.turn_count || 0) < 2) return;
-        const targetProj = sRow.project_key || projectKeyFlag || 'global-unassigned';
         const watcherStatePath = path.join(locksDir, 'chronicle-watcher.json');
         let seen = {};
         try { if (fs.existsSync(watcherStatePath)) seen = JSON.parse(fs.readFileSync(watcherStatePath, 'utf8')) || {}; } catch {}
         const prevSeen = Number(seen[sessionUid] || 0);
-        if (Number(sRow.turn_count) <= prevSeen) return;
 
-        const tail = db.prepare(`
-          SELECT turn_index, role, text
-          FROM messages
-          WHERE session_uid = ? AND role IN ('user', 'assistant')
-          ORDER BY turn_index DESC
-          LIMIT 24
-        `).all(sessionUid).reverse();
-        const lastUser = [...tail].reverse().find((m) => m.role === 'user');
-        const lastAsst = [...tail].reverse().find((m) => m.role === 'assistant');
-        if (!lastAsst || !String(lastAsst.text || '').trim()) return;
-        if (lastUser && Number(lastUser.turn_index) > Number(lastAsst.turn_index)) return;
+        const loadReadyTurn = () => {
+          try { indexAllSources(db, cfg, { sources: [sourceFlag], skipGit: true }); } catch {}
+          const sRow = db.prepare('SELECT session_uid, source, project_key, turn_count, is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+          if (!sRow || Number(sRow.is_subagent) === 1 || Number(sRow.turn_count || 0) < 2) return { sRow: null, tail: [], ready: false };
+          if (Number(sRow.turn_count) <= prevSeen) return { sRow, tail: [], ready: false };
+          const tail = db.prepare(`
+            SELECT turn_index, role, text
+            FROM messages
+            WHERE session_uid = ? AND role IN ('user', 'assistant')
+            ORDER BY turn_index DESC
+            LIMIT 24
+          `).all(sessionUid).reverse();
+          const lastUser = [...tail].reverse().find((m) => m.role === 'user');
+          const lastAsst = [...tail].reverse().find((m) => m.role === 'assistant');
+          const ready = Boolean(lastAsst && String(lastAsst.text || '').trim() && (!lastUser || Number(lastAsst.turn_index) >= Number(lastUser.turn_index)));
+          return { sRow, tail, lastUser, lastAsst, ready };
+        };
+
+        // AntiGravity's Stop hook can fire 200-800ms before the final PLANNER_RESPONSE line finishes
+        // flushing to transcript.jsonl. Retry once after 1.2s so Stop captures 100% of completed turns
+        // immediately instead of leaving them for the 2-minute fallback watcher!
+        let snap = loadReadyTurn();
+        if (!snap.ready) {
+          await new Promise((r) => setTimeout(r, 1200));
+          snap = loadReadyTurn();
+        }
+        if (!snap.ready || !snap.sRow) return;
+        const { sRow, tail, lastUser } = snap;
+        const targetProj = sRow.project_key || projectKeyFlag || 'global-unassigned';
 
         const freshTurns = tail.filter((m) => Number(m.turn_index) >= Math.max(0, prevSeen));
         const activeSlice = freshTurns.length >= 2 ? freshTurns : tail.slice(-6);

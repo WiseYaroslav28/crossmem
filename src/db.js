@@ -245,6 +245,33 @@ export function openDatabase(customDbPath) {
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   ).run(SCHEMA_VERSION);
 
+  // One-time idempotent auto-heal: unpin cards that were self-pinned by automated `crystallizer:*`
+  // workers (where the latest revision is from `crystallizer:*` AND its snapshot already had pinned=1),
+  // preserving every card pinned manually by a human operator via UI/user action!
+  try {
+    const healed = db.prepare("SELECT value FROM schema_meta WHERE key = 'healed_automated_pins_v1'").get();
+    if (!healed) {
+      const pinnedRows = db.prepare('SELECT topic_id FROM chronicle_topics WHERE pinned = 1').all();
+      const revStmt = db.prepare('SELECT actor, snapshot_json FROM chronicle_revisions WHERE topic_id = ? ORDER BY version DESC');
+      const unpinStmt = db.prepare('UPDATE chronicle_topics SET pinned = 0 WHERE topic_id = ?');
+      for (const r of pinnedRows) {
+        const revs = revStmt.all(r.topic_id);
+        if (!revs.length) continue;
+        const latest = revs[0];
+        const allAutomated = revs.every((rv) => String(rv.actor || '').startsWith('crystallizer:'));
+        let snapPinned = false;
+        try { snapPinned = Number(JSON.parse(latest.snapshot_json || '{}')?.pinned || 0) === 1; } catch {}
+        if (allAutomated && snapPinned) {
+          unpinStmt.run(r.topic_id);
+        }
+      }
+      db.prepare(
+        `INSERT INTO schema_meta(key, value) VALUES ('healed_automated_pins_v1', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      ).run(new Date().toISOString());
+    }
+  } catch {}
+
   return db;
 }
 

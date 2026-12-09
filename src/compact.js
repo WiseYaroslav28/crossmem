@@ -2050,7 +2050,6 @@ Return ONLY strict JSON (no markdown fences):
       "title": "Crisp descriptive title (<= 10 words)",
       "state": "foreground_active | active_defect_subtask | parked_needs_return | deferred_backlog | completed_archived | rejected_obsolete",
       "epistemicStatus": "user_canon | verified | unverified",
-      "pinned": false,
       "layer2Summary": "2-3 dense concrete sentences preserving exact file paths, commits, branches, numbers, bug root causes, or constraints.",
       "nextSteps": ["concrete next action"],
       "linkedFiles": ["src/example.js"],
@@ -2063,7 +2062,7 @@ Rules:
 1. Write ALL titles, summaries, and nextSteps in the SAME language as the user's conversation!
 2. If an existing TOC topic matches, REUSE its exact \`topicId\` (update it instead of duplicating!).
 3. Extract 5 to 12 high-value persistent cards across all 3 planes when seeding a new/sparse TOC:
-   - Plane 1 (\`foreground_active\` / \`active_defect_subtask\` / \`user_canon\` decisions): active work, hard user rules (set \`pinned: true\` ONLY for explicit hard bans/release constraints!), open bugs, contributor credits.
+   - Plane 1 (\`foreground_active\` / \`active_defect_subtask\` / \`user_canon\` decisions): active work, hard user rules (mark as \`epistemicStatus: "user_canon"\`, NEVER auto-pin — pinning is reserved for manual human clicks!), open bugs, contributor credits.
    - Plane 2 (\`parked_needs_return\` / \`deferred_backlog\`): deferred pre-release checklists, ideas, reference tables (like API quota tables).
    - Archive (\`completed_archived\` / \`rejected_obsolete\`): major finished verified milestones and abandoned approaches worth remembering.
 4. Never invent file paths, commit hashes, or dates not present in the input.`;

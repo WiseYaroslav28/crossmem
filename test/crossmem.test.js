@@ -2001,7 +2001,7 @@ test('listChronicleCardsByPlanes, seedChronicleFromSession, totalSessionMedia & 
     assert.equal(grouped.counts.plane1, 1);
     assert.equal(grouped.counts.plane2, 1);
     assert.equal(grouped.counts.archive, 1);
-    assert.equal(grouped.plane1[0].pinned, true);
+    assert.equal(grouped.plane1[0].pinned, false, 'Automated seeder must never self-pin cards even if LLM returns pinned:true');
 
     const sc = await extractSmartCompactPlan(db, cfg, {
       sessionUid: 'agy:ch1', maxMedia: 2, autoDescribeMedia: false, useDecisionTriage: false,
@@ -4109,4 +4109,90 @@ test('v1.5.1: formatAgySlashCompact & compileCompactInstructions emit AntiGravit
   assert.ok(compiled.compactPrompt.startsWith('/compact \n'), 'Plain compactPrompt must remain /compact for Codex/Claude/preview');
   assert.ok(compiled.agyCompactPrompt.startsWith('[/compact](slashCommand;compact) \n'), 'agyCompactPrompt must start with AntiGravity scope-item paste token');
   assert.ok(compiled.agyCompactPrompt.includes('Native slash pill'), 'agyCompactPrompt must keep compiled thesis details');
+});
+
+test('v1.5.2: automated crystallizers can NEVER self-pin cards & openDatabase auto-heals legacy robot-pinned cards while keeping human pins', async () => {
+  const tmp = makeTmpDir('crossmem-v152-pins-');
+  const dbPath = path.join(tmp, 'memory.db');
+  let db = openDatabase(dbPath);
+  try {
+    const pk = 'proj-pin-guard';
+    upsertProject(db, { projectKey: pk, label: 'PinGuard' });
+
+    // 1. Automated crystallizer attempts to create a pinned card -> MUST be forced to pinned=false!
+    const autoCreated = saveChronicleCard(db, DEFAULT_CONFIG, {
+      action: 'upsert',
+      actor: 'crystallizer:byok-gemini:gemini-3.5-flash-lite',
+      projectKey: pk,
+      title: 'Temporary release task',
+      state: 'foreground_active',
+      pinned: true,
+      layer2Summary: 'Robot tried to self-pin a temporary task',
+    });
+    assert.equal(autoCreated.ok, true);
+    assert.equal(autoCreated.card.pinned, false, 'Automated crystallizer must never create a pinned card');
+
+    // 2. Automated crystallizer attempts action:'pin' -> MUST be blocked!
+    const autoPinRes = saveChronicleCard(db, DEFAULT_CONFIG, {
+      action: 'pin',
+      actor: 'crystallizer:byok-gemini',
+      topicId: autoCreated.card.topicId,
+    });
+    assert.equal(autoPinRes.ok, false);
+    assert.equal(autoPinRes.blocked, 'automated_pin_forbidden');
+
+    // 3. Human operator CAN pin & unpin, and automated edits remain blocked on human-pinned cards!
+    const humanPin = saveChronicleCard(db, DEFAULT_CONFIG, {
+      action: 'pin',
+      actor: 'user',
+      topicId: autoCreated.card.topicId,
+    });
+    assert.equal(humanPin.ok, true);
+    assert.equal(humanPin.pinned, true);
+    const blockedAutoEdit = saveChronicleCard(db, DEFAULT_CONFIG, {
+      action: 'upsert',
+      actor: 'crystallizer:byok-gemini',
+      topicId: autoCreated.card.topicId,
+      layer2Summary: 'Should be blocked on human pin',
+    });
+    assert.equal(blockedAutoEdit.ok, false);
+    assert.equal(blockedAutoEdit.blocked, 'pinned');
+
+    // 4. Simulate legacy pre-v1.5.2 DB with:
+    //    (a) a robot-self-pinned card (all revisions crystallizer:* AND latest snapshot has pinned=1)
+    //    (b) a crystallizer-created card pinned manually via legacy UI (latest snapshot has pinned=0, row pinned=1)
+    //    (c) a human-created pinned card (revision actor='user', snap pinned=1)
+    const now = new Date().toISOString();
+    const insTopic = db.prepare(`
+      INSERT INTO chronicle_topics(topic_id, project_key, kind, module_tag, title, state, epistemic_status, pinned, version, layer2_summary, layer3_json, created_at, updated_at)
+      VALUES (?, ?, 'topic', 'mod', ?, 'foreground_active', 'user_canon', 1, 1, 'summary', '{}', ?, ?)
+    `);
+    const insRev = db.prepare(`
+      INSERT INTO chronicle_revisions(topic_id, version, snapshot_json, change_reason, actor, created_at)
+      VALUES (?, 1, ?, 'init', ?, ?)
+    `);
+    insTopic.run('TOP-ROBOT-PIN', pk, 'Legacy robot self-pinned', now, now);
+    insRev.run('TOP-ROBOT-PIN', JSON.stringify({ topic_id: 'TOP-ROBOT-PIN', pinned: 1 }), 'crystallizer:byok-gemini:gemini-3.5-flash-lite', now);
+
+    insTopic.run('TOP-LEGACY-UI-PIN', pk, 'Crystallizer card pinned by human in legacy UI', now, now);
+    insRev.run('TOP-LEGACY-UI-PIN', JSON.stringify({ topic_id: 'TOP-LEGACY-UI-PIN', pinned: 0 }), 'crystallizer:byok-gemini:gemini-3.5-flash-lite', now);
+
+    insTopic.run('TOP-HUMAN-PIN', pk, 'Human created pinned rule', now, now);
+    insRev.run('TOP-HUMAN-PIN', JSON.stringify({ topic_id: 'TOP-HUMAN-PIN', pinned: 1 }), 'user', now);
+
+    // Clear migration sentinel to simulate upgrading a pre-v1.5.2 database
+    db.prepare("DELETE FROM schema_meta WHERE key = 'healed_automated_pins_v1'").run();
+    db.close();
+
+    // Reopen DB -> auto-heal must unpin ONLY TOP-ROBOT-PIN!
+    db = openDatabase(dbPath);
+    const getPin = (id) => db.prepare('SELECT pinned FROM chronicle_topics WHERE topic_id = ?').get(id)?.pinned;
+    assert.equal(getPin('TOP-ROBOT-PIN'), 0, 'Legacy robot-self-pinned card must be auto-unpinned');
+    assert.equal(getPin('TOP-LEGACY-UI-PIN'), 1, 'Crystallizer card pinned via legacy UI click must stay pinned');
+    assert.equal(getPin('TOP-HUMAN-PIN'), 1, 'Human-created pinned card must stay pinned');
+    assert.equal(getPin(autoCreated.card.topicId), 1, 'Card pinned via user action must stay pinned');
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
 });

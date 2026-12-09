@@ -3043,7 +3043,6 @@ export function applyChronicleDiffOps(db, cfg, projectKey, ops = [], meta = {}) 
         moduleTag: op.moduleTag || op.module_tag,
         state: op.state || 'foreground_active',
         epistemicStatus: op.epistemicStatus || op.epistemic_status || 'unverified',
-        ...(typeof op.pinned === 'boolean' ? { pinned: op.pinned } : {}),
         supersedesTopicId: safeSup,
         interruptedBy: (op.interruptedBy || op.interrupted_by) && isTargetAllowed(op.interruptedBy || op.interrupted_by)
           ? (op.interruptedBy || op.interrupted_by)

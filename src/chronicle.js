@@ -1043,12 +1043,18 @@ export function saveChronicleCard(db, cfg, params = {}) {
   }
 
   if (action === 'pin' || action === 'unpin') {
+    if (isAutomated) {
+      return { ok: false, blocked: 'automated_pin_forbidden', error: 'Only human operators can pin or unpin Chronicle cards.' };
+    }
     const tid = String(params.topicId || '').trim();
     if (!tid) return { ok: false, error: 'topicId is required.' };
     const existing = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
     if (!existing) return { ok: false, error: `Topic not found: ${tid}` };
     const val = action === 'pin' ? 1 : 0;
-    db.prepare('UPDATE chronicle_topics SET pinned = ?, updated_at = ? WHERE topic_id = ?').run(val, now, tid);
+    const nextVer = Number(existing.version || 1) + 1;
+    db.prepare('UPDATE chronicle_topics SET pinned = ?, version = ?, updated_at = ? WHERE topic_id = ?').run(val, nextVer, now, tid);
+    const after = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
+    saveRevision(db, after, action === 'pin' ? 'Pinned by user' : 'Unpinned by user', actor);
     return { ok: true, action, topicId: tid, pinned: Boolean(val) };
   }
 
@@ -1244,7 +1250,12 @@ export function saveChronicleCard(db, cfg, params = {}) {
   const confidence = params.confidence !== undefined
     ? Math.max(0, Math.min(1, Number(params.confidence)))
     : Number(existing?.confidence ?? 0.85);
-  const pinned = params.pinned !== undefined ? (params.pinned ? 1 : 0) : Number(existing?.pinned || 0);
+  // Only human operators (UI 📌 click or explicit user instruction) may set `pinned = 1`.
+  // Automated background crystallizers MUST NEVER self-pin cards — otherwise automation locks itself
+  // out of ever updating, cooling, superseding, or archiving the topic once the work finishes!
+  const pinned = isAutomated
+    ? Number(existing?.pinned || 0)
+    : (params.pinned !== undefined ? (params.pinned ? 1 : 0) : Number(existing?.pinned || 0));
 
   // Check canon-core lock: when reporting a new defect on an already canon/verified card via automation,
   // keep goal, canonFacts & adopted branch untouched — only update defects + lineage!
