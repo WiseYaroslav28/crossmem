@@ -1,23 +1,33 @@
 # 🧠 CrossMem — Единая локальная память для всех твоих AI-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.0.1-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.1.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/CI-3--OS%20(Linux%20%7C%20Win%20%7C%20macOS)-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Zero Patching](https://img.shields.io/badge/IDE-Без%20патчинга%20бинарников-8b5cf6.svg)](#приватность-и-безопасность)
 
 <p align="center">
-  <strong>🌐 Язык:</strong>
+  <strong>🌐 Языки документации (12):</strong><br/>
   <a href="../README.md">English</a> ·
   <strong>Русский</strong> ·
-  <a href="../INSTALL.md">🤖 Установка 1 промптом</a>
+  <a href="README_ZH_CN.md">简体中文</a> ·
+  <a href="README_ZH_TW.md">繁體中文</a> ·
+  <a href="README_ES.md">Español</a> ·
+  <a href="README_PT_BR.md">Português (BR)</a> ·
+  <a href="README_JA.md">日本語</a> ·
+  <a href="README_KO.md">한국어</a> ·
+  <a href="README_DE.md">Deutsch</a> ·
+  <a href="README_FR.md">Français</a> ·
+  <a href="README_UK.md">Українська</a> ·
+  <a href="README_TR.md">Türkçe</a><br/>
+  <a href="../INSTALL.md">🤖 Установка 1 промптом (без терминала)</a>
 </p>
 
 > **Офлайн-поиск по истории чатов за `< 50 мс`, 3-плановая «Память проекта / Летописец», «Умное сжатие» (`/compact`) и ленивый индекс медиа — общие для AntiGravity 2.0, OpenAI Codex Desktop и Claude Desktop / Code.**
 >
 > - **100% локально и read-only к логам IDE** — без облака, без телеметрии, **без патчинга бинарников**.
 > - **Без нативных C++-аддонов** — работает на встроенном `node:sqlite` (Node.js `>= 22.5.0`, режим `WAL`), всего **2 зависимости** (`@modelcontextprotocol/sdk` и `zod`).
-> - **Есть собственный локальный Web UI на русском и английском (`http://127.0.0.1:39229`)** — поиск, умный `/compact`, карточки Летописца, медиа и подключение API-ключей работают **в любой среде** (Codex, Claude, Cursor), даже если у тебя вообще нет AntiGravity!
+> - **Нативный встроенный UI прямо внутри окна IDE (MCP App `ui://`, стандарт SEP-1865)** — просто напиши *«открой CrossMem»* в **Codex Desktop**, **Claude Desktop**, **Cursor** или **AntiGravity** (в чате, во вкладке `+` боковой панели или в левом меню), и откроется 5-вкладочная панель (`RU / EN`: **Поиск, Память, `/compact`, Медиа, Настройки и 🔑 ключи API**) — **без браузера, без плавающего оверлея и без патчинга бинарников**. *(Для консольных клиентов также доступен fallback `http://127.0.0.1:39229`.)*
 >
 > **🚀 Пользуешься Google AntiGravity 2.0 и хочешь кнопки прямо внутри окна IDE + 12 языков + шкалы квот `5h/1w`?** CrossMem уже **встроен** в [**AntiGravity Features (Toolkit) v5**](https://github.com/WiseYaroslav28/antigravity-features-v2) — ставить отдельно не нужно.
 
@@ -71,11 +81,13 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 ## 🔑 Куда подключать ключи API (если используешь Codex или Claude)?
 
-Запусти встроенную локальную панель:
+**Способ 1 (без браузера — прямо внутри окна IDE):** просто напиши в чат Codex / Claude / AntiGravity **«открой CrossMem»** (агент вызовет `memory_app_open`) и перейди во вкладку **`⚙️ Настройки`**. В AntiGravity панель также открывается из **`+` боковой панели** и **левого сайдбара**.
+
+**Способ 2 (fallback для CLI без UI):**
 - **Windows:** двойной клик по `%USERPROFILE%\.crossmem\Start-CrossMem-UI.cmd`
 - **Любая ОС:** `node ~/.crossmem/app/bin/crossmem.js ui` → открой `http://127.0.0.1:39229`
 
-Перейди во вкладку **`⚙️ Настройки и ключи`** (ключи хранятся локально с правами `0600` и никогда не утекают в логи):
+Ключи хранятся локально в `~/.crossmem/providers.json` с правами `0600` и **никогда не передаются языковой модели**:
 - `off` *(по умолчанию)* — 100% офлайн, `0` запросов в сеть (быстрый поиск и граф работают!).
 - `byok-gemini` — **Google AI Studio** (бесплатный пул ключей, учёт суточных лимитов по Pacific Time + автокаскад `3.5 Flash Lite → 3.1 Flash Lite → Gemma 4 31B`).
 - `openai-compat` — OpenAI, OpenRouter, **NVIDIA NIM (Nemotron)**, DeepSeek, LM Studio, vLLM или любой OpenAI-совместимый API.
@@ -84,10 +96,11 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 ---
 
-## 🛠️ 8 явных MCP-инструментов
+## 🛠️ 9 явных MCP-инструментов + нативный MCP App (`ui://`)
 
 | Инструмент | Что делает |
 | :--- | :--- |
+| `memory_app_open` | **Открывает встроенную 5-вкладочную панель MCP App (`ui://crossmem/dashboard.html`)** прямо внутри Codex Desktop, Claude Desktop, Cursor и AntiGravity (`tab: search\|chronicle\|compact\|media\|settings`) |
 | `memory_search` | Поиск по всем IDE за `< 50 мс` (`sources`, `excludeSources`, `scope: project\|linked\|all`, `since`) |
 | `memory_read_turns` | Чтение точных сообщений из любой сессии (`agy:*`, `codex:*`, `claude:*`) |
 | `memory_related` | Кросс-IDE граф связей (общие файлы/символы) + параллельные активные чаты |

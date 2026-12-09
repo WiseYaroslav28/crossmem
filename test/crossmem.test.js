@@ -437,8 +437,9 @@ test('Codex Desktop SQLite parser reads state_*.sqlite + thread_history_*.sqlite
 
 test('stdio MCP server lists all 8 explicit tools and responds to memory_status', async () => {
   const tmp = makeTmpDir();
+  let child = null;
   try {
-    const child = spawn(process.execPath, [BIN_PATH], {
+    child = spawn(process.execPath, [BIN_PATH], {
       env: { ...process.env, CROSSMEM_HOME: tmp },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -479,8 +480,13 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} });
     send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     const listRes = await waitForId(2);
-    const names = (listRes.result?.tools || []).map((t) => t.name).sort();
+    const tools = listRes.result?.tools || [];
+    const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
+      'memory_app_compact',
+      'memory_app_open',
+      'memory_app_settings',
+      'memory_app_state',
       'memory_media',
       'memory_pipeline',
       'memory_read_turns',
@@ -490,17 +496,131 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
       'memory_showcase',
       'memory_status',
     ]);
+    // Verify SEP-1865 MCP App metadata & app-only tool visibility isolation
+    const openTool = tools.find((t) => t.name === 'memory_app_open');
+    assert.equal(openTool?._meta?.ui?.resourceUri, 'ui://crossmem/dashboard.html');
+    assert.equal(openTool?._meta?.['ui/resourceUri'], 'ui://crossmem/dashboard.html');
+    assert.ok(Array.isArray(openTool?._meta?.['com.google.antigravity/ui']?.entrypoints));
+    for (const appOnlyName of ['memory_app_state', 'memory_app_settings', 'memory_app_compact']) {
+      const tt = tools.find((t) => t.name === appOnlyName);
+      assert.deepEqual(tt?._meta?.ui?.visibility, ['app']);
+    }
+
+    // Verify ui:// resource listing & read (self-contained HTML, text/html;profile=mcp-app, <10 MiB)
+    send({ jsonrpc: '2.0', id: 21, method: 'resources/list', params: {} });
+    const resList = await waitForId(21);
+    const uiRes = (resList.result?.resources || []).find((r) => r.uri === 'ui://crossmem/dashboard.html');
+    assert.ok(uiRes, 'ui://crossmem/dashboard.html must be registered');
+    assert.equal(uiRes.mimeType, 'text/html;profile=mcp-app');
+
+    send({ jsonrpc: '2.0', id: 22, method: 'resources/read', params: { uri: 'ui://crossmem/dashboard.html' } });
+    const resRead = await waitForId(22);
+    const htmlItem = resRead.result?.contents?.[0];
+    assert.equal(htmlItem?.mimeType, 'text/html;profile=mcp-app');
+    assert.ok(htmlItem?.text?.includes('<!doctype html>'));
+    assert.ok(htmlItem.text.length > 5000 && htmlItem.text.length < 10 * 1024 * 1024);
+    assert.ok(!/<script[^>]+src=["']https?:/i.test(htmlItem.text), 'MCP App HTML must not load external scripts');
+
+    // Verify memory_app_open works with {} (side pane / sidebar entrypoint launch)
+    send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
+    const openRes = await waitForId(23);
+    assert.equal(openRes.result?.structuredContent?.ok, true);
+    assert.equal(openRes.result?.structuredContent?.version, '1.1.0');
+
+    // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
+    send({
+      jsonrpc: '2.0',
+      id: 24,
+      method: 'tools/call',
+      params: { name: 'memory_app_settings', arguments: { action: 'config', provider: 'openai-compat', openaiBaseUrl: 'javascript:alert(1)' } },
+    });
+    const badUrlRes = await waitForId(24);
+    assert.equal(badUrlRes.result?.isError, true);
+
+    const dummySecret = 'sk-test-' + 'McpAppSecretNeverEcho9999';
+    send({
+      jsonrpc: '2.0',
+      id: 25,
+      method: 'tools/call',
+      params: { name: 'memory_app_settings', arguments: { action: 'config', provider: 'openai-compat', openaiBaseUrl: 'https://openrouter.ai/api/v1', openaiApiKey: dummySecret } },
+    });
+    const okCfgRes = await waitForId(25);
+    assert.equal(okCfgRes.result?.structuredContent?.ok, true);
+    assert.ok(!JSON.stringify(okCfgRes).includes(dummySecret), 'memory_app_settings must NEVER echo raw API key');
+    assert.equal(okCfgRes.result?.structuredContent?.customProvider?.openaiHasKey, true);
+
+    // Reject empty enabledSources explicitly
+    send({
+      jsonrpc: '2.0',
+      id: 26,
+      method: 'tools/call',
+      params: { name: 'memory_app_settings', arguments: { action: 'config', enabledSources: [] } },
+    });
+    assert.equal((await waitForId(26)).result?.isError, true);
+
+    // Verify policy toggle persists cleanly via setChronicleMemoryPolicy(patch, opts)
+    send({
+      jsonrpc: '2.0',
+      id: 27,
+      method: 'tools/call',
+      params: { name: 'memory_app_settings', arguments: { action: 'policy', projectKey: 'proj-demo', hostSource: 'agy', includeExternal: true, externalSources: ['codex'] } },
+    });
+    const polRes = await waitForId(27);
+    assert.equal(polRes.result?.structuredContent?.ok, true);
+    assert.deepEqual(polRes.result?.structuredContent?.policy?.externalSources, ['codex']);
+
+    // Verify media returns array + media_l1 reports miss with isError=true
+    send({ jsonrpc: '2.0', id: 28, method: 'tools/call', params: { name: 'memory_app_state', arguments: { action: 'media' } } });
+    const medRes = await waitForId(28);
+    assert.equal(medRes.result?.structuredContent?.ok, true);
+    assert.ok(Array.isArray(medRes.result?.structuredContent?.items), 'media items must be an unwrapped array');
+
+    send({ jsonrpc: '2.0', id: 29, method: 'tools/call', params: { name: 'memory_app_state', arguments: { action: 'media_l1', sha256: 'deadbeef0000' } } });
+    const l1Miss = await waitForId(29);
+    assert.equal(l1Miss.result?.isError, true);
+    assert.equal(l1Miss.result?.structuredContent?.ok, false);
+
+    // Register a doc via memory_media & verify media + media_l1 hit return camelCase + l1Structure
+    const mdSample = path.join(tmp, 'spec.md');
+    fs.writeFileSync(mdSample, '# Architecture\n\n## Storage\nSQLite WAL.\n', 'utf8');
+    send({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'memory_media', arguments: { action: 'register', filePath: mdSample } } });
+    const regRes = JSON.parse((await waitForId(30)).result.content[0].text);
+    assert.equal(regRes.ok, true);
+    send({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'memory_app_state', arguments: { action: 'media_l1', sha256: regRes.sha256 } } });
+    const l1Hit = await waitForId(31);
+    assert.equal(l1Hit.result?.structuredContent?.ok, true);
+    assert.ok(Array.isArray(l1Hit.result?.structuredContent?.item?.l1Structure?.headings));
+
+    // Seed a session in temp DB & verify turns (.text) + offline memory_app_compact (no "[object Object]"!)
+    const sDb = openDatabase(path.join(tmp, 'memory.db'));
+    sDb.prepare("INSERT OR IGNORE INTO projects(project_key, label, updated_at) VALUES ('proj-demo','Demo',?)").run(new Date().toISOString());
+    sDb.prepare("INSERT INTO sessions(session_uid, source, native_id, title, project_key, file_path, turn_count, is_subagent, started_at, last_activity_at) VALUES ('agy:s1','agy','s1','Demo chat','proj-demo','demo://s1',2,0,?,?)").run(new Date().toISOString(), new Date().toISOString());
+    sDb.prepare("INSERT INTO messages(session_uid, turn_index, role, text, created_at) VALUES ('agy:s1',0,'user','Decided to use SQLite WAL mode for CrossMem.',?)").run(new Date().toISOString());
+    sDb.prepare("INSERT INTO messages(session_uid, turn_index, role, text, created_at) VALUES ('agy:s1',1,'assistant','Confirmed: SQLite WAL enabled with busy_timeout=5000.',?)").run(new Date().toISOString());
+    sDb.close();
+
+    send({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'memory_app_state', arguments: { action: 'turns', sessionUid: 'agy:s1', turnFrom: 0, turnTo: 5 } } });
+    const trRes = await waitForId(32);
+    assert.equal(trRes.result?.structuredContent?.ok, true);
+    assert.ok(trRes.result?.structuredContent?.turns?.[0]?.text?.includes('SQLite WAL'));
+
+    send({ jsonrpc: '2.0', id: 33, method: 'tools/call', params: { name: 'memory_app_compact', arguments: { action: 'analyze', sessionUid: 'agy:s1', useAi: false, lang: 'en' } } });
+    const cmpRes = await waitForId(33);
+    assert.equal(cmpRes.result?.structuredContent?.ok, true);
+    assert.ok(!String(cmpRes.result?.structuredContent?.compiled || '').includes('[object Object]'), 'compiled must never contain [object Object]');
+    assert.ok(Array.isArray(cmpRes.result?.structuredContent?.theses) && cmpRes.result.structuredContent.theses.length >= 1);
 
     send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_status', arguments: {} } });
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.0.1');
+    assert.equal(parsed.version, '1.1.0');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
     await new Promise((r) => child.once('exit', r));
   } finally {
+    try { if (child && child.exitCode === null) { child.stdin?.end(); child.kill('SIGKILL'); } } catch {}
     cleanupTmpDir(tmp);
   }
 });
@@ -1190,7 +1310,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.0.1' });
+    started = await startWebUiServer({ db, port: 0, version: '1.1.0' });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
