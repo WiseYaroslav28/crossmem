@@ -354,15 +354,17 @@
             onClick: () => savePatch({ recordEnabled: false, injectMode: 'on_demand' }, ru() ? 'Запись на паузе' : 'Paused'),
           }),
         ]),
-        el('label', { class: 'row muted', style: 'cursor:pointer;margin-top:4px;' }, [
-          (() => {
-            const c = el('input', { type: 'checkbox' });
-            c.checked = Boolean(cp.waitForFreshMemory);
-            c.onchange = () => savePatch({ waitForFreshMemory: c.checked }, ru() ? 'Настройка сохранена ✓' : 'Saved ✓');
-            return c;
-          })(),
-          ru() ? 'Ждать свежую запись памяти перед новым ходом (до 4 с)' : 'Wait for fresh memory write before next turn (up to 4s)',
-        ]),
+        ...(autoInject && injMode === 'every_turn' ? [
+          el('label', { class: 'row muted', style: 'cursor:pointer;margin-top:4px;' }, [
+            (() => {
+              const c = el('input', { type: 'checkbox' });
+              c.checked = Boolean(cp.waitForFreshMemory);
+              c.onchange = () => savePatch({ waitForFreshMemory: c.checked }, ru() ? 'Настройка сохранена ✓' : 'Saved ✓');
+              return c;
+            })(),
+            ru() ? 'Ждать свежую запись памяти перед новым ходом (до 3 с)' : 'Wait for fresh memory write before next turn (up to 3s)',
+          ]),
+        ] : []),
       ]);
       box.append(modeCard);
     }

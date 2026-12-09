@@ -855,8 +855,12 @@ export function createHudServer(opts = {}) {
         const saved = saveCustomProviderSettings(body || {});
         if (!saved.ok) { sendJson(res, 400, saved); return; }
         let hookResult = null;
-        if (body && typeof body.injectMode === 'string') {
-          hookResult = configureAntigravityRadarHook(saved.injectMode);
+        if (body && (typeof body.injectMode === 'string' || typeof body.recordEnabled === 'boolean')) {
+          const freshCfg = loadConfig();
+          hookResult = configureAntigravityRadarHook(
+            String(freshCfg?.chronicle?.injectMode || saved.injectMode || 'on_demand'),
+            { recordEnabled: freshCfg?.chronicle?.recordEnabled !== false }
+          );
         }
         sendJson(res, 200, { ...saved, hookStatus: hookResult || getAntigravityRadarHookStatus() });
       } catch (err) {

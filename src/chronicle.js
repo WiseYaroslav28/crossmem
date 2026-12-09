@@ -2228,7 +2228,7 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     const pRow = db.prepare('SELECT label FROM projects WHERE project_key = ? LIMIT 1').get(resolvedProj);
     filterProjectLabel = decodeLabelSafe(pRow?.label || resolvedProj);
     const bySrcSess = db.prepare(
-      'SELECT source, COUNT(*) AS n FROM sessions WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 GROUP BY source'
+      'SELECT source, COUNT(*) AS n FROM sessions WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND coalesce(turn_count, 0) > 0 GROUP BY source'
     ).all(resolvedProj);
     for (const sr of bySrcSess) {
       const k = String(sr.source || '').toLowerCase();

@@ -985,8 +985,13 @@ export function createCrossmemServer(opts = {}) {
           ...(typeof args.strictWorkspace === 'boolean' ? { strictWorkspace: args.strictWorkspace } : {}),
           chronicle: nextChronicle,
         });
-        if (typeof args.injectMode === 'string') {
-          try { configureAntigravityRadarHook(args.injectMode); } catch {}
+        if (typeof args.injectMode === 'string' || typeof args.recordEnabled === 'boolean') {
+          try {
+            configureAntigravityRadarHook(
+              String(saved?.chronicle?.injectMode || 'on_demand'),
+              { recordEnabled: saved?.chronicle?.recordEnabled !== false }
+            );
+          } catch {}
         }
         const prevCp = getCustomProviderSettings(saved);
         const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '');

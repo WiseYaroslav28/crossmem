@@ -4468,3 +4468,51 @@ test('v1.7.0-beta.3: SSE live heartbeat keeps slow alive streams running, aborts
   assert.ok(elapsed < 1500, `Expected fast idle abort + fallback, took ${elapsed}ms`);
   assert.ok(provStall.geminiKeys[0].models[seenModels[0]]?.cooldownUntil > Date.now() + 180_000, 'Stalled stream must trigger 4m cooldown');
 });
+
+test('Record-only on_demand keeps Stop hook active and sourceCounts ignores empty 0-turn sessions', () => {
+  const tmp = makeTmpDir();
+  try {
+    const hooksPath = path.join(tmp, 'hooks.json');
+    const hRec = configureAntigravityRadarHook('on_demand', { hooksPath, binScript: BIN_PATH, recordEnabled: true, backup: false });
+    assert.equal(hRec.ok, true);
+    assert.equal(hRec.enabled, true);
+    assert.equal(hRec.injectEnabled, false);
+    assert.equal(hRec.hasStop, true);
+    const stRec = getAntigravityRadarHookStatus(hooksPath);
+    assert.equal(stRec.enabled, true);
+    assert.equal(stRec.injectEnabled, false);
+    assert.equal(stRec.hasStop, true);
+    assert.equal(stRec.mode, 'on_demand');
+    const rawRec = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+    assert.equal(rawRec['crossmem-radar'].PreInvocation, undefined);
+    assert.equal(rawRec['crossmem-radar'].SessionStart, undefined);
+    assert.equal(rawRec['crossmem-radar'].Stop.length, 1);
+
+    const hPaused = configureAntigravityRadarHook('on_demand', { hooksPath, binScript: BIN_PATH, recordEnabled: false, backup: false });
+    assert.equal(hPaused.ok, true);
+    assert.equal(hPaused.enabled, false);
+    assert.equal(hPaused.injectEnabled, false);
+    const stPaused = getAntigravityRadarHookStatus(hooksPath);
+    assert.equal(stPaused.enabled, false);
+    assert.equal(stPaused.injectEnabled, false);
+
+    // Empty 0-turn external IDE sessions must NOT inflate sourceCounts badges (e.g. phantom Codex ·3)
+    const db = openDatabase(path.join(tmp, 'mem.db'));
+    try {
+      const now = new Date().toISOString();
+      db.prepare('INSERT OR REPLACE INTO projects (project_key, label, updated_at) VALUES (?, ?, ?)').run('proj-empty-src', 'TestProj', now);
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('agy:real-1', 'agy', 'real-1', 'proj-empty-src', 'Real AGY', 'a.jsonl', 4, now);
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('codex:empty-1', 'codex', 'empty-1', 'proj-empty-src', 'Empty 1', 'c1.jsonl', 0, now);
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('codex:empty-2', 'codex', 'empty-2', 'proj-empty-src', 'Empty 2', 'c2.jsonl', 0, now);
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('claude:real-1', 'claude', 'cl-1', 'proj-empty-src', 'Real Claude', 'cl.jsonl', 2, now);
+      const planes = listChronicleCardsByPlanes(db, { projectKey: 'proj-empty-src', sessionUid: 'agy:real-1', hostSource: 'agy' });
+      assert.equal(planes.sourceCounts.agy.sessions, 1);
+      assert.equal(planes.sourceCounts.codex.sessions, 0, '0-turn Codex sessions must not inflate badge');
+      assert.equal(planes.sourceCounts.claude.sessions, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

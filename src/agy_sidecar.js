@@ -341,11 +341,16 @@ export function createSidecarHandlers(opts = {}) {
 
     saveProviders(data = {}) {
       const saved = saveCustomProviderSettings(data || {});
-      let hookStatus = null;
-      if (data && typeof data.injectMode === 'string') {
-        try { hookStatus = configureAntigravityRadarHook(data.injectMode); } catch {}
-      }
       const cfg = loadConfig();
+      let hookStatus = null;
+      if (data && (typeof data.injectMode === 'string' || typeof data.recordEnabled === 'boolean')) {
+        try {
+          hookStatus = configureAntigravityRadarHook(
+            String(cfg?.chronicle?.injectMode || data.injectMode || 'on_demand'),
+            { recordEnabled: cfg?.chronicle?.recordEnabled !== false }
+          );
+        } catch {}
+      }
       return {
         ...saved,
         providerStatus: getProviderStatus(cfg),

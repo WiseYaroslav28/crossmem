@@ -626,7 +626,9 @@ function renderChronicleTab() {
         el('button', { type: 'button', class: 'cm-pill' + (!autoInj && recOn ? ' on' : ''), text: t('modeRecOnly'), onclick: () => void saveMode({ recordEnabled: true, injectMode: 'on_demand' }, `${t('modeRecOnly')} ✓`) }),
         el('button', { type: 'button', class: 'cm-pill' + (!recOn ? ' on' : ''), text: t('modePause'), onclick: () => void saveMode({ recordEnabled: false, injectMode: 'on_demand' }, `${t('modePause')} ✓`) })
       ),
-      el('label', { class: 'cm-chk', style: 'margin-top:6px;' }, wfmChk, el('span', { text: t('waitFresh') }))
+      ...(autoInj && injMode === 'every_turn'
+        ? [el('label', { class: 'cm-chk', style: 'margin-top:6px;' }, wfmChk, el('span', { text: t('waitFresh') }))]
+        : [])
     ));
   }
 

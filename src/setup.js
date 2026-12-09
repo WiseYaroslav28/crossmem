@@ -368,8 +368,9 @@ export function getAntigravityRadarHookStatus(customHooksPath = '') {
     const hasPre = Array.isArray(entry.PreInvocation) && entry.PreInvocation.length > 0;
     const hasStart = Array.isArray(entry.SessionStart) && entry.SessionStart.length > 0;
     const hasStop = Array.isArray(entry.Stop) && entry.Stop.length > 0;
+    const injectEnabled = Boolean(enabled && (hasPre || hasStart));
     const mode = !enabled ? 'on_demand' : (hasPre ? 'every_turn' : (hasStart ? 'session_start' : 'on_demand'));
-    return { ok: true, hooksPath, exists: true, installed: true, enabled, mode, hasStop };
+    return { ok: true, hooksPath, exists: true, installed: true, enabled, injectEnabled, mode, hasStop };
   } catch (err) {
     return { ok: false, hooksPath, exists: true, installed: false, enabled: false, error: err?.message || String(err) };
   }
@@ -408,10 +409,18 @@ export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
     try { fs.copyFileSync(hooksPath, backupPath); } catch { backupPath = ''; }
   }
 
-  if (cleanMode === 'on_demand') {
+  const keepStopOnly = cleanMode === 'on_demand' && opts.recordEnabled === true;
+  if (cleanMode === 'on_demand' && !keepStopOnly) {
     if (root['crossmem-radar']) {
       root['crossmem-radar'].enabled = false;
     }
+  } else if (keepStopOnly) {
+    // Record-only mode: keep near-realtime Stop crystallization hook active,
+    // with ZERO SessionStart / PreInvocation prompt injections.
+    root['crossmem-radar'] = {
+      enabled: true,
+      Stop: [{ type: 'command', command: quoteCmd('Stop'), timeout: 5 }],
+    };
   } else if (cleanMode === 'session_start') {
     root['crossmem-radar'] = {
       enabled: true,
@@ -430,7 +439,15 @@ export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
   const tmpPath = `${hooksPath}.tmp-${process.pid}`;
   fs.writeFileSync(tmpPath, JSON.stringify(root, null, 2) + '\n', 'utf8');
   fs.renameSync(tmpPath, hooksPath);
-  return { ok: true, mode: cleanMode, hooksPath, backupPath, enabled: cleanMode !== 'on_demand' };
+  return {
+    ok: true,
+    mode: cleanMode,
+    hooksPath,
+    backupPath,
+    enabled: cleanMode !== 'on_demand' || keepStopOnly,
+    injectEnabled: cleanMode !== 'on_demand',
+    hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+  };
 }
 
 /**
