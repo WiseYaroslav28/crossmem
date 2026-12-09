@@ -1,0 +1,70 @@
+name: Release Dual Assets
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (e.g. v1.3.0)'
+        required: true
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies & verify test suite
+        run: |
+          npm ci
+          npm test
+
+      - name: Package dual channel tarballs (Direct vs AntiGravity Features)
+        shell: bash
+        run: |
+          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
+          STAGE="dist_stage"
+          rm -rf "$STAGE" dist_assets
+          mkdir -p "$STAGE" dist_assets
+          cp package.json package-lock.json LICENSE README.md INSTALL.md "$STAGE/"
+          cp -r bin src skills scripts "$STAGE/"
+          # Remove dev-only client source map / script not needed at runtime if present
+          tar -czf "dist_assets/crossmem-${TAG_NAME}.tar.gz" -C "$STAGE" .
+          cp "dist_assets/crossmem-${TAG_NAME}.tar.gz" "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz"
+          ls -lh dist_assets/
+
+      - name: Publish or update GitHub Release with dual assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" \
+              "dist_assets/crossmem-${TAG_NAME}.tar.gz" \
+              "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz" \
+              install.ps1 \
+              install.sh \
+              --clobber
+          else
+            gh release create "$TAG_NAME" \
+              "dist_assets/crossmem-${TAG_NAME}.tar.gz" \
+              "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz" \
+              install.ps1 \
+              install.sh \
+              --title "CrossMem ${TAG_NAME}" \
+              --generate-notes
+          fi

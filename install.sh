@@ -33,23 +33,40 @@ if [ "$NODE_MAJ" -lt 22 ] || { [ "$NODE_MAJ" -eq 22 ] && [ "$NODE_MIN" -lt 5 ]; 
 fi
 echo "[OK] Node.js v$NODE_VER"
 
-# 2. Clone / update repository (preserves memory.db, config.json, providers.json)
+# 2. Download latest direct release tarball (tracks direct installs cleanly; falls back to git/tarball)
 mkdir -p "$CM_HOME"
-if [ -d "$APP_DIR/.git" ] && command -v git >/dev/null 2>&1; then
-  echo "[1/4] Updating existing CrossMem clone..."
-  git -C "$APP_DIR" fetch --depth 1 origin main
-  git -C "$APP_DIR" reset --hard origin/main
-elif [ ! -d "$APP_DIR" ] && command -v git >/dev/null 2>&1; then
-  echo "[1/4] Cloning CrossMem repository..."
-  git clone --depth 1 "$REPO_URL" "$APP_DIR"
-else
-  echo "[1/4] Downloading CrossMem tarball..."
+INSTALLED_FROM_RELEASE=0
+LATEST_TAG="$(curl -fsSL -H 'User-Agent: crossmem-installer' 'https://api.github.com/repos/WiseYaroslav28/crossmem/releases/latest' 2>/dev/null | node -e "const d=require('fs').readFileSync(0,'utf8'); try{console.log(JSON.parse(d).tag_name||'')}catch{}" || true)"
+if [ -n "$LATEST_TAG" ]; then
+  ASSET_URL="https://github.com/WiseYaroslav28/crossmem/releases/download/${LATEST_TAG}/crossmem-${LATEST_TAG}.tar.gz"
   TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
-  curl -fsSL "$TARBALL_URL" | tar -xz -C "$TMP_DIR" --strip-components=1
-  rm -rf "$APP_DIR"
-  mv "$TMP_DIR" "$APP_DIR"
-  trap - EXIT
+  if curl -fsSL "$ASSET_URL" | tar -xz -C "$TMP_DIR" 2>/dev/null && [ -f "$TMP_DIR/bin/crossmem.js" ]; then
+    echo "[1/4] Downloaded CrossMem ${LATEST_TAG} direct release package."
+    rm -rf "$APP_DIR"
+    mv "$TMP_DIR" "$APP_DIR"
+    INSTALLED_FROM_RELEASE=1
+  else
+    rm -rf "$TMP_DIR"
+  fi
+fi
+
+if [ "$INSTALLED_FROM_RELEASE" -eq 0 ]; then
+  if [ -d "$APP_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+    echo "[1/4] Updating existing CrossMem clone..."
+    git -C "$APP_DIR" fetch --depth 1 origin main
+    git -C "$APP_DIR" reset --hard origin/main
+  elif [ ! -d "$APP_DIR" ] && command -v git >/dev/null 2>&1; then
+    echo "[1/4] Cloning CrossMem repository..."
+    git clone --depth 1 "$REPO_URL" "$APP_DIR"
+  else
+    echo "[1/4] Downloading CrossMem tarball..."
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    curl -fsSL "$TARBALL_URL" | tar -xz -C "$TMP_DIR" --strip-components=1
+    rm -rf "$APP_DIR"
+    mv "$TMP_DIR" "$APP_DIR"
+    trap - EXIT
+  fi
 fi
 
 chmod +x "$APP_DIR/bin/crossmem.js" || true

@@ -31,6 +31,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     twoPhase: true,      // M05 v1.29/v1.30 2-phase Decomposer -> isolated L3 Packer
     radarEnabled: true,
     decisionGate: true, // 0-output-token gemini-decision-1 gate before crystallizer
+    realtimeStopHook: true,     // detached near-realtime crystallization on AntiGravity Stop (fullyIdle)
+    waitForFreshMemory: false,  // opt-in strict wait (up to 3.2s) if Stop worker is still writing
     radarRotateSteps: 15,
     autoIndexMediaText: true,
     autoEnrichMedia: true,

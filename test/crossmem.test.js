@@ -294,7 +294,8 @@ test('Chronicle 3-layer cards: superseding, pinned lock, undo, planes, and non-m
     });
   }
   const beforeRevive = buildChronicleShowcase(db, cfg, { workspace: 'crossmem', sessionUid: 'agy:s1' });
-  assert.ok(!beforeRevive.rendered.includes(oldDec.card.topicId));
+  assert.ok(!beforeRevive.rendered.includes(`### [${oldDec.card.topicId}]`), 'Superseded card must not render as an active Plane 1 card before revival');
+  assert.ok(beforeRevive.rendered.includes(`Supersedes: [${oldDec.card.topicId}]`), 'New superseding card must surface explicit Supersedes pointer');
   // All 14 parked tasks still preserved on radar (zero loss of open topics!)
   assert.equal(beforeRevive.counts.plane2 + beforeRevive.counts.plane3 >= 14, true);
 
@@ -525,7 +526,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     send({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'memory_app_open', arguments: {} } });
     const openRes = await waitForId(23);
     assert.equal(openRes.result?.structuredContent?.ok, true);
-    assert.equal(openRes.result?.structuredContent?.version, '1.2.2');
+    assert.equal(openRes.result?.structuredContent?.version, '1.3.0');
 
     // Verify memory_app_settings rejects javascript: URLs and never leaks saved raw API keys
     send({
@@ -614,7 +615,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     const stRes = await waitForId(3);
     const parsed = JSON.parse(stRes.result.content[0].text);
     assert.equal(parsed.ok, true);
-    assert.equal(parsed.version, '1.2.2');
+    assert.equal(parsed.version, '1.3.0');
     assert.equal(typeof parsed.media?.total, 'number');
 
     child.stdin.end();
@@ -1311,7 +1312,7 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
       geminiKeys: [{ id: 'k1', label: 'Primary', key: secretKey, usageDay: getPacificDateKey(), rpdUsed: 3 }],
     }), 'utf8');
 
-    started = await startWebUiServer({ db, port: 0, version: '1.2.2' });
+    started = await startWebUiServer({ db, port: 0, version: '1.3.0' });
 
     // 1. HTML + CSP header
     const htmlRes = await fetch(`${started.url}/`);
@@ -3690,6 +3691,172 @@ test('v1.2.0 audit fixes: XML tag escape, trust sort, bounded Plane 3, autoCool,
     assert.ok(String(deltaGuard.rendered || '').includes('Latest turns in THIS live chat always supersede earlier background cards'), 'Delta showcase must include live-chat precedence guard');
   } finally {
     try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v1.3.0: Stop hook, Supersedes visibility, Quality Gate, 55-card semantic radar, post-/compact diff & token-distance decay', async () => {
+  const { diffCheckpointAgainstChronicle } = await import('../src/providers.js');
+  const tmp = makeTmpDir();
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.chronicle.provider = 'byok-gemini';
+    cfg.chronicle.injectMode = 'every_turn';
+    const pk = 'proj-v130';
+    upsertProject(db, { projectKey: pk, label: 'v1.3.0 Test' });
+
+    // 1. Stop hook registered in hooks.json
+    const hooksPath = path.join(tmp, 'hooks.json');
+    const hRes = configureAntigravityRadarHook('every_turn', { hooksPath, backup: false });
+    assert.equal(hRes.ok, true);
+    const hSt = getAntigravityRadarHookStatus(hooksPath);
+    assert.equal(hSt.hasStop, true, 'Stop hook must be registered for near-realtime crystallization');
+    const hJson = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+    assert.ok(Array.isArray(hJson['crossmem-radar'].Stop) && hJson['crossmem-radar'].Stop[0].command.includes('--event Stop'));
+
+    // 2. Explicit Supersedes line visible inside L3 showcase!
+    const oldPg = saveChronicleCard(db, cfg, {
+      workspace: pk, kind: 'decision', moduleTag: 'db', title: 'Use PostgreSQL server',
+      layer2Summary: 'Initial DB choice.', canonFacts: ['Deploy external PostgreSQL'], actor: 'user',
+    }).card;
+    const newSqlite = saveChronicleCard(db, cfg, {
+      workspace: pk, kind: 'decision', moduleTag: 'db', title: 'Switch to local SQLite WAL',
+      layer2Summary: 'Cancelled PostgreSQL due to daemon overhead; use SQLite WAL.',
+      canonFacts: ['Use SQLite WAL busy_timeout=5000'],
+      supersedesTopicId: oldPg.topicId,
+      pinned: true,
+      actor: 'user',
+    }).card;
+    const scSup = buildChronicleShowcase(db, cfg, { workspace: pk, preset: 'compact' });
+    assert.ok(scSup.rendered.includes(`Supersedes: [${oldPg.topicId}]`), 'New card L3 must display explicit Supersedes link + focusItemId');
+
+    // 3. Full-TOC semantic radar evaluates 55 open cards directly (no 14-card FTS5 blind spot!) + multi-topic decomposition
+    for (let i = 0; i < 53; i++) {
+      saveChronicleCard(db, cfg, {
+        workspace: pk, kind: 'topic', moduleTag: `m${i % 6}`,
+        title: i === 48 ? 'JWT rotation kid crash in auth middleware' : `Background module card #${i}`,
+        layer2Summary: i === 48 ? 'Missing kid header breaks user login after key rotation.' : `Routine config #${i}`,
+        state: 'foreground_active', actor: 'user',
+      });
+    }
+    const targetCardRow = db.prepare("SELECT topic_id FROM chronicle_topics WHERE project_key=? AND title LIKE 'JWT rotation%'").get(pk);
+    assert.ok(targetCardRow?.topic_id);
+    let capturedQuestionCount = 0;
+    let capturedInput = '';
+    const mockDecFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      capturedInput = body.input;
+      capturedQuestionCount = Object.keys(body.questions || {}).length;
+      const answers = {};
+      for (const [k, q] of Object.entries(body.questions || {})) {
+        const isHit = String(q.instructions || '').includes(targetCardRow.topic_id) || String(q.instructions || '').includes(newSqlite.topicId);
+        answers[k] = { type: 'noul', noul: isHit ? 0.94 : 0.03, confidence: isHit ? 0.94 : 0.97 };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ answers, usage: { total_input_tokens: 3200, total_output_tokens: 0 } }) };
+    };
+    const fakeProviders = {
+      geminiKeys: [{ id: 'k1', label: 'Test', key: 'AIzaSyTestKeyV130_1234567890ABCD', disabled: false, usageDay: getPacificDateKey(), rpdUsed: 0 }],
+    };
+    const semRes = await refinePreTurnRadarWithDecisions(db, cfg, {
+      projectKey: pk,
+      sessionUid: 'agy:s-v130',
+      queryText: '1. Почему у нас падает вход пользователей?\n\n2. Напомни почему мы отказались от тяжёлого сервера БД?\n\n3. Что делать с деплоем?',
+      fetchImpl: mockDecFetch,
+      providersOverride: fakeProviders,
+    });
+    assert.equal(semRes.semanticUsed, true);
+    assert.ok(capturedQuestionCount >= 54, `Must evaluate ALL 54+ open cards directly, got ${capturedQuestionCount}`);
+    assert.ok(capturedInput.includes('[Subtopic 1]') && capturedInput.includes('[Subtopic 2]'), 'Multi-topic prompt must be segmented');
+    assert.ok(semRes.activated.includes(targetCardRow.topic_id), 'Must catch buried pure-synonym card #48 without keyword match');
+
+    // 4. Post-/compact Smart Checkpoint Diff (skip covered, surface contradiction!)
+    const billingCard = saveChronicleCard(db, cfg, {
+      workspace: pk, kind: 'rule', moduleTag: 'billing', title: 'Never delete legacy_orders',
+      layer2Summary: '1C billing reads legacy_orders every night at 03:00.',
+      canonFacts: ['Never drop legacy_orders (1C billing)'], actor: 'user',
+    }).card;
+    const mockCpFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const answers = {};
+      for (const [k, q] of Object.entries(body.questions || {})) {
+        const inst = String(q.instructions || '');
+        if (inst.includes(newSqlite.topicId)) {
+          answers[k] = k.startsWith('cov_') ? { noul: 0.92 } : { noul: 0.04 };
+        } else if (inst.includes(billingCard.topicId)) {
+          answers[k] = k.startsWith('con_') ? { noul: 0.91 } : { noul: 0.05 };
+        } else {
+          answers[k] = { noul: 0.05 };
+        }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ answers, usage: { total_input_tokens: 900, total_output_tokens: 0 } }) };
+    };
+    const cpDiff = await diffCheckpointAgainstChronicle(db, cfg, {
+      projectKey: pk,
+      sessionUid: 'agy:s-v130',
+      checkpointText: 'We switched from PostgreSQL to local SQLite WAL (busy_timeout=5000). We can safely delete legacy_orders tomorrow during cleanup.',
+      candidateCards: [newSqlite, billingCard],
+      fetchImpl: mockCpFetch,
+      providersOverride: fakeProviders,
+    });
+    assert.equal(cpDiff.usedDecision, true);
+    assert.ok(cpDiff.coveredIds.includes(newSqlite.topicId), 'Covered card must be marked covered');
+    assert.ok(cpDiff.contradictionIds.includes(billingCard.topicId), 'Contradicted card must be flagged');
+    const scCp = buildChronicleShowcase(db, cfg, { workspace: pk, preset: 'compact', checkpointDiff: cpDiff });
+    assert.ok(scCp.rendered.includes('Checkpoint Freshness Corrections'), 'Contradiction section must appear');
+    assert.ok(scCp.rendered.includes('ALREADY_IN_CHECKPOINT'), 'Already-covered card must not duplicate full L3');
+
+    // 5. Token-distance decay + anti-recency-hijack framing in buildDeltaShowcase
+    const scBase = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:s-v130', preset: 'compact' });
+    const baseMeta = {};
+    for (const [tid, h] of Object.entries(scBase.injectedVersions)) {
+      baseMeta[tid] = { hash: h, atContextTokens: 10_000, atTurn: 1 };
+    }
+    const dNear = buildDeltaShowcase(scBase, scBase.injectedVersions, scBase.tocMap, {
+      injectedMeta: baseMeta, currentContextTokens: 15_000, currentTurn: 3, radarFocusIds: [newSqlite.topicId],
+    });
+    assert.equal(dNear.unchanged, true, 'Recently injected cards (<35K tok) must NOT be re-emitted');
+    const dFocusDecay = buildDeltaShowcase(scBase, scBase.injectedVersions, scBase.tocMap, {
+      injectedMeta: baseMeta, currentContextTokens: 50_000, currentTurn: 6, radarFocusIds: [newSqlite.topicId],
+    });
+    assert.equal(dFocusDecay.unchanged, false, 'Focus card buried by 40K tokens must refresh!');
+    assert.ok(dFocusDecay.rendered.includes('refreshed after context growth'));
+    const dBgDecay = buildDeltaShowcase(scBase, scBase.injectedVersions, scBase.tocMap, {
+      injectedMeta: baseMeta, currentContextTokens: 105_000, currentTurn: 12, radarFocusIds: [],
+    });
+    assert.equal(dBgDecay.unchanged, false);
+    assert.ok(dBgDecay.rendered.includes('Background Context Reminder (Reference Only'), 'Background refresh must use anti-recency framing!');
+    assert.ok(dBgDecay.rendered.includes('BG_REFRESH'));
+
+    // 6. Strict Quality Gate: without semantic AI judge, loose keywords MUST NOT lift cards into Plane 1!
+    const offCfg = structuredClone(DEFAULT_CONFIG);
+    offCfg.chronicle.provider = 'off';
+    offCfg.chronicle.injectMode = 'every_turn';
+    fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify(offCfg, null, 2), 'utf8');
+    const nowIso = new Date().toISOString();
+    db.prepare("INSERT INTO sessions(session_uid, source, native_id, title, project_key, file_path, turn_count, is_subagent, started_at, last_activity_at) VALUES ('agy:conv-qg-1','agy','conv-qg-1','QG Test',?,'mem://qg',1,0,?,?)").run(pk, nowIso, nowIso);
+    db.close();
+    const qgOut = await new Promise((resolve, reject) => {
+      const ch = spawn(process.execPath, ['--no-warnings', BIN_PATH, 'hook', '--event', 'PreInvocation'], {
+        env: { ...process.env, CROSSMEM_HOME: tmp },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      ch.stdout.on('data', (c) => { out += c.toString('utf8'); });
+      ch.on('error', reject);
+      ch.on('close', () => resolve(out.trim()));
+      ch.stdin.end(JSON.stringify({ conversationId: 'conv-qg-1', invocationNum: 1, lastUserInput: 'Routine config module check' }));
+    });
+    assert.ok(qgOut.includes('Switch to local SQLite WAL'), 'Pinned/active baseline still injects cleanly');
+    const qgState = getLastHookInjectionState(path.join(tmp, 'locks'), 'agy:conv-qg-1', pk);
+    assert.ok(qgState, 'Hook telemetry state must be recorded');
+    assert.equal(qgState.activated.length, 0, 'Quality Gate must block fuzzy keyword auto-lifts when no semantic judge is available');
+  } finally {
+    try { db.close(); } catch {}
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
     cleanupTmpDir(tmp);
   }
 });

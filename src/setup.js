@@ -176,8 +176,9 @@ export function getAntigravityRadarHookStatus(customHooksPath = '') {
     const enabled = entry.enabled !== false;
     const hasPre = Array.isArray(entry.PreInvocation) && entry.PreInvocation.length > 0;
     const hasStart = Array.isArray(entry.SessionStart) && entry.SessionStart.length > 0;
+    const hasStop = Array.isArray(entry.Stop) && entry.Stop.length > 0;
     const mode = !enabled ? 'on_demand' : (hasPre ? 'every_turn' : (hasStart ? 'session_start' : 'on_demand'));
-    return { ok: true, hooksPath, exists: true, installed: true, enabled, mode };
+    return { ok: true, hooksPath, exists: true, installed: true, enabled, mode, hasStop };
   } catch (err) {
     return { ok: false, hooksPath, exists: true, installed: false, enabled: false, error: err?.message || String(err) };
   }
@@ -224,12 +225,14 @@ export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
     root['crossmem-radar'] = {
       enabled: true,
       SessionStart: [{ type: 'command', command: quoteCmd('SessionStart'), timeout: 5 }],
+      Stop: [{ type: 'command', command: quoteCmd('Stop'), timeout: 5 }],
     };
   } else {
     root['crossmem-radar'] = {
       enabled: true,
       SessionStart: [{ type: 'command', command: quoteCmd('SessionStart'), timeout: 5 }],
       PreInvocation: [{ type: 'command', command: quoteCmd('PreInvocation'), timeout: 5 }],
+      Stop: [{ type: 'command', command: quoteCmd('Stop'), timeout: 5 }],
     };
   }
 

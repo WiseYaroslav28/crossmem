@@ -1,10 +1,11 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar } from '../src/chronicle.js';
+import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, setEphemeralRadarState } from '../src/chronicle.js';
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
 import { getPaths, loadConfig } from '../src/config.js';
@@ -12,7 +13,7 @@ import { getDatabaseStats, openDatabase } from '../src/db.js';
 import { CROSSMEM_VERSION, startStdioMcpServer } from '../src/mcp_server.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/media_indexer.js';
 import { indexAllSources } from '../src/parsers/index.js';
-import { getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
+import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps } from '../src/setup.js';
 import { DEFAULT_WEBUI_PORT, startWebUiServer } from '../src/webui.js';
@@ -269,6 +270,94 @@ Usage:
       return;
     }
 
+    if (cmd === 'crystallize-turn') {
+      const sessionUid = String(getFlag('--session', '')).trim();
+      const projectKeyFlag = String(getFlag('--project', '')).trim();
+      const sourceFlag = String(getFlag('--source', 'agy')).trim() || 'agy';
+      if (!sessionUid || cfg.chronicle?.provider === 'off' || cfg.chronicle?.recordEnabled === false) return;
+      const locksDir = getPaths().locksDir;
+      fs.mkdirSync(locksDir, { recursive: true });
+      const lockHash = crypto.createHash('sha1').update(sessionUid).digest('hex').slice(0, 12);
+      const lockPath = path.join(locksDir, `write-${lockHash}.lock`);
+      const isPidAlive = (pid) => {
+        if (!pid || pid <= 0) return false;
+        try { process.kill(pid, 0); return true; } catch { return false; }
+      };
+      // Prevent concurrent crystallizers for the same session
+      if (fs.existsSync(lockPath)) {
+        try {
+          const prevLock = JSON.parse(fs.readFileSync(lockPath, 'utf8') || '{}');
+          const ageMs = Date.now() - Number(prevLock.startedAt || 0);
+          if (ageMs >= 0 && ageMs < 25_000 && isPidAlive(Number(prevLock.pid))) return;
+        } catch {}
+      }
+      try {
+        fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: Date.now(), sessionUid, projectKey: projectKeyFlag }), 'utf8');
+      } catch {}
+      try {
+        try { indexAllSources(db, cfg, { sources: [sourceFlag], skipGit: true }); } catch {}
+        const sRow = db.prepare('SELECT session_uid, source, project_key, turn_count, is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+        if (!sRow || Number(sRow.is_subagent) === 1 || Number(sRow.turn_count || 0) < 2) return;
+        const targetProj = sRow.project_key || projectKeyFlag || 'global-unassigned';
+        const watcherStatePath = path.join(locksDir, 'chronicle-watcher.json');
+        let seen = {};
+        try { if (fs.existsSync(watcherStatePath)) seen = JSON.parse(fs.readFileSync(watcherStatePath, 'utf8')) || {}; } catch {}
+        const prevSeen = Number(seen[sessionUid] || 0);
+        if (Number(sRow.turn_count) <= prevSeen) return;
+
+        const tail = db.prepare(`
+          SELECT turn_index, role, text
+          FROM messages
+          WHERE session_uid = ? AND role IN ('user', 'assistant')
+          ORDER BY turn_index DESC
+          LIMIT 24
+        `).all(sessionUid).reverse();
+        const lastUser = [...tail].reverse().find((m) => m.role === 'user');
+        const lastAsst = [...tail].reverse().find((m) => m.role === 'assistant');
+        if (!lastAsst || !String(lastAsst.text || '').trim()) return;
+        if (lastUser && Number(lastUser.turn_index) > Number(lastAsst.turn_index)) return;
+
+        const freshTurns = tail.filter((m) => Number(m.turn_index) >= Math.max(0, prevSeen));
+        const activeSlice = freshTurns.length >= 2 ? freshTurns : tail.slice(-6);
+        const userChunk = activeSlice.filter((m) => m.role === 'user').slice(-6).map((m) => m.text).join('\n\n');
+        const asstChunk = activeSlice.filter((m) => m.role === 'assistant').slice(-6).map((m) => m.text).join('\n\n');
+        let prevAsst = '';
+        if (lastUser) {
+          const idx = tail.lastIndexOf(lastUser);
+          for (let i = idx - 1; i >= 0; i--) {
+            if (tail[i].role === 'assistant' && tail[i].text) { prevAsst = String(tail[i].text); break; }
+          }
+        }
+        const res = await runAsyncCrystallizer(db, cfg, {
+          projectKey: targetProj,
+          sessionUid,
+          source: sRow.source || sourceFlag,
+          policyHostSource: sRow.source || sourceFlag,
+          userText: userChunk,
+          assistantText: asstChunk,
+          prevAssistantText: prevAsst,
+          turnIndex: Number(tail[tail.length - 1]?.turn_index || sRow.turn_count),
+        });
+        if (res?.ok) {
+          seen[sessionUid] = Number(sRow.turn_count);
+          const keys = Object.keys(seen);
+          if (keys.length > 120) {
+            for (const k of keys.slice(0, keys.length - 120)) delete seen[k];
+          }
+          const tmpW = `${watcherStatePath}.tmp-${process.pid}`;
+          try {
+            fs.writeFileSync(tmpW, JSON.stringify(seen, null, 2), 'utf8');
+            fs.renameSync(tmpW, watcherStatePath);
+          } catch {
+            try { fs.unlinkSync(tmpW); } catch {}
+          }
+        }
+      } finally {
+        try { fs.unlinkSync(lockPath); } catch {}
+      }
+      return;
+    }
+
     if (cmd === 'hook') {
       if (process.env.CROSSMEM_INTERNAL_CALL === '1') {
         console.log('{}');
@@ -387,6 +476,9 @@ Usage:
             policySig: optsMeta.policySig !== undefined ? String(optsMeta.policySig) : String(prevMeta.policySig || ''),
             isChatIsolated: isIsolatedChat,
             deltaMode: Boolean(optsMeta.deltaMode),
+            qualityGateBypassedLocal: Boolean(optsMeta.qualityGateBypassedLocal),
+            checkpointDiffUsed: Boolean(optsMeta.checkpointDiffUsed),
+            turnCounter: Number(optsMeta.turnCounter ?? prevMeta.turnCounter ?? 0),
           };
           // Store delta baseline maps ONLY on session-scoped entries; NEVER mirror isolated chats onto projectKey/_latest!
           if (stateKey) {
@@ -394,6 +486,7 @@ Usage:
               ? {
                   ...telemetryMeta,
                   injectedVersions: skipped ? (prevMeta.injectedVersions || {}) : (optsMeta.injectedVersions || prevMeta.injectedVersions || {}),
+                  injectedMeta: skipped ? (prevMeta.injectedMeta || {}) : (optsMeta.injectedMeta || prevMeta.injectedMeta || {}),
                   tocMap: skipped ? (prevMeta.tocMap || {}) : (optsMeta.tocMap || prevMeta.tocMap || {}),
                 }
               : telemetryMeta;
@@ -428,32 +521,38 @@ Usage:
         } catch {}
       };
 
-      const getSessionCheckpointSig = (sUid) => {
-        if (!sUid) return '';
+      const readTranscriptLiveMeta = (sUid, explicitPath = '') => {
+        if (!sUid && !explicitPath) return { checkpointSig: '', checkpointText: '', liveContextTokens: 0 };
         let dbMax = 0;
         let liveTailMark = '';
+        let checkpointText = '';
+        let liveContextTokens = 0;
         try {
-          const row = db.prepare(
-            `SELECT COALESCE(MAX(turn_index), 0) AS m FROM messages WHERE session_uid = ? AND role = 'checkpoint'`
-          ).get(sUid);
-          dbMax = Number(row?.m || 0);
+          if (sUid) {
+            const row = db.prepare(
+              `SELECT COALESCE(MAX(turn_index), 0) AS m FROM messages WHERE session_uid = ? AND role = 'checkpoint'`
+            ).get(sUid);
+            dbMax = Number(row?.m || 0);
+          }
         } catch {}
-        // Also scan tail (max 96 KB) of live AGY transcript.jsonl to catch auto-compaction immediately
-        // before background indexing has run!
+        // Scan tail (max 131 KB) of live AGY transcript.jsonl to catch auto-compaction CHECKPOINT text
+        // AND real live input_tokens for token-distance attention-decay tracking!
         try {
-          let tPath = '';
-          const sRow = db.prepare('SELECT file_path FROM sessions WHERE session_uid = ?').get(sUid);
-          if (sRow?.file_path && String(sRow.file_path).endsWith('transcript.jsonl')) {
-            tPath = String(sRow.file_path);
-          } else if (String(sUid).startsWith('agy:')) {
-            const cid = String(sUid).slice(4);
-            if (/^[0-9a-f-]{32,40}$/i.test(cid)) {
-              tPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', cid, '.system_generated', 'logs', 'transcript.jsonl');
+          let tPath = String(explicitPath || '').trim();
+          if (!tPath && sUid) {
+            const sRow = db.prepare('SELECT file_path FROM sessions WHERE session_uid = ?').get(sUid);
+            if (sRow?.file_path && String(sRow.file_path).endsWith('transcript.jsonl')) {
+              tPath = String(sRow.file_path);
+            } else if (String(sUid).startsWith('agy:')) {
+              const cid = String(sUid).slice(4);
+              if (/^[0-9a-f-]{32,40}$/i.test(cid)) {
+                tPath = path.join(os.homedir(), '.gemini', 'antigravity', 'brain', cid, '.system_generated', 'logs', 'transcript.jsonl');
+              }
             }
           }
           if (tPath && fs.existsSync(tPath)) {
             const st = fs.statSync(tPath);
-            const readLen = Math.min(st.size, 98_304);
+            const readLen = Math.min(st.size, 131_072);
             if (readLen > 0) {
               const fd = fs.openSync(tPath, 'r');
               try {
@@ -462,15 +561,26 @@ Usage:
                 const lines = buf.toString('utf8').split(/\r?\n/);
                 for (let i = lines.length - 1; i >= 0; i--) {
                   const ln = lines[i];
-                  if (!ln || !ln.includes('"CHECKPOINT"')) continue;
-                  try {
-                    const obj = JSON.parse(ln);
-                    if (obj?.type === 'CHECKPOINT') {
-                      const mark = obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? '';
-                      if (mark !== '') liveTailMark = String(mark);
-                      break;
-                    }
-                  } catch {}
+                  if (!ln) continue;
+                  if (!liveContextTokens && ln.includes('"input_tokens"')) {
+                    try {
+                      const obj = JSON.parse(ln);
+                      const inTok = Number(obj?.input_tokens || 0);
+                      if (inTok > 0) liveContextTokens = inTok;
+                    } catch {}
+                  }
+                  if (!liveTailMark && ln.includes('"CHECKPOINT"')) {
+                    try {
+                      const obj = JSON.parse(ln);
+                      if (obj?.type === 'CHECKPOINT') {
+                        const mark = obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? '';
+                        if (mark !== '') liveTailMark = String(mark);
+                        const cpBody = String(obj.content || obj.text || obj.summary || '').trim();
+                        if (cpBody) checkpointText = cpBody.slice(0, 6000);
+                      }
+                    } catch {}
+                  }
+                  if (liveContextTokens && liveTailMark) break;
                 }
               } finally {
                 fs.closeSync(fd);
@@ -478,7 +588,36 @@ Usage:
             }
           }
         } catch {}
-        return `${dbMax}|${liveTailMark}`;
+        return { checkpointSig: `${dbMax}|${liveTailMark}`, checkpointText, liveContextTokens };
+      };
+      const getSessionCheckpointSig = (sUid) => readTranscriptLiveMeta(sUid, payload.transcriptPath || '').checkpointSig;
+
+      const waitForSessionWriteLock = async (sUid) => {
+        if (!sUid) return { waitedMs: 0, stillActive: false };
+        const locksDir = getPaths().locksDir;
+        const lockHash = crypto.createHash('sha1').update(sUid).digest('hex').slice(0, 12);
+        const lockPath = path.join(locksDir, `write-${lockHash}.lock`);
+        const isAlive = () => {
+          if (!fs.existsSync(lockPath)) return false;
+          try {
+            const j = JSON.parse(fs.readFileSync(lockPath, 'utf8') || '{}');
+            const age = Date.now() - Number(j.startedAt || 0);
+            if (age < 0 || age > 25_000) return false;
+            const pid = Number(j.pid || 0);
+            if (pid > 0) {
+              try { process.kill(pid, 0); return true; } catch { return false; }
+            }
+            return true;
+          } catch { return false; }
+        };
+        if (!isAlive()) return { waitedMs: 0, stillActive: false };
+        const maxWait = cfg.chronicle?.waitForFreshMemory === true ? 3200 : 1200;
+        const t0 = Date.now();
+        while ((Date.now() - t0) < maxWait) {
+          await new Promise((r) => setTimeout(r, 120));
+          if (!isAlive()) return { waitedMs: Date.now() - t0, stillActive: false };
+        }
+        return { waitedMs: Date.now() - t0, stillActive: isAlive() };
       };
 
       if (event === 'SessionStart') {
@@ -540,6 +679,10 @@ Usage:
           return;
         }
 
+        // Wait briefly if a Stop-hook realtime crystallizer is finishing a write for this exact session!
+        const lockWait = await waitForSessionWriteLock(sessionUid);
+        const writeInProgress = Boolean(lockWait.stillActive);
+
         let prevAsst = String(payload.prevAssistantText || '').trim();
         if (!prevAsst && sessionUid) {
           try {
@@ -550,18 +693,23 @@ Usage:
           } catch {}
         }
 
-        // Ultra-fast synchronous local Graph + FTS5 Pre-Turn Radar (<25ms, 0 API latency!)
+        // Pre-Turn Radar with Strict Semantic Quality Gate:
+        // 1) Local radar runs NON-PERSISTENTLY to extract negation exclusions & archived FTS5 hints.
+        // 2) When semantic judge (gemini-decision-1) is available, it evaluates up to 64 OPEN cards directly
+        //    (ZERO FTS5/regex blind spots!) + up to 20 archived candidates with multi-topic decomposition.
+        // 3) Quality Gate: if NO semantic judge ran, NEVER lift cards on loose keyword/BM25 matches —
+        //    ONLY allow exact explicit references (exact topicId, exact filename, or exact full title)!
         let radarInfo = null;
+        let qualityGateBypassedLocal = false;
+        const effectiveSessionUid = sessionUid || `agy:hook-${projectKey}`;
         if (cfg.chronicle?.radarEnabled !== false && queryText) {
-          radarInfo = buildLocalPreTurnRadar(db, cfg, {
+          const localCandidate = buildLocalPreTurnRadar(db, cfg, {
             projectKey,
-            sessionUid: sessionUid || `agy:hook-${projectKey}`,
+            sessionUid: effectiveSessionUid,
             queryText,
             prevAssistantText: prevAsst,
-            persist: true,
+            persist: false,
           });
-          // Optional fast semantic refinement via gemini-decision-1 (~200-400ms, 0 output tokens):
-          // catches pure synonyms AND filters out false keyword/archive revivals!
           if (
             process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
             && cfg.chronicle?.radarSemantic !== false
@@ -570,26 +718,43 @@ Usage:
             try {
               const refined = await refinePreTurnRadarWithDecisions(db, cfg, {
                 projectKey,
-                sessionUid: sessionUid || `agy:hook-${projectKey}`,
+                sessionUid: effectiveSessionUid,
                 queryText,
                 prevAssistantText: prevAsst,
-                localReport: radarInfo,
-                timeoutMs: Number(cfg.chronicle?.radarSemanticTimeoutMs || 1200),
+                localReport: localCandidate,
+                timeoutMs: Number(cfg.chronicle?.radarSemanticTimeoutMs || 2200),
                 persist: true,
               });
-              if (refined && refined.ok) radarInfo = refined;
+              if (refined && refined.ok && refined.semanticUsed) radarInfo = refined;
             } catch {}
+          }
+          if (!radarInfo) {
+            // Strict Quality Gate: without semantic AI judge, drop all fuzzy keyword hits; keep ONLY exact ID/file/title refs!
+            qualityGateBypassedLocal = true;
+            const exactAct = Array.isArray(localCandidate?.exactActivated) ? localCandidate.exactActivated : [];
+            const exactRev = Array.isArray(localCandidate?.exactRevivedIds) ? localCandidate.exactRevivedIds : [];
+            const gatedReport = {
+              ok: true,
+              activated: exactAct,
+              revivedIds: exactRev,
+              revivedCount: exactRev.length,
+              shiftedAway: [],
+              indirectP2: exactAct.length ? (localCandidate?.indirectP2 || []) : [],
+              indirectP3: exactAct.length ? (localCandidate?.indirectP3 || []) : [],
+              excluded: localCandidate?.excluded || [],
+              semanticUsed: false,
+              semanticMs: 0,
+              rationale: exactAct.length
+                ? `Quality Gate (exact ref only): ${exactAct.length} exact hit(s)`
+                : 'Quality Gate: fuzzy keyword auto-lift disabled without semantic AI judge',
+            };
+            setEphemeralRadarState(db, effectiveSessionUid, gatedReport);
+            radarInfo = gatedReport;
           }
         }
 
-        const sc = buildChronicleShowcase(db, cfg, {
-          workspace: projectKey,
-          sessionUid: sessionUid || `agy:hook-${projectKey}`,
-          preset: 'compact',
-          stablePrefix: true,
-        });
-        const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
-        const curCheckpointSig = getSessionCheckpointSig(sessionUid);
+        const liveMeta = readTranscriptLiveMeta(sessionUid, payload.transcriptPath || '');
+        const curCheckpointSig = liveMeta.checkpointSig;
         const prevCheckpointSig = String(prev?.lastCheckpointSig || '');
         const checkpointAdvanced = Boolean(
           sessionUid && prevCheckpointSig && curCheckpointSig && curCheckpointSig !== prevCheckpointSig
@@ -599,15 +764,41 @@ Usage:
           )
         );
         const periodicRefreshDue = Number(prev?.turnsSinceFullBaseline || 0) >= 25;
+        const nextTurnCounter = Number(prev?.turnCounter || 0) + 1;
+
+        // Post-/compact Smart Checkpoint Diff: avoid duplicating cards already in the fresh /compact summary,
+        // and surface explicit freshness corrections for any outdated claim in the checkpoint!
+        let checkpointDiff = null;
+        const rawIsPostCompact = Boolean(payload.compacted || payload.isPostCompaction || checkpointAdvanced);
+        if (
+          rawIsPostCompact
+          && liveMeta.checkpointText
+          && process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
+          && cfg.chronicle?.provider === 'byok-gemini'
+        ) {
+          try {
+            const cpRes = await diffCheckpointAgainstChronicle(db, cfg, {
+              projectKey,
+              sessionUid: effectiveSessionUid,
+              checkpointText: liveMeta.checkpointText,
+              timeoutMs: 1800,
+            });
+            if (cpRes?.ok && cpRes.usedDecision) checkpointDiff = cpRes;
+          } catch {}
+        }
+
+        const sc = buildChronicleShowcase(db, cfg, {
+          workspace: projectKey,
+          sessionUid: effectiveSessionUid,
+          preset: 'compact',
+          stablePrefix: true,
+          checkpointDiff,
+        });
+        const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
         const curPolicySig = String(sc.policySig || '');
         const prevPolicySig = String(prev?.policySig || '');
         const policyChanged = Boolean(sessionUid && prevPolicySig && curPolicySig && curPolicySig !== prevPolicySig);
-        // 2-Tier Lossless Delta-Only PreInvocation:
-        // - First turn of session, post-compaction (flag OR new CHECKPOINT), memory scope/sources switch,
-        //   or 25-turn safety refresh: emit full L1 Map + whole lossless L3 focus.
-        // - Subsequent turns: emit ONLY delta (newly radar-lifted/revived or updated cards in FULL lossless L3
-        //   + added/closed L1 TOC lines). Unchanged turn -> {} (0 prompt tokens, 0 cache churn!).
-        const isCompactionReset = Boolean(payload.compacted || payload.isPostCompaction || checkpointAdvanced || periodicRefreshDue || policyChanged);
+        const isCompactionReset = Boolean(rawIsPostCompact || periodicRefreshDue || policyChanged);
         const prevHasToc = Boolean(sessionUid && prev && prev.tocMap && typeof prev.tocMap === 'object' && !Array.isArray(prev.tocMap) && Object.keys(prev.tocMap).length > 0);
         if (!sc.ok || (totalOpen === 0 && !prevHasToc && !policyChanged)) { console.log('{}'); return; }
         const hasBaseline = Boolean(!isCompactionReset && prevHasToc);
@@ -621,11 +812,14 @@ Usage:
               radarInfo,
               skippedUnchanged: false,
               injectedVersions: {},
+              injectedMeta: {},
               tocMap: {},
               checkpointSig: curCheckpointSig,
               policySig: curPolicySig,
               clearSnapshot: true,
               deltaMode: false,
+              qualityGateBypassedLocal,
+              turnCounter: nextTurnCounter,
             });
           }
           console.log('{}');
@@ -637,11 +831,21 @@ Usage:
         let outRendered = sc.rendered;
         let outTokens = sc.approxTokens;
         let nextVers = sc.injectedVersions || {};
+        let nextMeta = {};
+        for (const [tid, hash] of Object.entries(nextVers)) {
+          nextMeta[tid] = { hash, atContextTokens: liveMeta.liveContextTokens, atTurn: nextTurnCounter };
+        }
         let nextToc = sc.tocMap || {};
         let isDelta = false;
 
         if (hasBaseline) {
-          const delta = buildDeltaShowcase(sc, prev.injectedVersions || {}, prev.tocMap || {});
+          const delta = buildDeltaShowcase(sc, prev.injectedVersions || {}, prev.tocMap || {}, {
+            injectedMeta: prev.injectedMeta || {},
+            currentContextTokens: liveMeta.liveContextTokens,
+            currentTurn: nextTurnCounter,
+            writeInProgress,
+            radarFocusIds: radarInfo?.semanticUsed ? (radarInfo.activated || []) : [],
+          });
           if (delta.unchanged) {
             recordHookTelemetry(event, { ...sc, approxTokens: 0 }, {
               digest,
@@ -653,6 +857,8 @@ Usage:
               policySig: curPolicySig,
               deltaMode: true,
               skippedUnchanged: true,
+              qualityGateBypassedLocal,
+              turnCounter: nextTurnCounter,
             });
             console.log('{}');
             return;
@@ -660,6 +866,7 @@ Usage:
           outRendered = delta.rendered;
           outTokens = delta.approxTokens;
           nextVers = delta.injectedVersions;
+          nextMeta = delta.injectedMeta || nextMeta;
           nextToc = delta.tocMap;
           isDelta = true;
         }
@@ -673,10 +880,14 @@ Usage:
           radarInfo,
           skippedUnchanged: false,
           injectedVersions: nextVers,
+          injectedMeta: nextMeta,
           tocMap: nextToc,
           checkpointSig: curCheckpointSig,
           policySig: curPolicySig,
           deltaMode: isDelta,
+          qualityGateBypassedLocal,
+          checkpointDiffUsed: Boolean(checkpointDiff?.usedDecision),
+          turnCounter: nextTurnCounter,
         });
 
         if (event === 'UserPromptSubmit') {
@@ -688,6 +899,48 @@ Usage:
       }
 
       if (event === 'Stop' || event === 'PostInvocation') {
+        // Near-realtime non-blocking crystallization on official AntiGravity Stop hook:
+        // Fire ONLY when the agent truly finished its reply (fullyIdle !== false & NO_TOOL_CALL),
+        // immediately spawning a detached background worker (0 ms UI latency!) with a per-session write lock.
+        if (event === 'Stop' && cfg.chronicle?.realtimeStopHook !== false) {
+          const termReason = String(payload.terminationReason || '').trim();
+          const isFinalReply = payload.fullyIdle !== false && (!termReason || termReason === 'NO_TOOL_CALL');
+          let isSub = false;
+          if (sessionUid) {
+            try {
+              const subRow = db.prepare('SELECT is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+              if (subRow && Number(subRow.is_subagent) === 1) isSub = true;
+            } catch {}
+          }
+          if (
+            isFinalReply
+            && !isSub
+            && sessionUid
+            && cfg.chronicle?.provider !== 'off'
+            && cfg.chronicle?.recordEnabled !== false
+          ) {
+            try {
+              const child = spawn(
+                process.execPath,
+                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--project', projectKey, '--source', String(payload.source || 'agy')],
+                {
+                  detached: true,
+                  stdio: 'ignore',
+                  windowsHide: true,
+                  shell: false,
+                  env: {
+                    ...process.env,
+                    CROSSMEM_INTERNAL_CALL: '1',
+                    VITC_INTERNAL_CLI_CALL: '1',
+                  },
+                }
+              );
+              child.unref();
+            } catch {}
+          }
+          console.log('{}');
+          return;
+        }
         indexAllSources(db, cfg, { skipGit: true });
         if (cfg.chronicle?.provider !== 'off' && cfg.chronicle?.recordEnabled !== false && projectKey && (payload.userText || payload.assistantText)) {
           await runAsyncCrystallizer(db, cfg, {

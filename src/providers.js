@@ -2964,7 +2964,7 @@ Given the project's slim Topic Table of Contents (TOC), the PREVIOUS assistant m
 RULES:
 1. Proposal inventory: ALWAYS list every proposal/option from PREVIOUS assistant message in pending_proposals_from_prev_assistant first.
 2. Short replies ("да", "ок запускаем", "утверждаю оба", "option 1", "yes"): expand EVERY confirmed proposal into its own thematic_block with action_taken="CONFIRM_PROPOSAL" and claim_nature="OPERATOR_DIRECTIVE"!
-3. Split subtopics early (don't wait for [>=12 SPLIT]!): distinct subsystems, UX fixes, or deferred tasks get their own child card (target_topic_id="", parent_topic_id=<parent>). Never dump subtopic tasks as text inside a parent card.
+3. Multi-topic decomposition & anti-duplication: if the user message OR assistant reply covers multiple distinct questions/topics, decompose them into separate thematic_blocks. ALWAYS prefer updating an existing open TOC card (target_topic_id) whenever the discussion continues, audits, refines, or resolves an existing open topic! NEVER spawn a second duplicate open card while leaving an older open audit/bug card hanging with stale open defects — either route to the existing card to mark its defects resolved, OR put the old card's ID in supersedes_topic_ids. Only split a new child card (target_topic_id="", parent_topic_id=<parent>) for genuinely distinct new subsystems or deferred tasks.
 4. Direct vs Indirect: topics mentioned only as comparison/context go strictly in indirectly_touched_topic_ids (so we never reset their cooling/quarantine clock).
 5. ALWAYS link related topics: populate lateral_related_topic_ids (1-4 existing TOC IDs) whenever this block builds on, modifies, fixes, or affects another topic (do NOT leave empty when TOC has related work!). If a new decision explicitly replaces or contradicts an existing TOC topic, list that old ID in supersedes_topic_ids!
 6. Clean archival & STT hygiene: normalize obvious speech-to-text typos cleanly into literary wording (never quote raw gibberish as canon). When the dialogue confirms a task/release/bugfix is completely shipped and finished with ZERO open defects, route to it so Packer can mark it completed_archived instead of leaving stale tasks open forever.
@@ -3890,6 +3890,26 @@ export async function runPreTurnRadar(db, cfg, params = {}) {
  * - Drops false keyword matches (especially noisy archive revivals!).
  * - Strict timeout fallback: returns `localReport` unchanged if unavailable or slow.
  */
+function formatMultiTopicRadarQuery(rawQuery) {
+  const clean = redactText(String(rawQuery || '').replace(/\r\n/g, '\n').trim(), { maxLen: 3200 });
+  if (!clean) return { formatted: '', segmentCount: 0 };
+  // Split multi-part user prompts (paragraphs, @[Quote] chunks, numbered items) so the semantic judge
+  // evaluates EVERY distinct sub-question/sub-topic inside one message!
+  const rawParts = clean
+    .split(/(?:\n{2,}|(?=@\[Quote\])|(?=\n\s*(?:\d+[\.\)]|[-*•])\s+))/)
+    .map((s) => s.replace(/^@\[Quote\]\s*/i, '').trim())
+    .filter((s) => s.length >= 12);
+  if (rawParts.length >= 2) {
+    const capped = rawParts.slice(0, 12);
+    return {
+      formatted: capped.map((p, i) => `[Subtopic ${i + 1}] ${p}`).join('\n'),
+      segmentCount: capped.length,
+    };
+  }
+  const qMarks = (clean.match(/\?/g) || []).length;
+  return { formatted: clean, segmentCount: Math.max(1, Math.min(qMarks, 6)) };
+}
+
 export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
   const {
     projectKey = '',
@@ -3897,9 +3917,11 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     queryText = '',
     prevAssistantText = '',
     localReport = null,
-    timeoutMs = 1200,
+    timeoutMs = 2200,
     minReserveRpd = 25,
-    maxCandidates = 14,
+    maxOpenCards = 64,
+    maxArchivedCards = 20,
+    maxCandidates = 84,
     persist = true,
     fetchImpl,
     providersOverride,
@@ -3938,9 +3960,9 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     FROM chronicle_topics
     WHERE project_key = ?
     ORDER BY last_direct_touched_turn DESC, updated_at DESC
-    LIMIT 300
+    LIMIT 400
   `).all(projectKey);
-  const allRows = filterRowsByChroniclePolicy(rawAllRows, semPolicy).slice(0, 120);
+  const allRows = filterRowsByChroniclePolicy(rawAllRows, semPolicy);
 
   if (!allRows.length) {
     return { ...base, semanticUsed: false, fallbackReason: 'no_cards' };
@@ -3948,7 +3970,7 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
 
   try {
     const rowById = new Map(allRows.map((r) => [r.topic_id, r]));
-    // Explicitly fetch any local radar hits older than the top-120 slice (still enforcing memory policy!)
+    // Ensure any local FTS5 archive hit older than LIMIT 400 is still inspectable (strictly respecting memory policy!)
     for (const id of localActSet) {
       if (!rowById.has(id) && !excludedSet.has(id)) {
         const extra = db.prepare(`
@@ -3967,31 +3989,30 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     const picked = [];
     const pickedIds = new Set();
     const addRow = (r) => {
-      if (!r || pickedIds.has(r.topic_id) || excludedSet.has(r.topic_id)) return;
-      if (picked.length >= maxCandidates) return;
+      if (!r || pickedIds.has(r.topic_id) || excludedSet.has(r.topic_id)) return false;
+      if (picked.length >= maxCandidates) return false;
       pickedIds.add(r.topic_id);
       picked.push(r);
+      return true;
     };
 
-    // 1) Local radar hits first (verify active hits & filter false archive revivals!)
-    for (const id of localActSet) addRow(rowById.get(id));
-    // 2) Recent open topics (to catch pure semantic synonyms FTS5 missed)
+    // 1) ALL open cards directly (up to maxOpenCards=64) — ZERO FTS5/regex pre-filter blind spots!
     let openAdded = 0;
     for (const r of allRows) {
-      if (openAdded >= 8) break;
-      if (!CLOSED_STATES.has(r.state) && !pickedIds.has(r.topic_id) && !excludedSet.has(r.topic_id)) {
-        addRow(r);
-        openAdded++;
-      }
+      if (openAdded >= maxOpenCards) break;
+      if (!CLOSED_STATES.has(r.state) && addRow(r)) openAdded++;
     }
-    // 3) Closed/archived topics (to catch genuine semantic return to archived decisions)
+    // 2) Archived hits proposed by local FTS5 (verified or vetoed semantically by gemini-decision-1!)
     let archAdded = 0;
+    for (const id of localActSet) {
+      if (archAdded >= maxArchivedCards) break;
+      const r = rowById.get(id);
+      if (r && CLOSED_STATES.has(r.state) && addRow(r)) archAdded++;
+    }
+    // 3) Recent closed/archived cards directly (catches pure-synonym archive returns without shared keywords!)
     for (const r of allRows) {
-      if (archAdded >= 4) break;
-      if (CLOSED_STATES.has(r.state) && !pickedIds.has(r.topic_id) && !excludedSet.has(r.topic_id)) {
-        addRow(r);
-        archAdded++;
-      }
+      if (archAdded >= maxArchivedCards) break;
+      if (CLOSED_STATES.has(r.state) && addRow(r)) archAdded++;
     }
 
     if (!picked.length) {
@@ -3999,20 +4020,21 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     }
 
     const qTrim = String(queryText || '').trim();
+    const { formatted: formattedQuery, segmentCount } = formatMultiTopicRadarQuery(qTrim);
     const prevSafe = String(prevAssistantText || '').trim();
-    const includePrev = qTrim.length < 90 || SHORT_CONFIRM_RE.test(qTrim);
+    const includePrev = qTrim.length < 110 || SHORT_CONFIRM_RE.test(qTrim);
     const inputLines = [
-      `USER MESSAGE:\n${redactText(qTrim, { maxLen: 1400 })}`,
+      `USER MESSAGE${segmentCount >= 2 ? ` (${segmentCount} subtopics/questions — match ANY relevant subtopic!)` : ''}:\n${formattedQuery}`,
       ...(includePrev && prevSafe
-        ? ['', `PREVIOUS ASSISTANT CONTEXT (tail):\n${redactText(prevSafe.slice(-450), { maxLen: 450 })}`]
+        ? ['', `PREVIOUS ASSISTANT CONTEXT (tail):\n${redactText(prevSafe.slice(-500), { maxLen: 500 })}`]
         : []),
       '',
-      'CANDIDATE PROJECT MEMORY CARDS:',
+      'PROJECT MEMORY CARDS (evaluate EVERY card purely by semantic relevance):',
       ...picked.map((r, i) => {
         const closedTag = CLOSED_STATES.has(r.state) ? 'ARCHIVED' : 'OPEN';
         const mod = r.module_tag ? ` · mod:${r.module_tag}` : '';
-        const safeTitle = redactText(String(r.title || ''), { maxLen: 100 });
-        const sum = redactText(String(r.layer2_summary || '').replace(/\s+/g, ' ').trim(), { maxLen: 140 });
+        const safeTitle = redactText(String(r.title || ''), { maxLen: 96 });
+        const sum = redactText(String(r.layer2_summary || '').replace(/\s+/g, ' ').trim(), { maxLen: 120 });
         return `C${i} [${r.topic_id}] (${closedTag}${mod}) ${safeTitle}${sum ? ` — ${sum}` : ''}`;
       }),
     ];
@@ -4020,19 +4042,19 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     const questions = {};
     picked.forEach((r, i) => {
       const isArch = CLOSED_STATES.has(r.state);
-      const qTitle = redactText(String(r.title || ''), { maxLen: 72 });
+      const qTitle = redactText(String(r.title || ''), { maxLen: 68 });
       questions[`c_${i}`] = {
         type: 'noul',
         instructions: isArch
-          ? `Is ARCHIVED card C${i} (${r.topic_id}: "${qTitle}") directly needed right now to answer the USER MESSAGE (same concept/topic/decision, including synonyms)? Answer No for tangential keyword overlap.`
-          : `Is card C${i} (${r.topic_id}: "${qTitle}") directly relevant to answering the USER MESSAGE (including synonyms without shared keywords)? Answer No if unrelated.`,
+          ? `Is ARCHIVED card C${i} (${r.topic_id}: "${qTitle}") directly needed right now to answer ANY subtopic/question in the USER MESSAGE (including synonyms)? Answer No for tangential overlap.`
+          : `Is card C${i} (${r.topic_id}: "${qTitle}") directly relevant to answering ANY subtopic/question in the USER MESSAGE (including synonyms without shared keywords)? Answer No if unrelated.`,
       };
     });
 
     const decRes = await callGeminiDecisions(cfg, {
       input: inputLines.join('\n'),
       questions,
-      timeoutMs: Math.max(1000, Math.min(4000, Number(timeoutMs || 1200))),
+      timeoutMs: Math.max(1200, Math.min(4000, Number(timeoutMs || 2200))),
       minReserveRpd,
       task: 'chronicle:radar_semantic',
       fetchImpl,
@@ -4051,23 +4073,17 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     picked.forEach((r, i) => {
       const ans = decRes.answers[`c_${i}`];
       const isArch = CLOSED_STATES.has(r.state);
-      const wasLocal = localActSet.has(r.topic_id);
-      if (!ans || typeof ans !== 'object') {
-        // Partial response missing this key: preserve verified local open hit instead of wiping it!
-        if (wasLocal && !isArch) {
-          accepted.push({ topicId: r.topic_id, prob: 0.5, isClosed: false, parentId: String(r.parent_topic_id || '') });
-        }
-        return;
-      }
+      if (!ans || typeof ans !== 'object') return;
       const prob = extractNoulConfidence(ans);
-      const keepThreshold = isArch ? 0.72 : (wasLocal ? 0.48 : 0.62);
+      const keepThreshold = isArch ? 0.72 : 0.60;
       if (prob >= keepThreshold) {
         accepted.push({ topicId: r.topic_id, prob, isClosed: isArch, parentId: String(r.parent_topic_id || '') });
       }
     });
 
     accepted.sort((a, b) => b.prob - a.prob);
-    const top = accepted.slice(0, 4);
+    const maxLift = segmentCount >= 3 ? 6 : 4;
+    const top = accepted.slice(0, maxLift);
     const activated = top.map((x) => x.topicId);
     const actSet = new Set(activated);
     const revivedIds = top.filter((x) => x.isClosed).map((x) => x.topicId);
@@ -4100,7 +4116,7 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
       indirectP2: [...indirectP2].slice(0, 6),
       indirectP3: [...indirectP3].filter((id) => !indirectP2.has(id)).slice(0, 6),
       excluded: [...excludedSet],
-      rationale: `Semantic radar (${DECISIONS_MODEL}, ${decRes.elapsedMs}ms): ${activated.length} active${liftedBySynonym.length ? `, +${liftedBySynonym.length} synonym` : ''}${droppedIds.length ? `, -${droppedIds.length} noise` : ''}`,
+      rationale: `Full-TOC semantic radar (${DECISIONS_MODEL}, ${picked.length} cards, ${decRes.elapsedMs}ms): ${activated.length} active${liftedBySynonym.length ? `, +${liftedBySynonym.length} synonym` : ''}${droppedIds.length ? `, -${droppedIds.length} noise` : ''}`,
     };
 
     if (sessionUid && persist !== false) {
@@ -4111,16 +4127,134 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
       ok: true,
       ...report,
       revivedCount: revivedIds.length,
+      evaluatedCount: picked.length,
+      segmentCount,
       semanticUsed: true,
       semanticMs: Number(decRes.elapsedMs || 0),
       liftedBySynonym,
       droppedIds,
     };
-  } catch (err) {
+  } catch {
     return {
       ...base,
       semanticUsed: false,
       fallbackReason: 'exception',
     };
+  }
+}
+
+/**
+ * Post-/compact Smart Checkpoint Diff (0-output-token gemini-decision-1):
+ * Compares the fresh /compact CHECKPOINT summary against active/pinned Chronicle cards to:
+ * 1) Avoid re-injecting cards ALREADY accurately covered in the checkpoint (`coveredIds`)
+ * 2) Surface explicit freshness patches for cards that CONTRADICT outdated claims in the checkpoint (`contradictionIds`)
+ */
+export async function diffCheckpointAgainstChronicle(db, cfg, opts = {}) {
+  const {
+    projectKey = '',
+    sessionUid = '',
+    checkpointText = '',
+    candidateCards = [],
+    timeoutMs = 2000,
+    minReserveRpd = 25,
+    fetchImpl,
+    providersOverride,
+  } = opts;
+
+  const cleanCp = redactText(String(checkpointText || '').trim(), { maxLen: 6000 });
+  if (!cleanCp || cleanCp.length < 80) {
+    return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: 'no_checkpoint' };
+  }
+  if (cfg?.chronicle?.provider !== 'byok-gemini' && !providersOverride) {
+    return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: 'non_gemini' };
+  }
+
+  let cards = Array.isArray(candidateCards) ? candidateCards.slice(0, 20) : [];
+  if (!cards.length && projectKey) {
+    const pol = opts.policy || resolveChronicleMemoryPolicy(cfg, { projectKey, sessionUid, hostSource: opts.hostSource });
+    const rows = db.prepare(`
+      SELECT topic_id, title, state, layer2_summary, layer3_json, last_source, last_session_uid, scope_session_uid, source_anchors_json
+      FROM chronicle_topics
+      WHERE project_key = ? AND state IN ('foreground_active', 'active_defect_subtask', 'parked_needs_return', 'disputed_awaiting_proof')
+      ORDER BY pinned DESC, last_direct_touched_turn DESC, updated_at DESC
+      LIMIT 40
+    `).all(projectKey);
+    cards = filterRowsByChroniclePolicy(rows, pol).slice(0, 20).map((r) => {
+      let facts = [];
+      try {
+        const l3 = JSON.parse(r.layer3_json || '{}');
+        facts = Array.isArray(l3.canonFacts) ? l3.canonFacts.slice(0, 4).map((f) => f?.text || f) : [];
+      } catch {}
+      return {
+        topicId: r.topic_id,
+        title: r.title,
+        layer2Summary: r.layer2_summary,
+        facts,
+      };
+    });
+  }
+  if (!cards.length) {
+    return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: 'no_cards' };
+  }
+
+  const cardLines = cards.map((c, i) => {
+    const tid = c.topicId || c.topic_id;
+    const ttl = redactText(String(c.title || ''), { maxLen: 90 });
+    const sum = redactText(String(c.layer2Summary || c.layer2_summary || '').replace(/\s+/g, ' ').trim(), { maxLen: 160 });
+    const fArr = Array.isArray(c.facts)
+      ? c.facts
+      : (Array.isArray(c.layer3?.canonFacts) ? c.layer3.canonFacts.slice(0, 3).map((f) => f?.text || f) : []);
+    const fTxt = fArr.length ? ` | Facts: ${redactText(fArr.join('; '), { maxLen: 220 })}` : '';
+    return `C${i} [${tid}] ${ttl}: ${sum}${fTxt}`;
+  });
+
+  const questions = {};
+  cards.forEach((c, i) => {
+    const tid = c.topicId || c.topic_id;
+    questions[`cov_${i}`] = {
+      type: 'noul',
+      instructions: `Are the key decisions, facts, and constraints of card C${i} (${tid}) ALREADY accurately and completely stated in the FRESH /compact CHECKPOINT above? Answer Yes only if re-injecting C${i} would be redundant.`,
+    };
+    questions[`con_${i}`] = {
+      type: 'noul',
+      instructions: `Does the FRESH /compact CHECKPOINT above contain an outdated, superseded, or contradictory statement that conflicts with the newer project memory card C${i} (${tid})?`,
+    };
+  });
+
+  try {
+    const decRes = await callGeminiDecisions(cfg, {
+      input: `FRESH /compact CHECKPOINT IN LIVE CHAT:\n${cleanCp}\n\nCURRENT PROJECT MEMORY CARDS:\n${cardLines.join('\n')}`,
+      questions,
+      timeoutMs: Math.max(1200, Math.min(3500, Number(timeoutMs || 2000))),
+      minReserveRpd,
+      task: 'chronicle:checkpoint_diff',
+      fetchImpl,
+      providersOverride,
+    });
+    if (!decRes.ok || !decRes.answers) {
+      return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: decRes.code || 'unavailable' };
+    }
+    const coveredIds = [];
+    const contradictionIds = [];
+    cards.forEach((c, i) => {
+      const tid = c.topicId || c.topic_id;
+      const covProb = extractNoulConfidence(decRes.answers[`cov_${i}`]);
+      const conProb = extractNoulConfidence(decRes.answers[`con_${i}`]);
+      if (conProb >= 0.62) {
+        contradictionIds.push(tid);
+      } else if (covProb >= 0.75 && conProb < 0.45) {
+        coveredIds.push(tid);
+      }
+    });
+    return {
+      ok: true,
+      usedDecision: true,
+      coveredIds,
+      contradictionIds,
+      evaluatedCount: cards.length,
+      elapsedMs: Number(decRes.elapsedMs || 0),
+    };
+  } catch {
+    return { ok: true, usedDecision: false, coveredIds: [], contradictionIds: [], reason: 'exception' };
   }
 }

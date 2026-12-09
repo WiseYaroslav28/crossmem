@@ -33,33 +33,63 @@ if ($maj -lt 22 -or ($maj -eq 22 -and $min -lt 5)) {
 }
 Write-Host "[OK] Node.js v$verRaw" -ForegroundColor Green
 
-# 2. Download or update repository (never touches memory.db / config.json / providers.json!)
+# 2. Download latest release tarball directly from WiseYaroslav28/crossmem (tracks direct installs cleanly, zero git needed!)
+#    Never touches memory.db / config.json / providers.json!
 New-Item -ItemType Directory -Path $CmHome -Force | Out-Null
-$gitCmd = Get-Command git -ErrorAction SilentlyContinue
-if ((Test-Path (Join-Path $AppDir '.git')) -and $gitCmd) {
-  Write-Host '[1/4] Updating existing CrossMem clone...' -ForegroundColor Cyan
-  & git -C $AppDir fetch --depth 1 origin main
-  if ($LASTEXITCODE -ne 0) { throw "git fetch failed with exit code $LASTEXITCODE" }
-  & git -C $AppDir reset --hard origin/main
-  if ($LASTEXITCODE -ne 0) { throw "git reset failed with exit code $LASTEXITCODE" }
-} elseif ($gitCmd -and -not (Test-Path $AppDir)) {
-  Write-Host '[1/4] Cloning CrossMem repository...' -ForegroundColor Cyan
-  & git clone --depth 1 $RepoUrl $AppDir
-  if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
-} else {
-  Write-Host '[1/4] Downloading CrossMem archive...' -ForegroundColor Cyan
-  $tmpZip = Join-Path $env:TEMP ("crossmem-install-" + [Guid]::NewGuid().ToString('N') + '.zip')
-  $tmpExt = Join-Path $env:TEMP ("crossmem-extract-" + [Guid]::NewGuid().ToString('N'))
-  try {
-    Invoke-WebRequest -Uri $ZipUrl -OutFile $tmpZip -UseBasicParsing
-    Expand-Archive -Path $tmpZip -DestinationPath $tmpExt -Force
-    $extracted = Get-ChildItem -Path $tmpExt -Directory | Select-Object -First 1
-    if (-not $extracted) { throw 'Failed to locate extracted CrossMem folder.' }
-    if (Test-Path $AppDir) { Remove-Item -Recurse -Force $AppDir }
-    Copy-Item -Path $extracted.FullName -Destination $AppDir -Recurse -Force
-  } finally {
-    if (Test-Path $tmpZip) { Remove-Item -Force $tmpZip -ErrorAction SilentlyContinue }
-    if (Test-Path $tmpExt) { Remove-Item -Recurse -Force $tmpExt -ErrorAction SilentlyContinue }
+$installedFromRelease = $false
+try {
+  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/WiseYaroslav28/crossmem/releases/latest' -Headers @{ 'User-Agent' = 'crossmem-installer' } -TimeoutSec 12
+  $tag = [string]$rel.tag_name
+  if ($tag) {
+    $assetUrl = "https://github.com/WiseYaroslav28/crossmem/releases/download/$tag/crossmem-$tag.tar.gz"
+    $tmpTar = Join-Path $env:TEMP ("crossmem-direct-" + [Guid]::NewGuid().ToString('N') + '.tar.gz')
+    $tmpExt = Join-Path $env:TEMP ("crossmem-extract-" + [Guid]::NewGuid().ToString('N'))
+    try {
+      Write-Host "[1/4] Downloading CrossMem $tag direct release package..." -ForegroundColor Cyan
+      Invoke-WebRequest -Uri $assetUrl -OutFile $tmpTar -UseBasicParsing
+      New-Item -ItemType Directory -Path $tmpExt -Force | Out-Null
+      & tar -xzf $tmpTar -C $tmpExt
+      if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $tmpExt 'bin\crossmem.js'))) {
+        if (Test-Path $AppDir) { Remove-Item -Recurse -Force $AppDir }
+        Move-Item -Path $tmpExt -Destination $AppDir -Force
+        $installedFromRelease = $true
+      }
+    } finally {
+      if (Test-Path $tmpTar) { Remove-Item -Force $tmpTar -ErrorAction SilentlyContinue }
+      if (Test-Path $tmpExt) { Remove-Item -Recurse -Force $tmpExt -ErrorAction SilentlyContinue }
+    }
+  }
+} catch {
+  Write-Host "[INFO] Direct release archive unavailable, falling back to git/zip..." -ForegroundColor DarkGray
+}
+
+if (-not $installedFromRelease) {
+  $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+  if ((Test-Path (Join-Path $AppDir '.git')) -and $gitCmd) {
+    Write-Host '[1/4] Updating existing CrossMem clone...' -ForegroundColor Cyan
+    & git -C $AppDir fetch --depth 1 origin main
+    if ($LASTEXITCODE -ne 0) { throw "git fetch failed with exit code $LASTEXITCODE" }
+    & git -C $AppDir reset --hard origin/main
+    if ($LASTEXITCODE -ne 0) { throw "git reset failed with exit code $LASTEXITCODE" }
+  } elseif ($gitCmd -and -not (Test-Path $AppDir)) {
+    Write-Host '[1/4] Cloning CrossMem repository...' -ForegroundColor Cyan
+    & git clone --depth 1 $RepoUrl $AppDir
+    if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
+  } else {
+    Write-Host '[1/4] Downloading CrossMem archive...' -ForegroundColor Cyan
+    $tmpZip = Join-Path $env:TEMP ("crossmem-install-" + [Guid]::NewGuid().ToString('N') + '.zip')
+    $tmpExt = Join-Path $env:TEMP ("crossmem-extract-" + [Guid]::NewGuid().ToString('N'))
+    try {
+      Invoke-WebRequest -Uri $ZipUrl -OutFile $tmpZip -UseBasicParsing
+      Expand-Archive -Path $tmpZip -DestinationPath $tmpExt -Force
+      $extracted = Get-ChildItem -Path $tmpExt -Directory | Select-Object -First 1
+      if (-not $extracted) { throw 'Failed to locate extracted CrossMem folder.' }
+      if (Test-Path $AppDir) { Remove-Item -Recurse -Force $AppDir }
+      Copy-Item -Path $extracted.FullName -Destination $AppDir -Recurse -Force
+    } finally {
+      if (Test-Path $tmpZip) { Remove-Item -Force $tmpZip -ErrorAction SilentlyContinue }
+      if (Test-Path $tmpExt) { Remove-Item -Recurse -Force $tmpExt -ErrorAction SilentlyContinue }
+    }
   }
 }
 

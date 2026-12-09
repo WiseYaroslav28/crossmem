@@ -64,6 +64,7 @@ export {
   deleteNamedConnection,
   describeMediaBatchWithProvider,
   describeMediaWithProvider,
+  diffCheckpointAgainstChronicle,
   discoverEndpointModels,
   estimateModelChunkBudget,
   filterGroundedLinkedFiles,

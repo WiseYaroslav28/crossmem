@@ -1685,7 +1685,9 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     let score = ftsScoreMap.get(r.topic_id) || 0;
     let queryFileHit = false;
     const queryIdHit = Boolean(idLow && queryLow.includes(idLow));
+    const queryExactTitleHit = Boolean(titleLow.length >= 10 && queryLow.includes(titleLow));
     if (queryIdHit) score += 6.0;
+    if (queryExactTitleHit) score += 4.0;
     const files = safeJsonParse(r.linked_files_json, []);
     for (const f of files) {
       const base = String(f || '').split('/').pop()?.toLowerCase() || '';
@@ -1694,6 +1696,7 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
         queryFileHit = true;
       }
     }
+    const isExactRef = queryIdHit || queryFileHit || queryExactTitleHit;
     const l3 = safeJsonParse(r.layer3_json, {});
     const factBlob = (Array.isArray(l3.canonFacts) ? l3.canonFacts.map((x) => x?.text || x).join(' ') : '').toLowerCase();
     const hay = `${titleLow} ${modLow} ${String(r.layer2_summary || '').toLowerCase()} ${factBlob}`;
@@ -1720,12 +1723,12 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     const weightedScore = score * epMult;
     if (isClosed) {
       // Closed/archived cards require DIRECT match in user's query (never revived by prevAssistantText noise!)
-      const hasDirectQuerySignal = queryIdHit || queryFileHit || queryTitleHits >= 1 || (queryTokHits >= 2 && queryFtsHits.has(r.topic_id));
+      const hasDirectQuerySignal = queryIdHit || queryFileHit || queryExactTitleHit || queryTitleHits >= 1 || (queryTokHits >= 2 && queryFtsHits.has(r.topic_id));
       if (hasDirectQuerySignal && score >= 2.0) {
-        scored.push({ topicId: r.topic_id, score: weightedScore, isClosed: true, parentId: String(r.parent_topic_id || '') });
+        scored.push({ topicId: r.topic_id, score: weightedScore, isClosed: true, isExactRef, parentId: String(r.parent_topic_id || '') });
       }
     } else if (score >= 1.8 && (queryTokHits >= 1 || prevTokHits >= 1 || ftsScoreMap.has(r.topic_id))) {
-      scored.push({ topicId: r.topic_id, score: weightedScore, isClosed: false, parentId: String(r.parent_topic_id || '') });
+      scored.push({ topicId: r.topic_id, score: weightedScore, isClosed: false, isExactRef, parentId: String(r.parent_topic_id || '') });
     }
   }
 
@@ -1756,10 +1759,15 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
   }
 
   const revivedIds = scored.slice(0, 4).filter((x) => x.isClosed).map((x) => x.topicId);
+  const exactHits = scored.filter((x) => x.isExactRef).slice(0, 4);
+  const exactActivated = exactHits.map((x) => x.topicId);
+  const exactRevivedIds = exactHits.filter((x) => x.isClosed).map((x) => x.topicId);
   const revivedCount = revivedIds.length;
   const report = {
     activated,
     revivedIds,
+    exactActivated,
+    exactRevivedIds,
     shiftedAway: [],
     indirectP2: [...indirectP2].slice(0, 6),
     indirectP3: [...indirectP3].filter((id) => !indirectP2.has(id)).slice(0, 6),
@@ -2090,15 +2098,28 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
   }
   if (c.links?.length) {
     const activeLinks = c.links.filter((l) => l.relation !== 'supersedes' && l.relation !== 'superseded_by');
-    if (activeLinks.length) {
-      const fmtLink = (l) => {
+    const supersededLinks = c.links.filter((l) => l.relation === 'supersedes');
+    const fmtLink = (l) => {
+      const rawT = titleMap?.get(l.topicId);
+      const shortT = rawT ? ` «${rawT.length > 36 ? rawT.slice(0, 35) + '…' : rawT}»` : '';
+      return `${l.relation}:${l.topicId}${shortT}`;
+    };
+    if (supersededLinks.length) {
+      const supStr = supersededLinks.slice(0, 3).map((l) => {
         const rawT = titleMap?.get(l.topicId);
-        const shortT = rawT ? ` «${rawT.length > 36 ? rawT.slice(0, 35) + '…' : rawT}»` : '';
-        return `${l.relation}:${l.topicId}${shortT}`;
-      };
+        const shortT = rawT ? ` «${rawT.length > 42 ? rawT.slice(0, 41) + '…' : rawT}»` : '';
+        return `[${l.topicId}]${shortT} (why replaced: focusItemId="${l.topicId}")`;
+      }).join('; ');
+      lines.push(`Supersedes: ${supStr}`);
+    }
+    if (activeLinks.length) {
       const extraLinks = activeLinks.length > 6 ? ` (+${activeLinks.length - 6} more)` : '';
       lines.push(`Links: ${activeLinks.slice(0, 6).map(fmtLink).join(', ')}${extraLinks}`);
     }
+  }
+  if (c.supersededBy) {
+    const newerT = titleMap?.get(c.supersededBy);
+    lines.push(`Superseded by: [${c.supersededBy}]${newerT ? ` «${newerT}»` : ''}`);
   }
   if (c.linkedFiles.length) lines.push(`Files: ${c.linkedFiles.join(', ')}`);
   if (c.linkedMedia.length) lines.push(`Media refs (use memory_media): ${c.linkedMedia.join(', ')}`);
@@ -2431,12 +2452,28 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     pushSection('## Active Cross-IDE Handoffs', hBlocks);
   }
 
+  const cpDiff = (params.checkpointDiff && typeof params.checkpointDiff === 'object') ? params.checkpointDiff : null;
+  const cpCoveredSet = new Set(Array.isArray(cpDiff?.coveredIds) ? cpDiff.coveredIds : []);
+  const cpContradictionSet = new Set(Array.isArray(cpDiff?.contradictionIds) ? cpDiff.contradictionIds : []);
+
+  if (cpContradictionSet.size) {
+    const corrBlocks = [];
+    for (const x of [...plane1, ...plane2, ...plane3]) {
+      if (!cpContradictionSet.has(x.card.topicId)) continue;
+      injectedVersions[x.card.topicId] = buildCardMaterialHash(x.card);
+      corrBlocks.push(formatL3Block(x.card, 'CHECKPOINT_CORRECTION — supersedes outdated claim in /compact summary above', titleMap));
+    }
+    if (corrBlocks.length) {
+      pushSection('## ⚠ Checkpoint Freshness Corrections (Supersedes Outdated Summary Above)', corrBlocks);
+    }
+  }
+
   if (plane1.length) {
     const p1Blocks = [];
     // 2-Tier Lossless Progressive Disclosure:
     // Every card is rendered EITHER as 100% lossless full L3 OR as an explicit 1-line L1 pointer
-    // (NEVER sliced mid-card!). Bin-pack whole L3 cards up to dynamic soft budget (~3.5k tok;
-    // hard safety cap ~6k tok; always emit >= 1 top active/revived match completely lossless!).
+    // (NEVER sliced mid-card!). Bin-pack whole L3 cards up to dynamic soft budget (~2.2k tok;
+    // hard safety cap ~3.2k tok; always emit >= 1 top active/revived match completely lossless!).
     const orderedP1 = isCompact
       ? [...plane1].sort((a, b) => {
           const rank = (x) => (x.revived ? 0 : (x.card.pinned && (x.card.directStepsAgo ?? 0) <= 10 ? 1 : ((x.card.directStepsAgo ?? 99) <= 4 ? 2 : 3)));
@@ -2453,22 +2490,29 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     let l3Tokens = 0;
     let p1Chars = 0;
     for (const { card, revived } of orderedP1) {
+      if (cpContradictionSet.has(card.topicId)) continue; // already emitted under Checkpoint Freshness Corrections
       let text;
       if (isCompact) {
-        const isStalePinned = Boolean(card.pinned && !revived && (card.directStepsAgo ?? 0) > 10);
-        const fullL3 = formatL3Block(card, revived, titleMap);
-        const cardTok = estimateTokens(fullL3);
-        const fitsSoft = (l3Tokens + cardTok) <= softL3Tok;
-        const fitsHardMust = Boolean(revived) && (l3Tokens + cardTok) <= hardL3Tok;
-        const isFirstTop = l3Count === 0 && (!isStalePinned || orderedP1.length === 1);
-        if (isFirstTop || (!isStalePinned && (fitsSoft || fitsHardMust))) {
-          text = fullL3;
-          l3Count++;
-          l3Tokens += cardTok;
+        // Post-/compact smart diff: skip full L3 duplication for cards already accurately covered in the fresh checkpoint!
+        if (cpCoveredSet.has(card.topicId)) {
           injectedVersions[card.topicId] = buildCardMaterialHash(card);
+          text = formatL1Line(card, `ALREADY_IN_CHECKPOINT · focusItemId="${card.topicId}"`);
         } else {
-          const hintTag = revived ? `${revived} · HIGH_MATCH -> focusItemId="${card.topicId}"` : `focusItemId="${card.topicId}"`;
-          text = formatL1Line(card, hintTag);
+          const isStalePinned = Boolean(card.pinned && !revived && (card.directStepsAgo ?? 0) > 10);
+          const fullL3 = formatL3Block(card, revived, titleMap);
+          const cardTok = estimateTokens(fullL3);
+          const fitsSoft = (l3Tokens + cardTok) <= softL3Tok;
+          const fitsHardMust = Boolean(revived) && (l3Tokens + cardTok) <= hardL3Tok;
+          const isFirstTop = l3Count === 0 && (!isStalePinned || orderedP1.length === 1);
+          if (isFirstTop || (!isStalePinned && (fitsSoft || fitsHardMust))) {
+            text = fullL3;
+            l3Count++;
+            l3Tokens += cardTok;
+            injectedVersions[card.topicId] = buildCardMaterialHash(card);
+          } else {
+            const hintTag = revived ? `${revived} · HIGH_MATCH -> focusItemId="${card.topicId}"` : `focusItemId="${card.topicId}"`;
+            text = formatL1Line(card, hintTag);
+          }
         }
       } else {
         const curTotal = usedChars + p1Chars;
@@ -2599,25 +2643,59 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
 }
 
 /**
- * Delta-only PreInvocation showcase: given previously injected card hashes & TOC map in this session,
- * emits ONLY newly radar-activated/revived or materially updated cards in 100% lossless full L3,
- * plus added/closed L1 TOC lines. Returns `{ unchanged: true, rendered: '' }` when nothing changed (0 tokens!).
+ * Delta-only PreInvocation showcase: given previously injected card hashes, token/turn distances & TOC map,
+ * emits ONLY newly radar-activated/revived, materially updated, or attention-decayed cards in 100% lossless L3,
+ * plus compact anti-recency background reminders and added/closed L1 TOC lines.
+ * Returns `{ unchanged: true, rendered: '' }` when nothing changed (0 tokens!).
  */
 export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prevTocMap = {}, opts = {}) {
   const prevVers = (prevInjectedVersions && typeof prevInjectedVersions === 'object' && !Array.isArray(prevInjectedVersions))
     ? prevInjectedVersions : {};
   const prevToc = (prevTocMap && typeof prevTocMap === 'object' && !Array.isArray(prevTocMap))
     ? prevTocMap : {};
+  const prevMetaRaw = (opts.injectedMeta && typeof opts.injectedMeta === 'object' && !Array.isArray(opts.injectedMeta))
+    ? opts.injectedMeta : {};
   const nextVers = { ...prevVers };
+  const nextMeta = { ...prevMetaRaw };
   const nextToc = { ...(fullShowcase?.tocMap || {}) };
   const src = fullShowcase?._deltaSource;
-  if (!src) return { ok: true, unchanged: true, rendered: '', approxTokens: 0, injectedVersions: nextVers, tocMap: nextToc };
+  if (!src) {
+    return { ok: true, unchanged: true, rendered: '', approxTokens: 0, injectedVersions: nextVers, injectedMeta: nextMeta, tocMap: nextToc };
+  }
+
+  const curCtxTok = Number(opts.currentContextTokens || 0);
+  const curTurn = Number(opts.currentTurn || 0);
+  const focusTokenDecay = Number(opts.focusTokenDecay || 35_000);
+  const bgTokenDecay = Number(opts.bgTokenDecay || 90_000);
+  const focusTurnDecay = Number(opts.focusTurnDecay || 10);
+  const bgTurnDecay = Number(opts.bgTurnDecay || 25);
+  const writeInProgress = Boolean(opts.writeInProgress);
+  const radarFocusSet = new Set(Array.isArray(opts.radarFocusIds) ? opts.radarFocusIds : []);
+
+  const calcDecay = (tid, isFocusNow) => {
+    const m = prevMetaRaw[tid];
+    if (!m || typeof m !== 'object') return false;
+    const prevTok = Number(m.atContextTokens || 0);
+    const prevT = Number(m.atTurn || 0);
+    if (curCtxTok > 0 && prevTok > 0 && curCtxTok >= prevTok) {
+      return (curCtxTok - prevTok) >= (isFocusNow ? focusTokenDecay : bgTokenDecay);
+    }
+    if (curTurn > 0 && prevT > 0 && curTurn >= prevT) {
+      return (curTurn - prevT) >= (isFocusNow ? focusTurnDecay : bgTurnDecay);
+    }
+    return false;
+  };
+  const stampMeta = (tid, hash) => {
+    nextVers[tid] = hash;
+    nextMeta[tid] = { hash, atContextTokens: curCtxTok, atTurn: curTurn };
+  };
 
   const softTok = Number(opts.softTokenBudget || 2000);
   const hardTok = Number(opts.hardTokenBudget || 3200);
   const maxDeltaL3 = Number(opts.maxDeltaL3 || 2);
   const epOrderDelta = (ep) => (ep === 'user_canon' ? 0 : ep === 'verified' ? 1 : ep === 'unverified' ? 2 : 3);
   const l3Blocks = [];
+  const bgRefreshLines = [];
   const overflowPointers = [];
   const emittedThisTurn = new Set();
   let tokUsed = 0;
@@ -2644,19 +2722,32 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     if (emittedThisTurn.has(card.topicId)) continue;
     const hash = buildCardMaterialHash(card);
     const alreadySame = prevVers[card.topicId] === hash;
-    const isFreshRevival = revived === 'REVIVED_FROM_ARCHIVE' && !alreadySame;
-    const isRadarFocus = Boolean(revived) && !alreadySame;
+    const isNowRadarFocus = Boolean(revived) || radarFocusSet.has(card.topicId);
+    const isFocusDecayed = alreadySame && isNowRadarFocus && calcDecay(card.topicId, true);
+    const isBgDecayed = alreadySame && !isNowRadarFocus && Boolean(prevVers[card.topicId]) && calcDecay(card.topicId, false);
+    const isFreshRevival = revived === 'REVIVED_FROM_ARCHIVE' && (!alreadySame || isFocusDecayed);
+    const isRadarFocus = Boolean(revived) && (!alreadySame || isFocusDecayed);
     const isUpdatedPreviouslyInjected = Boolean(prevVers[card.topicId]) && !alreadySame;
     const isBrandNewPlane1 = !prevToc[card.topicId] && !alreadySame && (card.directStepsAgo ?? 99) <= 2;
-    if (!isFreshRevival && !isRadarFocus && !isUpdatedPreviouslyInjected && !isBrandNewPlane1) continue;
 
-    const full = formatL3Block(card, revived, src.titleMap);
+    // Background cards buried by >= 90K tokens get a compact 1-line anti-recency reminder (never full L3 hijack!)
+    if (isBgDecayed) {
+      bgRefreshLines.push(formatL1Line(card, `BG_REFRESH · focusItemId="${card.topicId}"`));
+      stampMeta(card.topicId, hash);
+      emittedThisTurn.add(card.topicId);
+      continue;
+    }
+
+    if (!isFreshRevival && !isRadarFocus && !isUpdatedPreviouslyInjected && !isBrandNewPlane1 && !isFocusDecayed) continue;
+
+    const bannerTag = isFocusDecayed ? `${revived || 'FOCUS_REFRESH'} · refreshed after context growth` : revived;
+    const full = formatL3Block(card, bannerTag, src.titleMap);
     const t = estimateTokens(full);
     const underCountCap = l3Blocks.length < maxDeltaL3 || isFreshRevival;
     if (l3Blocks.length === 0 || (underCountCap && ((tokUsed + t) <= softTok || (isFreshRevival && (tokUsed + t) <= hardTok)))) {
       l3Blocks.push(full);
       tokUsed += t;
-      nextVers[card.topicId] = hash;
+      stampMeta(card.topicId, hash);
       emittedThisTurn.add(card.topicId);
     } else {
       overflowPointers.push(formatL1Line(card, `${revived || 'UPDATED'} · HIGH_MATCH -> focusItemId="${card.topicId}"`));
@@ -2689,14 +2780,19 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   const removedIds = Object.keys(prevToc).filter((tid) => !nextToc[tid] && !excludedSet.has(tid) && !cardById.has(tid));
   for (const tid of removedIds) {
     delete nextVers[tid];
+    delete nextMeta[tid];
   }
 
-  if (!l3Blocks.length && !overflowPointers.length && !addedToc.length && !removedIds.length) {
-    return { ok: true, unchanged: true, rendered: '', approxTokens: 0, injectedVersions: nextVers, tocMap: nextToc };
+  if (!l3Blocks.length && !bgRefreshLines.length && !overflowPointers.length && !addedToc.length && !removedIds.length) {
+    return { ok: true, unchanged: true, rendered: '', approxTokens: 0, injectedVersions: nextVers, injectedMeta: nextMeta, tocMap: nextToc };
   }
 
-  const parts = [`# CrossMem Memory Delta (project=${fullShowcase.projectKey || 'all'} · lossless update)\n> Precedence: Latest turns in THIS live chat always supersede earlier background cards if a task/fix was just completed.`];
+  const syncNote = writeInProgress ? ' (Note: background memory sync for the previous turn is still finalizing — trust your latest live chat messages above.)' : '';
+  const parts = [`# CrossMem Memory Delta (project=${fullShowcase.projectKey || 'all'} · lossless update)\n> Precedence: Latest turns in THIS live chat always supersede earlier background cards if a task/fix was just completed.${syncNote}`];
   if (l3Blocks.length) parts.push(l3Blocks.join('\n\n'));
+  if (bgRefreshLines.length) {
+    parts.push(`### Background Context Reminder (Reference Only — Keep Your Active Task Above as Primary Focus)\n${bgRefreshLines.slice(0, 6).join('\n')}`);
+  }
   if (overflowPointers.length) parts.push(`### Additional High-Match Pointers\n${overflowPointers.join('\n')}`);
   if (addedToc.length || removedIds.length) {
     const tLines = [...addedToc];
@@ -2714,7 +2810,9 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     rendered,
     approxTokens: estimateTokens(rendered),
     deltaCardCount: l3Blocks.length,
+    bgRefreshCount: bgRefreshLines.length,
     injectedVersions: nextVers,
+    injectedMeta: nextMeta,
     tocMap: nextToc,
   };
 }
