@@ -9,8 +9,8 @@ const I18N = {
   ru: {
     subtitle: 'Общая локальная память · AntiGravity · Codex · Claude',
     tabSearch: 'Поиск',
-    tabChronicle: 'Память',
-    tabCompact: '/compact',
+    tabChronicle: 'Память · BETA',
+    tabCompact: '/compact · BETA',
     tabMedia: 'Медиа',
     tabSettings: 'Настройки',
     refresh: 'Обновить',
@@ -45,7 +45,9 @@ const I18N = {
     defects: 'Дефекты',
     files: 'Файлы',
     extSources: 'Внешние IDE:',
-    compactHint: 'Выберите диалог, соберите тезисы и скопируйте готовый /compact.',
+    compactHint: 'Выберите диалог, чтобы AI разобрал тезисы и собрал чистый /compact (проверьте пункты перед отправкой).',
+    compactNeedsAi: 'Умное сжатие работает только при подключённом ИИ-провайдере (бесплатный ключ Gemini API, Ollama, OpenAI или Anthropic). Без ключа доступен быстрый поиск и статистика контекста.',
+    compactGoSettings: 'Подключить ключ API →',
     compactOffline: 'Офлайн-каркас (0 API)',
     compactAi: '✨ AI-тезисы',
     analyze: 'Разобрать',
@@ -88,8 +90,8 @@ const I18N = {
   en: {
     subtitle: 'Shared local memory · AntiGravity · Codex · Claude',
     tabSearch: 'Search',
-    tabChronicle: 'Memory',
-    tabCompact: '/compact',
+    tabChronicle: 'Memory · BETA',
+    tabCompact: '/compact · BETA',
     tabMedia: 'Media',
     tabSettings: 'Settings',
     refresh: 'Refresh',
@@ -124,7 +126,9 @@ const I18N = {
     defects: 'Defects',
     files: 'Files',
     extSources: 'External IDEs:',
-    compactHint: 'Pick a session, extract theses, and copy clean /compact instructions.',
+    compactHint: 'Pick a session to extract AI theses and build a clean /compact prompt (review before sending).',
+    compactNeedsAi: 'Smart /compact requires a connected AI provider (free Gemini API key, Ollama, OpenAI, or Anthropic). Without a key, fast search & context telemetry stay available.',
+    compactGoSettings: 'Connect API key →',
     compactOffline: 'Offline skeleton (0 API)',
     compactAi: '✨ AI theses',
     analyze: 'Analyze',
@@ -188,7 +192,7 @@ const state = {
   openCardId: '',
   // Compact
   compactSessionUid: '',
-  compactUseAi: false,
+  compactUseAi: true,
   compactData: null,
   compactKeep: new Set(),
   compactCompiled: '',
@@ -252,7 +256,7 @@ function parseToolPayload(res) {
   }
 }
 
-const app = new App({ name: 'CrossMem', version: '1.1.0' }, {});
+const app = new App({ name: 'CrossMem', version: '1.2.0' }, {});
 
 async function callTool(name, args = {}) {
   const res = await app.callServerTool({ name, arguments: args });
@@ -745,8 +749,28 @@ function renderChronicleTab() {
 
 function renderCompactTab() {
   const wrap = el('div', { class: 'cm-sec' });
-  wrap.append(el('div', { class: 'cm-muted', text: t('compactHint') }));
+  const hasAi = Boolean(state.overview?.hasAiProvider);
   const sessions = state.overview?.recentSessions || [];
+  if (!hasAi) {
+    const selInfo = sessions.find((s) => s.session_uid === state.compactSessionUid) || sessions[0];
+    wrap.append(
+      el('div', { class: 'cm-card' },
+        el('div', { class: 'cm-card-title', text: '✨ Smart /compact · BETA' }),
+        el('div', { class: 'cm-card-body', text: t('compactNeedsAi') }),
+        selInfo ? el('div', { class: 'cm-card-meta', text: `[${selInfo.source}] ${(selInfo.title || selInfo.session_uid).slice(0, 62)} · ${selInfo.turn_count || 0} turns` }) : null,
+        el('div', { class: 'cm-row', style: 'margin-top:8px;' },
+          el('button', {
+            type: 'button',
+            class: 'cm-btn primary',
+            text: t('compactGoSettings'),
+            onclick: () => { state.tab = 'settings'; render(); },
+          })
+        )
+      )
+    );
+    return wrap;
+  }
+  wrap.append(el('div', { class: 'cm-muted', text: t('compactHint') }));
   const sel = el('select', {
     class: 'cm-select',
     onchange: (e) => { state.compactSessionUid = e.target.value; },
@@ -758,17 +782,13 @@ function renderCompactTab() {
       selected: s.session_uid === state.compactSessionUid,
     }));
   }
-  const modeRow = el('div', { class: 'cm-row', style: 'justify-content:space-between;flex-wrap:wrap;' },
-    el('div', { class: 'cm-pills' },
-      el('button', { type: 'button', class: 'cm-pill' + (!state.compactUseAi ? ' on' : ''), text: t('compactOffline'), onclick: () => { state.compactUseAi = false; render(); } }),
-      el('button', { type: 'button', class: 'cm-pill' + (state.compactUseAi ? ' on' : ''), text: t('compactAi'), onclick: () => { state.compactUseAi = true; render(); } })
-    ),
+  const modeRow = el('div', { class: 'cm-row', style: 'justify-content:flex-end;flex-wrap:wrap;' },
     el('button', {
       type: 'button',
       class: 'cm-btn primary',
       text: state.busy ? t('loading') : t('analyze'),
       disabled: state.busy || !state.compactSessionUid,
-      onclick: () => void runCompactAnalyze(),
+      onclick: () => { state.compactUseAi = true; void runCompactAnalyze(); },
     })
   );
   wrap.append(sel, modeRow);
@@ -1133,7 +1153,7 @@ function render() {
       el('div', { class: 'cm-brand' },
         el('span', { class: 'cm-dot' }),
         el('strong', { text: 'CrossMem' }),
-        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.1.0'}` }),
+        el('span', { class: 'cm-badge', text: `v${ov?.version || '1.2.0'}` }),
         tot.sessions !== undefined ? el('span', { class: 'cm-muted', text: `${tot.sessions} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}${sizeMb ? ' · ' + sizeMb : ''}` }) : null
       ),
       el('div', { class: 'cm-muted', style: 'font-size:11px;', text: t('subtitle') })
