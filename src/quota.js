@@ -22,6 +22,13 @@ function normalizeRateWindow(win, nowMs = Date.now()) {
   const remainingPercent = Math.max(0, 100 - usedPercent);
   const resetsAtRaw = Number(win.resets_at ?? win.resetsAt ?? 0);
   const resetsAtMs = resetsAtRaw > 1e12 ? resetsAtRaw : (resetsAtRaw > 0 ? resetsAtRaw * 1000 : 0);
+  const windowMs = windowMinutes * 60_000;
+  let timeRemainingPercent = 100;
+  if (resetsAtMs > nowMs && windowMs > 0) {
+    timeRemainingPercent = Math.max(2, Math.min(100, Math.round(((resetsAtMs - nowMs) / windowMs) * 100)));
+  } else if (resetsAtMs > 0 && resetsAtMs <= nowMs) {
+    timeRemainingPercent = 0;
+  }
   let kind = 'custom';
   let shortLabel = `${windowMinutes}m`;
   if (windowMinutes >= 240 && windowMinutes <= 360) {
@@ -40,6 +47,7 @@ function normalizeRateWindow(win, nowMs = Date.now()) {
     windowMinutes,
     usedPercent,
     remainingPercent,
+    timeRemainingPercent,
     resetsAtMs,
     resetsAtIso: resetsAtMs ? new Date(resetsAtMs).toISOString() : '',
     resetsIn: formatCountdown(resetsAtMs, nowMs),
@@ -137,7 +145,17 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
     _codexQuotaCache.ts = nowMs;
     // Refresh countdown strings against current clock without re-reading disk
     const prev = _codexQuotaCache.val;
-    const refreshWin = (w) => (w ? { ...w, resetsIn: formatCountdown(w.resetsAtMs, nowMs) } : null);
+    const refreshWin = (w) => {
+      if (!w) return null;
+      const wMs = Number(w.windowMinutes || 0) * 60_000;
+      let trp = 100;
+      if (w.resetsAtMs > nowMs && wMs > 0) {
+        trp = Math.max(2, Math.min(100, Math.round(((w.resetsAtMs - nowMs) / wMs) * 100)));
+      } else if (w.resetsAtMs > 0 && w.resetsAtMs <= nowMs) {
+        trp = 0;
+      }
+      return { ...w, timeRemainingPercent: trp, resetsIn: formatCountdown(w.resetsAtMs, nowMs) };
+    };
     const refreshed = {
       ...prev,
       windows: prev.windows.map(refreshWin),

@@ -1,4 +1,4 @@
-# CrossMem Installer for Windows (PowerShell)
+﻿# CrossMem Installer for Windows (PowerShell)
 # Usage:
 #   irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex
 
@@ -123,30 +123,59 @@ try {
   Pop-Location
 }
 
-# 6. Create convenient double-click launcher for local Web UI (http://127.0.0.1:39229)
+# 6. Start unified CrossMem Core Daemon (127.0.0.1:39229) & create convenient launchers
+Write-Host '[5/5] Starting unified CrossMem Core Daemon (127.0.0.1:39229)...' -ForegroundColor Cyan
+try {
+  & node (Join-Path $AppDir 'bin\crossmem.js') daemon start | Out-Null
+} catch {}
+
 $cmdPath = Join-Path $CmHome 'Start-CrossMem-UI.cmd'
 $cmdBody = @"
 @echo off
-title CrossMem Local Web UI (http://127.0.0.1:39229)
+title CrossMem Core + Web UI (http://127.0.0.1:39229)
 start "" /MIN cmd /c "timeout /t 2 /nobreak >nul & start http://127.0.0.1:39229"
 node "%~dp0app\bin\crossmem.js" ui --port 39229
 pause
 "@
 Set-Content -Path $cmdPath -Value $cmdBody -Encoding ASCII
 
+# 7. If official Codex Desktop (MSIX) is installed, create a SEPARATE "Codex (CrossMem)" shortcut
+#    (NEVER modifies or replaces your original Codex shortcut or WindowsApps files!)
+$codexShortcutCreated = $false
+$codexPpDetected = Test-Path (Join-Path $env:APPDATA 'Codex++')
+try {
+  $codexPkg = Get-AppxPackage OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($codexPkg) {
+    $scOut = & node (Join-Path $AppDir 'bin\crossmem.js') shortcut codex 2>$null
+    if ($LASTEXITCODE -eq 0) { $codexShortcutCreated = $true }
+  }
+} catch {}
+
 Write-Host ''
 Write-Host '=== CrossMem is installed and ready! ===' -ForegroundColor Green
 Write-Host '  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools.' -ForegroundColor White
-Write-Host '  2) Fast cross-IDE search (< 50 ms) works immediately with 0 API keys.' -ForegroundColor White
+Write-Host '  2) Fast cross-IDE search (< 50 ms) & shared Bookmarks work immediately with 0 API keys.' -ForegroundColor White
 Write-Host '  3) Optional AI Memory & Smart /compact: connect a Subscription CLI (agy/Codex/Gemini/Claude) or free Gemini API key.' -ForegroundColor White
+if ($codexShortcutCreated) {
+  Write-Host ''
+  Write-Host '  [Codex Desktop detected — Separate "Codex (CrossMem)" shortcut created]' -ForegroundColor Cyan
+  Write-Host '    • Launch "Codex (CrossMem)" (Desktop / Start Menu) -> your official Codex (same chats & account)' -ForegroundColor White
+  Write-Host '      with the 1-in-1 CrossMem topbar ([Search][Memory][Bookmarks][Context%][i]) + 5h/1w Quota HUD!' -ForegroundColor White
+  Write-Host '    • Your original Codex shortcut was NOT modified — launching regular Codex keeps pure vanilla UI' -ForegroundColor DarkGray
+  Write-Host '      while MCP memory, search & the $crossmem panel still work normally.' -ForegroundColor DarkGray
+  if ($codexPpDetected) {
+    Write-Host '    • Codex++ detected! Want to run CrossMem as a Codex++ extension too? Run:' -ForegroundColor Yellow
+    Write-Host "        node `"$AppDir\bin\crossmem.js`" setup --codexpp" -ForegroundColor DarkGray
+  }
+}
 $agyTip = & node -e "import('$($AppDir.Replace('\','/'))/src/setup.js').then(m=>{const a=m.detectDesktopApps().antigravity; if(a.featuresInstalled){console.log('AGY_FEATURES:'+a.featuresVersion)}else if(a.detected){console.log('AGY_PLAIN')}}).catch(()=>{})" 2>$null
 if ($agyTip -like 'AGY_FEATURES:*') {
   $fv = $agyTip.Substring(13)
-  Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db is already active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
+  Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
 } elseif ($agyTip -eq 'AGY_PLAIN') {
   Write-Host '  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE binary patching).' -ForegroundColor Cyan
   Write-Host '  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2' -ForegroundColor DarkGray
 }
-Write-Host "  3) Optional AI Chronicle / Smart /compact / API keys UI: double-click $cmdPath" -ForegroundColor White
-Write-Host "     or run:  node `"$AppDir\bin\crossmem.js`" ui" -ForegroundColor DarkGray
+Write-Host "  4) Local Web UI & Core Daemon dashboard: http://127.0.0.1:39229 (or double-click $cmdPath)" -ForegroundColor White
+Write-Host "     CLI:  node `"$AppDir\bin\crossmem.js`" daemon status" -ForegroundColor DarkGray
 Write-Host ''

@@ -1,7 +1,7 @@
 # 🧠 CrossMem v1.7 — Единый локальный мозг для всех ваших ИИ-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.7.0--beta.6-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.7.0--beta.15-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-45%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-быстрая-установка)
@@ -68,9 +68,10 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 **Требование:** Node.js **`>= 22.5.0`** (встроенный `node:sqlite`, 0 нативных C++ аддонов, всего 2 зависимости: `@modelcontextprotocol/sdk` и `zod`). После установки один раз перезапустите IDE.
 
 ### ⚡ Запуск в 1 клик внутри IDE
-- **Codex Desktop / CLI:** нажмите карточку скилла **`$crossmem`**, введите `/prompts:crossmem` или напишите *«открой CrossMem»*.
+- **Codex Desktop (нативная Zero-Patch шапка + шкала квот `5h/1w` в панели ввода):** на Windows установщик `install.ps1` автоматически создаёт **отдельный** ярлык **`Codex (CrossMem)`** (Рабочий стол и «Пуск» — ваш штатный ярлык и файлы Codex в `WindowsApps` **никогда** не изменяются!). Запуск через `Codex (CrossMem)` открывает ваш же официальный Codex (все те же чаты и аккаунт) с шапкой 1-в-1 (`[🔍][📝][🔖][██%][i]`) и полосками лимитов `5h/1w` рядом с моделью (ширина чата сохраняется на 100%). Обычный ярлык Codex остаётся чистым, а память, поиск и панель по **`$crossmem`** работают и там через MCP. *(Вручную: `crossmem shortcut codex`, `crossmem launch codex`, а для пользователей Codex++ — `crossmem setup --codexpp`.)*
+- **Codex CLI / боковая панель:** нажмите карточку скилла **`$crossmem`**, введите `/prompts:crossmem` или напишите *«открой CrossMem»*.
 - **Claude Code / Desktop:** введите **`/crossmem`** или выберите MCP-промпт `crossmem`.
-- **В браузере (для любого клиента):** `node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`.
+- **Единый демон CrossMem Core и WebUI:** `node ~/.crossmem/app/bin/crossmem.js daemon start` (или `ui`) → `http://127.0.0.1:39229` (один общий движок для AntiGravity Features, Codex Desktop, Codex++, Claude, общих закладок и централизованного автообновления).
 
 ---
 

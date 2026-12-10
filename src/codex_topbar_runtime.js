@@ -107,22 +107,6 @@
     }
     .cm-bm.has-items svg { stroke: var(--cm-amber); }
 
-    .cm-quota {
-      appearance: none;
-      display: inline-flex; align-items: center; gap: 5px;
-      height: 26px; padding: 0 8px 0 6px; border-radius: 9999px;
-      border: 1px solid var(--cm-pill-bd);
-      background: var(--cm-ctx-bg);
-      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
-      font: 600 11px/1 inherit; font-variant-numeric: tabular-nums;
-      transition: background .14s, border-color .14s, color .14s;
-    }
-    .cm-quota:hover { border-color: rgba(255,255,255,0.28); }
-    .cm-quota[aria-pressed="true"] { border-color: var(--cm-emerald-bd); background: var(--cm-emerald-bg); }
-    .cm-quota.lvl-warn { border-color: rgba(251, 191, 36, 0.48); color: var(--cm-amber); }
-    .cm-quota.lvl-crit { border-color: rgba(248, 113, 113, 0.56); color: var(--cm-danger); }
-    .cm-quota.hidden { display: none; }
-
     .cm-ctx {
       appearance: none;
       display: inline-flex; align-items: center; gap: 6px;
@@ -345,11 +329,122 @@
       border: 1px solid rgba(160, 174, 192, 0.16); background: rgba(255,255,255,0.025);
     }
     .cm-q-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
-    .cm-q-bar { width: 100%; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.2); overflow: hidden; }
+    .cm-q-cap { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+    .cm-q-bar { width: 100%; height: 5px; border-radius: 999px; background: rgba(148,163,184,0.22); overflow: hidden; }
     .cm-q-fill { height: 100%; border-radius: 999px; background: #34d399; transition: width .25s ease; }
-    .cm-q-fill.sky { background: #38bdf8; }
     .cm-q-fill.warn { background: #fbbf24; }
     .cm-q-fill.crit { background: #f87171; }
+    .cm-q-time { width: 100%; height: 2px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
+    .cm-q-time-fill { height: 100%; border-radius: 999px; background: #818cf8; transition: width .25s ease; }
+  `;
+
+  // 1-in-1 AntiGravity Features bottom-composer 5h/1w Quota HUD (mounts next to Codex's model selector!)
+  const COMPOSER_QUOTA_STYLES = `
+    :host {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      margin-right: 4px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --cm-fg: #e8eaed;
+      --cm-muted: #9aa0a6;
+      --cm-hover-bg: rgba(128, 128, 128, 0.14);
+      --cm-hover-bd: rgba(128, 128, 128, 0.24);
+    }
+    :host([data-theme="light"]) {
+      --cm-fg: #18181b;
+      --cm-muted: #52525b;
+      --cm-hover-bg: rgba(0, 0, 0, 0.06);
+      --cm-hover-bd: rgba(0, 0, 0, 0.14);
+    }
+    .cm-cq-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 7px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--cm-fg);
+      cursor: pointer;
+      font-family: inherit;
+      transition: border-color .14s ease, background-color .14s ease;
+    }
+    .cm-cq-btn:hover,
+    .cm-cq-btn[aria-pressed="true"] {
+      background: var(--cm-hover-bg);
+      border-color: var(--cm-hover-bd);
+    }
+    .cm-cq-btn.hidden { display: none; }
+    .cm-cq-dual {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+    }
+    .cm-cq-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 10px;
+      line-height: 1;
+    }
+    .cm-cq-tag {
+      width: 15px;
+      font-size: 8.6px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      letter-spacing: -0.02em;
+      color: var(--cm-muted);
+      text-align: end;
+      flex-shrink: 0;
+    }
+    .cm-cq-cap {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 1px;
+      width: 38px;
+      height: 7px;
+      flex-shrink: 0;
+    }
+    .cm-cq-rem {
+      width: 100%;
+      height: 4px;
+      border-radius: 9999px;
+      background: rgba(128, 128, 128, 0.24);
+      overflow: hidden;
+    }
+    .cm-cq-rem-fill {
+      display: block;
+      height: 100%;
+      border-radius: 9999px;
+      transition: width .22s ease, background-color .22s ease;
+    }
+    .cm-cq-time {
+      width: 100%;
+      height: 2px;
+      border-radius: 9999px;
+      background: rgba(128, 128, 128, 0.16);
+      overflow: hidden;
+    }
+    .cm-cq-time-fill {
+      display: block;
+      height: 100%;
+      border-radius: 9999px;
+      background: #818cf8;
+      transition: width .22s ease;
+    }
+    .cm-cq-pct {
+      min-width: 24px;
+      font-size: 9px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      text-align: end;
+      color: var(--cm-fg);
+      flex-shrink: 0;
+    }
   `;
 
   function createSvg(kind) {
@@ -390,42 +485,46 @@
     return svg;
   }
 
-  function createQuotaRingSvg(outerRemPct, innerRemPct = null) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 20 20');
-    svg.setAttribute('width', '15');
-    svg.setAttribute('height', '15');
-    svg.style.flexShrink = '0';
-    svg.style.transform = 'rotate(-90deg)';
-    const mkCircle = (r, sw, stroke, dashArray, dashOffset, opacity = '1') => {
-      const c = document.createElementNS(ns, 'circle');
-      c.setAttribute('cx', '10'); c.setAttribute('cy', '10'); c.setAttribute('r', String(r));
-      c.setAttribute('fill', 'none'); c.setAttribute('stroke', stroke);
-      c.setAttribute('stroke-width', String(sw)); c.setAttribute('stroke-linecap', 'round');
-      if (dashArray) c.setAttribute('stroke-dasharray', dashArray);
-      if (dashOffset !== null) c.setAttribute('stroke-dashoffset', String(dashOffset));
-      if (opacity !== '1') c.setAttribute('opacity', opacity);
-      return c;
-    };
-    const colorFor = (rem, def) => (rem <= 15 ? '#f87171' : (rem <= 35 ? '#fbbf24' : def));
-    const r1 = 7.6;
-    const c1 = 2 * Math.PI * r1;
-    const p1 = Math.max(0, Math.min(100, Number(outerRemPct || 0)));
-    svg.append(
-      mkCircle(r1, 2.2, 'rgba(148,163,184,0.24)', null, null),
-      mkCircle(r1, 2.2, colorFor(p1, '#34d399'), `${c1}`, c1 * (1 - p1 / 100)),
-    );
-    if (innerRemPct !== null && innerRemPct !== undefined) {
-      const r2 = 4.4;
-      const c2 = 2 * Math.PI * r2;
-      const p2 = Math.max(0, Math.min(100, Number(innerRemPct || 0)));
-      svg.append(
-        mkCircle(r2, 2.0, 'rgba(148,163,184,0.20)', null, null),
-        mkCircle(r2, 2.0, colorFor(p2, '#38bdf8'), `${c2}`, c2 * (1 - p2 / 100)),
-      );
+  function quotaRemainColor(pct) {
+    const p = Number(pct ?? 100);
+    if (p <= 15) return '#f87171';
+    if (p <= 35) return '#fbbf24';
+    return '#34d399';
+  }
+
+  /**
+   * Locates Codex Desktop's bottom composer toolbar right next to the model selector
+   * (`button[data-composer-navigation-target="reasoning"]`) so the 5h/1w Quota HUD sits
+   * in the exact same spot as in AntiGravity Features — never cluttering the top header!
+   */
+  function findCodexComposerQuotaTarget() {
+    const vh = window.innerHeight || 800;
+    let modelBtn = document.querySelector('button[data-composer-navigation-target="reasoning"]');
+    if (!modelBtn) {
+      const btns = [...document.querySelectorAll('button')];
+      modelBtn = btns.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 40 && r.height > 18 && r.top > vh * 0.52 && /GPT-|o3|o4|Astra|Spark|Codex/i.test(b.textContent || '');
+      }) || null;
     }
-    return svg;
+    if (!modelBtn) return null;
+
+    // Walk up past the model button's internal wrapper spans (`display:contents` or single-child flex wrappers)
+    // until we reach the horizontal composer footer row that contains sibling controls (+ / Approve / Model / Mic / Send).
+    let child = modelBtn;
+    let parent = child.parentElement;
+    for (let depth = 0; depth < 7 && parent && parent !== document.body; depth++) {
+      const cs = getComputedStyle(parent);
+      const isContents = cs.display === 'contents';
+      const isSingleChild = parent.children.length <= 1;
+      const isModelInnerSpan = parent.tagName === 'SPAN' && parent.children.length <= 2;
+      if (!isContents && !isSingleChild && !isModelInnerSpan && cs.display.includes('flex') && cs.flexDirection !== 'column') {
+        return { parent, before: child };
+      }
+      child = parent;
+      parent = parent.parentElement;
+    }
+    return null;
   }
 
   function findVisibleCodexMessages() {
@@ -670,16 +769,6 @@
     ctxPctEl.textContent = '0%';
     btnCtx.append(ctxTrack, ctxPctEl);
 
-    const btnQuota = document.createElement('button');
-    btnQuota.type = 'button';
-    btnQuota.className = 'cm-quota hidden';
-    btnQuota.setAttribute('data-cm-btn', 'quota');
-    const quotaRingSlot = document.createElement('span');
-    quotaRingSlot.style.cssText = 'display:inline-flex;align-items:center;';
-    const quotaPctEl = document.createElement('span');
-    quotaPctEl.textContent = '';
-    btnQuota.append(quotaRingSlot, quotaPctEl);
-
     const btnInfo = document.createElement('button');
     btnInfo.type = 'button';
     btnInfo.className = 'cm-info';
@@ -711,11 +800,27 @@
     sep.setAttribute('aria-hidden', 'true');
 
     if (showLangPill) {
-      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnQuota, btnInfo, langBox, sep);
+      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnInfo, langBox, sep);
     } else {
-      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnQuota, btnInfo, sep);
+      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnInfo, sep);
     }
     barShadow.append(barStyle, strip);
+
+    // 1b. Build 1-in-1 AntiGravity Composer Quota HUD (mounts in bottom composer next to model selector!)
+    const composerQuotaHost = document.createElement('span');
+    composerQuotaHost.id = 'crossmem-codex-composer-quota-host';
+    composerQuotaHost.setAttribute('data-crossmem-composer-quota', '1');
+    const composerQuotaShadow = composerQuotaHost.attachShadow({ mode: 'open' });
+    const composerQuotaStyle = document.createElement('style');
+    composerQuotaStyle.textContent = COMPOSER_QUOTA_STYLES;
+    const btnQuota = document.createElement('button');
+    btnQuota.type = 'button';
+    btnQuota.className = 'cm-cq-btn hidden';
+    btnQuota.setAttribute('data-cm-btn', 'quota');
+    const quotaDualWrap = document.createElement('div');
+    quotaDualWrap.className = 'cm-cq-dual';
+    btnQuota.appendChild(quotaDualWrap);
+    composerQuotaShadow.append(composerQuotaStyle, btnQuota);
 
     // 2. Build Overlay Shadow Host (Floating Popover + Bookmarks/Quota Sub-popovers + 12-Lang Dropdown)
     const popHost = document.createElement('div');
@@ -746,6 +851,7 @@
     function syncTheme() {
       const th = detectCodexTheme();
       barHost.setAttribute('data-theme', th);
+      composerQuotaHost.setAttribute('data-theme', th);
       popHost.setAttribute('data-theme', th);
       popInner.setAttribute('data-theme', th);
     }
@@ -759,13 +865,22 @@
       const r = anchorEl && typeof anchorEl.getBoundingClientRect === 'function'
         ? anchorEl.getBoundingClientRect()
         : { top: 6, bottom: 38, left: vw - w - pad, right: vw - pad, width: 32 };
-      const top = Math.min(Math.max(40, Math.round(r.bottom + 8)), Math.max(40, vh - 220));
       let left = Math.round(r.right - w);
       if (left < pad) left = pad;
       if (left + w > vw - pad) left = Math.max(pad, vw - w - pad);
-      cardEl.style.top = `${top}px`;
       cardEl.style.left = `${left}px`;
-      cardEl.style.maxHeight = `${Math.max(240, vh - top - 16)}px`;
+      // Anchors in the lower half (like the bottom composer Quota HUD) open cleanly ABOVE the trigger!
+      if (r.top > vh * 0.55) {
+        const bottomPx = Math.max(pad, Math.round(vh - r.top + 8));
+        cardEl.style.top = 'auto';
+        cardEl.style.bottom = `${bottomPx}px`;
+        cardEl.style.maxHeight = `${Math.max(200, Math.round(r.top - pad - 16))}px`;
+      } else {
+        const top = Math.min(Math.max(40, Math.round(r.bottom + 8)), Math.max(40, vh - 220));
+        cardEl.style.bottom = 'auto';
+        cardEl.style.top = `${top}px`;
+        cardEl.style.maxHeight = `${Math.max(240, vh - top - 16)}px`;
+      }
     }
 
     function renderLangDropdown() {
@@ -830,23 +945,55 @@
       ctxFill.style.width = `${pct > 0 ? Math.max(8, pct) : 6}%`;
       ctxPctEl.textContent = `${pct}%`;
 
-      // Live Codex Quota pill (5h / 1w) from local rollout rate_limits (0 OpenAI API calls!)
+      // Live Codex Quota HUD in bottom composer bar (1-in-1 AntiGravity 5h/1w dual-track bars!)
       const q = liveQuota || controller.state?.overview?.quota || null;
       if (q && q.available && Array.isArray(q.windows) && q.windows.length > 0) {
-        const wOuter = q.weekly || q.primary || q.windows[0];
-        const wInner = (q.fiveHour && q.weekly) ? q.fiveHour : (q.windows.length > 1 ? q.windows[1] : null);
-        const minRem = Math.min(...q.windows.map((w) => Number(w.remainingPercent ?? 100)));
-        const qLvl = minRem <= 15 ? ' lvl-crit' : (minRem <= 35 ? ' lvl-warn' : '');
-        btnQuota.className = 'cm-quota' + qLvl;
+        const ordered = [];
+        if (q.fiveHour) ordered.push(q.fiveHour);
+        if (q.weekly && q.weekly !== q.fiveHour) ordered.push(q.weekly);
+        if (!ordered.length) ordered.push(...q.windows.slice(0, 2));
+
+        btnQuota.className = 'cm-cq-btn';
         btnQuota.setAttribute('aria-pressed', String(activeSubPop === 'quota'));
-        quotaRingSlot.innerHTML = '';
-        quotaRingSlot.appendChild(createQuotaRingSvg(wOuter.remainingPercent, wInner ? wInner.remainingPercent : null));
-        quotaPctEl.textContent = `${wOuter.remainingPercent}%`;
-        const parts = q.windows.map((w) => `${w.shortLabel}: ${w.remainingPercent}%${w.resetsIn ? ` (${w.resetsIn})` : ''}`);
-        btnQuota.title = (isRu ? 'Квота Codex · ' : 'Codex Quota · ') + parts.join(' · ');
+        quotaDualWrap.innerHTML = '';
+        for (const w of ordered) {
+          const line = document.createElement('div');
+          line.className = 'cm-cq-line';
+          line.setAttribute('data-quota-win', w.shortLabel);
+          const tag = document.createElement('span');
+          tag.className = 'cm-cq-tag';
+          tag.textContent = w.shortLabel;
+          const cap = document.createElement('span');
+          cap.className = 'cm-cq-cap';
+          const remTrack = document.createElement('span');
+          remTrack.className = 'cm-cq-rem';
+          const remFill = document.createElement('span');
+          remFill.className = 'cm-cq-rem-fill';
+          remFill.style.width = `${Math.max(w.remainingPercent > 0 ? 3 : 0, Math.min(100, w.remainingPercent))}%`;
+          remFill.style.background = quotaRemainColor(w.remainingPercent);
+          remTrack.appendChild(remFill);
+          const timeTrack = document.createElement('span');
+          timeTrack.className = 'cm-cq-time';
+          const timeFill = document.createElement('span');
+          timeFill.className = 'cm-cq-time-fill';
+          const tPct = Number.isFinite(Number(w.timeRemainingPercent)) ? Number(w.timeRemainingPercent) : 100;
+          timeFill.style.width = `${Math.max(2, Math.min(100, tPct))}%`;
+          timeFill.style.opacity = w.resetsAtMs ? '0.92' : '0.32';
+          timeTrack.appendChild(timeFill);
+          cap.append(remTrack, timeTrack);
+          const pctSpan = document.createElement('span');
+          pctSpan.className = 'cm-cq-pct';
+          pctSpan.textContent = `${w.remainingPercent}%`;
+          line.append(tag, cap, pctSpan);
+          quotaDualWrap.appendChild(line);
+        }
+        const parts = ordered.map((w) => `${w.shortLabel}: ${w.remainingPercent}%${w.resetsIn ? ` (${w.resetsIn})` : ''}`);
+        const legend = isRu ? 'верхняя полоска = остаток · нижняя индиго = время до сброса' : 'top bar = remaining · bottom indigo = time until reset';
+        btnQuota.title = `${(isRu ? 'Квота Codex' : 'Codex Quota')} · ${parts.join(' · ')} · ${legend}`;
         btnQuota.setAttribute('aria-label', btnQuota.title);
+        ensureComposerQuotaMounted();
       } else {
-        btnQuota.className = 'cm-quota hidden';
+        btnQuota.className = 'cm-cq-btn hidden';
       }
 
       btnInfo.className = 'cm-info' + (s.hasUpdate ? ' has-upd' : '');
@@ -1035,27 +1182,37 @@
         pctLbl.textContent = isRu ? `Осталось ${w.remainingPercent}%` : `${w.remainingPercent}% left`;
         top.append(leftLbl, pctLbl);
 
+        const cap = document.createElement('div');
+        cap.className = 'cm-q-cap';
         const bar = document.createElement('div');
         bar.className = 'cm-q-bar';
         const fill = document.createElement('div');
-        const fillCls = w.remainingPercent <= 15 ? ' crit' : (w.remainingPercent <= 35 ? ' warn' : (w.kind === '5h' ? ' sky' : ''));
+        const fillCls = w.remainingPercent <= 15 ? ' crit' : (w.remainingPercent <= 35 ? ' warn' : '');
         fill.className = 'cm-q-fill' + fillCls;
-        fill.style.width = `${Math.max(4, w.remainingPercent)}%`;
+        fill.style.width = `${Math.max(3, w.remainingPercent)}%`;
         bar.appendChild(fill);
+        const tBar = document.createElement('div');
+        tBar.className = 'cm-q-time';
+        const tFill = document.createElement('div');
+        tFill.className = 'cm-q-time-fill';
+        const tPct = Number.isFinite(Number(w.timeRemainingPercent)) ? Number(w.timeRemainingPercent) : 100;
+        tFill.style.width = `${Math.max(2, Math.min(100, tPct))}%`;
+        tBar.appendChild(tFill);
+        cap.append(bar, tBar);
 
         const meta = document.createElement('div');
         meta.className = 'cm-sp-muted';
         meta.textContent = (isRu ? `Использовано ${w.usedPercent}%` : `Used ${w.usedPercent}%`)
           + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn}` : ` · resets in ${w.resetsIn}`) : '');
-        card.append(top, bar, meta);
+        card.append(top, cap, meta);
         subPop.appendChild(card);
       }
 
       const foot = document.createElement('div');
       foot.className = 'cm-sp-muted';
       foot.textContent = isRu
-        ? 'Данные читаются локально из логов Codex (0 лишних запросов к OpenAI).'
-        : 'Read locally from Codex session telemetry (0 extra requests to OpenAI).';
+        ? 'Верхняя полоска = остаток · нижняя индиго = время до сброса. Читается локально из Codex (0 запросов к OpenAI).'
+        : 'Top bar = remaining · bottom indigo = time until reset. Read locally from Codex telemetry (0 OpenAI calls).';
       subPop.appendChild(foot);
     }
 
@@ -1143,7 +1300,7 @@
     // Close on outside click or Escape
     const onDocClick = (e) => {
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      const insideBar = path.includes(barHost);
+      const insideBar = path.includes(barHost) || path.includes(composerQuotaHost);
       const insidePop = path.includes(popHost);
       if (!insideBar && !insidePop) {
         if (popoverOpen || activeSubPop) closePopover();
@@ -1193,12 +1350,29 @@
       }
     }
 
+    function ensureComposerQuotaMounted() {
+      if (btnQuota.classList.contains('hidden')) return;
+      const target = findCodexComposerQuotaTarget();
+      if (!target?.parent) return;
+      if (composerQuotaHost.parentElement !== target.parent || (target.before && composerQuotaHost.nextSibling !== target.before)) {
+        if (target.before && target.before.parentElement === target.parent) {
+          target.parent.insertBefore(composerQuotaHost, target.before);
+        } else {
+          target.parent.appendChild(composerQuotaHost);
+        }
+      }
+    }
+
     let mutObs = null;
     if (!managedSlots) {
       ensureMountedInHeader();
+      ensureComposerQuotaMounted();
       mutObs = new MutationObserver(() => {
         if (!barHost.isConnected || barHost.style.position === 'fixed') {
           ensureMountedInHeader();
+        }
+        if (!composerQuotaHost.isConnected) {
+          ensureComposerQuotaMounted();
         }
         syncTheme();
       });
@@ -1225,8 +1399,10 @@
       if (parsed.isNewEmptyChat) {
         controller.setContext({ sessionUid: '', hostSource });
         liveBookmarks = [];
+        liveBookmarksLoaded = true;
       } else if (parsed.threadId) {
         controller.setContext({ sessionUid: `${hostSource}:${parsed.threadId}`, hostSource });
+        liveBookmarksLoaded = false;
         void refreshBookmarks();
       } else {
         void controller.loadOverview(true);
@@ -1235,6 +1411,7 @@
     };
     const routeTimer = setInterval(() => {
       if (!managedSlots && !barHost.isConnected) ensureMountedInHeader();
+      if (!composerQuotaHost.isConnected) ensureComposerQuotaMounted();
       syncTheme();
       syncNativeLocale();
       syncLiveRoute(false);
@@ -1262,6 +1439,7 @@
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onResize);
       try { barHost.remove(); } catch {}
+      try { composerQuotaHost.remove(); } catch {}
       try { popHost.remove(); } catch {}
       if (globalScope.__crossmemCodexTopbarCleanup === cleanup) {
         delete globalScope.__crossmemCodexTopbarCleanup;
@@ -1271,6 +1449,7 @@
 
     return {
       barHost,
+      composerQuotaHost,
       popHost,
       controller,
       mountTitlebarInto(container) {

@@ -5471,6 +5471,7 @@ test('v1.7.0-beta.14: Unified CrossMem Core Daemon, cross-IDE Bookmarks CRUD & l
     assert.equal(q1.planType, 'prolite');
     assert.equal(q1.windows.length, 1);
     assert.equal(q1.weekly?.remainingPercent, 88);
+    assert.ok(q1.weekly?.timeRemainingPercent > 30 && q1.weekly?.timeRemainingPercent <= 100);
     assert.equal(q1.fiveHour, null);
     assert.ok(q1.weekly?.resetsIn.includes('d'));
 
@@ -5552,10 +5553,12 @@ test('v1.7.0-beta.14: Unified CrossMem Core Daemon, cross-IDE Bookmarks CRUD & l
       await daemon.shutdown();
     }
 
-    // 4. Injected Topbar bundle contains Bookmarks [🔖] & Quota ring and compiles cleanly
+    // 4. Injected Topbar bundle contains 5-button header + bottom-composer Quota HUD and compiles cleanly
     const bundle = buildInjectedTopbarBundle('codex');
     assert.ok(bundle.includes("setAttribute('data-cm-btn', 'bookmarks')"));
     assert.ok(bundle.includes("setAttribute('data-cm-btn', 'quota')"));
+    assert.ok(bundle.includes('crossmem-codex-composer-quota-host'));
+    assert.ok(bundle.includes('findCodexComposerQuotaTarget'));
     assert.ok(bundle.includes('getBookmarks'));
     assert.ok(bundle.includes('getQuota'));
     new vm.Script(bundle, { filename: 'codex-topbar-v17b14.js' });

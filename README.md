@@ -1,7 +1,7 @@
 # 🧠 CrossMem v1.7 — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.7.0--beta.6-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.7.0--beta.15-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-45%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-quick-install)
@@ -69,9 +69,10 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 **Requirement:** Node.js **`>= 22.5.0`** (uses built-in `node:sqlite`, zero C++ native addons, only 2 runtime deps: `@modelcontextprotocol/sdk` and `zod`). Restart your IDE once after install.
 
 ### ⚡ 1-Click Launch Inside Your IDE
-- **Codex Desktop / CLI:** click the **`$crossmem`** skill card, type `/prompts:crossmem`, or ask *"open CrossMem"*.
+- **Codex Desktop (Native Zero-Patch Topbar + 5h/1w Quota HUD):** On Windows, `install.ps1` automatically creates a **separate** **`Codex (CrossMem)`** shortcut (Desktop & Start Menu — your original Codex shortcut and `WindowsApps` files are **never** modified!). Launching `Codex (CrossMem)` opens your exact official Codex with the 1-in-1 header (`[🔍][📝][🔖][██%][i]`) and bottom composer `5h/1w` Quota HUD (100% chat width preserved). Launching regular Codex keeps pure vanilla UI while MCP memory & **`$crossmem`** still work. *(Manual: `crossmem shortcut codex`, `crossmem launch codex`, or `crossmem setup --codexpp` for Codex++ users.)*
+- **Codex CLI / Chat Panel:** click the **`$crossmem`** skill card, type `/prompts:crossmem`, or ask *"open CrossMem"*.
 - **Claude Code / Desktop:** type **`/crossmem`** or pick the `crossmem` MCP prompt.
-- **Browser fallback (any client):** `node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`.
+- **Unified CrossMem Core Daemon & WebUI:** `node ~/.crossmem/app/bin/crossmem.js daemon start` (or `ui`) → `http://127.0.0.1:39229` (one shared engine for AntiGravity Features, Codex Desktop, Codex++, Claude, shared Bookmarks & centralized auto-updates).
 
 ---
 

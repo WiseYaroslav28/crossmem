@@ -1129,8 +1129,8 @@ export async function launchCodexWithTopbar(opts = {}) {
     child.unref();
   }
 
-  // Wait up to 20s for CDP target to appear
-  const deadline = Date.now() + 20_000;
+  // Wait up to 40s for CDP target to appear (exits immediately as soon as page responds, usually 3-8s)
+  const deadline = Date.now() + 40_000;
   while (Date.now() < deadline) {
     const ready = await probeCodexCdp(port);
     if (ready) break;
