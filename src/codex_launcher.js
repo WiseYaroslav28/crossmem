@@ -1651,6 +1651,24 @@ export async function launchCodexWithTopbar(opts = {}) {
     }
   }
 
+  // Graceful macOS single-instance restart when regular Codex.app is already running without CDP
+  if (!opts.launchedByClient && process.platform === 'darwin' && opts.restart) {
+    try {
+      const macRunning = (() => {
+        try { execFileSync('pgrep', ['-x', 'Codex'], { stdio: 'ignore', timeout: 2000 }); return true; } catch { return false; }
+      })();
+      if (macRunning) {
+        log('[CrossMem] Gracefully closing existing non-CDP Codex.app so it can relaunch with CrossMem Topbar...');
+        try { execFileSync('osascript', ['-e', 'tell application "Codex" to quit'], { stdio: 'ignore', timeout: 4000 }); } catch {}
+        const quitDeadline = Date.now() + 2600;
+        while (Date.now() < quitDeadline) {
+          try { execFileSync('pgrep', ['-x', 'Codex'], { stdio: 'ignore', timeout: 1000 }); } catch { break; }
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
+    } catch {}
+  }
+
   if (!opts.launchedByClient && (appInfo.platform === 'win32-msix' || appInfo.platform === 'win32-exe')) {
     spawnCodexMsixSilent({ appInfo, port, userDataDir: opts.userDataDir || '' });
   } else if (!opts.launchedByClient && appInfo.platform === 'darwin') {
@@ -1692,17 +1710,159 @@ export async function launchCodexWithTopbar(opts = {}) {
   return { ...attached, appInfo };
 }
 
+function escapePosixSingleQuote(str) {
+  return `'${String(str || '').replace(/'/g, `'\\''`)}'`;
+}
+
 /**
- * Creates a clean Desktop & Start Menu shortcut `Codex (CrossMem)` on Windows
- * using a hidden VBS launcher (zero console window, zero edits to WindowsApps!).
+ * Creates a native, zero-patch 1-click macOS launcher bundle `~/Applications/Codex (CrossMem).app`
+ * so macOS users can launch Codex Desktop with the 1-in-1 CrossMem Topbar straight from
+ * Applications, Launchpad, Spotlight (Cmd+Space), or Dock — never modifying `/Applications/Codex.app`
+ * or breaking its Apple code signature.
+ */
+export function createMacCodexAppBundle(opts = {}) {
+  const port = Math.max(1024, Math.min(65535, Number(opts.port) || DEFAULT_CODEX_CDP_PORT));
+  const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
+  const nodePath = opts.nodePath || process.execPath;
+  const home = opts.homedir || os.homedir();
+  const appsDir = opts.appsDir || path.join(home, 'Applications');
+  const appName = opts.appName || 'Codex (CrossMem).app';
+  const bundleDir = path.join(appsDir, appName);
+  const contentsDir = path.join(bundleDir, 'Contents');
+  const macOsDir = path.join(contentsDir, 'MacOS');
+  const resourcesDir = path.join(contentsDir, 'Resources');
+  const execFile = path.join(macOsDir, 'CodexCrossMem');
+  const plistFile = path.join(contentsDir, 'Info.plist');
+  const iconTarget = path.join(resourcesDir, 'AppIcon.icns');
+
+  // Read-only icon discovery from official Codex.app (never writes into /Applications/Codex.app)
+  const sourceCandidates = [
+    ...(opts.sourceAppPath ? [opts.sourceAppPath] : []),
+    '/Applications/Codex.app',
+    path.join(home, 'Applications', 'Codex.app'),
+  ];
+  let sourceIconPath = '';
+  for (const cand of sourceCandidates) {
+    const resDir = path.join(cand, 'Contents', 'Resources');
+    if (!fs.existsSync(resDir)) continue;
+    for (const iconName of ['AppIcon.icns', 'Codex.icns', 'electron.icns']) {
+      const p = path.join(resDir, iconName);
+      if (fs.existsSync(p)) { sourceIconPath = p; break; }
+    }
+    if (!sourceIconPath) {
+      try {
+        const firstIcns = fs.readdirSync(resDir).find((f) => f.toLowerCase().endsWith('.icns'));
+        if (firstIcns) sourceIconPath = path.join(resDir, firstIcns);
+      } catch {}
+    }
+    if (sourceIconPath) break;
+  }
+
+  const plistXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '  <key>CFBundleDevelopmentRegion</key>',
+    '  <string>en</string>',
+    '  <key>CFBundleDisplayName</key>',
+    '  <string>Codex (CrossMem)</string>',
+    '  <key>CFBundleExecutable</key>',
+    '  <string>CodexCrossMem</string>',
+    '  <key>CFBundleIconFile</key>',
+    '  <string>AppIcon</string>',
+    '  <key>CFBundleIdentifier</key>',
+    '  <string>dev.crossmem.codex-launcher</string>',
+    '  <key>CFBundleInfoDictionaryVersion</key>',
+    '  <string>6.0</string>',
+    '  <key>CFBundleName</key>',
+    '  <string>Codex (CrossMem)</string>',
+    '  <key>CFBundlePackageType</key>',
+    '  <string>APPL</string>',
+    '  <key>CFBundleShortVersionString</key>',
+    '  <string>1.8.0</string>',
+    '  <key>CFBundleVersion</key>',
+    '  <string>1.8.0</string>',
+    '  <key>LSMinimumSystemVersion</key>',
+    '  <string>12.0</string>',
+    '  <key>LSUIElement</key>',
+    '  <true/>',
+    '  <key>NSHighResolutionCapable</key>',
+    '  <true/>',
+    '</dict>',
+    '</plist>',
+    '',
+  ].join('\n');
+
+  const launcherScript = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `PORT="\${CROSSMEM_CODEX_PORT:-${port}}"`,
+    `BIN_SCRIPT=${escapePosixSingleQuote(binScript)}`,
+    `SAVED_NODE=${escapePosixSingleQuote(nodePath)}`,
+    'LOG_DIR="$HOME/.crossmem"',
+    'LOG_FILE="$LOG_DIR/codex-launcher.log"',
+    'mkdir -p "$LOG_DIR"',
+    'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.asdf/shims:$HOME/.fnm/current/bin:$PATH"',
+    'NODE_BIN=""',
+    'for cand in "$SAVED_NODE" "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME"/.nvm/versions/node/v*/bin/node; do',
+    '  if [ -n "$cand" ] && [ -x "$cand" ]; then',
+    '    NODE_BIN="$cand"',
+    '    break',
+    '  fi',
+    'done',
+    'if [ -z "$NODE_BIN" ]; then',
+    '  osascript -e \'display alert "CrossMem" message "Node.js (>= 22.5) was not found in PATH. Install Node.js and run: crossmem shortcut codex"\' >/dev/null 2>&1 || true',
+    '  exit 1',
+    'fi',
+    'nohup "$NODE_BIN" "$BIN_SCRIPT" launch codex --port "$PORT" --restart >> "$LOG_FILE" 2>&1 </dev/null &',
+    '',
+  ].join('\n');
+
+  let iconCopied = false;
+  if (!opts.dryRun) {
+    fs.mkdirSync(macOsDir, { recursive: true });
+    fs.mkdirSync(resourcesDir, { recursive: true });
+    fs.writeFileSync(plistFile, plistXml, 'utf8');
+    fs.writeFileSync(execFile, launcherScript, { encoding: 'utf8', mode: 0o755 });
+    try { fs.chmodSync(execFile, 0o755); } catch {}
+    if (sourceIconPath) {
+      try {
+        fs.copyFileSync(sourceIconPath, iconTarget);
+        iconCopied = true;
+      } catch {}
+    }
+  }
+
+  return {
+    ok: true,
+    platform: 'darwin',
+    appBundlePath: bundleDir,
+    executablePath: execFile,
+    plistPath: plistFile,
+    iconCopied,
+    shortcuts: [bundleDir],
+    dryRun: Boolean(opts.dryRun),
+    note: 'Open from ~/Applications, Spotlight (Cmd+Space), or drag into your Dock. Original /Applications/Codex.app is never modified.',
+  };
+}
+
+/**
+ * Creates a clean 1-click `Codex (CrossMem)` launcher:
+ * - Windows: Desktop & Start Menu `.lnk` shortcuts via hidden VBS (zero console, zero WindowsApps edits).
+ * - macOS: Native `~/Applications/Codex (CrossMem).app` bundle (Spotlight/Applications/Dock, zero Codex.app edits).
  */
 export function createCodexDesktopShortcut(opts = {}) {
-  if (process.platform !== 'win32') {
+  const effectivePlatform = opts.platform || process.platform;
+  if (effectivePlatform === 'darwin') {
+    return createMacCodexAppBundle(opts);
+  }
+  if (effectivePlatform !== 'win32') {
     return {
       ok: true,
-      platform: process.platform,
-      command: `node "${path.join(REPO_ROOT, 'bin', 'crossmem.js')}" launch codex --restart`,
-      note: 'Run this command (or bind an alias / Automator app) to launch Codex with CrossMem Topbar.',
+      platform: effectivePlatform,
+      command: `node "${opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js')}" launch codex --restart`,
+      note: 'Run this command to launch Codex with CrossMem Topbar.',
     };
   }
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;

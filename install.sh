@@ -97,11 +97,12 @@ echo ""
 echo "=== CrossMem is installed and ready! ==="
 echo "  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools."
 echo "  2) Fast cross-IDE search (< 50 ms) & shared Bookmarks work immediately with 0 API keys."
-if [ -d "/Applications/Codex.app" ] || [ -d "$HOME/Applications/Codex.app" ]; then
-  echo "  [Codex Desktop detected — Zero-Patch 1-in-1 Topbar + 5h/1w Quota HUD available]"
-  echo "    • Launch Codex with the native CrossMem header (never patches Codex.app):"
-  echo "        node \"$APP_DIR/bin/crossmem.js\" launch codex --restart"
-  echo "    • Regular Codex launch remains untouched (MCP memory & \$crossmem still work)."
+if [ "$(uname -s)" = "Darwin" ] && { [ -d "/Applications/Codex.app" ] || [ -d "$HOME/Applications/Codex.app" ]; }; then
+  node "$APP_DIR/bin/crossmem.js" shortcut codex >/dev/null 2>&1 || true
+  echo "  [Codex Desktop detected — Zero-Patch 1-in-1 Topbar + 5h/1w Quota HUD]"
+  echo "    • Created 1-click app: ~/Applications/Codex (CrossMem).app (never modifies Codex.app!)"
+  echo "    • Launch from Applications, Spotlight (Cmd+Space), or drag it into your Dock."
+  echo "    • Regular Codex.app remains untouched (MCP memory & \$crossmem still work there too)."
 fi
 echo "  3) Local Web UI & Unified Core Daemon (http://127.0.0.1:39229):"
 echo "       node \"$APP_DIR/bin/crossmem.js\" daemon status   |   node \"$APP_DIR/bin/crossmem.js\" ui"

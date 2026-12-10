@@ -6604,3 +6604,56 @@ test('v1.8.0 Flexible Multi-IDE Search, Per-IDE Search Profiles, Ollama/Gemini E
     cleanupTmpDir(tmp);
   }
 });
+
+test('macOS 1-click Codex (CrossMem).app bundle builder is zero-patch, LF-clean & wired in install.sh', async () => {
+  const { createCodexDesktopShortcut, createMacCodexAppBundle } = await import('../src/codex_launcher.js');
+  const tmp = makeTmpDir('crossmem-mac-app-');
+  try {
+    const fakeCodexApp = path.join(tmp, 'Codex.app');
+    const fakeResDir = path.join(fakeCodexApp, 'Contents', 'Resources');
+    fs.mkdirSync(fakeResDir, { recursive: true });
+    const fakeIconBytes = Buffer.from('icnsFAKE_CODEX_ICON_DATA');
+    fs.writeFileSync(path.join(fakeResDir, 'electron.icns'), fakeIconBytes);
+
+    const outAppsDir = path.join(tmp, 'UserApps');
+    const binScript = path.join(tmp, 'app', 'bin', 'crossmem.js');
+    const res = createCodexDesktopShortcut({
+      platform: 'darwin',
+      appsDir: outAppsDir,
+      sourceAppPath: fakeCodexApp,
+      binScript,
+      nodePath: '/opt/homebrew/bin/node',
+      port: 39235,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.platform, 'darwin');
+    assert.equal(res.iconCopied, true);
+    assert.equal(res.appBundlePath, path.join(outAppsDir, 'Codex (CrossMem).app'));
+
+    const plist = fs.readFileSync(res.plistPath, 'utf8');
+    assert.ok(plist.includes('<string>Codex (CrossMem)</string>'));
+    assert.ok(plist.includes('<key>LSUIElement</key>'));
+    assert.ok(plist.includes('<true/>'));
+
+    const execScript = fs.readFileSync(res.executablePath, 'utf8');
+    assert.ok(!execScript.includes('\r'), 'macOS executable launcher script must use strict LF line endings');
+    assert.ok(execScript.startsWith('#!/usr/bin/env bash\n'));
+    assert.ok(execScript.includes('launch codex --port "$PORT" --restart'));
+    assert.ok(execScript.includes('/opt/homebrew/bin/node'));
+
+    const copiedIcon = fs.readFileSync(path.join(res.appBundlePath, 'Contents', 'Resources', 'AppIcon.icns'));
+    assert.deepEqual(copiedIcon, fakeIconBytes, 'Icon must be copied read-only from Codex.app');
+    assert.equal(fs.readdirSync(fakeResDir).length, 1, 'Source Codex.app must never be modified');
+
+    const dryRes = createMacCodexAppBundle({ appsDir: path.join(tmp, 'DryApps'), dryRun: true });
+    assert.equal(dryRes.ok, true);
+    assert.equal(fs.existsSync(path.join(tmp, 'DryApps')), false, 'dryRun must not write files');
+
+    const installSh = fs.readFileSync(path.resolve(__dirname, '..', 'install.sh'), 'utf8');
+    assert.ok(installSh.includes('shortcut codex'), 'install.sh must auto-create Codex (CrossMem).app on macOS');
+    assert.ok(installSh.includes('Codex (CrossMem).app'));
+  } finally {
+    cleanupTmpDir(tmp);
+  }
+});
