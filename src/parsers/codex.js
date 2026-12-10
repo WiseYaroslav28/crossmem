@@ -5,6 +5,7 @@ import { isPathExcluded } from '../config.js';
 import { upsertProject } from '../db.js';
 import { extractSignalsFromText, upsertSessionSignals } from '../graph.js';
 import { resolveProjectKey } from '../project_key.js';
+import { isEphemeralCodexScratchPath, loadCodexNativeProjects } from '../projects.js';
 import { redactText, sanitizeGitRemote } from '../redactor.js';
 
 function walkJsonlFiles(dir, out = []) {
@@ -136,7 +137,27 @@ function toIsoFromMsOrSec(ms, sec) {
   return '';
 }
 
-function resolveCodexProjectInfo(cwd, gitOriginUrl, skipGit) {
+function resolveCodexProjectInfo(cwd, gitOriginUrl, skipGit, nativeId = '', codexNative = null) {
+  if (nativeId && codexNative) {
+    const assignedId = codexNative.threadToProject?.get(String(nativeId));
+    if (assignedId) {
+      const np = codexNative.projects?.get(assignedId);
+      if (np) {
+        const cleanRemote = gitOriginUrl ? sanitizeGitRemote(gitOriginUrl) : '';
+        return {
+          ...np,
+          gitRemoteNorm: np.gitRemoteNorm || cleanRemote || '',
+          branch: '',
+        };
+      }
+    }
+    if (codexNative.projectlessThreads?.has(String(nativeId))) {
+      return { projectKey: 'global-unassigned', label: 'Global / No Workspace', gitRemoteNorm: '', canonicalPath: '', branch: '' };
+    }
+  }
+  if (cwd && isEphemeralCodexScratchPath(cwd)) {
+    return { projectKey: 'global-unassigned', label: 'Global / No Workspace', gitRemoteNorm: '', canonicalPath: '', branch: '' };
+  }
   if (gitOriginUrl) {
     const cleanRemote = sanitizeGitRemote(gitOriginUrl);
     if (cleanRemote) {
@@ -161,7 +182,7 @@ function resolveCodexProjectInfo(cwd, gitOriginUrl, skipGit) {
  * Modern Codex Desktop migrates rollout .jsonl files into SQLite, so reading ONLY `sessions/`
  * would miss the vast majority of historical threads (e.g. 46 vs 1,524!).
  */
-function indexCodexSqlite(db, codexHome, titleIndex, cfg, opts, stmts, stats) {
+function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stmts, stats) {
   const statePath = findLatestNumberedSqlite(codexHome, /^state_(\d+)\.sqlite$/i);
   const histPath = findLatestNumberedSqlite(codexHome, /^thread_history_(\d+)\.sqlite$/i);
   const seenSqliteUpdatedMs = new Map();
@@ -300,8 +321,12 @@ function indexCodexSqlite(db, codexHome, titleIndex, cfg, opts, stmts, stats) {
       const rawTitle = idxEntry?.title || th.name || th.title || th.first_user_message || newMessages[0]?.text || `Codex ${nativeId.slice(0, 8)}`;
       const title = redactText(String(rawTitle).replace(/\s+/g, ' ').trim(), { maxLen: 140 });
 
-      const projInfo = resolveCodexProjectInfo(cwd, th.git_origin_url, Boolean(opts.skipGit));
-      const projectKey = upsertProject(db, projInfo, cfg);
+      const projInfo = (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key)
+        ? { projectKey: prev.project_key, branch: '' }
+        : resolveCodexProjectInfo(cwd, th.git_origin_url, Boolean(opts.skipGit), nativeId, codexNative);
+      const projectKey = (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key)
+        ? prev.project_key
+        : upsertProject(db, projInfo, cfg);
       const startedAt = toIsoFromMsOrSec(th.created_at_ms, th.created_at);
       const lastActivityAt = toIsoFromMsOrSec(th.updated_at_ms, th.updated_at) || startedAt;
       const originator = String(th.originator || (th.source === 'vscode' ? 'Codex Desktop' : `Codex (${th.source || 'local'})`));
@@ -358,13 +383,18 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
   if (!location?.home && !location?.sessionsDir) return stats;
 
   const titleIndex = loadSessionIndexTitles(location.sessionIndex);
+  const codexNative = loadCodexNativeProjects({
+    codexHomes: location.home ? [location.home] : undefined,
+    cfg,
+    skipGit: Boolean(opts.skipGit),
+  });
 
   const stmts = {
     getByPath: db.prepare(
-      'SELECT session_uid, native_id, project_key, title, cwd, git_branch, originator, model_hint, file_path, file_size, mtime_ms, byte_offset, turn_count, is_subagent, started_at, last_activity_at FROM sessions WHERE file_path = ?'
+      'SELECT session_uid, native_id, project_key, title, cwd, git_branch, originator, model_hint, file_path, file_size, mtime_ms, byte_offset, turn_count, is_subagent, manual_project_lock, started_at, last_activity_at FROM sessions WHERE file_path = ?'
     ),
     getByUid: db.prepare(
-      'SELECT session_uid, native_id, project_key, title, cwd, git_branch, originator, model_hint, file_path, file_size, mtime_ms, byte_offset, turn_count, is_subagent, started_at, last_activity_at FROM sessions WHERE session_uid = ?'
+      'SELECT session_uid, native_id, project_key, title, cwd, git_branch, originator, model_hint, file_path, file_size, mtime_ms, byte_offset, turn_count, is_subagent, manual_project_lock, started_at, last_activity_at FROM sessions WHERE session_uid = ?'
     ),
     deleteMsgs: db.prepare('DELETE FROM messages WHERE session_uid = ?'),
     deleteSigs: db.prepare('DELETE FROM session_signals WHERE session_uid = ?'),
@@ -375,7 +405,7 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
         started_at, last_activity_at
       ) VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(session_uid) DO UPDATE SET
-        project_key = excluded.project_key,
+        project_key = CASE WHEN sessions.manual_project_lock = 1 THEN sessions.project_key ELSE excluded.project_key END,
         title = excluded.title,
         cwd = excluded.cwd,
         git_branch = excluded.git_branch,
@@ -398,7 +428,7 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
 
   // 1. Modern Codex Desktop SQLite databases (all historical + active threads!)
   const seenSqlite = location.home
-    ? indexCodexSqlite(db, location.home, titleIndex, cfg, opts, stmts, stats)
+    ? indexCodexSqlite(db, location.home, titleIndex, codexNative, cfg, opts, stmts, stats)
     : new Map();
 
   // 2. Rollout .jsonl files (covers older Codex installs, CLI-only, and active files not yet flushed to SQLite)
@@ -535,9 +565,13 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
       title = redactText(title || `Codex ${nativeId.slice(0, 8)}`, { maxLen: 140 });
       if (idxEntry?.updatedAt && idxEntry.updatedAt > lastActivityAt) lastActivityAt = idxEntry.updatedAt;
 
-      const projInfo = resolveProjectKey(cwd, { skipGit: Boolean(opts.skipGit) });
+      const projInfo = (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key)
+        ? { projectKey: prev.project_key, branch: '' }
+        : resolveCodexProjectInfo(cwd, '', Boolean(opts.skipGit), nativeId, codexNative);
       if (!gitBranch && projInfo.branch) gitBranch = projInfo.branch;
-      const projectKey = upsertProject(db, projInfo, cfg);
+      const projectKey = (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key)
+        ? prev.project_key
+        : upsertProject(db, projInfo, cfg);
 
       if (chunk.reset || opts.force || !prev) {
         stmts.deleteMsgs.run(sessionUid);

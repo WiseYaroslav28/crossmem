@@ -21,8 +21,10 @@ import {
   callGeminiDecisionGate,
   callGeminiDecisions,
   compileCompactInstructions,
+  compileProjectMigrationBrief,
   configureAntigravityRadarHook,
   countRedactions,
+  createManualProjectEntity,
   createPipelineDecideFilter,
   DECISIONS_ENDPOINT,
   DEFAULT_BACKGROUND_CASCADE,
@@ -50,18 +52,26 @@ import {
   getMediaStats,
   getPacificDateKey,
   getHotCliPoolStatus,
+  getLinkedProjectGroupKeys,
   importKeysFromToolkit,
   indexAllSources,
+  isEphemeralCodexScratchPath,
   isPathExcluded,
   isSourceDisabledForProject,
+  linkProjectsManually,
   listChronicleCardsByPlanes,
+  listCleanProjects,
+  loadAntigravityNativeProjects,
+  loadCodexNativeProjects,
   makeDeterministicHandoffId,
+  mergeBranchToProject,
   normalizeKnownDefects,
   normalizeLinkedFiles,
   normalizeOptionBranches,
   normalizeRoutingConfig,
   openDatabase,
   prepareCompactDigest,
+  previewBranchMerge,
   readLiveCodexActiveRoute,
   readRolloutLastTokenUsage,
   readSessionTurns,
@@ -83,6 +93,8 @@ import {
   searchMedia,
   searchMemory,
   setChronicleMemoryPolicy,
+  syncNativeProjectsAndAutoLinks,
+  unlinkProjectsManually,
   setEphemeralRadarState,
   startHotCliBroker,
   startProjectHistorySyncJob,
@@ -2768,6 +2780,8 @@ test('PreInvocation hook: zero %20 path encoding, cumulative invocationNum, rada
     upsertProject(db, { projectKey: 'global-unassigned', label: 'Global / No Workspace' });
     saveChronicleCard(db, cfg, {
       workspace: 'global-unassigned',
+      sessionUid: 'agy:conv-hook-1',
+      scopeSessionUid: 'agy:conv-hook-1',
       kind: 'topic',
       title: 'Unified Models tab polish',
       layer2Summary: 'Active task for neutral API standards.',
@@ -2776,6 +2790,8 @@ test('PreInvocation hook: zero %20 path encoding, cumulative invocationNum, rada
     });
     const archCard = saveChronicleCard(db, cfg, {
       workspace: 'global-unassigned',
+      sessionUid: 'agy:conv-hook-1',
+      scopeSessionUid: 'agy:conv-hook-1',
       kind: 'decision',
       title: 'Legacy QuantumHUD overlay',
       layer2Summary: 'Deprecated floating window removed in v5.',
@@ -2783,15 +2799,15 @@ test('PreInvocation hook: zero %20 path encoding, cumulative invocationNum, rada
       actor: 'user:test',
     });
 
-    // Non-mutating radarOverride preview check
+    // Non-mutating radarOverride preview check (scoped to the same standalone chat)
     const simRadar = buildLocalPreTurnRadar(db, cfg, {
       projectKey: 'global-unassigned',
-      sessionUid: 'preview:1',
+      sessionUid: 'agy:conv-hook-1',
       queryText: 'вернёмся к QuantumHUD',
       persist: false,
     });
     assert.ok(simRadar.revivedIds.includes(archCard.card.topicId));
-    const simSc = buildChronicleShowcase(db, cfg, { workspace: 'global-unassigned', preset: 'compact', radarOverride: simRadar });
+    const simSc = buildChronicleShowcase(db, cfg, { workspace: 'global-unassigned', sessionUid: 'agy:conv-hook-1', preset: 'compact', radarOverride: simRadar });
     assert.ok(simSc.rendered.includes('Legacy QuantumHUD overlay'));
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ephemeral_radar_state').get().n, 0, 'Preview must not persist radar state');
     db.close();
@@ -4513,6 +4529,219 @@ test('Record-only on_demand keeps Stop hook active and sourceCounts ignores empt
       db.close();
     }
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('v1.7.0-beta.5 Stage 1 & Stage 2: Native Project Registry (AGY+Codex), cross-IDE auto-links, projectless isolation, branch merge & manual links', () => {
+  const tmp = makeTmpDir();
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  try {
+    // 1. Mock native AntiGravity projects (multi-folder, 0-folder, and 2 distinct projects on same folder)
+    const agyProjDir = path.join(tmp, 'agy-projects');
+    fs.mkdirSync(agyProjDir, { recursive: true });
+    fs.writeFileSync(path.join(agyProjDir, 'p-multi.json'), JSON.stringify({
+      id: 'p-multi',
+      name: 'VoicePlatform',
+      projectResources: {
+        resources: [
+          { gitFolder: { folderUri: 'file:///c%3A/dev/voice-widget' } },
+          { folderUri: 'file:///c%3A/dev/voice-server' },
+        ],
+      },
+    }));
+    fs.writeFileSync(path.join(agyProjDir, 'p-zero.json'), JSON.stringify({
+      id: 'p-zero',
+      name: 'BoardOnlyZeroFolders',
+      projectResources: { resources: [] },
+    }));
+    fs.writeFileSync(path.join(agyProjDir, 'p-same-a.json'), JSON.stringify({
+      id: 'p-same-a',
+      name: 'AppV2',
+      projectResources: { resources: [{ gitFolder: { folderUri: 'file:///c%3A/dev/shared-repo' } }] },
+    }));
+    fs.writeFileSync(path.join(agyProjDir, 'p-same-b.json'), JSON.stringify({
+      id: 'p-same-b',
+      name: 'AppV2_Stage30',
+      projectResources: { resources: [{ gitFolder: { folderUri: 'file:///c%3A/dev/shared-repo' } }] },
+    }));
+    fs.writeFileSync(path.join(agyProjDir, 'outside-of-project.json'), JSON.stringify({
+      id: 'outside-of-project',
+      name: 'Outside of Project',
+      projectResources: { resources: [] },
+    }));
+
+    // 2. Mock native Codex Desktop global state
+    const codexHome = path.join(tmp, 'codex-home');
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.writeFileSync(path.join(codexHome, '.codex-global-state.json'), JSON.stringify({
+      'local-projects': {
+        'cx-voice': { id: 'cx-voice', name: 'VoiceServerCodex', rootPaths: ['C:\\dev\\voice-server'] },
+        'cx-other': { id: 'cx-other', name: 'StandaloneCodexProj', rootPaths: ['C:\\dev\\other-only'] },
+      },
+      'thread-project-assignments': {
+        'th-voice-1': { projectKind: 'local', projectId: 'cx-voice' },
+      },
+      'projectless-thread-ids': ['th-free-1'],
+    }));
+
+    const agyMap = loadAntigravityNativeProjects({ agyProjectsDir: agyProjDir, skipGit: true });
+    assert.equal(agyMap.size, 4, 'outside-of-project must be excluded');
+    assert.equal(agyMap.get('p-multi').canonicalPaths.length, 2);
+    assert.equal(agyMap.get('p-zero').canonicalPaths.length, 0);
+
+    const cxData = loadCodexNativeProjects({ codexHomes: [codexHome], skipGit: true });
+    assert.equal(cxData.projects.size, 2);
+    assert.equal(cxData.threadToProject.get('th-voice-1'), 'cx-voice');
+    assert.ok(cxData.projectlessThreads.has('th-free-1'));
+    assert.equal(isEphemeralCodexScratchPath('C:\\Users\\Me\\Documents\\Codex\\2026-12-04\\new-chat-2'), true);
+    assert.equal(isEphemeralCodexScratchPath('C:\\dev\\voice-server'), false);
+
+    const db = openDatabase(path.join(tmp, 'memory.db'));
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    try {
+      // Seed an ephemeral fake Codex scratch project to confirm listCleanProjects hides it
+      upsertProject(db, {
+        projectKey: 'new-chat-2-deadbeef',
+        label: 'new-chat-2',
+        canonicalPath: 'c:/users/me/documents/codex/2026-12-04/new-chat-2',
+      }, cfg);
+
+      const syncRes = syncNativeProjectsAndAutoLinks(db, cfg, { agyProjectsDir: agyProjDir, codexHomes: [codexHome], skipGit: true });
+      assert.equal(syncRes.ok, true);
+      assert.equal(syncRes.agyProjectsCount, 4);
+      assert.equal(syncRes.codexProjectsCount, 2);
+
+      // Cross-IDE auto-link: agy:p-multi (has voice-server) <-> codex:cx-voice (has voice-server)
+      const voiceLinks = getLinkedProjectGroupKeys(db, 'agy:p-multi');
+      assert.ok(voiceLinks.includes('codex:cx-voice'), `Expected cross-IDE link to codex:cx-voice, got ${JSON.stringify(voiceLinks)}`);
+
+      // Same-IDE distinct projects sharing a folder MUST NOT auto-link!
+      const sameALinks = getLinkedProjectGroupKeys(db, 'agy:p-same-a');
+      assert.ok(!sameALinks.includes('agy:p-same-b'), 'Distinct native projects of same IDE must NOT auto-link');
+
+      // Ephemeral new-chat-2 hidden from clean project picker
+      const cleanProjs = listCleanProjects(db);
+      assert.ok(!cleanProjs.some((p) => p.projectKey === 'new-chat-2-deadbeef'), 'Ephemeral new-chat-* must be hidden');
+      assert.ok(cleanProjs.some((p) => p.projectKey === 'agy:p-zero'), '0-folder native AGY project must be listed');
+
+      // 3. Strict projectless isolation (`global-unassigned` ALWAYS defaults to isolated per chat)
+      upsertProject(db, { projectKey: 'global-unassigned', label: 'Global / No Workspace' }, cfg);
+      const now = new Date().toISOString();
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('agy:chat-lone-1', 'agy', 'chat-lone-1', 'global-unassigned', 'Chat 1', '1.jsonl', 4, now);
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('agy:chat-lone-2', 'agy', 'chat-lone-2', 'global-unassigned', 'Chat 2', '2.jsonl', 4, now);
+
+      const pol1 = resolveChronicleMemoryPolicy(cfg, { projectKey: 'global-unassigned', sessionUid: 'agy:chat-lone-1', hostSource: 'agy' });
+      assert.equal(pol1.isProjectless, true);
+      assert.equal(pol1.isChatIsolated, true);
+      assert.equal(pol1.scope, 'chat');
+
+      saveChronicleCard(db, cfg, {
+        workspace: 'global-unassigned',
+        sessionUid: 'agy:chat-lone-1',
+        scopeSessionUid: 'agy:chat-lone-1',
+        kind: 'decision',
+        title: 'Secret topic from lone chat 1',
+        state: 'foreground_active',
+      });
+      const planesLone1 = listChronicleCardsByPlanes(db, { projectKey: 'global-unassigned', sessionUid: 'agy:chat-lone-1', cfg });
+      const planesLone2 = listChronicleCardsByPlanes(db, { projectKey: 'global-unassigned', sessionUid: 'agy:chat-lone-2', cfg });
+      assert.equal(planesLone1.counts.total, 1, 'Chat 1 sees its own card');
+      assert.equal(planesLone2.counts.total, 0, 'Chat 2 MUST see 0 cards from Chat 1');
+
+      // 4. Assign lone chat 1 to a newly created 0-folder manual project + verify manual_project_lock = 1 & scope cleared
+      const assigned = reassignSessionProject(db, cfg, {
+        sessionUid: 'agy:chat-lone-1',
+        targetProjectKey: 'My Custom Research',
+        moveSessionCards: true,
+        configPath: path.join(tmp, 'config.json'),
+      });
+      assert.equal(assigned.ok, true);
+      assert.ok(assigned.projectKey.startsWith('manual:'), `Expected manual: project key, got ${assigned.projectKey}`);
+      assert.equal(assigned.movedCards, 1);
+      const sessRow = db.prepare('SELECT project_key, manual_project_lock FROM sessions WHERE session_uid = ?').get('agy:chat-lone-1');
+      assert.equal(sessRow.project_key, assigned.projectKey);
+      assert.equal(sessRow.manual_project_lock, 1);
+
+      // 5. Stage 2: Branch merge with conflict detection & resolution inside real project `agy:p-multi`
+      db.prepare('INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('agy:branch-sess', 'agy', 'branch-sess', 'agy:p-multi', 'Branch chat', 'b.jsonl', 4, now);
+      const sharedCard = saveChronicleCard(db, cfg, {
+        workspace: 'agy:p-multi',
+        moduleTag: 'audio',
+        kind: 'decision',
+        title: 'Audio codec selection for voice server',
+        layer2Summary: 'Use PCM 16kHz for voice server transport.',
+        state: 'foreground_active',
+      });
+      const branchClean = saveChronicleCard(db, cfg, {
+        workspace: 'agy:p-multi',
+        sessionUid: 'agy:branch-sess',
+        scopeSessionUid: 'agy:branch-sess',
+        moduleTag: 'ui',
+        kind: 'topic',
+        title: 'Compact volume slider widget',
+        layer2Summary: 'Add miniature volume slider in corner.',
+        state: 'foreground_active',
+      });
+      const branchConflict = saveChronicleCard(db, cfg, {
+        workspace: 'agy:p-multi',
+        sessionUid: 'agy:branch-sess',
+        scopeSessionUid: 'agy:branch-sess',
+        moduleTag: 'audio',
+        kind: 'decision',
+        title: 'Audio codec selection for voice server Opus',
+        layer2Summary: 'Switch voice server transport to Opus 24kHz.',
+        state: 'foreground_active',
+      });
+
+      const preview = previewBranchMerge(db, cfg, { projectKey: 'agy:p-multi', sessionUid: 'agy:branch-sess' });
+      assert.equal(preview.ok, true);
+      assert.equal(preview.totalCount, 2);
+      assert.equal(preview.conflictCount, 1);
+      assert.equal(preview.cleanCount, 1);
+      assert.equal(preview.conflicts[0].branchTopicId, branchConflict.card.topicId);
+      assert.equal(preview.conflicts[0].projectTopicId, sharedCard.card.topicId);
+
+      const merged = mergeBranchToProject(db, cfg, {
+        projectKey: 'agy:p-multi',
+        sessionUid: 'agy:branch-sess',
+        resolutions: {
+          [branchClean.card.topicId]: 'promote',
+          [branchConflict.card.topicId]: { action: 'replace_project', projectTopicId: sharedCard.card.topicId },
+        },
+        configPath: path.join(tmp, 'config.json'),
+      });
+      assert.equal(merged.ok, true);
+      assert.equal(merged.promoted, 1);
+      assert.equal(merged.replaced, 1);
+      assert.equal(merged.switchedToProject, true);
+
+      const oldAfter = db.prepare('SELECT state, superseded_by FROM chronicle_topics WHERE topic_id = ?').get(sharedCard.card.topicId);
+      assert.equal(oldAfter.state, 'superseded_archived');
+      assert.equal(oldAfter.superseded_by, branchConflict.card.topicId);
+      const newAfter = db.prepare('SELECT scope_session_uid FROM chronicle_topics WHERE topic_id = ?').get(branchConflict.card.topicId);
+      assert.equal(newAfter.scope_session_uid, '');
+
+      // 6. Stage 2: Manual cross-IDE project linking & unlinking (0-folder AGY project <-> Codex project)
+      const lnk = linkProjectsManually(db, cfg, 'agy:p-zero', 'codex:cx-other');
+      assert.equal(lnk.ok, true);
+      assert.ok(lnk.linkedKeys.includes('codex:cx-other'));
+      const unlnk = unlinkProjectsManually(db, cfg, 'agy:p-zero', 'codex:cx-other');
+      assert.equal(unlnk.ok, true);
+      assert.ok(!unlnk.linkedKeys.includes('codex:cx-other'));
+
+      // 7. Stage 2: Migration handoff brief
+      const brief = compileProjectMigrationBrief(db, cfg, { projectKey: 'agy:p-multi', sessionUid: 'agy:branch-sess', targetProjectLabel: 'VoicePlatform' });
+      assert.equal(brief.ok, true);
+      assert.ok(brief.prompt.includes('VoicePlatform'));
+      assert.ok(brief.prompt.includes('Opus'));
+    } finally {
+      db.close();
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

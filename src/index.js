@@ -24,6 +24,7 @@ export {
   buildLocalPreTurnRadar,
   buildPolicySignature,
   CLOSED_STATES,
+  compileProjectMigrationBrief,
   countOpenDefects,
   DEFECT_STATUSES,
   EPISTEMIC_STATUSES,
@@ -32,11 +33,13 @@ export {
   LINK_RELATIONS,
   listChronicleCardsByPlanes,
   makeDeterministicHandoffId,
+  mergeBranchToProject,
   normalizeCanonFacts,
   normalizeKnownDefects,
   normalizeLinkedFiles,
   normalizeOptionBranches,
   OPEN_STATES,
+  previewBranchMerge,
   reassignSessionProject,
   saveChronicleCard,
   setEphemeralRadarState,
@@ -51,6 +54,18 @@ export { enrichMediaItemsParallel, enrichPendingMedia, getMediaStats, parseSince
 export { indexAllSources } from './parsers/index.js';
 export { executeMemoryPipeline } from './pipeline.js';
 export { resolveProjectKey } from './project_key.js';
+export {
+  createManualProjectEntity,
+  getLinkedProjectGroupKeys,
+  isEphemeralCodexScratchPath,
+  linkProjectsManually,
+  listCleanProjects,
+  loadAntigravityNativeProjects,
+  loadCodexNativeProjects,
+  normalizeFsPathSafe,
+  syncNativeProjectsAndAutoLinks,
+  unlinkProjectsManually,
+} from './projects.js';
 export {
   callCliJson,
   CURATED_CLI_MODELS,

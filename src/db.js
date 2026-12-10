@@ -231,6 +231,10 @@ export function openDatabase(customDbPath) {
   ensureColumn('chronicle_links', 'weight', 'REAL NOT NULL DEFAULT 1.0');
   ensureColumn('chronicle_links', 'note', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('chronicle_links', 'created_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('projects', 'native_source', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('projects', 'native_project_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('projects', 'is_ephemeral', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('sessions', 'manual_project_lock', 'INTEGER NOT NULL DEFAULT 0');
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_links_to ON chronicle_links(to_topic_id);
     CREATE INDEX IF NOT EXISTS idx_topics_proj_turn ON chronicle_topics(project_key, last_touched_turn DESC);
@@ -238,6 +242,7 @@ export function openDatabase(customDbPath) {
     CREATE INDEX IF NOT EXISTS idx_topics_session ON chronicle_topics(last_session_uid);
     CREATE INDEX IF NOT EXISTS idx_topics_scope_session ON chronicle_topics(project_key, scope_session_uid);
     CREATE INDEX IF NOT EXISTS idx_sessions_native ON sessions(native_id);
+    CREATE INDEX IF NOT EXISTS idx_projects_native ON projects(native_source, native_project_id);
   `);
 
   db.prepare(
@@ -272,6 +277,36 @@ export function openDatabase(customDbPath) {
     }
   } catch {}
 
+  // One-time idempotent migration: isolate legacy `global-unassigned` cards per originating session
+  // so unrelated projectless chats NEVER leak into each other or into fresh Codex/AGY chats.
+  try {
+    const isoDone = db.prepare("SELECT value FROM schema_meta WHERE key = 'isolated_unassigned_v1'").get();
+    if (!isoDone) {
+      db.exec(`
+        UPDATE chronicle_topics
+        SET scope_session_uid = last_session_uid
+        WHERE project_key = 'global-unassigned'
+          AND coalesce(scope_session_uid, '') = ''
+          AND coalesce(last_session_uid, '') != ''
+      `);
+      // Mark obvious legacy Codex scratch folders (`.../documents/codex/YYYY-MM-DD/new-chat*`, `<uuid>`, `temp/crossmem-*`) as ephemeral
+      const projRows = db.prepare("SELECT project_key, canonical_paths_json, native_source FROM projects WHERE coalesce(native_source, '') = '' AND project_key != 'global-unassigned'").all();
+      const markEph = db.prepare('UPDATE projects SET is_ephemeral = 1 WHERE project_key = ?');
+      const ephRe = /\/documents\/codex(?:\/\d{4}-\d{2}-\d{2}\/(?:new-chat(?:-\d+)?|[a-f0-9-]{32,40}))?$|\/appdata\/local\/temp\/crossmem-|^\/tmp\/crossmem-/i;
+      for (const pr of projRows) {
+        let paths = [];
+        try { paths = JSON.parse(pr.canonical_paths_json || '[]'); } catch {}
+        if (paths.length > 0 && paths.every((p) => ephRe.test(String(p || '').replace(/^(\\\\\?\\|\/\/\?\/)/, '').replace(/\\/g, '/').replace(/\/+$/, '')))) {
+          markEph.run(pr.project_key);
+        }
+      }
+      db.prepare(
+        `INSERT INTO schema_meta(key, value) VALUES ('isolated_unassigned_v1', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      ).run(new Date().toISOString());
+    }
+  } catch {}
+
   return db;
 }
 
@@ -293,31 +328,48 @@ export function upsertProject(db, info, cfg = null) {
   const label = info?.label || 'Global / No Workspace';
   const remote = info?.gitRemoteNorm || '';
   const cpath = info?.canonicalPath || '';
+  const multiPaths = Array.isArray(info?.canonicalPaths) ? info.canonicalPaths.filter(Boolean) : [];
+  const nativeSource = String(info?.nativeSource || '').trim();
+  const nativeProjectId = String(info?.nativeProjectId || info?.nativeId || '').trim();
+  const hasExplicitEph = info && info.isEphemeral !== undefined;
 
-  const existing = db.prepare('SELECT canonical_paths_json, isolated, linked_keys_json, label, git_remote_norm FROM projects WHERE project_key = ?').get(key);
+  const existing = db.prepare(
+    'SELECT canonical_paths_json, isolated, linked_keys_json, label, git_remote_norm, native_source, native_project_id, is_ephemeral FROM projects WHERE project_key = ?'
+  ).get(key);
   let paths = [];
-  if (existing) {
+  if (existing && !multiPaths.length) {
     try { paths = JSON.parse(existing.canonical_paths_json || '[]'); } catch {}
   }
-  if (cpath && !paths.includes(cpath)) paths.push(cpath);
+  if (multiPaths.length) {
+    // Authoritative multi-root list from native IDE project config (supports adding/removing folders!)
+    paths = [...new Set(multiPaths)];
+  } else if (cpath && !paths.includes(cpath)) {
+    paths.push(cpath);
+  }
 
   const isolatedFromCfg = Array.isArray(cfg?.isolatedProjects) && cfg.isolatedProjects.includes(key);
   const isolated = isolatedFromCfg ? 1 : (existing ? existing.isolated : 0);
   const linked = Array.isArray(cfg?.linkedProjects?.[key])
     ? JSON.stringify(cfg.linkedProjects[key])
     : (existing ? existing.linked_keys_json : '[]');
+  const effNativeSrc = nativeSource || (existing?.native_source || '');
+  const effNativeId = nativeProjectId || (existing?.native_project_id || '');
+  const effEph = hasExplicitEph ? (info.isEphemeral ? 1 : 0) : Number(existing?.is_ephemeral || 0);
 
   db.prepare(`
-    INSERT INTO projects(project_key, label, git_remote_norm, canonical_paths_json, isolated, linked_keys_json, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO projects(project_key, label, git_remote_norm, canonical_paths_json, isolated, linked_keys_json, native_source, native_project_id, is_ephemeral, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(project_key) DO UPDATE SET
       label = CASE WHEN excluded.label != '' AND excluded.label != 'Global / No Workspace' THEN excluded.label ELSE projects.label END,
       git_remote_norm = CASE WHEN excluded.git_remote_norm != '' THEN excluded.git_remote_norm ELSE projects.git_remote_norm END,
       canonical_paths_json = excluded.canonical_paths_json,
       isolated = excluded.isolated,
       linked_keys_json = excluded.linked_keys_json,
+      native_source = CASE WHEN excluded.native_source != '' THEN excluded.native_source ELSE projects.native_source END,
+      native_project_id = CASE WHEN excluded.native_project_id != '' THEN excluded.native_project_id ELSE projects.native_project_id END,
+      is_ephemeral = excluded.is_ephemeral,
       updated_at = excluded.updated_at
-  `).run(key, label, remote, JSON.stringify(paths), isolated, linked, now);
+  `).run(key, label, remote, JSON.stringify(paths), isolated, linked, effNativeSrc, effNativeId, effEph, now);
 
   return key;
 }

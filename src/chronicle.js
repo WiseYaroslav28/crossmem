@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
-import { KNOWN_CHRONICLE_SOURCES, resolveChronicleMemoryPolicy } from './config.js';
+import { KNOWN_CHRONICLE_SOURCES, loadConfig, resolveChronicleMemoryPolicy, setChronicleMemoryPolicy } from './config.js';
 import { upsertProject } from './db.js';
 import { resolveProjectKey } from './project_key.js';
+import { createManualProjectEntity, getLinkedProjectGroupKeys, listCleanProjects } from './projects.js';
 import { redactText } from './redactor.js';
 
 export const TOPIC_KINDS = Object.freeze(['topic', 'decision', 'fact', 'handoff', 'exploration']);
@@ -140,6 +141,13 @@ function makeTopicId(kind) {
     : kind === 'exploration' ? 'EXP'
     : 'TOP';
   return `${prefix}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
+export function projectKeysInClause(col, keys) {
+  const arr = [...new Set((Array.isArray(keys) ? keys : [keys]).map((k) => String(k || '').trim()).filter(Boolean))];
+  if (!arr.length) return { sql: '1=0', params: [] };
+  if (arr.length === 1) return { sql: `${col} = ?`, params: [arr[0]] };
+  return { sql: `${col} IN (${arr.map(() => '?').join(', ')})`, params: arr };
 }
 
 export function makeDeterministicHandoffId(sessionUid) {
@@ -1539,31 +1547,352 @@ export function saveChronicleCard(db, cfg, params = {}) {
 }
 
 /**
- * Reassigns a session (e.g. workspace-less `global-unassigned` chat) to a real project,
- * optionally migrating Chronicle cards created from that session as well.
+ * Reassigns a session (e.g. standalone `global-unassigned` chat) to a real project entity
+ * (native `agy:*`/`codex:*`, existing project, or newly created `manual:*` project with 0+ folders),
+ * locking `manual_project_lock = 1` so background IDE parsers NEVER overwrite the user's choice.
+ * Also supports detaching back to standalone (`targetProjectKey: 'global-unassigned'`).
  */
 export function reassignSessionProject(db, cfg, opts = {}) {
   const sessionUid = String(opts.sessionUid || '').trim();
   const targetRaw = String(opts.targetProjectKey || opts.projectLabel || '').trim();
   if (!sessionUid || !targetRaw) return { ok: false, error: 'sessionUid and targetProjectKey are required.' };
 
-  const targetKey = ensureProject(db, cfg, targetRaw);
-  const pRow = db.prepare('SELECT label FROM projects WHERE project_key = ? LIMIT 1').get(targetKey);
-  const sRes = db.prepare('UPDATE sessions SET project_key = ? WHERE session_uid = ?').run(targetKey, sessionUid);
+  const effectiveCfg = cfg || loadConfig();
+  const isDetach = targetRaw === 'global-unassigned';
+  let targetKey = '';
+  if (isDetach) {
+    targetKey = upsertProject(db, { projectKey: 'global-unassigned', label: 'Global / No Workspace' }, effectiveCfg);
+  } else {
+    const direct = db.prepare(
+      'SELECT project_key FROM projects WHERE project_key = ? OR LOWER(label) = LOWER(?) LIMIT 1'
+    ).get(targetRaw, targetRaw);
+    if (direct?.project_key) {
+      targetKey = direct.project_key;
+    } else {
+      const looksLikePath = /[\\/]/.test(targetRaw) || /^[a-z]:/i.test(targetRaw) || /^file:\/\//i.test(targetRaw);
+      if (looksLikePath && !opts.createManual) {
+        targetKey = ensureProject(db, effectiveCfg, targetRaw);
+      } else {
+        const created = createManualProjectEntity(db, effectiveCfg, targetRaw);
+        targetKey = created ? created.projectKey : ensureProject(db, effectiveCfg, targetRaw);
+      }
+    }
+  }
+
+  const pRow = db.prepare('SELECT label, native_source, native_project_id FROM projects WHERE project_key = ? LIMIT 1').get(targetKey);
+  const lockVal = isDetach ? 0 : 1;
+  const sRes = db.prepare(
+    'UPDATE sessions SET project_key = ?, manual_project_lock = ? WHERE session_uid = ?'
+  ).run(targetKey, lockVal, sessionUid);
+
+  const keepIsolated = isDetach || Boolean(opts.keepIsolated);
+  const nextScopeCol = keepIsolated ? sessionUid : '';
   let movedCards = 0;
   if (opts.moveSessionCards !== false) {
     const cRes = db.prepare(
-      'UPDATE chronicle_topics SET project_key = ? WHERE last_session_uid = ?'
-    ).run(targetKey, sessionUid);
+      'UPDATE chronicle_topics SET project_key = ?, scope_session_uid = ? WHERE last_session_uid = ? OR scope_session_uid = ?'
+    ).run(targetKey, nextScopeCol, sessionUid, sessionUid);
     movedCards = Number(cRes?.changes || 0);
   }
+
+  // Persist matching session scope so attaching to a real project immediately enables shared project memory
+  try {
+    setChronicleMemoryPolicy({
+      projectKey: targetKey,
+      sessionUid,
+      scope: keepIsolated ? 'chat' : 'project',
+    }, { configPath: opts.configPath });
+  } catch {}
+
   return {
     ok: true,
     sessionUid,
     projectKey: targetKey,
     projectLabel: decodeLabelSafe(pRow?.label || targetKey),
+    nativeSource: String(pRow?.native_source || ''),
+    nativeProjectId: String(pRow?.native_project_id || ''),
     sessionUpdated: Number(sRes?.changes || 0) > 0,
     movedCards,
+    isolated: keepIsolated,
+  };
+}
+
+function tokenizeConflictText(str) {
+  return new Set(
+    String(str || '')
+      .toLowerCase()
+      .replace(/[^a-zа-яё0-9_]+/gi, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3)
+  );
+}
+
+function jaccardSimilarity(setA, setB) {
+  if (!setA.size || !setB.size) return 0;
+  let inter = 0;
+  for (const x of setA) if (setB.has(x)) inter++;
+  const union = setA.size + setB.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Stage 2: Previews merging an isolated chat branch (`scope_session_uid = sessionUid`)
+ * into its parent project's shared memory, flagging overlapping/conflicting project cards.
+ */
+export function previewBranchMerge(db, cfg, opts = {}) {
+  const sessionUid = String(opts.sessionUid || '').trim();
+  const rawProj = String(opts.projectKey || '').trim();
+  if (!sessionUid) return { ok: false, error: 'sessionUid is required.' };
+  let projectKey = rawProj;
+  if (!projectKey) {
+    const s = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+    projectKey = String(s?.project_key || '');
+  }
+  if (!projectKey || projectKey === 'global-unassigned') {
+    return { ok: false, error: 'Assign this chat to a real project before merging a branch.' };
+  }
+
+  const branchRows = db.prepare(`
+    SELECT * FROM chronicle_topics
+    WHERE project_key = ? AND scope_session_uid = ?
+      AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
+    ORDER BY pinned DESC, last_direct_touched_turn DESC, updated_at DESC
+    LIMIT 120
+  `).all(projectKey, sessionUid);
+
+  const groupKeys = getLinkedProjectGroupKeys(db, projectKey);
+  const pkClause = projectKeysInClause('project_key', groupKeys);
+  const sharedRows = db.prepare(`
+    SELECT * FROM chronicle_topics
+    WHERE ${pkClause.sql} AND coalesce(scope_session_uid, '') = ''
+      AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
+    ORDER BY pinned DESC, last_direct_touched_turn DESC, updated_at DESC
+    LIMIT 240
+  `).all(...pkClause.params);
+
+  const branchCards = branchRows.map(rowToCard);
+  const sharedCards = sharedRows.map(rowToCard);
+
+  const sharedIndex = sharedCards.map((sc) => ({
+    card: sc,
+    titleTokens: tokenizeConflictText(sc.title),
+    bodyTokens: tokenizeConflictText(`${sc.title} ${sc.layer2Summary} ${sc.layer3?.goal || ''}`),
+    files: new Set((sc.linkedFiles || []).map((f) => String(f || '').toLowerCase())),
+    mod: String(sc.moduleTag || '').toLowerCase(),
+  }));
+
+  const conflicts = [];
+  const conflictIds = new Set();
+  for (const bc of branchCards) {
+    const bTitle = tokenizeConflictText(bc.title);
+    const bBody = tokenizeConflictText(`${bc.title} ${bc.layer2Summary} ${bc.layer3?.goal || ''}`);
+    const bFiles = new Set((bc.linkedFiles || []).map((f) => String(f || '').toLowerCase()));
+    const bMod = String(bc.moduleTag || '').toLowerCase();
+
+    let bestMatch = null;
+    for (const si of sharedIndex) {
+      const titleSim = jaccardSimilarity(bTitle, si.titleTokens);
+      const bodySim = jaccardSimilarity(bBody, si.bodyTokens);
+      const sameMod = Boolean(bMod && si.mod && bMod === si.mod);
+      let sharedFiles = 0;
+      for (const f of bFiles) if (si.files.has(f)) sharedFiles++;
+
+      let score = Math.max(titleSim, bodySim * 0.9);
+      if (sameMod && bodySim >= 0.25) score = Math.max(score, bodySim + 0.2);
+      if (sharedFiles > 0 && bodySim >= 0.2) score = Math.max(score, 0.52);
+
+      if (score >= 0.42 && (!bestMatch || score > bestMatch.score)) {
+        const reasons = [];
+        if (titleSim >= 0.42) reasons.push('похожая тема');
+        if (sameMod) reasons.push(`общий модуль (${bc.moduleTag})`);
+        if (sharedFiles > 0) reasons.push(`общие файлы (${sharedFiles})`);
+        if (!reasons.length) reasons.push('пересечение фактов');
+        bestMatch = {
+          branchTopicId: bc.topicId,
+          projectTopicId: si.card.topicId,
+          branchTitle: bc.title,
+          branchSummary: bc.layer2Summary,
+          projectTitle: si.card.title,
+          projectSummary: si.card.layer2Summary,
+          projectState: si.card.state,
+          similarity: Math.round(score * 100) / 100,
+          reason: reasons.join(' · '),
+        };
+      }
+    }
+    if (bestMatch) {
+      conflicts.push(bestMatch);
+      conflictIds.add(bc.topicId);
+    }
+  }
+
+  return {
+    ok: true,
+    projectKey,
+    sessionUid,
+    branchCards: branchCards.map((c) => ({
+      topicId: c.topicId,
+      title: c.title,
+      kind: c.kind,
+      state: c.state,
+      moduleTag: c.moduleTag,
+      layer2Summary: c.layer2Summary,
+      hasConflict: conflictIds.has(c.topicId),
+    })),
+    conflicts,
+    cleanCount: branchCards.length - conflictIds.size,
+    conflictCount: conflicts.length,
+    totalCount: branchCards.length,
+  };
+}
+
+/**
+ * Stage 2: Executes merging isolated branch cards into shared project memory with explicit
+ * per-card conflict resolutions (`promote` | `replace_project` | `keep_project` | `skip`).
+ */
+export function mergeBranchToProject(db, cfg, opts = {}) {
+  const sessionUid = String(opts.sessionUid || '').trim();
+  let projectKey = String(opts.projectKey || '').trim();
+  if (!sessionUid) return { ok: false, error: 'sessionUid is required.' };
+  if (!projectKey) {
+    const s = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+    projectKey = String(s?.project_key || '');
+  }
+  if (!projectKey || projectKey === 'global-unassigned') {
+    return { ok: false, error: 'Assign this chat to a real project before merging.' };
+  }
+
+  const branchRows = db.prepare(`
+    SELECT * FROM chronicle_topics
+    WHERE project_key = ? AND scope_session_uid = ?
+      AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
+  `).all(projectKey, sessionUid);
+
+  const filterIds = Array.isArray(opts.topicIds) && opts.topicIds.length ? new Set(opts.topicIds) : null;
+  const resolutions = (opts.resolutions && typeof opts.resolutions === 'object') ? opts.resolutions : {};
+  const now = new Date().toISOString();
+
+  let promoted = 0;
+  let replaced = 0;
+  let keptProject = 0;
+  let skipped = 0;
+
+  const updPromote = db.prepare(
+    `UPDATE chronicle_topics SET scope_session_uid = '', layer3_json = ?, version = ?, updated_at = ? WHERE topic_id = ?`
+  );
+  const updSupersede = db.prepare(
+    `UPDATE chronicle_topics SET state = 'superseded_archived', superseded_by = ?, layer3_json = ?, version = ?, updated_at = ? WHERE topic_id = ?`
+  );
+  const insLink = db.prepare(
+    `INSERT OR REPLACE INTO chronicle_links(from_topic_id, to_topic_id, relation, weight, note, created_at) VALUES (?, ?, 'supersedes', 1.0, ?, ?)`
+  );
+
+  for (const row of branchRows) {
+    if (filterIds && !filterIds.has(row.topic_id)) {
+      skipped++;
+      continue;
+    }
+    const rawRes = resolutions[row.topic_id];
+    const action = typeof rawRes === 'string' ? rawRes : String(rawRes?.action || 'promote');
+    const targetProjectCardId = typeof rawRes === 'object' ? String(rawRes?.projectTopicId || '').trim() : '';
+
+    if (action === 'skip') {
+      skipped++;
+      continue;
+    }
+
+    const l3 = safeJsonParse(row.layer3_json, {});
+    const lineage = Array.isArray(l3.transformationLineage) ? [...l3.transformationLineage] : [];
+    const nextVer = Number(row.version || 1) + 1;
+
+    if (action === 'keep_project') {
+      lineage.push(formatLineageEntry(nextVer, row.last_touched_turn || 1, `Оставлена версия проекта${targetProjectCardId ? ` (${targetProjectCardId})` : ''}; ветка архивирована`));
+      l3.transformationLineage = lineage.slice(-24);
+      updSupersede.run(targetProjectCardId || null, JSON.stringify(l3), nextVer, now, row.topic_id);
+      const afterRow = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(row.topic_id);
+      if (afterRow) saveRevision(db, afterRow, 'Branch merge: kept existing project card', 'user:branch_merge');
+      keptProject++;
+      continue;
+    }
+
+    // promote or replace_project
+    lineage.push(formatLineageEntry(
+      nextVer,
+      row.last_touched_turn || 1,
+      action === 'replace_project' && targetProjectCardId
+        ? `Влито из ветки чата (заменило ${targetProjectCardId})`
+        : 'Влито из ветки чата в общую память проекта'
+    ));
+    l3.transformationLineage = lineage.slice(-24);
+    updPromote.run(JSON.stringify(l3), nextVer, now, row.topic_id);
+    const afterBranch = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(row.topic_id);
+    if (afterBranch) saveRevision(db, afterBranch, `Branch merge: ${action}`, 'user:branch_merge');
+
+    if (action === 'replace_project' && targetProjectCardId && targetProjectCardId !== row.topic_id) {
+      const oldRow = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(targetProjectCardId);
+      if (oldRow) {
+        const oldL3 = safeJsonParse(oldRow.layer3_json, {});
+        const oldLin = Array.isArray(oldL3.transformationLineage) ? [...oldL3.transformationLineage] : [];
+        const oldNextVer = Number(oldRow.version || 1) + 1;
+        oldLin.push(formatLineageEntry(oldNextVer, oldRow.last_touched_turn || 1, `Заменено при слиянии ветки карточкой ${row.topic_id}`));
+        oldL3.transformationLineage = oldLin.slice(-24);
+        updSupersede.run(row.topic_id, JSON.stringify(oldL3), oldNextVer, now, oldRow.topic_id);
+        insLink.run(row.topic_id, oldRow.topic_id, 'branch_merge_replace', now);
+        const afterOld = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(oldRow.topic_id);
+        if (afterOld) saveRevision(db, afterOld, `Superseded by branch merge (${row.topic_id})`, 'user:branch_merge');
+        replaced++;
+      } else {
+        promoted++;
+      }
+    } else {
+      promoted++;
+    }
+  }
+
+  let switchedToProject = false;
+  if (opts.switchToProjectScope !== false && skipped === 0) {
+    try {
+      setChronicleMemoryPolicy({ projectKey, sessionUid, scope: 'project' }, { configPath: opts.configPath });
+      switchedToProject = true;
+    } catch {}
+  }
+
+  return {
+    ok: true,
+    projectKey,
+    sessionUid,
+    promoted,
+    replaced,
+    keptProject,
+    skipped,
+    switchedToProject,
+  };
+}
+
+/**
+ * Compiles a crisp handoff prompt when migrating a standalone chat into a native project conversation.
+ */
+export function compileProjectMigrationBrief(db, cfg, opts = {}) {
+  const sessionUid = String(opts.sessionUid || '').trim();
+  const projectKey = String(opts.projectKey || '').trim();
+  const targetLabel = String(opts.targetProjectLabel || projectKey || 'Project').trim();
+  const sc = buildChronicleShowcase(db, cfg || loadConfig(), {
+    workspace: projectKey || 'global-unassigned',
+    sessionUid,
+    preset: 'compact',
+    stablePrefix: true,
+  });
+  const sess = sessionUid ? db.prepare('SELECT title FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid) : null;
+  const header = [
+    `Продолжаем работу над проектом «${targetLabel}» (перенесено из диалога «${sess?.title || sessionUid || 'чат'}»).`,
+    'Ниже — актуальный срез памяти CrossMem по этому диалогу и проекту. Подтверди кратко, что контекст принят, и жди следующую задачу.',
+  ].join('\n');
+  const body = sc?.rendered ? `\n\n${sc.rendered}` : '';
+  return {
+    ok: true,
+    title: sess?.title ? `${sess.title} (${targetLabel})` : targetLabel,
+    prompt: `${header}${body}`.slice(0, 12_000),
+    approxTokens: estimateTokens(`${header}${body}`),
   };
 }
 
@@ -1646,9 +1975,11 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     includeExternal: opts.includeExternal,
     externalSources: opts.externalSources,
   });
+  const radarGroupKeys = radarPolicy.isChatIsolated ? [projectKey] : getLinkedProjectGroupKeys(db, projectKey);
+  const radarPk = projectKeysInClause('project_key', radarGroupKeys);
   const rawRows = db.prepare(
-    'SELECT topic_id, title, module_tag, state, epistemic_status, layer2_summary, layer3_json, linked_files_json, parent_topic_id, last_source, last_session_uid, scope_session_uid, source_anchors_json FROM chronicle_topics WHERE project_key = ? LIMIT 600'
-  ).all(projectKey);
+    `SELECT topic_id, title, module_tag, state, epistemic_status, layer2_summary, layer3_json, linked_files_json, parent_topic_id, last_source, last_session_uid, scope_session_uid, source_anchors_json FROM chronicle_topics WHERE ${radarPk.sql} LIMIT 600`
+  ).all(...radarPk.params);
   const allRows = filterRowsByChroniclePolicy(rawRows, radarPolicy);
   if (!allRows.length) {
     return { ok: true, activated: [], revivedIds: [], indirectP2: [], indirectP3: [], excluded: [], revivedCount: 0, rationale: 'no_cards' };
@@ -1668,13 +1999,14 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
         .slice(0, 10)
         .map((t) => `"${t.replace(/"/g, '')}"*`)
         .join(' OR ');
+      const radarFtsPk = projectKeysInClause('t.project_key', radarGroupKeys);
       const hits = db.prepare(`
         SELECT t.topic_id, bm25(chronicle_fts, 2.5, 1.5, 1.0, 0.8) AS raw_bm25
         FROM chronicle_fts
         JOIN chronicle_topics t ON t.rowid = chronicle_fts.rowid
-        WHERE t.project_key = ? AND chronicle_fts MATCH ?
+        WHERE ${radarFtsPk.sql} AND chronicle_fts MATCH ?
         ORDER BY raw_bm25 ASC LIMIT 40
-      `).all(projectKey, ftsExpr).filter((h) => allowedRowIdSet.has(h.topic_id)).slice(0, 12);
+      `).all(...radarFtsPk.params, ftsExpr).filter((h) => allowedRowIdSet.has(h.topic_id)).slice(0, 12);
       for (const h of hits) {
         const boost = Math.max(0.5, 4.0 / (1 + Math.abs(Number(h.raw_bm25 || 0)) * 0.25));
         ftsScoreMap.set(h.topic_id, queryTokens.length ? boost : boost * 0.45);
@@ -2166,24 +2498,6 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     resolvedProj = hit ? hit.project_key : rawProj;
   }
 
-  const fetchLimit = Math.max(400, limit * 3);
-  const rows = resolvedProj
-    ? db.prepare(`
-        SELECT c.*, p.label AS project_label
-        FROM chronicle_topics c
-        LEFT JOIN projects p ON p.project_key = c.project_key
-        WHERE c.project_key = ?
-        ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC
-        LIMIT ?
-      `).all(resolvedProj, fetchLimit)
-    : db.prepare(`
-        SELECT c.*, p.label AS project_label
-        FROM chronicle_topics c
-        LEFT JOIN projects p ON p.project_key = c.project_key
-        ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC
-        LIMIT ?
-      `).all(fetchLimit);
-
   const policy = opts.policy || resolveChronicleMemoryPolicy(opts.cfg || null, {
     projectKey: resolvedProj,
     sessionUid: opts.sessionUid || '',
@@ -2192,6 +2506,28 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     includeExternal: opts.includeExternal,
     externalSources: opts.externalSources,
   });
+  const groupKeys = (resolvedProj && !policy.isChatIsolated)
+    ? getLinkedProjectGroupKeys(db, resolvedProj)
+    : (resolvedProj ? [resolvedProj] : []);
+  const fetchLimit = Math.max(400, limit * 3);
+  const pkFilter = groupKeys.length ? projectKeysInClause('c.project_key', groupKeys) : null;
+  const rows = pkFilter
+    ? db.prepare(`
+        SELECT c.*, p.label AS project_label
+        FROM chronicle_topics c
+        LEFT JOIN projects p ON p.project_key = c.project_key
+        WHERE ${pkFilter.sql}
+        ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC
+        LIMIT ?
+      `).all(...pkFilter.params, fetchLimit)
+    : db.prepare(`
+        SELECT c.*, p.label AS project_label
+        FROM chronicle_topics c
+        LEFT JOIN projects p ON p.project_key = c.project_key
+        ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC
+        LIMIT ?
+      `).all(fetchLimit);
+
   const filteredRows = filterRowsByChroniclePolicy(rows, policy).slice(0, limit);
 
   const rawCards = filteredRows.map((r) => ({
@@ -2210,36 +2546,59 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
   const quarantine = classified.quarantine;
   const archive = [...classified.quarantine, ...classified.archived];
 
-  const projects = db.prepare(`
-    SELECT p.project_key AS projectKey, p.label AS label,
-           (SELECT COUNT(*) FROM chronicle_topics c WHERE c.project_key = p.project_key AND coalesce(c.scope_session_uid, '') = '') AS cardCount,
-           (SELECT COUNT(*) FROM sessions s WHERE s.project_key = p.project_key AND coalesce(s.is_subagent, 0) = 0) AS sessionCount
-    FROM projects p
-    WHERE p.project_key IN (SELECT DISTINCT project_key FROM chronicle_topics)
-       OR p.project_key IN (SELECT project_key FROM sessions GROUP BY project_key HAVING COUNT(*) >= 1)
-    ORDER BY cardCount DESC, sessionCount DESC, label ASC
-    LIMIT 60
-  `).all().map((pr) => ({ ...pr, label: decodeLabelSafe(pr.label) }));
+  const projects = listCleanProjects(db, { includeUnassigned: false, activeProjectKey: resolvedProj, limit: 80 });
 
   let filterProjectLabel = '';
   let siblingChatsCount = 0;
+  let branchCardsCount = 0;
+  let activeProjectLinked = [];
+  let activeProjectMeta = null;
   const sourceCounts = { agy: { sessions: 0, cards: 0 }, codex: { sessions: 0, cards: 0 }, claude: { sessions: 0, cards: 0 } };
   if (resolvedProj) {
-    const pRow = db.prepare('SELECT label FROM projects WHERE project_key = ? LIMIT 1').get(resolvedProj);
+    const pRow = db.prepare('SELECT label, native_source, native_project_id, canonical_paths_json FROM projects WHERE project_key = ? LIMIT 1').get(resolvedProj);
     filterProjectLabel = decodeLabelSafe(pRow?.label || resolvedProj);
+    let canonPaths = [];
+    try { canonPaths = JSON.parse(pRow?.canonical_paths_json || '[]'); } catch {}
+    activeProjectMeta = {
+      projectKey: resolvedProj,
+      label: filterProjectLabel,
+      nativeSource: String(pRow?.native_source || ''),
+      nativeProjectId: String(pRow?.native_project_id || ''),
+      canonicalPaths: Array.isArray(canonPaths) ? canonPaths : [],
+    };
+    const countKeys = (resolvedProj !== 'global-unassigned' && !policy.isChatIsolated)
+      ? getLinkedProjectGroupKeys(db, resolvedProj)
+      : [resolvedProj];
+    if (countKeys.length > 1) {
+      const otherKeys = countKeys.filter((k) => k !== resolvedProj);
+      const lkClause = projectKeysInClause('project_key', otherKeys);
+      activeProjectLinked = db.prepare(`SELECT project_key AS projectKey, label, native_source AS nativeSource FROM projects WHERE ${lkClause.sql}`)
+        .all(...lkClause.params)
+        .map((x) => ({ ...x, label: decodeLabelSafe(x.label) }));
+    }
+    const sessPk = projectKeysInClause('project_key', countKeys);
     const bySrcSess = db.prepare(
-      'SELECT source, COUNT(*) AS n FROM sessions WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND coalesce(turn_count, 0) > 0 GROUP BY source'
-    ).all(resolvedProj);
+      `SELECT source, COUNT(*) AS n FROM sessions WHERE ${sessPk.sql} AND coalesce(is_subagent, 0) = 0 AND coalesce(turn_count, 0) > 0 GROUP BY source`
+    ).all(...sessPk.params);
     for (const sr of bySrcSess) {
       const k = String(sr.source || '').toLowerCase();
       if (sourceCounts[k]) sourceCounts[k].sessions = Number(sr.n || 0);
     }
+    const cardPk = projectKeysInClause('project_key', countKeys);
     const bySrcCard = db.prepare(
-      "SELECT last_source AS source, COUNT(*) AS n FROM chronicle_topics WHERE project_key = ? AND coalesce(scope_session_uid, '') = '' GROUP BY last_source"
-    ).all(resolvedProj);
+      `SELECT last_source AS source, COUNT(*) AS n FROM chronicle_topics WHERE ${cardPk.sql} AND coalesce(scope_session_uid, '') = '' GROUP BY last_source`
+    ).all(...cardPk.params);
     for (const cr of bySrcCard) {
       const k = String(cr.source || '').toLowerCase();
       if (sourceCounts[k]) sourceCounts[k].cards = Number(cr.n || 0);
+    }
+    if (policy.sessionUid && resolvedProj !== 'global-unassigned') {
+      const brRow = db.prepare(`
+        SELECT COUNT(*) AS n FROM chronicle_topics
+        WHERE project_key = ? AND scope_session_uid = ?
+          AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
+      `).get(resolvedProj, policy.sessionUid);
+      branchCardsCount = Number(brRow?.n || 0);
     }
     if (policy.isChatIsolated) {
       siblingChatsCount = 1;
@@ -2255,6 +2614,9 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     ok: true,
     filterProjectKey: resolvedProj || 'all',
     filterProjectLabel,
+    activeProjectMeta,
+    activeProjectLinked,
+    branchCardsCount,
     siblingChatsCount,
     memoryPolicy: policy,
     policySig: buildPolicySignature(policy),
@@ -2351,16 +2713,20 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
   });
   const allowedSrcSet = new Set(policy.allowedSources);
 
+  const scGroupKeys = (projectKey && !policy.isChatIsolated)
+    ? getLinkedProjectGroupKeys(db, projectKey)
+    : (projectKey ? [projectKey] : []);
   const parallelCutoff = new Date(Date.now() - parallelHours * 3600e3).toISOString();
+  const parPk = scGroupKeys.length ? projectKeysInClause('project_key', scGroupKeys) : null;
   const rawParallelRows = policy.isChatIsolated
     ? []
-    : (projectKey
+    : (parPk
         ? db.prepare(`
             SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count
             FROM sessions
-            WHERE project_key = ? AND is_subagent = 0 AND last_activity_at >= ? AND session_uid != ?
+            WHERE ${parPk.sql} AND is_subagent = 0 AND last_activity_at >= ? AND session_uid != ?
             ORDER BY last_activity_at DESC LIMIT 12
-          `).all(projectKey, parallelCutoff, params.sessionUid || '')
+          `).all(...parPk.params, parallelCutoff, params.sessionUid || '')
         : db.prepare(`
             SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count
             FROM sessions
@@ -2391,7 +2757,11 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
 
   const where = [];
   const args = [];
-  if (projectKey) { where.push('project_key = ?'); args.push(projectKey); }
+  if (scGroupKeys.length) {
+    const pkW = projectKeysInClause('project_key', scGroupKeys);
+    where.push(pkW.sql);
+    args.push(...pkW.params);
+  }
   if (params.module) { where.push('LOWER(module_tag) = LOWER(?)'); args.push(String(params.module)); }
   const rawAllRows = db.prepare(`
     SELECT * FROM chronicle_topics
@@ -2882,11 +3252,15 @@ export function autoCoolStaleCards(db, projectKey, currentTurn = 0, opts = {}) {
  * and slim `{id, title, status}` defect refs for Phase-1 Decomposer & Pre-Turn Radar.
  */
 export function buildHierarchicalToc(db, projectKey, limit = 120, policy = null, opts = {}) {
+  const tocKeys = (projectKey && (!policy || !policy.isChatIsolated))
+    ? getLinkedProjectGroupKeys(db, projectKey)
+    : [projectKey];
+  const tocPk = projectKeysInClause('project_key', tocKeys);
   const rawRows = db.prepare(`
     SELECT topic_id, parent_topic_id, kind, module_tag, title, state, epistemic_status,
            layer2_summary, layer3_json, last_source, last_session_uid, scope_session_uid, source_anchors_json, pinned
     FROM chronicle_topics
-    WHERE project_key = ?
+    WHERE ${tocPk.sql}
     ORDER BY
       CASE WHEN state IN ('foreground_active','active_defect_subtask','parked_needs_return','disputed_awaiting_proof') THEN 0
            WHEN state = 'deferred_backlog' THEN 1
@@ -2895,12 +3269,12 @@ export function buildHierarchicalToc(db, projectKey, limit = 120, policy = null,
       last_direct_touched_turn DESC,
       last_touched_turn DESC
     LIMIT ?
-  `).all(projectKey, policy ? Math.min(400, Math.max(limit * 2, 160)) : limit);
+  `).all(...tocPk.params, policy ? Math.min(400, Math.max(limit * 2, 160)) : limit);
   const rows = (policy ? filterRowsByChroniclePolicy(rawRows, policy, { forWrite: opts.forWrite !== false }) : rawRows).slice(0, limit);
   if (!rows.length) return '';
 
   const allowedTocIdSet = new Set(rows.map((r) => r.topic_id));
-  const exp = expandLinkedTopics(db, rows.map((r) => r.topic_id), { allowedKeys: new Set([projectKey]) });
+  const exp = expandLinkedTopics(db, rows.map((r) => r.topic_id), { allowedKeys: new Set(tocKeys) });
 
   return rows.map((r) => {
     const l3 = safeJsonParse(r.layer3_json, {});

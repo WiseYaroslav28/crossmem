@@ -18,6 +18,7 @@ import {
   touchTopicIndirectly,
 } from './chronicle.js';
 import { registerMedia } from './media.js';
+import { getLinkedProjectGroupKeys } from './projects.js';
 import { redactText } from './redactor.js';
 
 /**
@@ -4244,15 +4245,19 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     sessionUid,
     hostSource: opts.hostSource,
   });
+  const semGroupKeys = semPolicy.isChatIsolated ? [projectKey] : getLinkedProjectGroupKeys(db, projectKey);
+  const semInSql = semGroupKeys.length > 1
+    ? `project_key IN (${semGroupKeys.map(() => '?').join(', ')})`
+    : 'project_key = ?';
   const rawAllRows = db.prepare(`
     SELECT topic_id, title, module_tag, state, layer2_summary, parent_topic_id,
            last_source, last_session_uid, scope_session_uid, source_anchors_json,
            last_direct_touched_turn, updated_at
     FROM chronicle_topics
-    WHERE project_key = ?
+    WHERE ${semInSql}
     ORDER BY last_direct_touched_turn DESC, updated_at DESC
     LIMIT 400
-  `).all(projectKey);
+  `).all(...semGroupKeys);
   const allRows = filterRowsByChroniclePolicy(rawAllRows, semPolicy);
 
   if (!allRows.length) {
@@ -4269,9 +4274,9 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
                  last_source, last_session_uid, scope_session_uid, source_anchors_json,
                  last_direct_touched_turn, updated_at
           FROM chronicle_topics
-          WHERE project_key = ? AND topic_id = ?
+          WHERE ${semInSql} AND topic_id = ?
           LIMIT 1
-        `).get(projectKey, id);
+        `).get(...semGroupKeys, id);
         if (extra && filterRowsByChroniclePolicy([extra], semPolicy).length > 0) {
           rowById.set(extra.topic_id, extra);
         }
@@ -4464,13 +4469,17 @@ export async function diffCheckpointAgainstChronicle(db, cfg, opts = {}) {
   let cards = Array.isArray(candidateCards) ? candidateCards.slice(0, 20) : [];
   if (!cards.length && projectKey) {
     const pol = opts.policy || resolveChronicleMemoryPolicy(cfg, { projectKey, sessionUid, hostSource: opts.hostSource });
+    const cpGroupKeys = pol.isChatIsolated ? [projectKey] : getLinkedProjectGroupKeys(db, projectKey);
+    const cpInSql = cpGroupKeys.length > 1
+      ? `project_key IN (${cpGroupKeys.map(() => '?').join(', ')})`
+      : 'project_key = ?';
     const rows = db.prepare(`
       SELECT topic_id, title, state, layer2_summary, layer3_json, last_source, last_session_uid, scope_session_uid, source_anchors_json
       FROM chronicle_topics
-      WHERE project_key = ? AND state IN ('foreground_active', 'active_defect_subtask', 'parked_needs_return', 'disputed_awaiting_proof')
+      WHERE ${cpInSql} AND state IN ('foreground_active', 'active_defect_subtask', 'parked_needs_return', 'disputed_awaiting_proof')
       ORDER BY pinned DESC, last_direct_touched_turn DESC, updated_at DESC
       LIMIT 40
-    `).all(projectKey);
+    `).all(...cpGroupKeys);
     cards = filterRowsByChroniclePolicy(rows, pol).slice(0, 20).map((r) => {
       let facts = [];
       try {

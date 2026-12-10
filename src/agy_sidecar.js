@@ -4,8 +4,16 @@ import { fileURLToPath } from 'node:url';
 import {
   buildChronicleShowcase,
   listChronicleCardsByPlanes,
+  mergeBranchToProject,
+  previewBranchMerge,
+  reassignSessionProject,
   saveChronicleCard,
 } from './chronicle.js';
+import {
+  linkProjectsManually,
+  syncNativeProjectsAndAutoLinks,
+  unlinkProjectsManually,
+} from './projects.js';
 import {
   CURATED_CLI_MODELS,
   DEFAULT_CLI_MODELS,
@@ -144,6 +152,7 @@ export function createSidecarHandlers(opts = {}) {
         try { saveConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
       }
       return withDb((db, dbPath) => {
+        try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
         const ctx = resolveConv(db, data.conversationId || data.sessionUid || '', data.projectKey || '');
         const chronicle = listChronicleCardsByPlanes(db, {
           projectKey: ctx.filterKey,
@@ -418,6 +427,30 @@ export function createSidecarHandlers(opts = {}) {
       return configureDesktopApps({ targets, binScript: BIN_PATH });
     },
 
+    assignProject(data = {}) {
+      const cfg = getCfg();
+      const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
+      return withDb((db) => reassignSessionProject(db, cfg, { ...data, sessionUid }));
+    },
+
+    previewBranchMerge(data = {}) {
+      const cfg = getCfg();
+      const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
+      return withDb((db) => previewBranchMerge(db, cfg, { projectKey: data.projectKey || '', sessionUid }));
+    },
+
+    mergeBranch(data = {}) {
+      const cfg = getCfg();
+      const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
+      return withDb((db) => mergeBranchToProject(db, cfg, { ...data, sessionUid }));
+    },
+
+    linkProject(data = {}) {
+      const cfg = getCfg();
+      const fn = data.action === 'unlink' ? unlinkProjectsManually : linkProjectsManually;
+      return withDb((db) => fn(db, cfg, data.projectKeyA || '', data.projectKeyB || ''));
+    },
+
     reindex() {
       const cfg = getCfg();
       return withDb((db) => indexAllSources(db, cfg, { force: false, skipGit: true }));
@@ -442,6 +475,10 @@ async function runAsSidecar() {
   app.api('/api/state', (d) => h.getState({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/context-preview', (d) => h.getContextPreview({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/chronicle/policy', (d) => h.savePolicy({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/chronicle/assign-project', (d) => h.assignProject({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/chronicle/branch-merge-preview', (d) => h.previewBranchMerge({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/chronicle/branch-merge', (d) => h.mergeBranch({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/chronicle/project-link', (d) => h.linkProject(d), 'POST');
   app.api('/api/chronicle/save', (d) => h.saveCard(d), 'POST');
   app.api('/api/chronicle/extract', (d) => h.extractChronicle({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/compact/plan', (d) => h.compactPlan({ ...d, conversationId: convFrom(d) }), 'POST');

@@ -391,8 +391,16 @@ Usage:
         : String(payload.projectKey || payload.workspace || payload.cwd || '').trim();
       let projectKey = '';
       if (sessionUid) {
-        const sr = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-        if (sr?.project_key && sr.project_key !== 'global-unassigned') projectKey = sr.project_key;
+        const sr = db.prepare('SELECT project_key, manual_project_lock FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+        if (sr?.project_key && (sr.project_key !== 'global-unassigned' || Number(sr.manual_project_lock || 0) === 1)) {
+          projectKey = sr.project_key;
+        }
+      }
+      const rawNativeProjId = String(payload.projectId || payload.project_id || process.env.ANTIGRAVITY_PROJECT_ID || '').trim();
+      if (!projectKey && rawNativeProjId && rawNativeProjId !== 'outside-of-project') {
+        const agyKey = rawNativeProjId.startsWith('agy:') ? rawNativeProjId : `agy:${rawNativeProjId}`;
+        const hit = db.prepare('SELECT project_key FROM projects WHERE project_key = ? LIMIT 1').get(agyKey);
+        if (hit?.project_key) projectKey = hit.project_key;
       }
       if (!projectKey && wsPath) {
         try {

@@ -1,5 +1,6 @@
 import { discoverSourceLocations, loadConfig } from '../config.js';
 import { runInTransaction } from '../db.js';
+import { syncNativeProjectsAndAutoLinks } from '../projects.js';
 import { indexAntigravitySessions } from './antigravity.js';
 import { indexClaudeSessions } from './claude.js';
 import { indexCodexSessions } from './codex.js';
@@ -12,6 +13,7 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
     : new Set((cfg.enabledSources || ['agy', 'codex', 'claude']).map((s) => String(s).toLowerCase()));
 
   const results = {};
+  let projectSync = null;
 
   runInTransaction(db, () => {
     if (requested.has('agy') && locations.agy) {
@@ -22,6 +24,14 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
     }
     if (requested.has('claude') && locations.claude) {
       results.claude = indexClaudeSessions(db, locations.claude, cfg, opts);
+    }
+    if (!opts.skipProjectSync) {
+      projectSync = syncNativeProjectsAndAutoLinks(db, cfg, {
+        skipGit: Boolean(opts.skipGit),
+        agyProjectsDir: opts.agyProjectsDir || locations?.agy?.projectsDir,
+        codexHomes: locations?.codex?.home ? [locations.codex.home] : undefined,
+        skipNativeScan: Boolean(opts.locations && !opts.agyProjectsDir && !opts.codexHomes),
+      });
     }
   });
 
@@ -39,6 +49,7 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
     elapsedMs: Date.now() - t0,
     totals,
     bySource: results,
+    projectSync,
     locations,
   };
 }

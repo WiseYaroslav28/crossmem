@@ -5,6 +5,7 @@ import { isPathExcluded } from '../config.js';
 import { upsertProject } from '../db.js';
 import { extractSignalsFromText, upsertSessionSignals } from '../graph.js';
 import { resolveProjectKey } from '../project_key.js';
+import { loadAntigravityNativeProjects } from '../projects.js';
 import { redactText } from '../redactor.js';
 
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -16,11 +17,21 @@ function loadSummariesMap(summariesDbPath) {
   let src = null;
   try {
     src = new DatabaseSync(summariesDbPath, { readOnly: true });
-    const rows = src.prepare(`
-      SELECT conversation_id, title, workspace_uris, last_modified_time,
-             COALESCE(parent_conversation_id, '') AS parent_id
-      FROM conversation_summaries
-    `).all();
+    let rows;
+    try {
+      rows = src.prepare(`
+        SELECT conversation_id, title, workspace_uris, last_modified_time,
+               COALESCE(parent_conversation_id, '') AS parent_id,
+               COALESCE(project_id, '') AS project_id
+        FROM conversation_summaries
+      `).all();
+    } catch {
+      rows = src.prepare(`
+        SELECT conversation_id, title, workspace_uris, last_modified_time,
+               COALESCE(parent_conversation_id, '') AS parent_id
+        FROM conversation_summaries
+      `).all();
+    }
     for (const r of rows) {
       const cid = String(r.conversation_id || '');
       if (!UUID_RE.test(cid)) continue;
@@ -40,6 +51,7 @@ function loadSummariesMap(summariesDbPath) {
         title: String(r.title || '').trim(),
         workspaceUri: wsPath,
         lastModified,
+        projectId: String(r.project_id || '').trim(),
         isSubagent: Boolean(r.parent_id && String(r.parent_id).trim() !== ''),
       });
     }
@@ -143,6 +155,11 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
   if (!location?.brainDir || !fs.existsSync(location.brainDir)) return stats;
 
   const summaries = loadSummariesMap(location.summariesDb);
+  const agyNativeProjects = loadAntigravityNativeProjects({
+    agyProjectsDir: opts.agyProjectsDir || location.projectsDir,
+    cfg,
+    skipGit: Boolean(opts.skipGit),
+  });
   let dirs;
   try {
     dirs = fs.readdirSync(location.brainDir, { withFileTypes: true })
@@ -153,7 +170,7 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
 
   const maxChats = opts.maxChats ? Number(opts.maxChats) : 0;
   const getExisting = db.prepare(
-    'SELECT session_uid, project_key, title, cwd, file_size, mtime_ms, byte_offset, turn_count, is_subagent, started_at, last_activity_at FROM sessions WHERE session_uid = ?'
+    'SELECT session_uid, project_key, title, cwd, file_size, mtime_ms, byte_offset, turn_count, is_subagent, manual_project_lock, started_at, last_activity_at FROM sessions WHERE session_uid = ?'
   );
   const deleteMsgs = db.prepare('DELETE FROM messages WHERE session_uid = ?');
   const deleteSigs = db.prepare('DELETE FROM session_signals WHERE session_uid = ?');
@@ -164,7 +181,7 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       started_at, last_activity_at
     ) VALUES (?, 'agy', ?, ?, ?, ?, ?, 'AntiGravity 2.0 Desktop', '', ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(session_uid) DO UPDATE SET
-      project_key = excluded.project_key,
+      project_key = CASE WHEN sessions.manual_project_lock = 1 THEN sessions.project_key ELSE excluded.project_key END,
       title = excluded.title,
       cwd = excluded.cwd,
       git_branch = excluded.git_branch,
@@ -315,8 +332,32 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       }
 
       const cwd = meta?.workspaceUri || prev?.cwd || '';
-      const projInfo = resolveProjectKey(cwd, { skipGit: Boolean(opts.skipGit) });
-      const projectKey = upsertProject(db, projInfo, cfg);
+      const nativePid = String(meta?.projectId || '').trim();
+      let projInfo;
+      if (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key) {
+        projInfo = { projectKey: prev.project_key, branch: '' };
+      } else if (nativePid && nativePid !== 'outside-of-project') {
+        const nativeProj = agyNativeProjects.get(nativePid);
+        const pathInfo = cwd ? resolveProjectKey(cwd, { skipGit: Boolean(opts.skipGit) }) : null;
+        projInfo = nativeProj
+          ? { ...nativeProj, branch: pathInfo?.branch || '', gitRemoteNorm: nativeProj.gitRemoteNorm || pathInfo?.gitRemoteNorm || '' }
+          : {
+              projectKey: `agy:${nativePid}`,
+              label: pathInfo?.label || nativePid,
+              nativeSource: 'agy',
+              nativeProjectId: nativePid,
+              canonicalPath: pathInfo?.canonicalPath || '',
+              gitRemoteNorm: pathInfo?.gitRemoteNorm || '',
+              branch: pathInfo?.branch || '',
+            };
+      } else if (nativePid === 'outside-of-project') {
+        projInfo = { projectKey: 'global-unassigned', label: 'Global / No Workspace', gitRemoteNorm: '', canonicalPath: '', branch: '' };
+      } else {
+        projInfo = resolveProjectKey(cwd, { skipGit: Boolean(opts.skipGit) });
+      }
+      const projectKey = (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key)
+        ? prev.project_key
+        : upsertProject(db, projInfo, cfg);
 
       let title = meta?.title || prev?.title || '';
       if (!title) {
