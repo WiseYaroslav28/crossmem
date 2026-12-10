@@ -1111,10 +1111,14 @@ function cleanupStaleCodexTempDirs() {
 
 /**
  * Launches Codex Desktop on Windows with `--remote-debugging-port` and ZERO visible console windows:
- *  1) Fast native path (~5 ms, 0 PowerShell, 0 cmd.exe): spawns official MSIX AppExecutionAlias
- *     `%LOCALAPPDATA%\Microsoft\WindowsApps\chatgpt-desktop.exe` (Windows GUI Subsystem).
- *  2) Silent MSIX fallback (if alias is missing): invokes `wscript.exe` running a hidden `.vbs`
- *     via `Invoke-CommandInDesktopPackage` (NO `cmd.exe` flash, NO broken `detached: true` on PowerShell 5.1!).
+ *  1) Standalone non-Store Windows `.exe` (`win32-exe`): spawns GUI exe directly with `windowsHide: false`
+ *     (NEVER `windowsHide: true` on a GUI app — that sets `SW_HIDE` and makes the Electron window invisible!).
+ *  2) Microsoft Store MSIX (`win32-msix`): invokes `wscript.exe //B //NoLogo` running a silent `.vbs`
+ *     via `Invoke-CommandInDesktopPackage` to launch the real `appInfo.exePath` (`app\ChatGPT.exe`) with
+ *     `SW_SHOWNORMAL (1)`.
+ *     IMPORTANT: NEVER launch via the `chatgpt-desktop.exe` AppExecutionAlias — OpenAI's Electron binary
+ *     derives `--user-data-dir` from `argv[0]` basename (`web\chatgpt-desktop` instead of `web\Codex`),
+ *     causing an empty/broken profile and failing to open the user's real Codex session!
  */
 export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, userDataDir = '' }) {
   cleanupStaleCodexTempDirs();
@@ -1125,22 +1129,21 @@ export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, u
     ...(userDataDir ? [`--user-data-dir=${userDataDir}`] : []),
   ];
 
-  // Fast Path 1: Official Windows MSIX AppExecutionAlias (auto-parsed from AppxManifest.xml — pure GUI exe, ~5 ms, zero PowerShell, zero console!)
-  const aliasExe = appInfo?.platform === 'win32-exe'
-    ? (appInfo.exePath && fs.existsSync(appInfo.exePath) ? appInfo.exePath : '')
-    : findCodexExecutionAliasWindows(appInfo);
-  if (aliasExe) {
-    const child = spawn(aliasExe, flags, {
+  // Standalone non-Store Windows `.exe`: direct GUI spawn with windowsHide: false so the window is visible!
+  if (appInfo?.platform === 'win32-exe' && appInfo.exePath && fs.existsSync(appInfo.exePath)) {
+    const child = spawn(appInfo.exePath, flags, {
       detached: true,
-      windowsHide: true,
+      windowsHide: false,
       stdio: 'ignore',
       env: buildScrubbedCodexEnv(userDataDir),
     });
     child.unref?.();
-    return { ok: true, method: 'app-execution-alias', exe: aliasExe, pid: child.pid || 0 };
+    return { ok: true, method: 'win32-exe-direct', exe: appInfo.exePath, pid: child.pid || 0 };
   }
 
-  // Fallback Path 2: Silent VBS inside Invoke-CommandInDesktopPackage (zero cmd.exe console flash!)
+  // Official Microsoft Store MSIX path: Silent VBS inside Invoke-CommandInDesktopPackage
+  // Launches the real dynamically discovered `appInfo.exePath` (`app\ChatGPT.exe`) inside the real MSIX
+  // package context with `SW_SHOWNORMAL (1)` (100% visible GUI window, 0 console flash, real `web\Codex` profile!).
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
   let vbsPath = path.join(tmpBase, `launch-${safePort}.vbs`);
   const cmdLine = `"${appInfo.exePath}" ${flags.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(' ')}`;
@@ -1178,6 +1181,30 @@ export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, u
   return { ok: true, method: 'msix-vbs-silent', vbsPath, pid: psHelper.pid || 0 };
 }
 
+async function bringCodexCdpWindowToFront(port = DEFAULT_CODEX_CDP_PORT) {
+  try {
+    const found = await probeCodexCdp(port);
+    const wsUrl = found?.page?.webSocketDebuggerUrl;
+    if (!wsUrl) return false;
+    await new Promise((resolve) => {
+      const ws = new WebSocket(wsUrl);
+      const t = setTimeout(() => { try { ws.close(); } catch {} resolve(); }, 1500);
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify({ id: 1, method: 'Page.bringToFront', params: {} }));
+      }, { once: true });
+      ws.addEventListener('message', () => {
+        clearTimeout(t);
+        try { ws.close(); } catch {}
+        resolve();
+      }, { once: true });
+      ws.addEventListener('error', () => { clearTimeout(t); resolve(); }, { once: true });
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Fires Codex Desktop startup immediately (non-blocking) so its Electron window begins rendering
  * in parallel with CrossMem Core Daemon warm-up (cuts shortcut perceived launch time by ~4–6 seconds!).
@@ -1185,7 +1212,10 @@ export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, u
 export async function kickOffCodexDesktopWindow(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const existing = await probeCodexCdp(port);
-  if (existing) return { ok: true, alreadyRunningCdp: true, port };
+  if (existing) {
+    await bringCodexCdpWindowToFront(port);
+    return { ok: true, alreadyRunningCdp: true, port };
+  }
 
   const appInfo = discoverCodexDesktopApp();
   if (!appInfo.found) return { ok: false, reason: appInfo.reason || 'not_found' };

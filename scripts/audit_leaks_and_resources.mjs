@@ -75,9 +75,10 @@ async function main() {
     const cliPoolSrc = fs.readFileSync(path.join(CROSSMEM_ROOT, 'src', 'cli_pool.js'), 'utf8');
     assert.ok(cliPoolSrc.includes('--include-default-customizations=false'), 'Missing --include-default-customizations=false in cli_pool.js');
     const launcherSrc = fs.readFileSync(path.join(CROSSMEM_ROOT, 'src', 'codex_launcher.js'), 'utf8');
-    assert.ok(launcherSrc.includes('parseMsixAppExecutionAlias'), 'Missing dynamic AppxManifest alias parser in codex_launcher.js');
+    assert.ok(launcherSrc.includes('windowsHide: false'), 'Direct GUI exe spawn must keep windowsHide: false');
+    assert.ok(!launcherSrc.includes("method: 'app-execution-alias'"), 'Must NEVER launch MSIX Codex via chatgpt-desktop.exe alias');
     assert.ok(!launcherSrc.includes("Command 'cmd.exe'"), 'Visible cmd.exe fallback must remain removed');
-    pass('2. Worker & Launcher Guards', '0-MCP agy worker + dynamic AppxManifest alias + zero-console launcher');
+    pass('2. Worker & Launcher Guards', '0-MCP agy worker + real MSIX app/ChatGPT.exe launcher (no alias/SW_HIDE)');
   } catch (err) {
     fail('2. Worker & Launcher Guards', err);
   }

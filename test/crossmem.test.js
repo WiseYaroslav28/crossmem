@@ -6222,10 +6222,12 @@ test('v1.7.4: Zero-console MSIX launcher, zero-MCP agy CLI worker & instant chat
   const cliPoolSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'cli_pool.js'), 'utf8');
   assert.ok(cliPoolSrc.includes('--include-default-customizations=false'), 'agy CLI worker must disable default MCP customizations');
 
-  // 2. MSIX silent launcher must NEVER use broken detached:true on Windows PowerShell 5.1 or flash cmd.exe
+  // 2. MSIX silent launcher must NEVER use broken detached:true on Windows PowerShell 5.1,
+  // NEVER flash cmd.exe, and NEVER launch MSIX via chatgpt-desktop.exe alias (wrong web\chatgpt-desktop profile + SW_HIDE)!
   const launcherSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'codex_launcher.js'), 'utf8');
-  assert.ok(launcherSrc.includes('chatgpt-desktop.exe'), 'Must support fast native MSIX AppExecutionAlias');
-  assert.ok(launcherSrc.includes('wscript.exe'), 'Fallback MSIX launcher must use silent GUI wscript.exe instead of cmd.exe');
+  assert.ok(launcherSrc.includes('wscript.exe'), 'MSIX launcher must use silent GUI wscript.exe instead of cmd.exe');
+  assert.ok(launcherSrc.includes('windowsHide: false'), 'Direct GUI exe spawn must keep window visible (windowsHide: false)');
+  assert.ok(!launcherSrc.includes("method: 'app-execution-alias'"), 'Must NEVER launch MSIX Codex via chatgpt-desktop.exe AppExecutionAlias (creates wrong web/chatgpt-desktop profile)');
   assert.ok(!launcherSrc.includes("Command 'cmd.exe'"), 'Must never invoke visible cmd.exe inside Invoke-CommandInDesktopPackage');
 
   // 3. Codex Topbar bundle must show instant loading state on chat switch (zero stale numbers)
