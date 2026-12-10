@@ -10,6 +10,7 @@ import {
   DEFAULT_CODEX_CDP_PORT,
   discoverCodexDesktopApp,
   launchCodexWithTopbar,
+  probeCodexCdp,
 } from './codex_launcher.js';
 import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
 import { getPaths, loadConfig } from './config.js';
@@ -28,6 +29,90 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 export const DEFAULT_CORE_DAEMON_PORT = DEFAULT_WEBUI_PORT; // 39229 — single canonical CrossMem Core port
+const DEFAULT_LEASE_TTL_MS = 90_000;
+const DEFAULT_IDLE_GRACE_MS = 50_000;
+const DEFAULT_WATCHDOG_INTERVAL_MS = 10_000;
+const BOOT_LOCK_STALE_MS = 12_000;
+
+/**
+ * Checks whether an OS process with the given numeric PID is currently alive.
+ */
+export function isPidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+/**
+ * Best-effort identification of the IDE / host launching a stdio MCP server.
+ */
+export function detectMcpClientKind(env = process.env) {
+  if (env.CROSSMEM_CLIENT_KIND) return String(env.CROSSMEM_CLIENT_KIND).trim().slice(0, 40);
+  if (env.CODEX_THREAD_ID || env.CODEX_HOME || env.OPENAI_CODEX || env.CODEX_SANDBOX) return 'mcp-codex';
+  if (env.CLAUDE_CODE || env.CLAUDE_DESKTOP || env.ANTHROPIC_CLAUDE || env.CLAUDECODE) return 'mcp-claude';
+  if (env.ANTIGRAVITY_VERSION || env.AGY_SESSION_ID || env.GEMINI_CLI || env.ANTIGRAVITY_IDE) return 'mcp-agy';
+  return 'mcp-stdio';
+}
+
+function getBootLockPath(port = DEFAULT_CORE_DAEMON_PORT) {
+  const { locksDir } = getPaths();
+  fs.mkdirSync(locksDir, { recursive: true });
+  return path.join(locksDir, `core-daemon-${Number(port) || DEFAULT_CORE_DAEMON_PORT}.boot.lock`);
+}
+
+function tryAcquireBootLock(port = DEFAULT_CORE_DAEMON_PORT) {
+  const lockPath = getBootLockPath(port);
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const payload = JSON.stringify({ pid: process.pid, ts: Date.now(), port, token }) + '\n';
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try { fs.writeFileSync(fd, payload, 'utf8'); } finally { fs.closeSync(fd); }
+      return { acquired: true, lockPath, token };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        return { acquired: false, lockPath, error: String(err?.message || err) };
+      }
+      // Check if an existing lock is stale (dead PID or older than BOOT_LOCK_STALE_MS)
+      let stale = false;
+      try {
+        const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+        const ageMs = Date.now() - Number(raw?.ts || 0);
+        const ownerAlive = Number(raw?.pid) > 0 ? isPidAlive(raw.pid) : false;
+        if (ageMs > BOOT_LOCK_STALE_MS || (!ownerAlive && ageMs > 1500)) stale = true;
+      } catch {
+        try {
+          const st = fs.statSync(lockPath);
+          if ((Date.now() - st.mtimeMs) > BOOT_LOCK_STALE_MS) stale = true;
+        } catch {
+          stale = true;
+        }
+      }
+      if (stale) {
+        try { fs.unlinkSync(lockPath); } catch {}
+        continue;
+      }
+      return { acquired: false, lockPath };
+    }
+  }
+  return { acquired: false, lockPath };
+}
+
+function releaseBootLock(lock) {
+  if (!lock?.acquired || !lock.lockPath) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(lock.lockPath, 'utf8'));
+    if (raw?.token === lock.token) fs.unlinkSync(lock.lockPath);
+  } catch {
+    try { fs.unlinkSync(lock.lockPath); } catch {}
+  }
+}
 
 function getDaemonLockPath() {
   const { locksDir } = getPaths();
@@ -89,30 +174,213 @@ export async function getCoreDaemonStatus(port = DEFAULT_CORE_DAEMON_PORT) {
 /**
  * Ensures the single shared CrossMem Core Daemon is running on `127.0.0.1:<port>`
  * (reuses existing resident daemon if already up — zero duplicate background servers!).
+ * Uses an OS-atomic boot lockfile so simultaneous launches across AntiGravity, Codex,
+ * and Claude never race or spawn duplicate processes.
  */
 export async function ensureCoreDaemonRunning(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CORE_DAEMON_PORT;
+  const timeoutMs = Math.max(1500, Number(opts.timeoutMs || 8000));
+  const deadline = Date.now() + timeoutMs;
+
   const existing = await getCoreDaemonStatus(port);
   if (existing.running) {
     return { ok: true, alreadyRunning: true, ...existing };
   }
 
-  const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
-  const child = spawn(process.execPath, [binScript, 'daemon', 'run', '--port', String(port)], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    env: { ...process.env },
-  });
-  child.unref();
-
-  const deadline = Date.now() + Number(opts.timeoutMs || 7000);
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 200));
-    const st = await getCoreDaemonStatus(port);
-    if (st.running) return { ok: true, alreadyRunning: false, spawnedPid: child.pid, ...st };
+  let lock = tryAcquireBootLock(port);
+  if (!lock.acquired) {
+    // Another IDE / CLI process is booting the single shared daemon right now — yield and wait for it.
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      const st = await getCoreDaemonStatus(port);
+      if (st.running) return { ok: true, alreadyRunning: true, awaitedPeer: true, ...st };
+      // If peer finished or failed and released the lock, try acquiring once to recover.
+      lock = tryAcquireBootLock(port);
+      if (lock.acquired) break;
+    }
+    if (!lock.acquired) {
+      const finalSt = await getCoreDaemonStatus(port);
+      if (finalSt.running) return { ok: true, alreadyRunning: true, awaitedPeer: true, ...finalSt };
+      return { ok: false, port, error: `CrossMem Core Daemon did not start on 127.0.0.1:${port} while waiting for peer boot.` };
+    }
   }
-  return { ok: false, port, error: `CrossMem Core Daemon did not start on 127.0.0.1:${port} within timeout.` };
+
+  try {
+    // Double-check after acquiring boot lock
+    const recheck = await getCoreDaemonStatus(port);
+    if (recheck.running) {
+      return { ok: true, alreadyRunning: true, ...recheck };
+    }
+
+    const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
+    const spawnArgs = [binScript, 'daemon', 'run', '--port', String(port)];
+    if (opts.autoShutdown === false) spawnArgs.push('--no-auto-shutdown');
+    if (Number.isFinite(Number(opts.idleGraceMs)) && Number(opts.idleGraceMs) > 0) {
+      spawnArgs.push('--idle-ms', String(Math.round(Number(opts.idleGraceMs))));
+    }
+    if (Number.isFinite(Number(opts.watchdogIntervalMs)) && Number(opts.watchdogIntervalMs) > 0) {
+      spawnArgs.push('--watchdog-ms', String(Math.round(Number(opts.watchdogIntervalMs))));
+    }
+    const child = spawn(process.execPath, spawnArgs, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, ...(opts.env || {}) },
+    });
+    child.unref();
+
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      const st = await getCoreDaemonStatus(port);
+      if (st.running) return { ok: true, alreadyRunning: false, spawnedPid: child.pid, ...st };
+    }
+    return { ok: false, port, error: `CrossMem Core Daemon did not start on 127.0.0.1:${port} within timeout.` };
+  } finally {
+    releaseBootLock(lock);
+  }
+}
+
+/**
+ * Multi-IDE Lease Client:
+ * - Automatically ensures the external CrossMem Core Daemon is up on demand (zero OS autorun)
+ * - Registers this IDE / MCP process PID as an active lease holder
+ * - Renews lease on a lightweight heartbeat (~25s); if another IDE's OS Job Object terminated
+ *   the shared daemon while this IDE is still open, automatically respawns it on the next tick!
+ * - Cleanly releases the lease on `stop()` so the daemon auto-exits when the last IDE closes.
+ */
+export function startCoreDaemonLeaseClient(opts = {}) {
+  const port = Number(opts.port) || DEFAULT_CORE_DAEMON_PORT;
+  const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
+  const clientKind = String(opts.clientKind || detectMcpClientKind()).trim().slice(0, 48) || 'mcp-stdio';
+  const host = String(opts.host || '').trim().slice(0, 32);
+  const pid = Number(opts.pid) || process.pid;
+  const clientId = String(opts.clientId || `${clientKind}:${pid}:${crypto.randomBytes(4).toString('hex')}`);
+  const heartbeatMs = Math.max(100, Number(opts.heartbeatMs || 25_000));
+  const ttlMs = Math.max(heartbeatMs * 2 + 500, Number(opts.ttlMs || DEFAULT_LEASE_TTL_MS));
+  const autoRespawn = opts.autoRespawn !== false;
+  const log = typeof opts.log === 'function' ? opts.log : () => {};
+
+  const state = {
+    clientId,
+    clientKind,
+    pid,
+    port,
+    active: false,
+    daemonPid: 0,
+    activeLeases: 0,
+    respawns: 0,
+    lastHeartbeatAt: 0,
+    lastError: '',
+  };
+
+  let stopped = false;
+  let inFlight = null;
+  let timer = null;
+
+  async function postLeaseOnce() {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 2200);
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/api/daemon/lease`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, pid, kind: clientKind, host, ttlMs }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      if (!r.ok) return { ok: false, status: r.status };
+      const data = await r.json().catch(() => null);
+      if (data && data.ok) {
+        state.active = true;
+        state.daemonPid = Number(data.daemonPid || 0);
+        state.activeLeases = Number(data.activeLeases || 1);
+        state.lastHeartbeatAt = Date.now();
+        state.lastError = '';
+        return { ok: true, ...data };
+      }
+      return { ok: false, status: r.status };
+    } catch (err) {
+      clearTimeout(t);
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  async function heartbeatNow({ isHeartbeat = false } = {}) {
+    if (stopped) return { ok: false, stopped: true };
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      try {
+        const direct = await postLeaseOnce();
+        if (direct.ok) return direct;
+
+        if (isHeartbeat && !autoRespawn) {
+          state.active = false;
+          state.lastError = direct.error || `HTTP ${direct.status || 'unreachable'}`;
+          return direct;
+        }
+
+        const ensured = await ensureCoreDaemonRunning({
+          port,
+          binScript,
+          idleGraceMs: opts.idleGraceMs,
+          watchdogIntervalMs: opts.watchdogIntervalMs,
+          autoShutdown: opts.autoShutdown,
+          env: opts.env,
+          timeoutMs: opts.timeoutMs,
+        });
+        if (!ensured.ok || stopped) {
+          state.active = false;
+          state.lastError = ensured.error || 'daemon_start_failed';
+          return { ok: false, error: state.lastError };
+        }
+        if (isHeartbeat && !ensured.alreadyRunning) {
+          state.respawns += 1;
+          log(`[CrossMem Core] Respawned external daemon on 127.0.0.1:${port} (pid=${ensured.pid || ensured.spawnedPid || '?'}).`);
+        }
+        const registered = await postLeaseOnce();
+        if (!registered.ok) {
+          state.active = false;
+          state.lastError = registered.error || 'lease_register_failed';
+        }
+        return registered;
+      } finally {
+        inFlight = null;
+      }
+    })();
+    return inFlight;
+  }
+
+  const ready = heartbeatNow({ isHeartbeat: false }).catch(() => ({ ok: false }));
+
+  timer = setInterval(() => {
+    if (!stopped) void heartbeatNow({ isHeartbeat: true }).catch(() => {});
+  }, heartbeatMs);
+  timer.unref?.();
+
+  async function stop() {
+    if (stopped) return { ok: true, alreadyStopped: true };
+    stopped = true;
+    if (timer) { clearInterval(timer); timer = null; }
+    state.active = false;
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 900);
+      await fetch(`http://127.0.0.1:${port}/api/daemon/lease/${encodeURIComponent(clientId)}`, {
+        method: 'DELETE',
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+    } catch {}
+    return { ok: true, clientId };
+  }
+
+  return {
+    clientId,
+    ready,
+    heartbeatNow: () => heartbeatNow({ isHeartbeat: true }),
+    stop,
+    getState: () => ({ ...state }),
+  };
 }
 
 /**
@@ -201,12 +469,107 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   const log = typeof opts.log === 'function' ? opts.log : () => {};
 
   const bridgesByHost = new Map();
-  let codexSession = null; // { port, stop, appInfo, attachedAt }
+  const leases = new Map(); // clientId -> { clientId, pid, kind, host, registeredAt, lastHeartbeatAt, ttlMs }
+  const autoShutdown = opts.autoShutdown !== false && process.env.CROSSMEM_DAEMON_AUTO_SHUTDOWN !== '0';
+  const idleGraceMs = Math.max(200, Number(opts.idleGraceMs ?? process.env.CROSSMEM_DAEMON_IDLE_MS ?? DEFAULT_IDLE_GRACE_MS));
+  const watchdogIntervalMs = Math.max(50, Number(opts.watchdogIntervalMs ?? process.env.CROSSMEM_DAEMON_WATCHDOG_MS ?? DEFAULT_WATCHDOG_INTERVAL_MS));
+
+  let codexSession = null; // { token, port, stop, isConnected, hotReload, appInfo, attachedAt }
   let agyUpdateCache = { checkedAt: 0, state: null };
   let bgUpdateTimer = null;
   let initialUpdateTimer = null;
+  let idleWatchdogTimer = null;
+  let codexAutoProbeTimer = null;
+  let lastActiveAt = startedAt;
   let closing = false;
   let webuiHandle = null;
+
+  function pruneDeadLeases() {
+    const now = Date.now();
+    for (const [id, entry] of leases.entries()) {
+      const expired = (now - entry.lastHeartbeatAt) > entry.ttlMs;
+      const deadPid = entry.pid > 0 && !isPidAlive(entry.pid);
+      if (expired || deadPid) {
+        leases.delete(id);
+      }
+    }
+  }
+
+  function listActiveLeases() {
+    pruneDeadLeases();
+    const now = Date.now();
+    return Array.from(leases.values()).map((e) => ({
+      clientId: e.clientId,
+      pid: e.pid,
+      kind: e.kind,
+      host: e.host,
+      ageSec: Math.max(0, Math.round((now - e.registeredAt) / 1000)),
+      lastHeartbeatSecAgo: Math.max(0, Math.round((now - e.lastHeartbeatAt) / 1000)),
+    }));
+  }
+
+  function isCodexSessionConnected() {
+    if (!codexSession) return false;
+    return typeof codexSession.isConnected === 'function' ? Boolean(codexSession.isConnected()) : true;
+  }
+
+  async function attachOrLaunchCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '' } = {}) {
+    if (codexSession && codexSession.port === cdpPort && !restart && isCodexSessionConnected()) {
+      return {
+        ok: true,
+        alreadyAttached: true,
+        port: cdpPort,
+        daemonPort: actualPort,
+      };
+    }
+    if (codexSession) {
+      try { codexSession.stop?.(); } catch {}
+      codexSession = null;
+    }
+    const sessionToken = crypto.randomBytes(6).toString('hex');
+    const onDisconnected = () => {
+      if (codexSession && codexSession.token === sessionToken) {
+        codexSession = null;
+        log(`[CrossMem Core] Codex Desktop CDP on 127.0.0.1:${cdpPort} closed — released Codex session.`);
+      }
+    };
+    const resAttach = attachOnly
+      ? await attachCodexCdpTopbar({
+          port: cdpPort,
+          hostSource: 'codex',
+          db,
+          dbPath,
+          log,
+          exitWhenClosed: false,
+          onDisconnected,
+          disableAutoUpdate: true,
+        })
+      : await launchCodexWithTopbar({
+          port: cdpPort,
+          restart: Boolean(restart),
+          userDataDir: userDataDir || '',
+          db,
+          dbPath,
+          log,
+          exitWhenClosed: false,
+          onDisconnected,
+          disableCliBroker: true,
+          disableAutoUpdate: true,
+        });
+    if (resAttach?.ok) {
+      lastActiveAt = Date.now();
+      codexSession = {
+        token: sessionToken,
+        port: cdpPort,
+        stop: resAttach.stop,
+        isConnected: resAttach.isConnected,
+        hotReload: resAttach.hotReload,
+        appInfo: resAttach.appInfo || discoverCodexDesktopApp(),
+        attachedAt: Date.now(),
+      };
+    }
+    return { ...resAttach, daemonPort: actualPort };
+  }
 
   const getHostBridge = (db, dbPath, hostSource = 'codex') => {
     const k = (hostSource === 'agy' || hostSource === 'claude') ? hostSource : 'codex';
@@ -242,6 +605,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   async function extraRouteHandler({ req, res, method, pathname, urlObj, db, dbPath, readJsonBody, sendJson, broadcastEvent }) {
     if (method === 'GET' && pathname === '/api/daemon/health') {
       const cfg = loadConfig();
+      const activeList = listActiveLeases();
+      const sseClients = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
+      const codexConnected = isCodexSessionConnected();
       sendJson(res, 200, {
         ok: true,
         daemon: 'crossmem-core',
@@ -250,9 +616,91 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         version: getCurrentCrossmemVersion(),
         uptimeSec: Math.round((Date.now() - startedAt) / 1000),
         codexAttached: Boolean(codexSession),
+        codexConnected,
         codexPort: codexSession?.port || 0,
+        activeLeases: activeList.length,
+        leases: activeList,
+        sseClients,
+        autoShutdown,
+        idleGraceMs,
+        idleForSec: Math.max(0, Math.round((Date.now() - lastActiveAt) / 1000)),
         updateState: getCachedUpdateState(cfg),
         antigravityFeatures: agyUpdateCache.state || detectAntigravityFeaturesInstalled(cfg),
+      });
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/daemon/leases') {
+      const activeList = listActiveLeases();
+      const sseClients = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
+      sendJson(res, 200, {
+        ok: true,
+        daemonPid: process.pid,
+        activeLeases: activeList.length,
+        leases: activeList,
+        codexAttached: Boolean(codexSession),
+        codexConnected: isCodexSessionConnected(),
+        sseClients,
+        autoShutdown,
+        idleGraceMs,
+        lastActiveAt,
+        idleForSec: Math.max(0, Math.round((Date.now() - lastActiveAt) / 1000)),
+      });
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/daemon/lease') {
+      const body = await readJsonBody(req);
+      const pid = Math.max(0, Number(body?.pid) || 0);
+      const kind = String(body?.kind || 'client').trim().slice(0, 48) || 'client';
+      const host = String(body?.host || '').trim().slice(0, 32);
+      const clientId = String(body?.clientId || `${kind}:${pid || 'anon'}`).trim().slice(0, 96);
+      if (!clientId) { sendJson(res, 400, { ok: false, error: 'clientId is required' }); return true; }
+      const ttlMs = Math.max(1000, Math.min(600_000, Number(body?.ttlMs) || DEFAULT_LEASE_TTL_MS));
+      const now = Date.now();
+      const prev = leases.get(clientId);
+      const entry = {
+        clientId,
+        pid,
+        kind,
+        host,
+        registeredAt: prev?.registeredAt || now,
+        lastHeartbeatAt: now,
+        ttlMs,
+      };
+      leases.set(clientId, entry);
+      lastActiveAt = now;
+      pruneDeadLeases();
+      sendJson(res, 200, {
+        ok: true,
+        lease: entry,
+        activeLeases: leases.size,
+        daemonPid: process.pid,
+      });
+      return true;
+    }
+
+    if (method === 'DELETE' && (pathname === '/api/daemon/lease' || pathname.startsWith('/api/daemon/lease/'))) {
+      let clientId = '';
+      if (pathname.startsWith('/api/daemon/lease/')) {
+        clientId = decodeURIComponent(pathname.slice('/api/daemon/lease/'.length));
+      } else {
+        clientId = urlObj.searchParams.get('clientId') || '';
+        if (!clientId) {
+          const body = await readJsonBody(req).catch(() => ({}));
+          clientId = String(body?.clientId || '');
+        }
+      }
+      clientId = clientId.trim();
+      const removed = clientId ? leases.delete(clientId) : false;
+      pruneDeadLeases();
+      if (removed) lastActiveAt = Date.now();
+      sendJson(res, 200, {
+        ok: true,
+        clientId,
+        removed,
+        activeLeases: leases.size,
+        daemonPid: process.pid,
       });
       return true;
     }
@@ -328,53 +776,12 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const body = await readJsonBody(req);
       const cdpPort = Number(body?.port) || DEFAULT_CODEX_CDP_PORT;
       const attachOnly = pathname === '/api/codex/attach' || Boolean(body?.attachOnly);
-      if (codexSession && codexSession.port === cdpPort && !body?.restart) {
-        sendJson(res, 200, {
-          ok: true,
-          alreadyAttached: true,
-          port: cdpPort,
-          daemonPort: actualPort,
-        });
-        return true;
-      }
-      if (codexSession) {
-        try { codexSession.stop?.(); } catch {}
-        codexSession = null;
-      }
-      const resAttach = attachOnly
-        ? await attachCodexCdpTopbar({
-            port: cdpPort,
-            hostSource: 'codex',
-            db,
-            dbPath,
-            log,
-            exitWhenClosed: false,
-            disableAutoUpdate: true,
-          })
-        : await launchCodexWithTopbar({
-            port: cdpPort,
-            restart: Boolean(body?.restart),
-            userDataDir: body?.userDataDir || '',
-            db,
-            dbPath,
-            log,
-            exitWhenClosed: false,
-            disableCliBroker: true,
-            disableAutoUpdate: true,
-          });
-      if (resAttach?.ok) {
-        codexSession = {
-          port: cdpPort,
-          stop: resAttach.stop,
-          hotReload: resAttach.hotReload,
-          appInfo: resAttach.appInfo || discoverCodexDesktopApp(),
-          attachedAt: Date.now(),
-        };
-      }
-      sendJson(res, resAttach?.ok ? 200 : 400, {
-        ...resAttach,
-        daemonPort: actualPort,
+      const resAttach = await attachOrLaunchCodexSession(db, dbPath, cdpPort, {
+        attachOnly,
+        restart: Boolean(body?.restart),
+        userDataDir: body?.userDataDir || '',
       });
+      sendJson(res, resAttach?.ok ? 200 : 400, resAttach);
       return true;
     }
 
@@ -426,6 +833,49 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     try { syncBundledCrossmemSkills(); } catch {}
   }
 
+  // Self-healing Codex Desktop auto-attach: if Codex is already running with CDP (e.g. daemon respawned),
+  // automatically re-attach the CrossMem Topbar without requiring the user to re-click the shortcut.
+  if (opts.disableCodexAutoAttach !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && !process.env.CROSSMEM_HOME) {
+    codexAutoProbeTimer = setTimeout(async () => {
+      if (closing || codexSession) return;
+      try {
+        const found = await probeCodexCdp(DEFAULT_CODEX_CDP_PORT);
+        if (found && !closing && !codexSession) {
+          const attached = await attachOrLaunchCodexSession(webuiHandle.db, webuiHandle.dbPath, DEFAULT_CODEX_CDP_PORT, { attachOnly: true });
+          if (attached?.ok) {
+            log(`[CrossMem Core] Auto-attached Topbar to running Codex CDP on 127.0.0.1:${DEFAULT_CODEX_CDP_PORT}.`);
+          }
+        }
+      } catch {}
+    }, 1200);
+    codexAutoProbeTimer.unref?.();
+  }
+
+  // Zero-idle / Multi-IDE auto-shutdown watchdog:
+  // Keeps daemon alive while ANY IDE lease (AntiGravity/Codex/Claude), Codex CDP session,
+  // Web UI SSE tab, or recent HTTP traffic is active; exits cleanly after idleGraceMs when ALL close!
+  if (autoShutdown) {
+    idleWatchdogTimer = setInterval(() => {
+      if (closing) return;
+      pruneDeadLeases();
+      const now = Date.now();
+      const codexAlive = isCodexSessionConnected();
+      const sseCount = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
+      if (leases.size > 0 || codexAlive || sseCount > 0) {
+        lastActiveAt = now;
+        return;
+      }
+      const lastHttpAt = typeof webuiHandle?.getLastHttpActivityAt === 'function' ? webuiHandle.getLastHttpActivityAt() : 0;
+      const effectiveLastActiveAt = Math.max(lastActiveAt, lastHttpAt);
+      const idleMs = now - effectiveLastActiveAt;
+      if (idleMs >= idleGraceMs) {
+        log(`[CrossMem Core] No active IDE leases, Codex CDP sessions, or Web UI clients for ${Math.round(idleMs / 1000)}s — shutting down cleanly.`);
+        void shutdown();
+      }
+    }, watchdogIntervalMs);
+    idleWatchdogTimer.unref?.();
+  }
+
   // Centralized hourly update loop (both CrossMem + AntiGravity Features status!)
   if (opts.disableAutoUpdate !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
     initialUpdateTimer = setTimeout(() => {
@@ -443,6 +893,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     closing = true;
     if (initialUpdateTimer) clearTimeout(initialUpdateTimer);
     if (bgUpdateTimer) clearInterval(bgUpdateTimer);
+    if (idleWatchdogTimer) clearInterval(idleWatchdogTimer);
+    if (codexAutoProbeTimer) clearTimeout(codexAutoProbeTimer);
+    leases.clear();
     try { codexSession?.stop?.(); } catch {}
     codexSession = null;
     for (const b of bridgesByHost.values()) {

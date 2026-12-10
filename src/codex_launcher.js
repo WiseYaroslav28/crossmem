@@ -1128,16 +1128,27 @@ export async function attachCodexCdpTopbar(opts = {}) {
   }
 
   // Lightweight self-healing watchdog (re-attaches on reload/window change + hot-reinjects if CrossMem updated on disk!)
+  let missedReconnects = 0;
+  const maxMissedReconnects = Math.max(1, Number(opts.maxMissedReconnects || 3));
   watchdogTimer = setInterval(async () => {
     if (stopped) return;
     try {
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         const ok = await connectOnce();
-        if (!ok && opts.exitWhenClosed) {
-          stop();
-          if (typeof opts.onExit === 'function') opts.onExit();
+        if (ok) {
+          missedReconnects = 0;
+        } else {
+          missedReconnects += 1;
+          if (opts.exitWhenClosed) {
+            stop();
+            if (typeof opts.onExit === 'function') opts.onExit();
+          } else if (typeof opts.onDisconnected === 'function' && missedReconnects >= maxMissedReconnects) {
+            stop();
+            opts.onDisconnected();
+          }
         }
       } else {
+        missedReconnects = 0;
         const curSig = readFileSig();
         if (curSig !== lastFileSig) {
           await hotReloadIfBundleChanged(true);
@@ -1189,7 +1200,13 @@ export async function attachCodexCdpTopbar(opts = {}) {
     bridge.close();
   }
 
-  return { ok: true, port, stop, hotReload: () => hotReloadIfBundleChanged(true) };
+  return {
+    ok: true,
+    port,
+    stop,
+    isConnected: () => Boolean(!stopped && ws && ws.readyState === WebSocket.OPEN),
+    hotReload: () => hotReloadIfBundleChanged(true),
+  };
 }
 
 /**

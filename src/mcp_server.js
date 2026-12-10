@@ -67,6 +67,11 @@ import { readSessionTurns, searchMemory } from './search.js';
 import { readLiveCodexActiveRoute } from './hud.js';
 import { readCodexLiveQuota } from './quota.js';
 import {
+  DEFAULT_CORE_DAEMON_PORT,
+  detectMcpClientKind,
+  startCoreDaemonLeaseClient,
+} from './core_daemon.js';
+import {
   applyCrossmemUpdate,
   checkCrossmemUpdate,
   getCachedUpdateState,
@@ -95,7 +100,7 @@ function readPackageVersion() {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.7.0';
+  return '1.7.1';
 }
 
 export const CROSSMEM_VERSION = readPackageVersion();
@@ -1657,12 +1662,36 @@ export async function startStdioMcpServer(opts = {}) {
   if (!process.env.CROSSMEM_HOME && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && opts.skipSkillSync !== true) {
     try { syncBundledCrossmemSkills(); } catch {}
   }
-  const cleanup = () => {
+  // Demand-driven Multi-IDE Core Daemon lease:
+  // Any IDE MCP server (AntiGravity, Codex, Claude) wakes ONE external CrossMem Core Daemon on demand,
+  // holds a live PID lease with heartbeat & self-healing respawn, and releases it cleanly on IDE exit.
+  let daemonLease = null;
+  const shouldUseCoreDaemon = opts.disableCoreDaemon !== true
+    && process.env.CROSSMEM_NO_DAEMON !== '1'
+    && (!process.env.CROSSMEM_HOME || opts.enableCoreDaemon === true || process.env.CROSSMEM_ENABLE_DAEMON === '1');
+  if (shouldUseCoreDaemon) {
+    try {
+      daemonLease = startCoreDaemonLeaseClient({
+        port: Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT || DEFAULT_CORE_DAEMON_PORT),
+        binScript: BIN_SCRIPT_PATH,
+        clientKind: opts.clientKind || detectMcpClientKind(),
+        host: opts.host || '',
+        autoRespawn: true,
+        ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
+        ...(opts.idleGraceMs ? { idleGraceMs: opts.idleGraceMs } : {}),
+      });
+    } catch {}
+  }
+  let cleaningUp = false;
+  const cleanup = async () => {
+    if (cleaningUp) return;
+    cleaningUp = true;
+    try { await daemonLease?.stop?.(); } catch {}
     try { stopHotCliBroker(); } catch {}
     try { db.close(); } catch {}
     process.exit(0);
   };
-  process.on('SIGINT', cleanup);
-  process.on('SIGTERM', cleanup);
-  process.stdin.on('end', cleanup);
+  process.on('SIGINT', () => { void cleanup(); });
+  process.on('SIGTERM', () => { void cleanup(); });
+  process.stdin.on('end', () => { void cleanup(); });
 }

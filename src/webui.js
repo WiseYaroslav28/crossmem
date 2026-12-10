@@ -184,6 +184,7 @@ export function createWebUiServer(opts = {}) {
 
   // Event-driven SSE push (zero polling, 0% idle CPU): pushes live DB updates from SQLite WAL writes
   const sseClients = new Set();
+  let lastHttpActivityAt = 0;
   const broadcastEvent = (evName, payload = {}) => {
     if (!sseClients.size) return;
     const frame = `event: ${evName}\ndata: ${JSON.stringify({ ts: Date.now(), ...payload })}\n\n`;
@@ -244,6 +245,9 @@ export function createWebUiServer(opts = {}) {
       return sendJson(res, 400, { ok: false, error: 'Invalid URL' });
     }
     const pathname = urlObj.pathname;
+    if (pathname !== '/api/daemon/health' && !pathname.startsWith('/api/daemon/lease') && pathname !== '/api/daemon/stop') {
+      lastHttpActivityAt = Date.now();
+    }
 
     try {
       if (typeof opts.extraRouteHandler === 'function') {
@@ -1062,7 +1066,13 @@ export function createWebUiServer(opts = {}) {
     }
   });
 
-  return { server, db, dbPath };
+  return {
+    server,
+    db,
+    dbPath,
+    getSseClientCount: () => sseClients.size,
+    getLastHttpActivityAt: () => lastHttpActivityAt,
+  };
 }
 
 export async function startWebUiServer(opts = {}) {

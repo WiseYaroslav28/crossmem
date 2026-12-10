@@ -160,8 +160,11 @@ export { readCodexLiveQuota } from './quota.js';
 export {
   callCoreDaemonBridge,
   DEFAULT_CORE_DAEMON_PORT,
+  detectMcpClientKind,
   ensureCoreDaemonRunning,
   getCoreDaemonStatus,
+  isPidAlive,
+  startCoreDaemonLeaseClient,
   startCrossmemCoreDaemon,
   stopCoreDaemon,
 } from './core_daemon.js';

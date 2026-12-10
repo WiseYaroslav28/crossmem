@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -5764,6 +5765,222 @@ test('v1.7.0-beta.18: 1-in-1 5-tab Settings backend (Chat prefs, BM25/Graph/ONNX
     assert.ok(bundle.includes('data-module-key'));
   } finally {
     db.close();
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('Core Daemon Multi-IDE lease registry, dead-PID reaping & zero-client auto-shutdown', async () => {
+  const {
+    startCrossmemCoreDaemon,
+    getCoreDaemonStatus,
+  } = await import('../src/index.js');
+
+  const tmp = makeTmpDir('crossmem-daemon-lease-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  let shutdownCalled = false;
+  let daemon = null;
+
+  try {
+    daemon = await startCrossmemCoreDaemon({
+      port: 0,
+      dbPath: path.join(tmp, 'memory.db'),
+      autoShutdown: true,
+      idleGraceMs: 420,
+      watchdogIntervalMs: 80,
+      disableCliBroker: true,
+      disableAutoUpdate: true,
+      disableCodexAutoAttach: true,
+      skipSkillSync: true,
+      onShutdown: () => { shutdownCalled = true; },
+    });
+    const base = daemon.url;
+
+    // Register 2 live IDE leases (AntiGravity + Codex) and 1 dead-PID lease
+    const rAgy = await fetch(`${base}/api/daemon/lease`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: 'agy-1', pid: process.pid, kind: 'antigravity-features', ttlMs: 10_000 }),
+    }).then((r) => r.json());
+    assert.equal(rAgy.ok, true);
+    assert.equal(rAgy.activeLeases, 1);
+
+    const rCodex = await fetch(`${base}/api/daemon/lease`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: 'codex-1', pid: process.pid, kind: 'mcp-codex', ttlMs: 10_000 }),
+    }).then((r) => r.json());
+    assert.equal(rCodex.ok, true);
+    assert.equal(rCodex.activeLeases, 2);
+
+    // Dead PID lease is pruned immediately
+    const rDead = await fetch(`${base}/api/daemon/lease`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: 'ghost-1', pid: 99999991, kind: 'mcp-claude', ttlMs: 10_000 }),
+    }).then((r) => r.json());
+    assert.equal(rDead.ok, true);
+    assert.equal(rDead.activeLeases, 2);
+
+    // Wait longer than idleGraceMs -> daemon MUST stay alive while 2 leases exist
+    await new Promise((r) => setTimeout(r, 560));
+    assert.equal(shutdownCalled, false);
+    const stBoth = await getCoreDaemonStatus(daemon.port);
+    assert.equal(stBoth.running, true);
+    assert.equal(stBoth.activeLeases, 2);
+
+    // Close AntiGravity (release agy-1) -> Codex still holds lease -> daemon MUST stay alive!
+    const delAgy = await fetch(`${base}/api/daemon/lease/agy-1`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(delAgy.ok, true);
+    assert.equal(delAgy.removed, true);
+    assert.equal(delAgy.activeLeases, 1);
+
+    await new Promise((r) => setTimeout(r, 560));
+    assert.equal(shutdownCalled, false);
+    const stCodexOnly = await getCoreDaemonStatus(daemon.port);
+    assert.equal(stCodexOnly.running, true);
+    assert.equal(stCodexOnly.activeLeases, 1);
+
+    // Close Codex (release codex-1) -> 0 active clients -> daemon auto-shuts down cleanly!
+    const delCodex = await fetch(`${base}/api/daemon/lease/codex-1`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(delCodex.ok, true);
+    assert.equal(delCodex.activeLeases, 0);
+
+    const deadline = Date.now() + 2500;
+    while (!shutdownCalled && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.equal(shutdownCalled, true, 'Core Daemon should auto-shutdown cleanly once all IDE leases close');
+    const stAfter = await getCoreDaemonStatus(daemon.port);
+    assert.equal(stAfter.running, false);
+    daemon = null;
+  } finally {
+    if (daemon && !shutdownCalled) {
+      try { await daemon.shutdown(); } catch {}
+    }
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('Core Daemon concurrent multi-IDE boot lock, self-healing respawn & clean auto-exit', async () => {
+  const {
+    ensureCoreDaemonRunning,
+    getCoreDaemonStatus,
+    startCoreDaemonLeaseClient,
+    stopCoreDaemon,
+  } = await import('../src/index.js');
+
+  const tmp = makeTmpDir('crossmem-daemon-spawn-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+
+  // Pick a guaranteed free local port
+  const freePort = await new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const p = srv.address().port;
+      srv.close(() => resolve(p));
+    });
+  });
+
+  const childEnv = {
+    CROSSMEM_HOME: tmp,
+    CROSSMEM_NO_AUTO_SYNC: '1',
+  };
+
+  let clientA = null;
+  let clientB = null;
+
+  try {
+    // 1. Simulate 3 IDEs booting simultaneously -> atomic boot lock yields ONE shared daemon!
+    const [b1, b2, b3] = await Promise.all([
+      ensureCoreDaemonRunning({ port: freePort, binScript: BIN_PATH, idleGraceMs: 1400, watchdogIntervalMs: 120, env: childEnv }),
+      ensureCoreDaemonRunning({ port: freePort, binScript: BIN_PATH, idleGraceMs: 1400, watchdogIntervalMs: 120, env: childEnv }),
+      ensureCoreDaemonRunning({ port: freePort, binScript: BIN_PATH, idleGraceMs: 1400, watchdogIntervalMs: 120, env: childEnv }),
+    ]);
+    assert.equal(b1.ok, true, b1.error);
+    assert.equal(b2.ok, true, b2.error);
+    assert.equal(b3.ok, true, b3.error);
+    assert.ok(b1.pid > 0);
+    assert.equal(b2.pid, b1.pid, 'All concurrent callers must converge on the exact same Core Daemon PID');
+    assert.equal(b3.pid, b1.pid, 'All concurrent callers must converge on the exact same Core Daemon PID');
+    const firstPid = b1.pid;
+
+    // 2. Attach two IDE lease clients (AntiGravity + Codex)
+    clientA = startCoreDaemonLeaseClient({
+      port: freePort,
+      binScript: BIN_PATH,
+      clientKind: 'antigravity-features',
+      heartbeatMs: 250,
+      ttlMs: 4000,
+      idleGraceMs: 1400,
+      watchdogIntervalMs: 120,
+      env: childEnv,
+    });
+    clientB = startCoreDaemonLeaseClient({
+      port: freePort,
+      binScript: BIN_PATH,
+      clientKind: 'mcp-codex',
+      heartbeatMs: 250,
+      ttlMs: 4000,
+      idleGraceMs: 1400,
+      watchdogIntervalMs: 120,
+      env: childEnv,
+    });
+    const [rA, rB] = await Promise.all([clientA.ready, clientB.ready]);
+    assert.equal(rA.ok, true);
+    assert.equal(rB.ok, true);
+
+    const st2 = await getCoreDaemonStatus(freePort);
+    assert.equal(st2.running, true);
+    assert.equal(st2.activeLeases, 2);
+
+    // 3. Close AntiGravity (clientA) -> daemon survives for Codex (clientB)
+    await clientA.stop();
+    clientA = null;
+    const st1 = await getCoreDaemonStatus(freePort);
+    assert.equal(st1.running, true);
+    assert.equal(st1.activeLeases, 1);
+
+    // 4. Simulate Windows Job Object killing the daemon while Codex is still open -> clientB self-heals & respawns!
+    await stopCoreDaemon(freePort);
+    let healed = null;
+    const healDeadline = Date.now() + 6000;
+    while (Date.now() < healDeadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      const st = await getCoreDaemonStatus(freePort);
+      if (st.running && st.pid !== firstPid && st.activeLeases >= 1) {
+        healed = st;
+        break;
+      }
+    }
+    assert.ok(healed, 'Remaining live IDE client must auto-respawn Core Daemon after unexpected daemon termination');
+    assert.notEqual(healed.pid, firstPid);
+    assert.ok(clientB.getState().respawns >= 1);
+
+    // 5. Close Codex (last remaining IDE) -> daemon auto-exits after idleGraceMs (~1.4s), leaving 0 processes!
+    await clientB.stop();
+    clientB = null;
+    let exited = false;
+    const exitDeadline = Date.now() + 5000;
+    while (Date.now() < exitDeadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      const st = await getCoreDaemonStatus(freePort);
+      if (!st.running) {
+        exited = true;
+        break;
+      }
+    }
+    assert.equal(exited, true, 'External Core Daemon must auto-exit cleanly after last IDE releases its lease');
+  } finally {
+    if (clientA) { try { await clientA.stop(); } catch {} }
+    if (clientB) { try { await clientB.stop(); } catch {} }
+    try { await stopCoreDaemon(freePort); } catch {}
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
     else process.env.CROSSMEM_HOME = prevHome;
     cleanupTmpDir(tmp);

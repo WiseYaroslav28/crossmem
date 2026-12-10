@@ -118,16 +118,33 @@ Usage:
       return;
     }
     if (sub === 'run') {
-      const started = await startCrossmemCoreDaemon({
-        port,
-        log: (m) => console.error(m),
-        onShutdown: () => process.exit(0),
-      });
-      console.log(JSON.stringify({ ok: true, mode: 'daemon-run', url: started.url, port: started.port, pid: started.pid }, null, 2));
-      const stop = () => { void started.shutdown(); };
-      process.on('SIGINT', stop);
-      process.on('SIGTERM', stop);
-      return;
+      const noAutoShutdown = hasFlag('--no-auto-shutdown');
+      const idleMsRaw = getFlag('--idle-ms');
+      const watchdogMsRaw = getFlag('--watchdog-ms');
+      try {
+        const started = await startCrossmemCoreDaemon({
+          port,
+          autoShutdown: !noAutoShutdown,
+          ...(idleMsRaw ? { idleGraceMs: Number(idleMsRaw) } : {}),
+          ...(watchdogMsRaw ? { watchdogIntervalMs: Number(watchdogMsRaw) } : {}),
+          log: (m) => console.error(m),
+          onShutdown: () => process.exit(0),
+        });
+        console.log(JSON.stringify({ ok: true, mode: 'daemon-run', url: started.url, port: started.port, pid: started.pid, autoShutdown: !noAutoShutdown }, null, 2));
+        const stop = () => { void started.shutdown(); };
+        process.on('SIGINT', stop);
+        process.on('SIGTERM', stop);
+        return;
+      } catch (err) {
+        if (err?.code === 'EADDRINUSE') {
+          const st = await getCoreDaemonStatus(port);
+          if (st.running) {
+            console.log(JSON.stringify({ ok: true, mode: 'daemon-yield', alreadyRunning: true, yielded: true, ...st }, null, 2));
+            process.exit(0);
+          }
+        }
+        throw err;
+      }
     }
     const ensured = await ensureCoreDaemonRunning({ port, binScript: path.resolve(__filename) });
     console.log(JSON.stringify(ensured, null, 2));
@@ -272,6 +289,7 @@ Usage:
     }
     const started = await startCrossmemCoreDaemon({
       port,
+      autoShutdown: false,
       log: (m) => console.error(m),
       onShutdown: () => process.exit(0),
     });
