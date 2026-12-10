@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverSourceLocations, loadConfig } from './config.js';
+import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLED_SKILL_DIR = path.resolve(__dirname, '..', 'skills', 'crossmem');
@@ -570,4 +571,70 @@ export function getLastHookContextSnapshot(locksDir = '', sessionUid = '', proje
   } catch {
     return null;
   }
+}
+
+export function getCodexPlusPlusUserScriptsDir() {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'Codex++', 'user_scripts');
+  }
+  return path.join(os.homedir(), '.config', 'Codex++', 'user_scripts');
+}
+
+/**
+ * Installs or updates the CrossMem extension package inside Codex++ (`user_scripts/crossmem/`).
+ * Bundles `ui_i18n.js` + `unified_ui.js` + `codex_topbar_runtime.js` + `renderer.js` into a single
+ * CSP-clean `main.js` alongside `codexpp.json` and `backend/main.mjs` (zero eval, full hot-reload!).
+ */
+export function installCodexPlusPlusExtension(opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
+  const appRoot = opts.appRoot ? path.resolve(opts.appRoot) : path.resolve(__dirname, '..');
+  const srcExtDir = path.join(appRoot, 'integrations', 'codexpp');
+  const userScriptsDir = opts.userScriptsDir || getCodexPlusPlusUserScriptsDir();
+  const destDir = path.join(userScriptsDir, 'crossmem');
+
+  const manifestSrc = path.join(srcExtDir, 'codexpp.json');
+  const backendSrc = path.join(srcExtDir, 'backend', 'main.mjs');
+  const rendererSrc = path.join(srcExtDir, 'renderer.js');
+  if (!fs.existsSync(manifestSrc) || !fs.existsSync(backendSrc) || !fs.existsSync(rendererSrc)) {
+    return { ok: false, error: 'Bundled Codex++ extension sources missing.' };
+  }
+
+  let pkgVer = '1.7.0';
+  try {
+    pkgVer = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8'))?.version || pkgVer;
+  } catch {}
+  const manifestObj = JSON.parse(fs.readFileSync(manifestSrc, 'utf8'));
+  manifestObj.version = String(pkgVer).split('-')[0] || '1.7.0';
+
+  const i18nSrc = renderBrowserI18nScript();
+  const uiSrc = fs.readFileSync(path.join(appRoot, 'src', 'unified_ui.js'), 'utf8');
+  const rtSrc = fs.readFileSync(path.join(appRoot, 'src', 'codex_topbar_runtime.js'), 'utf8');
+  const glueSrc = fs.readFileSync(rendererSrc, 'utf8');
+  const bundledMainJs = `${i18nSrc}\n;\n${uiSrc}\n;\n${rtSrc}\n;\n${glueSrc}\n`;
+  const backendJs = fs.readFileSync(backendSrc, 'utf8');
+  const ptrJson = JSON.stringify({ crossmemRoot: appRoot, version: pkgVer }, null, 2) + '\n';
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      destDir,
+      files: ['codexpp.json', 'main.js', 'backend/main.mjs', 'crossmem-root.json'],
+    };
+  }
+
+  fs.mkdirSync(path.join(destDir, 'backend'), { recursive: true });
+  fs.writeFileSync(path.join(destDir, 'codexpp.json'), JSON.stringify(manifestObj, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(path.join(destDir, 'main.js'), bundledMainJs, 'utf8');
+  fs.writeFileSync(path.join(destDir, 'backend', 'main.mjs'), backendJs, 'utf8');
+  fs.writeFileSync(path.join(destDir, 'crossmem-root.json'), ptrJson, 'utf8');
+
+  return {
+    ok: true,
+    installed: true,
+    destDir,
+    version: pkgVer,
+    files: ['codexpp.json', 'main.js', 'backend/main.mjs', 'crossmem-root.json'],
+  };
 }

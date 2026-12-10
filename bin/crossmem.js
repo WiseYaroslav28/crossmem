@@ -15,7 +15,8 @@ import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/medi
 import { indexAllSources } from '../src/parsers/index.js';
 import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
-import { configureDesktopApps, detectDesktopApps } from '../src/setup.js';
+import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension } from '../src/setup.js';
+import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, launchCodexWithTopbar } from '../src/codex_launcher.js';
 import { DEFAULT_WEBUI_PORT, startWebUiServer } from '../src/webui.js';
 import { DEFAULT_HUD_PORT, getHudStatus, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from '../src/hud.js';
 
@@ -63,10 +64,12 @@ Usage:
   crossmem compact-prep [--session <uid>] [--workspace <name>] [--full] [--no-media-enrich] [--offline] [--json]
   crossmem media <scan|enrich|stats> [--sources agy,codex] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
   crossmem ui [--port 39229]       Start local Web UI dashboard on 127.0.0.1
+  crossmem launch codex [--port 39235] [--restart] [--attach-only]   Zero-Patch 1-in-1 CrossMem Topbar in Codex header
+  crossmem shortcut codex [--port 39235] [--dry-run]                 Create Desktop/Start Menu shortcut "Codex (CrossMem)"
   crossmem hud [on|off|status] [--pin] [--terminals] [--port 39230]   Floating Overlay HUD for Codex / Claude
   crossmem import-keys --from <path/to/byok-secrets.json> [--dry-run]
   crossmem status                  Show DB stats, detected Desktop apps & provider status
-  crossmem setup [--dry-run] [--npx] [--targets antigravity,codex,claude]
+  crossmem setup [--dry-run] [--npx] [--targets antigravity,codex,claude] [--codexpp]
   crossmem hook --event <UserPromptSubmit|Stop>   Lightweight non-blocking IDE hook router
 `);
     return;
@@ -80,7 +83,58 @@ Usage:
     const useNpx = hasFlag('--npx');
     const rawTargets = getFlag('--targets');
     const targets = rawTargets ? rawTargets.split(',').map((s) => s.trim()).filter(Boolean) : [];
-    const res = configureDesktopApps({ dryRun, useNpx, targets, binScript: path.resolve(__filename) });
+    const wantCodexPp = hasFlag('--codexpp') || targets.includes('codexpp');
+    const appTargets = targets.filter((t) => t !== 'codexpp');
+    const res = (wantCodexPp && !appTargets.length && !rawTargets)
+      ? { ok: true, codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) }
+      : {
+          ...configureDesktopApps({ dryRun, useNpx, targets: appTargets, binScript: path.resolve(__filename) }),
+          ...(wantCodexPp ? { codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) } : {}),
+        };
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === 'launch') {
+    const target = (args[1] && !args[1].startsWith('--') ? args[1] : 'codex').toLowerCase();
+    if (target !== 'codex') {
+      console.error(`Unsupported launch target: ${target}. Supported: codex`);
+      process.exitCode = 1;
+      return;
+    }
+    const port = Number(getFlag('--port', String(DEFAULT_CODEX_CDP_PORT)));
+    const restart = hasFlag('--restart');
+    const attachOnly = hasFlag('--attach-only');
+    const res = await launchCodexWithTopbar({
+      port,
+      restart,
+      attachOnly,
+      exitWhenClosed: true,
+      log: (m) => console.error(m),
+      onExit: () => process.exit(0),
+    });
+    if (!res.ok) {
+      console.log(JSON.stringify(res, null, 2));
+      process.exitCode = 1;
+      return;
+    }
+    console.log(JSON.stringify({ ok: true, target: 'codex', port: res.port, status: 'attached' }, null, 2));
+    process.on('SIGINT', () => { res.stop?.(); process.exit(0); });
+    process.on('SIGTERM', () => { res.stop?.(); process.exit(0); });
+    // Keep bridge alive until Codex exits
+    await new Promise(() => {});
+    return;
+  }
+
+  if (cmd === 'shortcut') {
+    const target = (args[1] && !args[1].startsWith('--') ? args[1] : 'codex').toLowerCase();
+    if (target !== 'codex') {
+      console.error(`Unsupported shortcut target: ${target}. Supported: codex`);
+      process.exitCode = 1;
+      return;
+    }
+    const port = Number(getFlag('--port', String(DEFAULT_CODEX_CDP_PORT)));
+    const res = createCodexDesktopShortcut({ port, dryRun: hasFlag('--dry-run'), binScript: path.resolve(__filename) });
     console.log(JSON.stringify(res, null, 2));
     return;
   }

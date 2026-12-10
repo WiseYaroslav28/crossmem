@@ -5295,3 +5295,85 @@ test('v1.7.0-beta.11: syncBundledCrossmemSkills syncs slim SKILL.md + lazy refer
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.12: Zero-Patch Codex Topbar bundle, Host Bridge firewall & Codex++ extension package', async () => {
+  const vm = await import('node:vm');
+  const { pathToFileURL } = await import('node:url');
+  const {
+    buildCodexLaunchWrapper,
+    buildInjectedTopbarBundle,
+    createCrossmemHostBridge,
+  } = await import('../src/codex_launcher.js');
+  const { installCodexPlusPlusExtension } = await import('../src/setup.js');
+
+  const tmp = makeTmpDir('crossmem-v17b12-codex-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  try {
+    // 1. Wrapper script uses CRLF, scrubs conflicting Electron env vars & binds loopback CDP port
+    const cmd = buildCodexLaunchWrapper({
+      exePath: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex\\app\\ChatGPT.exe',
+      port: 39235,
+      userDataDir: 'C:\\Temp\\ud',
+    });
+    assert.ok(cmd.includes('\r\n'));
+    assert.ok(cmd.includes('set "ELECTRON_RUN_AS_NODE="'));
+    assert.ok(cmd.includes('set "ELECTRON_NO_ASAR="'));
+    assert.ok(cmd.includes('set "NODE_OPTIONS="'));
+    assert.ok(cmd.includes('--remote-debugging-port=39235'));
+    assert.ok(cmd.includes('--remote-allow-origins=http://127.0.0.1:39235'));
+
+    // 2. Injected Topbar bundle compiles cleanly under V8 with zero syntax errors
+    const bundle = buildInjectedTopbarBundle('codex');
+    assert.ok(bundle.includes('mountCrossmemCodexTopbar'));
+    assert.ok(bundle.includes('__crossmemCdpCall'));
+    new vm.Script(bundle, { filename: 'codex-topbar-bundle.js' });
+
+    // 3. Host Bridge strictly enforces Codex hostSource & rejects foreign agy:* sessionUid
+    const bridge = createCrossmemHostBridge({ hostSource: 'codex', dbPath: path.join(tmp, 'memory.db') });
+    try {
+      const ov = await bridge.handle('getOverview', { sessionUid: 'agy:forbidden-chat' });
+      assert.equal(ov.ok, true);
+      assert.equal(ov.hostSource, 'codex');
+      assert.ok(!String(ov.activeSession?.sessionUid || '').startsWith('agy:'), 'Codex bridge must never bind agy:* session');
+
+      // saveUiPrefs preserves provider
+      await bridge.handle('saveConfig', { provider: 'byok-gemini' });
+      await bridge.handle('saveUiPrefs', { lang: 'ru', updateChannel: 'beta' });
+      const ov2 = await bridge.handle('getOverview', {});
+      assert.equal(ov2.config?.chronicle?.provider, 'byok-gemini');
+      assert.equal(ov2.uiPrefs?.lang, 'ru');
+    } finally {
+      bridge.close();
+    }
+
+    // 4. Codex++ extension installer creates CSP-clean bundle + working Node ESM backend!
+    const fakeScriptsDir = path.join(tmp, 'codexpp', 'user_scripts');
+    const inst = installCodexPlusPlusExtension({ userScriptsDir: fakeScriptsDir });
+    assert.equal(inst.ok, true);
+    assert.equal(inst.installed, true);
+    const extDir = path.join(fakeScriptsDir, 'crossmem');
+    const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'codexpp.json'), 'utf8'));
+    assert.equal(manifest.id, 'crossmem');
+    assert.equal(manifest.renderer, 'main.js');
+    assert.equal(manifest.backend?.script, 'backend/main.mjs');
+    const mainJs = fs.readFileSync(path.join(extDir, 'main.js'), 'utf8');
+    assert.ok(mainJs.includes('mountCrossmemCodexTopbar'));
+    assert.ok(mainJs.includes("slot: 'titlebar'"));
+    assert.ok(mainJs.includes("slot: 'overlay'"));
+    new vm.Script(mainJs, { filename: 'codexpp-main.js' });
+
+    // Load and execute the actual generated Codex++ backend/main.mjs!
+    let disposeFn = null;
+    const backendMod = await import(pathToFileURL(path.join(extDir, 'backend', 'main.mjs')).href);
+    const api = await backendMod.default({ onDispose: (fn) => { disposeFn = fn; } });
+    const dispRes = await api.dispatch({ method: 'getOverview', params: {}, hostSource: 'codex' });
+    assert.equal(dispRes.ok, true);
+    assert.equal(dispRes.hostSource, 'codex');
+    if (typeof disposeFn === 'function') disposeFn();
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});

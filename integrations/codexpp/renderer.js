@@ -1,0 +1,72 @@
+/*
+ * CrossMem Extension Renderer for Codex++ (`window.codexPlus` API v1 / 1.2.0)
+ * Mounts CrossMem's 1-in-1 AntiGravity Features Topbar into the `titlebar` slot
+ * and its Shadow-DOM floating popover into the `overlay` slot (preserving 100% chat width!).
+ */
+(function initCrossmemCodexPlusExtension() {
+  'use strict';
+  if (typeof window === 'undefined' || !window.codexPlus) return;
+  const registerExt = window.codexPlus.extension || window.codexPlus.plugin;
+  if (typeof registerExt !== 'function') return;
+
+  registerExt((ctx) => {
+    const rawHost = String(window.codexPlus.host || 'codex').toLowerCase();
+    const hostSource = rawHost.includes('claude') ? 'claude' : 'codex';
+
+    const callBackend = (method, params) => {
+      if (ctx.backend && typeof ctx.backend.call === 'function') {
+        return ctx.backend.call('dispatch', { method, params: params || {}, hostSource });
+      }
+      return Promise.resolve({ ok: false, error: 'CrossMem Codex++ backend unavailable.' });
+    };
+
+    const adapter = {
+      getOverview: (d) => callBackend('getOverview', d),
+      getChronicle: (d) => callBackend('getChronicle', d),
+      getContextPreview: (d) => callBackend('getContextPreview', d),
+      previewBranchMerge: (d) => callBackend('previewBranchMerge', d),
+      mergeBranch: (d) => callBackend('mergeBranch', d),
+      assignProject: (d) => callBackend('assignProject', d),
+      linkProject: (d) => callBackend('linkProject', d),
+      migrateProject: (d) => callBackend('migrateProject', d),
+      savePolicy: (d) => callBackend('savePolicy', d),
+      saveCard: (d) => callBackend('saveCard', d),
+      extractChronicle: (d) => callBackend('extractChronicle', d),
+      search: (d) => callBackend('search', d),
+      getMedia: (d) => callBackend('getMedia', d),
+      compactAnalyze: (d) => callBackend('compactAnalyze', d),
+      compactCompile: (d) => callBackend('compactCompile', d),
+      saveConfig: (d) => callBackend('saveConfig', d),
+      saveConnection: (d) => callBackend('saveConnection', d),
+      refreshCliStatus: () => callBackend('refreshCliStatus', {}),
+      testProvider: (d) => callBackend('testProvider', d),
+      manageKey: (d) => callBackend('manageKey', d),
+      setupIde: (t) => callBackend('setupIde', { setupTarget: t }),
+      reindex: () => callBackend('reindex', {}),
+      saveUiPrefs: (d) => callBackend('saveUiPrefs', d),
+      checkUpdate: (ch) => callBackend('checkUpdate', { channel: ch }),
+      applyUpdate: (ch) => callBackend('applyUpdate', { channel: ch }),
+      openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
+    };
+
+    const inst = window.mountCrossmemCodexTopbar(adapter, { hostSource, managedSlots: true });
+
+    if (typeof ctx.registerSlot === 'function') {
+      ctx.registerSlot({
+        slot: 'titlebar',
+        order: 10,
+        render: ({ container }) => inst.mountTitlebarInto(container),
+      });
+      ctx.registerSlot({
+        slot: 'overlay',
+        render: ({ container }) => inst.mountOverlayInto(container),
+      });
+    }
+
+    if (typeof ctx.onCleanup === 'function') {
+      ctx.onCleanup(() => inst.destroy());
+    } else if (typeof ctx.effect === 'function') {
+      ctx.effect(() => () => inst.destroy());
+    }
+  });
+})();

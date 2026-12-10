@@ -41,7 +41,7 @@ jobs:
           rm -rf "$STAGE" dist_assets
           mkdir -p "$STAGE" dist_assets
           cp package.json package-lock.json LICENSE README.md INSTALL.md "$STAGE/"
-          cp -r bin src skills scripts "$STAGE/"
+          cp -r bin src skills scripts integrations "$STAGE/"
           # Remove dev-only client source map / script not needed at runtime if present
           tar -czf "dist_assets/crossmem-${TAG_NAME}.tar.gz" -C "$STAGE" .
           cp "dist_assets/crossmem-${TAG_NAME}.tar.gz" "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz"

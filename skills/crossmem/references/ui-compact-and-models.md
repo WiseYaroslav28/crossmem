@@ -11,6 +11,9 @@ CrossMem ships a self-contained 12-language SEP-1865 MCP App (`ui://crossmem/das
   ```
 - Valid `tab` values: `chronicle` (default), `search`, `compact`, `media`, `settings`.
 - In clients that cannot render MCP Apps inline, direct the user to run `crossmem ui` (`http://127.0.0.1:39229`).
+- **Native Codex Header Topbar (Zero-Patch, 100% chat width preserved):**
+  - Built-in Zero-Patch launcher (no third-party manager needed, never edits `WindowsApps`/`app.asar`): run `crossmem launch codex` (or `crossmem shortcut codex` to create a Desktop/Start Menu shortcut).
+  - **Codex++ extension** (for users who already run Codex++): run `crossmem setup --codexpp` to install into `%APPDATA%\Codex++\user_scripts\crossmem` (supports `titlebar` + `overlay` slots and Claude Desktop).
 - **Host Isolation Guarantee:** Inside Codex or Claude, CrossMem binds strictly to the host IDE's active chat (honest `0%` on empty `/new` chats) and never leaks AntiGravity sessions.
 
 ## 2. Smart `/compact` & Cross-IDE Handoffs

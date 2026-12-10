@@ -137,11 +137,24 @@ export {
   detectDesktopApps,
   getAntigravityRadarHookStatus,
   getAntigravitySidecarPluginDir,
+  getCodexPlusPlusUserScriptsDir,
   getLastHookContextSnapshot,
   getLastHookInjectionState,
+  installCodexPlusPlusExtension,
   syncAntigravitySidecarPlugin,
   syncBundledCrossmemSkills,
 } from './setup.js';
+export {
+  attachCodexCdpTopbar,
+  buildCodexLaunchWrapper,
+  buildInjectedTopbarBundle,
+  createCodexDesktopShortcut,
+  createCrossmemHostBridge,
+  DEFAULT_CODEX_CDP_PORT,
+  discoverCodexDesktopApp,
+  launchCodexWithTopbar,
+  probeCodexCdp,
+} from './codex_launcher.js';
 export { createCrossmemServer, CROSSMEM_APP_MIME, CROSSMEM_APP_URI, CROSSMEM_VERSION, startStdioMcpServer } from './mcp_server.js';
 export { createWebUiServer, DEFAULT_WEBUI_PORT, startWebUiServer } from './webui.js';
 export { createHudServer, DEFAULT_HUD_PORT, getHudStatus, readLiveCodexActiveRoute, readLiveCodexThreads, readRolloutLastTokenUsage, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from './hud.js';

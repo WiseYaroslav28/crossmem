@@ -8,7 +8,7 @@
   'use strict';
 
   const STYLES = `
-    :root {
+    :root, :host {
       --cm-bg: var(--color-background-primary, #111318);
       --cm-surface: var(--color-background-secondary, #16181e);
       --cm-card: var(--color-background-tertiary, #1b1e26);
@@ -35,7 +35,7 @@
       --cm-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
       --cm-topbar-h: 44px;
     }
-    [data-theme="light"] {
+    [data-theme="light"], :host([data-theme="light"]) {
       --cm-bg: var(--color-background-primary, #f8fafc);
       --cm-surface: var(--color-background-secondary, #ffffff);
       --cm-card: var(--color-background-tertiary, #f1f5f9);
@@ -852,12 +852,17 @@
     } catch { return ''; }
   }
 
-  function injectStylesOnce() {
-    if (document.getElementById('cm-unified-ui-styles')) return;
+  function injectStylesOnce(styleRoot = null) {
+    const target = styleRoot || document.head;
+    if (!target) return;
+    const existing = typeof target.querySelector === 'function'
+      ? target.querySelector('#cm-unified-ui-styles')
+      : document.getElementById('cm-unified-ui-styles');
+    if (existing) return;
     const st = document.createElement('style');
     st.id = 'cm-unified-ui-styles';
     st.textContent = STYLES;
-    document.head.appendChild(st);
+    target.appendChild(st);
   }
 
   let tipSeq = 0;
@@ -1024,7 +1029,7 @@
   }
 
   function mountCrossmemUnifiedUi(adapter, opts = {}) {
-    injectStylesOnce();
+    injectStylesOnce(opts.styleRoot || null);
     installTooltipSupport();
 
     const i18nBundle = opts.i18n || globalScope.CROSSMEM_I18N || {};
@@ -3446,10 +3451,66 @@
       return panel;
     }
 
+    function emitHeaderSnapshot() {
+      if (typeof opts.onStateSync !== 'function') return;
+      const ov = state.overview || {};
+      const ch = state.chronicle || {};
+      const cfgCh = ov.config?.chronicle || {};
+      const provMode = String(cfgCh.provider || ov.provider?.mode || 'off');
+      const recEnabled = cfgCh.recordEnabled !== false;
+      const injMode = String(cfgCh.injectMode || 'on_demand');
+      const counts = ch.counts || {};
+      const focusCount = Number(counts.plane1 || 0);
+      const activePk = String(ch.activeProjectKey || ch.filterProjectKey || state.projectKey || 'global-unassigned');
+      const isProjectless = Boolean(ch.memoryPolicy?.isProjectless || activePk === 'global-unassigned');
+      const projLabel = isProjectless
+        ? t('standaloneChat')
+        : String(ch.filterProjectLabel || ch.activeProjectLabel || ov.activeSession?.projectLabel || activePk);
+      const chrModeCls = (provMode === 'off' || !recEnabled)
+        ? 'mode-pause'
+        : (injMode === 'on_demand' ? 'mode-rec' : '');
+      const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 258400 };
+      const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
+      const ctxTip = t('ctxTooltip', {
+        pct: ctxPct,
+        used: fmtCompactCount(ctx.tokensUsed || 0),
+        lim: fmtCompactCount(ctx.contextLimit || 258400),
+      });
+      try {
+        opts.onStateSync({
+          view: state.view,
+          settingsTab: state.settingsTab,
+          lang: state.lang,
+          secondaryLang: state.secondaryLang,
+          langs: UI_LANGS,
+          focusCount,
+          ctxPct,
+          ctxTokensUsed: Number(ctx.tokensUsed || 0),
+          ctxLimit: Number(ctx.contextLimit || 258400),
+          ctxTooltip: ctxTip,
+          projLabel,
+          isProjectless,
+          chrModeCls,
+          hasUpdate: Boolean(ov.updateState?.updateAvailable),
+          version: ov.version || '',
+          activeTitle: ov.activeSession?.title || '',
+          isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
+          labels: {
+            navSearch: t('navSearch'),
+            navMemory: t('navMemory'),
+            navSettings: t('navSettings'),
+            langMenuTitle: t('langMenuTitle'),
+          },
+        });
+      } catch {}
+    }
+
     function render() {
       if (!root) return;
       root.innerHTML = '';
-      root.append(renderStickyTopbar());
+      if (!opts.hideTopbar) {
+        root.append(renderStickyTopbar());
+      }
       const body = el('div', { class: 'cm-body' });
 
       if (state.view === 'chronicle') body.append(renderChronicleView());
@@ -3460,6 +3521,7 @@
       root.append(body);
       const wn = renderWhatsNewCard();
       if (wn) root.append(wn);
+      emitHeaderSnapshot();
     }
 
     // Close floating language dropdown & Spotlight modal on Escape or outside click
@@ -3513,6 +3575,24 @@
       render,
       loadOverview,
       loadChronicle,
+      setLang,
+      setView(nextView, viewOpts = {}) {
+        const v = nextView === 'media' ? 'search' : String(nextView || 'chronicle');
+        state.view = v;
+        if (nextView === 'media') state.searchScope = 'media';
+        if (viewOpts.settingsTab) state.settingsTab = viewOpts.settingsTab;
+        if (viewOpts.chrDrawer !== undefined) state.chrDrawer = viewOpts.chrDrawer;
+        state.langMenuOpen = false;
+        render();
+        if (v === 'chronicle') void loadChronicle(false);
+        else if (v === 'search' && state.searchScope === 'media') void loadMedia();
+        else if (v === 'compact') {
+          const ov = state.overview || {};
+          if (!state.compactData && !ov.activeSession?.isNewEmptyChat && (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'))) {
+            void runCompactAnalyze();
+          }
+        }
+      },
       async init(initialPayload = null) {
         if (initialPayload && initialPayload.ok) {
           state.overview = initialPayload;

@@ -1,0 +1,1099 @@
+import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  buildChronicleShowcase,
+  compileProjectMigrationBrief,
+  listChronicleCardsByPlanes,
+  mergeBranchToProject,
+  previewBranchMerge,
+  reassignSessionProject,
+  saveChronicleCard,
+} from './chronicle.js';
+import {
+  CURATED_CLI_MODELS,
+  DEFAULT_CLI_MODELS,
+  detectInstalledClis,
+  getHotCliPoolStatus,
+  startHotCliBroker,
+  stopHotCliBroker,
+} from './cli_pool.js';
+import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
+import {
+  getPaths,
+  loadConfig,
+  loadProvidersSafe,
+  patchConfig,
+  saveConfig,
+  saveProviders,
+  setChronicleMemoryPolicy,
+} from './config.js';
+import { getDatabaseStats, openDatabase } from './db.js';
+import { readLiveCodexActiveRoute } from './hud.js';
+import { getMediaStats } from './media_indexer.js';
+import { searchMedia } from './media.js';
+import { indexAllSources } from './parsers/index.js';
+import {
+  linkProjectsManually,
+  listCleanProjects,
+  syncNativeProjectsAndAutoLinks,
+  unlinkProjectsManually,
+} from './projects.js';
+import {
+  getCustomProviderSettings,
+  getGeminiUsageReport,
+  getProviderStatus,
+  maskApiKey,
+  normalizeRoutingConfig,
+  resolveTaskEngineChain,
+  runAsyncCrystallizer,
+  saveCustomProviderSettings,
+  saveNamedConnection,
+  testProviderConnection,
+} from './providers.js';
+import { searchMemory } from './search.js';
+import {
+  configureAntigravityRadarHook,
+  configureDesktopApps,
+  detectDesktopApps,
+  getAntigravityRadarHookStatus,
+} from './setup.js';
+import {
+  applyCrossmemUpdate,
+  checkCrossmemUpdate,
+  getCachedUpdateState,
+  getCurrentCrossmemVersion,
+  maybeAutoUpdateInBackground,
+  readSessionContextUsage,
+} from './updater.js';
+import { renderBrowserI18nScript } from './ui_i18n.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+export const DEFAULT_CODEX_CDP_PORT = 39235;
+const SCRUBBED_ELECTRON_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS'];
+
+function listMaskedGeminiKeysSafe() {
+  const p = loadProvidersSafe();
+  const list = Array.isArray(p.geminiKeys) ? p.geminiKeys : [];
+  return list.map((k, idx) => ({
+    id: k.id || `k_${idx + 1}`,
+    label: k.label || `Key #${idx + 1}`,
+    masked: maskApiKey(k.key),
+    disabled: Boolean(k.disabled),
+    rpdUsed: Number(k.rpdUsed || 0),
+    usageDay: k.usageDay || '',
+  }));
+}
+
+/**
+ * Shared in-process CrossMem action dispatcher used by BOTH:
+ *  - Variant A: Zero-Patch CDP Topbar (`Runtime.addBinding`)
+ *  - Variant B: Codex++ Extension backend (`integrations/codexpp/backend/main.mjs`)
+ *
+ * Strictly enforces host IDE isolation (e.g. `codex` never leaks AntiGravity sessions)
+ * and never exposes raw API keys to the renderer DOM.
+ */
+export function createCrossmemHostBridge(opts = {}) {
+  const defaultHost = opts.hostSource === 'claude' || opts.hostSource === 'agy' ? opts.hostSource : 'codex';
+  const dbPath = opts.dbPath || getPaths().dbPath;
+  const db = openDatabase(dbPath);
+  let lastNativeSyncMs = 0;
+  let lastQuickIndexMs = 0;
+
+  const getCfg = () => loadConfig();
+
+  const ensureNativeSynced = (cfg) => {
+    const now = Date.now();
+    if (now - lastNativeSyncMs < 45_000) return;
+    lastNativeSyncMs = now;
+    try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
+  };
+
+  const quickIndexHostIfNeeded = (cfg, host) => {
+    if (process.env.CROSSMEM_NO_AUTO_SYNC === '1') return;
+    const now = Date.now();
+    if (now - lastQuickIndexMs < 5000) return;
+    lastQuickIndexMs = now;
+    try { indexAllSources(db, cfg, { sources: [host], force: false, skipGit: true }); } catch {}
+  };
+
+  const pickSessionRow = (uid) => {
+    if (!uid) return null;
+    return db.prepare(`
+      SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+             p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+      FROM sessions s
+      LEFT JOIN projects p ON p.project_key = s.project_key
+      WHERE s.session_uid = ? LIMIT 1
+    `).get(uid) || null;
+  };
+
+  const resolveActive = (preferredUid = '', hostOverride = '') => {
+    const host = (hostOverride === 'codex' || hostOverride === 'claude' || hostOverride === 'agy')
+      ? hostOverride : defaultHost;
+    const cfg = getCfg();
+    const rawUid = String(preferredUid || '').trim();
+    // Strict cross-IDE firewall: reject any foreign IDE sessionUid (e.g. `agy:*` inside Codex!)
+    const safeUid = (rawUid.includes(':') && !rawUid.startsWith(`${host}:`)) ? '' : rawUid;
+
+    if (safeUid) {
+      const hit = pickSessionRow(safeUid);
+      if (hit) return hit;
+      // Newly opened thread not flushed to SQLite yet -> honest 0-turn live stub
+      if (host === 'codex') {
+        const liveRoute = readLiveCodexActiveRoute(cfg);
+        const livePk = liveRoute?.projectId
+          ? `codex:${liveRoute.projectId}`
+          : (liveRoute?.projectKey || 'global-unassigned');
+        return {
+          sessionUid: safeUid,
+          source: 'codex',
+          isNewEmptyChat: true,
+          title: '',
+          cwd: liveRoute?.projectRoot || '',
+          projectKey: livePk,
+          projectLabel: liveRoute?.projectName || '',
+          turnCount: 0,
+          lastActivityAt: '',
+        };
+      }
+    }
+
+    if (host === 'codex') {
+      const liveRoute = readLiveCodexActiveRoute(cfg);
+      const livePk = liveRoute?.projectId
+        ? `codex:${liveRoute.projectId}`
+        : (liveRoute?.projectKey || 'global-unassigned');
+      if (liveRoute?.isNewEmptyChat) {
+        return {
+          sessionUid: '',
+          source: 'codex',
+          isNewEmptyChat: true,
+          title: '',
+          cwd: liveRoute.projectRoot || '',
+          projectKey: livePk,
+          projectLabel: liveRoute.projectName || '',
+          turnCount: 0,
+          lastActivityAt: '',
+        };
+      }
+      if (liveRoute?.threadId) {
+        const hit = pickSessionRow(`codex:${liveRoute.threadId}`);
+        if (hit) return hit;
+        return {
+          sessionUid: `codex:${liveRoute.threadId}`,
+          source: 'codex',
+          isNewEmptyChat: true,
+          title: '',
+          cwd: liveRoute.projectRoot || '',
+          projectKey: livePk,
+          projectLabel: liveRoute.projectName || '',
+          turnCount: 0,
+          lastActivityAt: '',
+        };
+      }
+    }
+
+    return db.prepare(`
+      SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+             p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+      FROM sessions s
+      LEFT JOIN projects p ON p.project_key = s.project_key
+      WHERE s.source = ? AND coalesce(s.is_subagent, 0) = 0
+      ORDER BY s.last_activity_at DESC
+      LIMIT 1
+    `).get(host) || {
+      sessionUid: '',
+      source: host,
+      isNewEmptyChat: true,
+      title: '',
+      cwd: '',
+      projectKey: 'global-unassigned',
+      projectLabel: '',
+      turnCount: 0,
+      lastActivityAt: '',
+    };
+  };
+
+  const hasAiProviderNow = (cfg) => {
+    const ps = getProviderStatus(cfg);
+    const cp = getCustomProviderSettings(cfg);
+    const chain = resolveTaskEngineChain(cfg, 'compact').chain;
+    if (chain.some((e) => e.startsWith('cli:'))) return true;
+    const m = String(ps?.mode || 'off');
+    if (m === 'off') return false;
+    if (m === 'byok-gemini') return Number(ps.geminiKeyCount || 0) > 0;
+    if (m === 'ollama') return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
+    if (m === 'anthropic') return Boolean(cp?.hasAnthropicKey || cp?.hasApiKey || process.env.ANTHROPIC_API_KEY);
+    if (m === 'openai-compat' || m === 'openrouter') {
+      return Boolean(ps.hasOpenAiCompat || cp?.openaiBaseUrl || cp?.hasOpenaiKey || cp?.hasApiKey);
+    }
+    return true;
+  };
+
+  async function handle(method, params = {}) {
+    const cfg = getCfg();
+    const p = (params && typeof params === 'object') ? params : {};
+    const host = (p.hostSource === 'codex' || p.hostSource === 'claude' || p.hostSource === 'agy')
+      ? p.hostSource : defaultHost;
+
+    switch (method) {
+      case 'getOverview': {
+        ensureNativeSynced(cfg);
+        const ui = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
+        if (!Number(ui.firstSeenAt)) {
+          ui.firstSeenAt = Date.now();
+          try { patchConfig({ ui: { firstSeenAt: ui.firstSeenAt } }); } catch {}
+        }
+        maybeAutoUpdateInBackground(cfg);
+        const activeSession = resolveActive(p.sessionUid || '', host);
+        const contextUsage = readSessionContextUsage(db, cfg, activeSession);
+        const recentSessions = db.prepare(`
+          SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
+                 s.turn_count, s.last_activity_at
+          FROM sessions s
+          LEFT JOIN projects p ON p.project_key = s.project_key
+          WHERE coalesce(s.is_subagent, 0) = 0
+          ORDER BY CASE WHEN s.source = ? THEN 0 ELSE 1 END ASC, s.last_activity_at DESC
+          LIMIT 40
+        `).all(host);
+        return {
+          ok: true,
+          version: getCurrentCrossmemVersion(),
+          hostSource: host,
+          contextUsage,
+          updateState: getCachedUpdateState(cfg),
+          database: getDatabaseStats(db, dbPath),
+          media: getMediaStats(db),
+          config: { ...cfg, ui },
+          uiPrefs: ui,
+          provider: getProviderStatus(cfg),
+          usage: getGeminiUsageReport(cfg),
+          cliTools: detectInstalledClis({ fetchModels: false }),
+          hotPool: getHotCliPoolStatus(),
+          defaultCliModels: DEFAULT_CLI_MODELS,
+          curatedCliModels: CURATED_CLI_MODELS,
+          hookStatus: getAntigravityRadarHookStatus(),
+          lastHookInjection: null,
+          activeSession,
+          hasAiProvider: hasAiProviderNow(cfg),
+          customProvider: getCustomProviderSettings(cfg),
+          keys: listMaskedGeminiKeysSafe(),
+          desktopApps: detectDesktopApps(cfg),
+          projects: listCleanProjects(db, { includeUnassigned: false, activeProjectKey: activeSession?.projectKey || '', limit: 80 }),
+          recentSessions,
+        };
+      }
+
+      case 'getChronicle': {
+        ensureNativeSynced(cfg);
+        const rawUid = String(p.sessionUid || '').trim();
+        const crossBlocked = Boolean(rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
+        const active = resolveActive(rawUid, host);
+        const sessUid = String(active?.sessionUid || '').trim();
+        const pk = (!crossBlocked && p.projectKey) ? p.projectKey : (active?.projectKey || 'global-unassigned');
+        const data = listChronicleCardsByPlanes(db, {
+          projectKey: pk,
+          sessionUid: sessUid,
+          hostSource: host,
+          cfg,
+        });
+        return {
+          ...data,
+          hostSource: host,
+          activeSession: active,
+          lastHookInjection: null,
+          hookStatus: getAntigravityRadarHookStatus(),
+        };
+      }
+
+      case 'getContextPreview': {
+        const active = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(active?.sessionUid || '').trim();
+        const pk = String(p.projectKey || active?.projectKey || 'global-unassigned').trim();
+        const current = buildChronicleShowcase(db, cfg, {
+          workspace: pk,
+          sessionUid: sessUid,
+          hostSource: host,
+          preset: cfg.showcasePreset || 'compact',
+        });
+        return {
+          ok: true,
+          projectKey: pk,
+          sessionUid: sessUid,
+          currentRendered: current?.ok ? current.rendered : '',
+          currentTokens: Number(current?.approxTokens || 0),
+          lastInjected: null,
+        };
+      }
+
+      case 'previewBranchMerge': {
+        const active = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(active?.sessionUid || '').trim();
+        const pk = String(p.projectKey || active?.projectKey || '').trim();
+        return previewBranchMerge(db, cfg, { projectKey: pk, sessionUid: sessUid });
+      }
+
+      case 'mergeBranch': {
+        const active = resolveActive(p.sessionUid || '', host);
+        return mergeBranchToProject(db, cfg, {
+          projectKey: p.projectKey || active?.projectKey || '',
+          sessionUid: active?.sessionUid || '',
+          resolutions: p.resolutions || {},
+          switchToProjectScope: p.switchToProjectScope !== false,
+        });
+      }
+
+      case 'assignProject': {
+        const active = resolveActive(p.sessionUid || '', host);
+        return reassignSessionProject(db, cfg, {
+          sessionUid: active?.sessionUid || '',
+          targetProjectKey: p.targetProjectKey || '',
+          moveSessionCards: p.moveSessionCards !== false,
+          createManual: Boolean(p.createManual),
+        });
+      }
+
+      case 'linkProject': {
+        if (p.action === 'unlink') return unlinkProjectsManually(db, p.projectKeyA || '', p.projectKeyB || '', cfg);
+        return linkProjectsManually(db, p.projectKeyA || '', p.projectKeyB || '', cfg);
+      }
+
+      case 'migrateProject': {
+        const active = resolveActive(p.sessionUid || '', host);
+        const reassigned = reassignSessionProject(db, cfg, {
+          sessionUid: active?.sessionUid || '',
+          targetProjectKey: p.targetProjectKey || '',
+          moveSessionCards: p.moveSessionCards !== false,
+          createManual: Boolean(p.createManual),
+        });
+        if (!reassigned?.ok) return reassigned;
+        const brief = compileProjectMigrationBrief(db, cfg, {
+          sessionUid: active?.sessionUid || '',
+          projectKey: reassigned.projectKey,
+          targetProjectLabel: reassigned.projectLabel,
+        });
+        return { ...reassigned, briefPrompt: brief?.briefPrompt || '' };
+      }
+
+      case 'savePolicy': {
+        const pk = String(p.projectKey || '').trim();
+        if (!pk || pk === 'all') return { ok: false, error: 'projectKey is required' };
+        const extList = Array.isArray(p.externalSources) ? p.externalSources : undefined;
+        const incExt = typeof p.includeExternal === 'boolean'
+          ? p.includeExternal
+          : (extList ? extList.length > 0 : undefined);
+        return setChronicleMemoryPolicy({
+          projectKey: pk,
+          ...(p.sessionUid ? { sessionUid: p.sessionUid } : {}),
+          ...(p.scope ? { scope: p.scope } : {}),
+          hostSource: p.hostSource || host,
+          ...(typeof incExt === 'boolean' ? { includeExternal: incExt } : {}),
+          ...(extList ? { externalSources: extList } : {}),
+        }, { cfg });
+      }
+
+      case 'saveCard': {
+        return saveChronicleCard(db, cfg, p.card || p);
+      }
+
+      case 'extractChronicle': {
+        const active = resolveActive(p.sessionUid || '', host);
+        if (!active?.sessionUid) return { ok: false, error: 'No active chat to analyze.' };
+        return runAsyncCrystallizer(db, cfg, {
+          sessionUid: active.sessionUid,
+          projectKey: p.projectKey || active.projectKey || 'global-unassigned',
+          force: true,
+        });
+      }
+
+      case 'search': {
+        const q = String(p.query || '').trim();
+        if (!q) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
+        return searchMemory(db, cfg, {
+          query: q,
+          sources: p.source ? [p.source] : undefined,
+          scope: 'all',
+          limit: p.limit || 18,
+          includeChronicle: true,
+          includeMedia: true,
+        });
+      }
+
+      case 'getMedia': {
+        const sr = searchMedia(db, { query: p.query || '', kind: p.kind, limit: p.limit || 30 });
+        if (sr && sr.ok === false) return sr;
+        return { ok: true, count: Number(sr?.count || 0), items: Array.isArray(sr?.items) ? sr.items : [] };
+      }
+
+      case 'compactAnalyze': {
+        const lang = p.lang === 'ru' ? 'ru' : 'en';
+        const resolved = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(resolved?.sessionUid || '').trim();
+        if (!sessUid || resolved?.isNewEmptyChat) {
+          return {
+            ok: false,
+            isEmptyChat: true,
+            error: lang === 'ru' ? 'В текущем чате пока нет сообщений.' : 'No messages in active chat yet.',
+          };
+        }
+        if (p.useAi !== false) {
+          const plan = await extractSmartCompactPlan(db, cfg, {
+            sessionUid: sessUid,
+            lang,
+            autoDescribeMedia: false,
+            useDecisionTriage: false,
+          });
+          if (!plan.ok) {
+            return {
+              ok: false,
+              error: plan.error || plan.providerDetail || plan.providerError || 'Smart /compact failed',
+              providerError: plan.providerError || '',
+            };
+          }
+          const theses = (Array.isArray(plan.theses) ? plan.theses : []).map((x, idx) => ({
+            id: String(x.id || `t${idx + 1}`),
+            tag: String(x.tag || 'note'),
+            recommendedMode: String(x.recommendedMode || 'brief'),
+            title: String(x.title || x.briefLine || x.detail || '').slice(0, 140),
+            detail: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
+            briefLine: String(x.briefLine || x.title || '').slice(0, 200),
+            text: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
+            origTokens: Number(x.origTokens || 0),
+            keepTokens: Number(x.keepTokens || 0),
+            briefTokens: Number(x.briefTokens || 0),
+          }));
+          const compiledObj = compileCompactInstructions(plan);
+          const stObj = compiledObj?.stats || {};
+          return {
+            ok: true,
+            mode: plan.usedLlm ? 'ai' : 'no_ai',
+            usedLlm: Boolean(plan.usedLlm),
+            providerMode: plan.providerMode || cfg?.chronicle?.provider || 'off',
+            providerError: plan.providerError || '',
+            modelUsed: plan.modelUsed || plan.engine || '',
+            modelLabel: plan.modelLabel || plan.modelUsed || plan.engine || '',
+            headline: String(plan.headline || ''),
+            summaryHeadline: String(plan.headline || ''),
+            mediaItems: Array.isArray(plan.mediaItems) ? plan.mediaItems : [],
+            window: plan.window || null,
+            stats: stObj,
+            beforeTokens: Number(stObj.totalOrigTokens || plan.window?.totalOrigTokens || 0),
+            afterTokens: Number(stObj.afterTokens || 0),
+            savedPct: Number(stObj.savedPct || 0),
+            theses,
+            plan,
+            compiled: String(compiledObj?.compactPrompt || compiledObj?.rendered || plan.compactPrompt || ''),
+            handoffMarkdown: String(compiledObj?.handoffMarkdown || plan.handoffMarkdown || ''),
+            mcpRelayPrompt: String(compiledObj?.mcpRelayPrompt || ''),
+            agyCompactPrompt: String(compiledObj?.agyCompactPrompt || ''),
+          };
+        }
+        const dig = prepareCompactDigest(db, cfg, { sessionUid: sessUid });
+        if (!dig.ok) return { ok: false, error: dig.error || 'Digest failed' };
+        return { ok: true, mode: 'offline', compiled: String(dig.compactPrompt || dig.rendered || ''), theses: [] };
+      }
+
+      case 'compactCompile': {
+        if (!p.plan || typeof p.plan !== 'object') return { ok: false, error: 'plan object is required' };
+        return { ok: true, ...compileCompactInstructions(p.plan, p.overrides || {}) };
+      }
+
+      case 'saveConfig': {
+        const nextCh = { ...(cfg.chronicle || {}) };
+        if (p.provider !== undefined) nextCh.provider = p.provider;
+        if (p.model !== undefined) nextCh.model = p.model;
+        if (p.activeConnectionId !== undefined) nextCh.activeConnectionId = p.activeConnectionId;
+        if (typeof p.decisionGate === 'boolean') nextCh.decisionGate = p.decisionGate;
+        if (typeof p.recordEnabled === 'boolean') nextCh.recordEnabled = p.recordEnabled;
+        if (p.injectMode !== undefined) nextCh.injectMode = p.injectMode;
+        if (typeof p.twoPhase === 'boolean') nextCh.twoPhase = p.twoPhase;
+        if (typeof p.realtimeStopHook === 'boolean') nextCh.realtimeStopHook = p.realtimeStopHook;
+        if (typeof p.waitForFreshMemory === 'boolean') nextCh.waitForFreshMemory = p.waitForFreshMemory;
+        if (p.routing && typeof p.routing === 'object') {
+          nextCh.routing = normalizeRoutingConfig({ ...(cfg.chronicle?.routing || {}), ...p.routing });
+        }
+        const saved = saveConfig({
+          ...cfg,
+          ...(Array.isArray(p.enabledSources) ? { enabledSources: p.enabledSources } : {}),
+          ...(typeof p.strictWorkspace === 'boolean' ? { strictWorkspace: p.strictWorkspace } : {}),
+          chronicle: nextCh,
+        });
+        if (p.injectMode !== undefined || p.recordEnabled !== undefined) {
+          try {
+            configureAntigravityRadarHook(saved.chronicle?.injectMode || 'on_demand', {
+              recordEnabled: saved.chronicle?.recordEnabled !== false,
+            });
+          } catch {}
+        }
+        if (p.openaiBaseUrl !== undefined || p.openaiApiKey !== undefined || p.anthropicApiKey !== undefined || p.ollamaUrl !== undefined) {
+          saveCustomProviderSettings(p);
+        }
+        return { ok: true, config: saved, provider: getProviderStatus(saved) };
+      }
+
+      case 'saveConnection': {
+        return saveNamedConnection({
+          protocol: p.protocol,
+          label: p.label,
+          baseUrl: p.baseUrl,
+          apiKey: p.apiKey,
+          liveModel: p.model,
+          backgroundModel: p.model,
+          activate: true,
+        });
+      }
+
+      case 'refreshCliStatus': {
+        return {
+          ok: true,
+          cliTools: detectInstalledClis({ fetchModels: true }),
+          hotPool: getHotCliPoolStatus(),
+          defaultCliModels: DEFAULT_CLI_MODELS,
+          curatedCliModels: CURATED_CLI_MODELS,
+        };
+      }
+
+      case 'testProvider': {
+        return testProviderConnection(cfg, p);
+      }
+
+      case 'manageKey': {
+        const prov = loadProvidersSafe();
+        prov.geminiKeys = Array.isArray(prov.geminiKeys) ? prov.geminiKeys : [];
+        if (p.action === 'add') {
+          const val = String(p.keyValue || '').trim();
+          if (!val || val.length < 16) return { ok: false, error: 'Invalid API key' };
+          prov.geminiKeys.push({
+            id: `k_${crypto.randomBytes(4).toString('hex')}`,
+            label: String(p.label || `Key #${prov.geminiKeys.length + 1}`).trim().slice(0, 40),
+            key: val,
+            disabled: false,
+            usageDay: '',
+            rpdUsed: 0,
+            addedAt: Date.now(),
+          });
+          saveProviders(prov);
+          if (!cfg.chronicle?.provider || cfg.chronicle.provider === 'off') {
+            patchConfig({ chronicle: { provider: 'byok-gemini' } });
+          }
+          return { ok: true, keys: listMaskedGeminiKeysSafe() };
+        }
+        if (p.action === 'toggle') {
+          const item = prov.geminiKeys.find((k) => k?.id === p.id);
+          if (!item) return { ok: false, error: 'Key not found' };
+          item.disabled = !item.disabled;
+          saveProviders(prov);
+          return { ok: true, keys: listMaskedGeminiKeysSafe() };
+        }
+        prov.geminiKeys = prov.geminiKeys.filter((k) => k?.id !== p.id);
+        saveProviders(prov);
+        return { ok: true, keys: listMaskedGeminiKeysSafe() };
+      }
+
+      case 'setupIde': {
+        const res = configureDesktopApps({
+          targets: [p.setupTarget || p.target || 'codex'],
+          binScript: path.join(REPO_ROOT, 'bin', 'crossmem.js'),
+        });
+        return { ok: true, result: res, desktopApps: detectDesktopApps(getCfg()) };
+      }
+
+      case 'reindex': {
+        const rep = indexAllSources(db, cfg, { force: false });
+        return { ok: true, elapsedMs: rep.elapsedMs, totals: rep.totals };
+      }
+
+      case 'saveUiPrefs': {
+        const uiPatch = {};
+        if (typeof p.lang === 'string' && p.lang.trim()) uiPatch.lang = p.lang.trim().slice(0, 12);
+        if (typeof p.starPromptDone === 'boolean') uiPatch.starPromptDone = p.starPromptDone;
+        if (typeof p.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = p.lastSeenWhatsNewVersion.trim().slice(0, 24);
+        if (typeof p.autoUpdate === 'boolean') uiPatch.autoUpdate = p.autoUpdate;
+        if (p.updateChannel === 'stable' || p.updateChannel === 'beta') uiPatch.updateChannel = p.updateChannel;
+        const saved = patchConfig({ ui: uiPatch });
+        return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
+      }
+
+      case 'checkUpdate': {
+        return checkCrossmemUpdate(cfg, { channel: p.channel });
+      }
+
+      case 'applyUpdate': {
+        const r = await applyCrossmemUpdate(cfg, { channel: p.channel });
+        return { ...r, updateState: getCachedUpdateState(getCfg()) };
+      }
+
+      default:
+        return { ok: false, error: `Unknown bridge method: ${method}` };
+    }
+  }
+
+  return {
+    handle,
+    close() {
+      try { db.close(); } catch {}
+    },
+  };
+}
+
+/**
+ * Discovers the installed Codex Desktop application on Windows (Microsoft Store MSIX) or macOS.
+ */
+export function discoverCodexDesktopApp() {
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync('powershell.exe', [
+        '-NoProfile', '-Command',
+        '$p = Get-AppxPackage OpenAI.Codex | Select-Object -First 1; if ($p) { $m = Get-AppxPackageManifest $p; $app = $m.Package.Applications.Application | Select-Object -First 1; @{ name=$p.Name; version=$p.Version; family=$p.PackageFamilyName; install=$p.InstallLocation; appId=$app.Id; exe=$app.Executable } | ConvertTo-Json -Compress }',
+      ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }).trim();
+      if (out && out.startsWith('{')) {
+        const pkg = JSON.parse(out);
+        const exePath = path.join(pkg.install, String(pkg.exe || 'app\\ChatGPT.exe').replace(/\//g, '\\'));
+        return {
+          found: true,
+          platform: 'win32-msix',
+          name: pkg.name,
+          version: pkg.version,
+          packageFamilyName: pkg.family,
+          appId: pkg.appId || 'App',
+          installLocation: pkg.install,
+          exePath,
+        };
+      }
+    } catch {}
+    return { found: false, platform: 'win32', reason: 'msix_not_found' };
+  }
+  if (process.platform === 'darwin') {
+    const candidates = ['/Applications/Codex.app', path.join(os.homedir(), 'Applications', 'Codex.app')];
+    for (const appPath of candidates) {
+      if (fs.existsSync(appPath)) {
+        return { found: true, platform: 'darwin', appPath, exePath: path.join(appPath, 'Contents', 'MacOS', 'Codex') };
+      }
+    }
+    return { found: false, platform: 'darwin', reason: 'app_not_found' };
+  }
+  return { found: false, platform: process.platform, reason: 'unsupported_platform' };
+}
+
+/**
+ * Builds a CRLF Windows `.cmd` wrapper that scrubs conflicting Electron env vars
+ * and launches Codex Desktop inside MSIX package context with `--remote-debugging-port`.
+ * Never touches any file in `WindowsApps`.
+ */
+export function buildCodexLaunchWrapper({ exePath, port = DEFAULT_CODEX_CDP_PORT, userDataDir = '' }) {
+  const safePort = Math.max(1024, Math.min(65535, Number(port) || DEFAULT_CODEX_CDP_PORT));
+  const exeDir = path.dirname(exePath);
+  const lines = [
+    '@echo off',
+    'setlocal',
+    ...SCRUBBED_ELECTRON_ENV.map((k) => `set "${k}="`),
+  ];
+  const flags = [
+    `--remote-debugging-port=${safePort}`,
+    `--remote-allow-origins=http://127.0.0.1:${safePort}`,
+  ];
+  if (userDataDir) {
+    lines.push(`set "CODEX_ELECTRON_USER_DATA_PATH=${userDataDir}"`);
+    flags.push(`--user-data-dir="${userDataDir}"`);
+  }
+  lines.push(`cd /d "${exeDir}"`);
+  lines.push(`start "" /b "${exePath}" ${flags.join(' ')}`);
+  lines.push('endlocal', '');
+  return lines.join('\r\n');
+}
+
+export async function probeCodexCdp(port = DEFAULT_CODEX_CDP_PORT) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 1200);
+    const r = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    const list = await r.json();
+    if (!Array.isArray(list)) return null;
+    const page = list.find((item) => item?.type === 'page' && item.webSocketDebuggerUrl && /index\.html|codex|chatgpt/i.test(`${item.url || ''} ${item.title || ''}`))
+      || list.find((item) => item?.type === 'page' && item.webSocketDebuggerUrl);
+    return page ? { list, page } : null;
+  } catch {
+    return null;
+  }
+}
+
+function isCodexGuiRunningWindows() {
+  if (process.platform !== 'win32') return false;
+  try {
+    const out = execFileSync('powershell.exe', [
+      '-NoProfile', '-Command',
+      '(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" }).Count',
+    ], { encoding: 'utf8', windowsHide: true, timeout: 4000 }).trim();
+    return Number(out) > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function buildInjectedTopbarBundle(hostSource = 'codex') {
+  const i18nSrc = renderBrowserI18nScript();
+  const uiSrc = fs.readFileSync(path.join(__dirname, 'unified_ui.js'), 'utf8');
+  const runtimeSrc = fs.readFileSync(path.join(__dirname, 'codex_topbar_runtime.js'), 'utf8');
+  const adapterSrc = `
+(function bootstrapCrossmemCdpTopbar() {
+  'use strict';
+  const PENDING = new Map();
+  let SEQ = 1;
+  window.__crossmemCdpResolve = function(id, ok, payload) {
+    const h = PENDING.get(id);
+    if (!h) return;
+    PENDING.delete(id);
+    if (ok) h.resolve(payload);
+    else h.reject(new Error(typeof payload === 'string' ? payload : (payload?.error || 'Bridge error')));
+  };
+  function callBridge(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = 'cm_' + (SEQ++);
+      const timer = setTimeout(() => {
+        if (PENDING.has(id)) { PENDING.delete(id); reject(new Error('CrossMem bridge timeout: ' + method)); }
+      }, 30000);
+      PENDING.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      window.__crossmemCdpCall(JSON.stringify({ id, method, params: params || {} }));
+    });
+  }
+  const adapter = {
+    getOverview: (d) => callBridge('getOverview', d),
+    getChronicle: (d) => callBridge('getChronicle', d),
+    getContextPreview: (d) => callBridge('getContextPreview', d),
+    previewBranchMerge: (d) => callBridge('previewBranchMerge', d),
+    mergeBranch: (d) => callBridge('mergeBranch', d),
+    assignProject: (d) => callBridge('assignProject', d),
+    linkProject: (d) => callBridge('linkProject', d),
+    migrateProject: (d) => callBridge('migrateProject', d),
+    savePolicy: (d) => callBridge('savePolicy', d),
+    saveCard: (d) => callBridge('saveCard', d),
+    extractChronicle: (d) => callBridge('extractChronicle', d),
+    search: (d) => callBridge('search', d),
+    getMedia: (d) => callBridge('getMedia', d),
+    compactAnalyze: (d) => callBridge('compactAnalyze', d),
+    compactCompile: (d) => callBridge('compactCompile', d),
+    saveConfig: (d) => callBridge('saveConfig', d),
+    saveConnection: (d) => callBridge('saveConnection', d),
+    refreshCliStatus: () => callBridge('refreshCliStatus', {}),
+    testProvider: (d) => callBridge('testProvider', d),
+    manageKey: (d) => callBridge('manageKey', d),
+    setupIde: (t) => callBridge('setupIde', { setupTarget: t }),
+    reindex: () => callBridge('reindex', {}),
+    saveUiPrefs: (d) => callBridge('saveUiPrefs', d),
+    checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
+    applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
+    openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
+  };
+  window.__crossmemCodexInstance = window.mountCrossmemCodexTopbar(adapter, { hostSource: ${JSON.stringify(hostSource)} });
+  window.__crossmemCodexTopbarAlive = true;
+})();
+`;
+  return `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}\n;\n${adapterSrc}`;
+}
+
+/**
+ * Attaches CrossMem's 1-in-1 Topbar + Floating Popover to a running Codex Desktop via CDP.
+ * Uses Node 22+/24 built-in WebSocket (zero external deps) + Runtime.addBinding (zero CSP issues!).
+ */
+export async function attachCodexCdpTopbar(opts = {}) {
+  const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
+  const hostSource = opts.hostSource || 'codex';
+  const log = typeof opts.log === 'function' ? opts.log : () => {};
+  const bridge = createCrossmemHostBridge({ hostSource });
+  const bundleCode = buildInjectedTopbarBundle(hostSource);
+
+  let ws = null;
+  let stopped = false;
+  let reqId = 1;
+  let pending = new Map();
+  let watchdogTimer = null;
+
+  const sendCdp = (method, params = {}, timeoutMs = 20_000) => new Promise((resolve, reject) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return reject(new Error('CDP socket not open'));
+    const id = reqId++;
+    const t = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, timeoutMs);
+    pending.set(id, (msg) => { clearTimeout(t); resolve(msg); });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+  async function injectIntoCurrentPage() {
+    await sendCdp('Runtime.enable');
+    await sendCdp('Runtime.addBinding', { name: '__crossmemCdpCall' });
+    const check = await sendCdp('Runtime.evaluate', {
+      returnByValue: true,
+      expression: 'Boolean(window.__crossmemCodexTopbarAlive && document.getElementById("crossmem-codex-topbar-host"))',
+    });
+    if (check?.result?.result?.value === true) return { alreadyMounted: true };
+    const evalRes = await sendCdp('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `${bundleCode}\nBoolean(document.getElementById("crossmem-codex-topbar-host"))`,
+    });
+    if (evalRes?.result?.exceptionDetails) {
+      throw new Error(evalRes.result.exceptionDetails.text || 'Injection runtime exception');
+    }
+    log('[CrossMem Codex Topbar] Injected cleanly into Codex titlebar.');
+    return { alreadyMounted: false, mounted: Boolean(evalRes?.result?.result?.value) };
+  }
+
+  async function connectOnce() {
+    const found = await probeCodexCdp(port);
+    if (!found?.page?.webSocketDebuggerUrl) return false;
+
+    ws = new WebSocket(found.page.webSocketDebuggerUrl);
+    pending = new Map();
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', (e) => reject(new Error(e?.message || 'WS connect failed')), { once: true });
+    });
+
+    ws.addEventListener('message', async (ev) => {
+      let msg;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (msg.id && pending.has(msg.id)) {
+        const fn = pending.get(msg.id);
+        pending.delete(msg.id);
+        fn(msg);
+        return;
+      }
+      if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__crossmemCdpCall') {
+        let req;
+        try { req = JSON.parse(String(msg.params.payload || '{}')); } catch { return; }
+        setImmediate(async () => {
+          let ok = true;
+          let result;
+          try {
+            result = await bridge.handle(req.method, req.params || {});
+          } catch (err) {
+            ok = false;
+            result = { ok: false, error: String(err?.message || err) };
+          }
+          try {
+            await sendCdp('Runtime.evaluate', {
+              expression: `window.__crossmemCdpResolve && window.__crossmemCdpResolve(${JSON.stringify(req.id)}, ${ok ? 'true' : 'false'}, ${JSON.stringify(result)})`,
+            });
+          } catch {}
+        });
+      } else if (msg.method === 'Runtime.executionContextCreated' && msg.params?.context?.auxData?.isDefault) {
+        setTimeout(() => { if (!stopped) injectIntoCurrentPage().catch(() => {}); }, 600);
+      }
+    });
+
+    ws.addEventListener('close', () => { ws = null; });
+    await injectIntoCurrentPage();
+    return true;
+  }
+
+  const connected = await connectOnce();
+  if (!connected) {
+    bridge.close();
+    return { ok: false, error: `Codex CDP endpoint not reachable on 127.0.0.1:${port}` };
+  }
+
+  // Lightweight self-healing watchdog (re-attaches if user reloads or opens new Codex window)
+  watchdogTimer = setInterval(async () => {
+    if (stopped) return;
+    try {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        const ok = await connectOnce();
+        if (!ok && opts.exitWhenClosed) {
+          stop();
+          if (typeof opts.onExit === 'function') opts.onExit();
+        }
+      } else {
+        const alive = await sendCdp('Runtime.evaluate', {
+          returnByValue: true,
+          expression: 'Boolean(document.getElementById("crossmem-codex-topbar-host"))',
+        });
+        if (alive?.result?.result?.value !== true) {
+          await injectIntoCurrentPage();
+        }
+      }
+    } catch {}
+  }, 4000);
+  watchdogTimer.unref?.();
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    if (watchdogTimer) clearInterval(watchdogTimer);
+    try { ws?.close(); } catch {}
+    bridge.close();
+  }
+
+  return { ok: true, port, stop };
+}
+
+/**
+ * Zero-Patch Codex Desktop Launcher:
+ * Starts official MS Store / macOS Codex with `--remote-debugging-port` (never modifying WindowsApps or app.asar!)
+ * and attaches CrossMem's 1-in-1 Topbar + Floating Popover.
+ */
+export async function launchCodexWithTopbar(opts = {}) {
+  const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
+  const log = typeof opts.log === 'function' ? opts.log : console.log;
+
+  // 1. If Codex already has CDP open on `port`, attach immediately!
+  const existing = await probeCodexCdp(port);
+  if (existing) {
+    log(`[CrossMem] Found running Codex CDP on 127.0.0.1:${port} — attaching Topbar...`);
+    return attachCodexCdpTopbar({ ...opts, port, log });
+  }
+
+  if (opts.attachOnly) {
+    return { ok: false, error: `No Codex CDP endpoint on 127.0.0.1:${port}. Launch Codex via "crossmem launch codex".` };
+  }
+
+  const appInfo = discoverCodexDesktopApp();
+  if (!appInfo.found) {
+    return { ok: false, error: `Codex Desktop not found (${appInfo.reason || 'unknown'}).` };
+  }
+
+  // Single-instance check on Windows: if Codex is already running WITHOUT CDP and user didn't pass --user-data-dir/--restart
+  if (process.platform === 'win32' && !opts.userDataDir && isCodexGuiRunningWindows()) {
+    if (opts.restart) {
+      log('[CrossMem] Closing existing non-CDP Codex window so it can relaunch with CrossMem Topbar...');
+      try {
+        execFileSync('powershell.exe', [
+          '-NoProfile', '-Command',
+          'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }',
+        ], { windowsHide: true, timeout: 6000 });
+        await new Promise((r) => setTimeout(r, 1400));
+      } catch {}
+    } else {
+      return {
+        ok: false,
+        needsRestart: true,
+        error: 'Codex Desktop is already running without CDP debug port. Close Codex first or re-run with `--restart`.',
+      };
+    }
+  }
+
+  let psHelperChild = null;
+  if (appInfo.platform === 'win32-msix') {
+    // Write wrapper into os.tmpdir() (8.3 short path with ZERO spaces — Invoke-CommandInDesktopPackage
+    // strips inner quotes when forwarding `-Args` to cmd.exe, so paths with spaces fail!).
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
+    let wrapperPath = path.join(tmpBase, `launch-${port}.cmd`);
+    const script = buildCodexLaunchWrapper({
+      exePath: appInfo.exePath,
+      port,
+      userDataDir: opts.userDataDir || '',
+    });
+    fs.writeFileSync(wrapperPath, script, 'utf8');
+    if (/\s/.test(wrapperPath)) {
+      try {
+        const shortOut = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${wrapperPath}") do @echo %~sI`], {
+          encoding: 'utf8', windowsHide: true, timeout: 3000,
+        }).trim();
+        if (shortOut && !/\s/.test(shortOut) && fs.existsSync(shortOut)) wrapperPath = shortOut;
+      } catch {}
+    }
+
+    const psCmd = [
+      'Import-Module Appx -ErrorAction SilentlyContinue',
+      `Invoke-CommandInDesktopPackage -PackageFamilyName '${appInfo.packageFamilyName}' -AppId '${appInfo.appId}' -Command 'cmd.exe' -Args '/d /c "${wrapperPath}"' -PreventBreakaway | Out-Null`,
+      `for ($i = 0; $i -lt 50; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:${port}/json/version' -TimeoutSec 1; if ($r.StatusCode -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 300 }`,
+    ].join('; ');
+    psHelperChild = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    psHelperChild.unref?.();
+  } else if (appInfo.platform === 'darwin') {
+    const child = spawn('open', ['-a', appInfo.appPath, '--args', `--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+  }
+
+  // Wait up to 20s for CDP target to appear
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const ready = await probeCodexCdp(port);
+    if (ready) break;
+    await new Promise((r) => setTimeout(r, 350));
+  }
+
+  if (opts.disableCliBroker !== true) {
+    startHotCliBroker().catch(() => {});
+  }
+  const attached = await attachCodexCdpTopbar({
+    ...opts,
+    port,
+    log,
+    exitWhenClosed: opts.exitWhenClosed !== false,
+    onExit: () => {
+      try { stopHotCliBroker(); } catch {}
+      if (typeof opts.onExit === 'function') opts.onExit();
+    },
+  });
+  return { ...attached, appInfo };
+}
+
+/**
+ * Creates a clean Desktop & Start Menu shortcut `Codex (CrossMem)` on Windows
+ * using a hidden VBS launcher (zero console window, zero edits to WindowsApps!).
+ */
+export function createCodexDesktopShortcut(opts = {}) {
+  if (process.platform !== 'win32') {
+    return {
+      ok: true,
+      platform: process.platform,
+      command: `node "${path.join(REPO_ROOT, 'bin', 'crossmem.js')}" launch codex --restart`,
+      note: 'Run this command (or bind an alias / Automator app) to launch Codex with CrossMem Topbar.',
+    };
+  }
+  const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
+  const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
+  const { locksDir } = getPaths();
+  fs.mkdirSync(locksDir, { recursive: true });
+  const vbsPath = path.join(locksDir, 'launch-codex-crossmem.vbs');
+  const nodeExe = process.execPath;
+  const vbsBody = [
+    'Set WshShell = CreateObject("WScript.Shell")',
+    `WshShell.Run """${nodeExe}"" ""${binScript}"" launch codex --port ${port} --restart", 0, False`,
+    '',
+  ].join('\r\n');
+  fs.writeFileSync(vbsPath, vbsBody, 'utf8');
+
+  const appInfo = discoverCodexDesktopApp();
+  const iconLoc = appInfo?.exePath && fs.existsSync(appInfo.exePath) ? `${appInfo.exePath},0` : '';
+  const desktopLnk = path.join(os.homedir(), 'Desktop', 'Codex (CrossMem).lnk');
+  const startMenuLnk = path.join(
+    process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+    'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Codex (CrossMem).lnk'
+  );
+  const targets = opts.dryRun ? [] : [desktopLnk, startMenuLnk];
+  const created = [];
+  for (const lnk of targets) {
+    try {
+      fs.mkdirSync(path.dirname(lnk), { recursive: true });
+      const ps = [
+        '$ws = New-Object -ComObject WScript.Shell',
+        `$s = $ws.CreateShortcut('${lnk.replace(/'/g, "''")}')`,
+        "$s.TargetPath = 'wscript.exe'",
+        `$s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
+        `$s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
+        "$s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
+        ...(iconLoc ? [`$s.IconLocation = '${iconLoc.replace(/'/g, "''")}'`] : []),
+        '$s.Save()',
+      ].join('; ');
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 6000 });
+      created.push(lnk);
+    } catch {}
+  }
+  return { ok: true, vbsPath, shortcuts: created, dryRun: Boolean(opts.dryRun) };
+}

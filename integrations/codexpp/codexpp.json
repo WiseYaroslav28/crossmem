@@ -1,0 +1,13 @@
+{
+  "id": "crossmem",
+  "name": "CrossMem",
+  "version": "1.7.0",
+  "description": "1-in-1 AntiGravity Features Topbar (Search, Project Memory, Smart /compact, Models & 12 Languages) powered by CrossMem local SQLite engine.",
+  "renderer": "main.js",
+  "backend": {
+    "script": "backend/main.mjs"
+  },
+  "claudeDesktop": {
+    "renderer": "main.js"
+  }
+}
