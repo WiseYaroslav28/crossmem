@@ -512,7 +512,7 @@ class WarmJsonRpcWorker {
     if (!resolved.found) throw new Error(`CLI "${this.runner}" is not installed on this machine.`);
 
     const args = this.runner === 'agy'
-      ? [...resolved.prefixArgs, 'acp', '--stdio', '--app-data-dir', 'crossmem-cli-worker', '--disable-telemetry']
+      ? [...resolved.prefixArgs, 'acp', '--stdio', '--app-data-dir', 'crossmem-cli-worker', '--disable-telemetry', '--include-default-customizations=false']
       : [...resolved.prefixArgs, 'app-server', '--stdio'];
 
     this.stderrTail = '';

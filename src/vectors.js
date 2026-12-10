@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { getPaths } from './config.js';
 import { detectAntigravityFeaturesInstalled } from './setup.js';
 
-const IDLE_DISPOSE_MS = 15 * 60 * 1000;
+const IDLE_DISPOSE_MS = 3 * 60 * 1000;
 
 export const VECTOR_PROFILES = Object.freeze({
   'e5-small': {

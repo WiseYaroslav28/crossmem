@@ -6213,3 +6213,24 @@ test('v1.7.3: Fast Codex Desktop app discovery disk cache & parallel kickOff exp
     }
   }
 });
+
+test('v1.7.4: Zero-console MSIX launcher, zero-MCP agy CLI worker & instant chat-switch loading state', async () => {
+  const { buildInjectedTopbarBundle, spawnCodexMsixSilent } = await import('../src/index.js');
+  assert.equal(typeof spawnCodexMsixSilent, 'function');
+
+  // 1. Hot agy CLI worker must pass --include-default-customizations=false so it never spawns duplicate MCP servers
+  const cliPoolSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'cli_pool.js'), 'utf8');
+  assert.ok(cliPoolSrc.includes('--include-default-customizations=false'), 'agy CLI worker must disable default MCP customizations');
+
+  // 2. MSIX silent launcher must NEVER use broken detached:true on Windows PowerShell 5.1 or flash cmd.exe
+  const launcherSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'codex_launcher.js'), 'utf8');
+  assert.ok(launcherSrc.includes('chatgpt-desktop.exe'), 'Must support fast native MSIX AppExecutionAlias');
+  assert.ok(launcherSrc.includes('wscript.exe'), 'Fallback MSIX launcher must use silent GUI wscript.exe instead of cmd.exe');
+  assert.ok(!launcherSrc.includes("Command 'cmd.exe'"), 'Must never invoke visible cmd.exe inside Invoke-CommandInDesktopPackage');
+
+  // 3. Codex Topbar bundle must show instant loading state on chat switch (zero stale numbers)
+  const bundle = buildInjectedTopbarBundle('codex', 'sig-v174');
+  assert.ok(bundle.includes('beginChatSwitchLoading'));
+  assert.ok(bundle.includes('is-loading'));
+  assert.ok(bundle.includes('switchingChat'));
+});

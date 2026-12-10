@@ -148,6 +148,27 @@
       0%, 100% { box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.14); }
       50% { box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.28); }
     }
+    @keyframes cm-load-fade {
+      0%, 100% { opacity: 0.55; }
+      50% { opacity: 0.92; }
+    }
+    @keyframes cm-load-slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(240%); }
+    }
+    .cm-chr.is-loading,
+    .cm-bm.is-loading,
+    .cm-ctx.is-loading {
+      color: var(--cm-muted) !important;
+      border-color: var(--cm-pill-bd) !important;
+      box-shadow: none !important;
+      animation: cm-load-fade 1.05s ease-in-out infinite !important;
+    }
+    .cm-ctx.is-loading .cm-ctx-fill {
+      width: 42% !important;
+      background: rgba(148, 163, 184, 0.65) !important;
+      animation: cm-load-slide 1.1s ease-in-out infinite;
+    }
 
     .cm-info {
       appearance: none;
@@ -1050,6 +1071,8 @@
     let liveBookmarks = [];
     let liveBookmarksLoaded = false;
     let liveQuota = null;
+    let chatSwitching = false;
+    let chatSwitchSafetyTimer = null;
     let lastSnap = {
       view: 'chronicle',
       lang: 'en',
@@ -1336,33 +1359,58 @@
         bmStageHost.style.display = 'none';
       }
 
+      const isRu = s.lang === 'ru' || s.lang === 'uk';
+      const isSwitching = chatSwitching || Boolean(s.switchingChat);
+
       btnSearch.title = lbl.navSearch || 'Search';
       btnSearch.setAttribute('aria-label', btnSearch.title);
       btnSearch.setAttribute('aria-pressed', String(popoverOpen && s.view === 'search'));
 
-      btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '');
-      btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}`;
-      btnChr.setAttribute('aria-label', btnChr.title);
-      btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
-      chrCountEl.textContent = String(s.focusCount || 0);
+      if (isSwitching) {
+        btnChr.className = 'cm-chr is-loading';
+        btnChr.title = isRu ? 'Обновление памяти чата…' : 'Updating chat memory…';
+        btnChr.setAttribute('aria-label', btnChr.title);
+        btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
+        chrCountEl.textContent = '…';
 
-      const isRu = s.lang === 'ru' || s.lang === 'uk';
-      const bmCnt = liveBookmarksLoaded ? liveBookmarks.length : Number(controller.state?.overview?.bookmarksCount || 0);
-      btnBm.className = 'cm-bm' + (bmCnt > 0 ? ' has-items' : '');
-      btnBm.title = isRu ? `Закладки чата (${bmCnt})` : `Chat Bookmarks (${bmCnt})`;
-      btnBm.setAttribute('aria-label', btnBm.title);
-      btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
-      bmCountEl.textContent = bmCnt > 0 ? String(bmCnt) : '';
-      bmCountEl.style.display = bmCnt > 0 ? 'inline' : 'none';
+        btnBm.className = 'cm-bm is-loading';
+        btnBm.title = isRu ? 'Обновление закладок…' : 'Updating bookmarks…';
+        btnBm.setAttribute('aria-label', btnBm.title);
+        btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
+        bmCountEl.textContent = '';
+        bmCountEl.style.display = 'none';
 
-      const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
-      const lvl = pct >= 82 ? ' lvl-crit' : (pct >= 65 ? ' lvl-warn' : '');
-      btnCtx.className = 'cm-ctx' + lvl;
-      btnCtx.title = s.ctxTooltip || `Context: ${pct}%`;
-      btnCtx.setAttribute('aria-label', btnCtx.title);
-      btnCtx.setAttribute('aria-pressed', String(popoverOpen && s.view === 'compact'));
-      ctxFill.style.width = `${pct > 0 ? Math.max(8, pct) : 6}%`;
-      ctxPctEl.textContent = `${pct}%`;
+        btnCtx.className = 'cm-ctx is-loading';
+        btnCtx.title = isRu ? 'Загрузка контекста чата…' : 'Loading chat context…';
+        btnCtx.setAttribute('aria-label', btnCtx.title);
+        btnCtx.setAttribute('aria-pressed', String(popoverOpen && s.view === 'compact'));
+        ctxFill.style.width = '42%';
+        ctxPctEl.textContent = '…';
+        bmStageHost.style.display = 'none';
+      } else {
+        btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '');
+        btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}`;
+        btnChr.setAttribute('aria-label', btnChr.title);
+        btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
+        chrCountEl.textContent = String(s.focusCount || 0);
+
+        const bmCnt = liveBookmarksLoaded ? liveBookmarks.length : Number(controller.state?.overview?.bookmarksCount || 0);
+        btnBm.className = 'cm-bm' + (bmCnt > 0 ? ' has-items' : '');
+        btnBm.title = isRu ? `Закладки чата (${bmCnt})` : `Chat Bookmarks (${bmCnt})`;
+        btnBm.setAttribute('aria-label', btnBm.title);
+        btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
+        bmCountEl.textContent = bmCnt > 0 ? String(bmCnt) : '';
+        bmCountEl.style.display = bmCnt > 0 ? 'inline' : 'none';
+
+        const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
+        const lvl = pct >= 82 ? ' lvl-crit' : (pct >= 65 ? ' lvl-warn' : '');
+        btnCtx.className = 'cm-ctx' + lvl;
+        btnCtx.title = s.ctxTooltip || `Context: ${pct}%`;
+        btnCtx.setAttribute('aria-label', btnCtx.title);
+        btnCtx.setAttribute('aria-pressed', String(popoverOpen && s.view === 'compact'));
+        ctxFill.style.width = `${pct > 0 ? Math.max(8, pct) : 6}%`;
+        ctxPctEl.textContent = `${pct}%`;
+      }
 
       // Live Codex Quota HUD in bottom composer bar (1-in-1 AntiGravity 5h/1w dual-track bars!)
       const quotaVisible = up.quotaEnabled !== false && mod.quotaEnabled !== false;
@@ -1444,15 +1492,19 @@
       updateHeaderButtons();
     }
 
+    let bmReqSeq = 0;
     async function refreshBookmarks() {
       if (typeof adapter.getBookmarks !== 'function') return;
+      const myBmSeq = ++bmReqSeq;
       const sid = controller.state?.sessionUid || '';
-      if (!sid) { liveBookmarks = []; updateHeaderButtons(); return; }
+      if (!sid) { liveBookmarks = []; liveBookmarksLoaded = true; updateHeaderButtons(); return; }
       try {
         const res = await adapter.getBookmarks({ sessionUid: sid });
+        if (myBmSeq !== bmReqSeq) return;
         liveBookmarks = Array.isArray(res?.items) ? res.items : [];
         liveBookmarksLoaded = true;
       } catch {
+        if (myBmSeq !== bmReqSeq) return;
         liveBookmarks = [];
       }
       updateHeaderButtons();
@@ -1484,6 +1536,14 @@
       badge.textContent = String(liveBookmarks.length);
       head.append(title, badge);
       subPop.appendChild(head);
+
+      if (chatSwitching || lastSnap.switchingChat || (!liveBookmarksLoaded && sid)) {
+        const loading = document.createElement('div');
+        loading.className = 'cm-sp-muted';
+        loading.textContent = isRu ? 'Обновление закладок чата…' : 'Updating chat bookmarks…';
+        subPop.appendChild(loading);
+        return;
+      }
 
       if (!sid) {
         const empty = document.createElement('div');
@@ -1738,6 +1798,10 @@
       onClose: closePopover,
       onStateSync: (snap) => {
         lastSnap = snap;
+        if (snap && snap.switchingChat === false && chatSwitching) {
+          chatSwitching = false;
+          if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
+        }
         updateHeaderButtons();
       },
     });
@@ -2072,10 +2136,50 @@
       }
     };
     let lastRouteKey = '';
+    const beginChatSwitchLoading = (routeChanged = false) => {
+      chatSwitching = true;
+      liveBookmarks = [];
+      liveBookmarksLoaded = false;
+      closeInlineBmEditor();
+      bmStageHost.style.display = 'none';
+      if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
+      // Safety net: if user clicked the already-active sidebar item (route never changes), auto-clear after 850ms
+      chatSwitchSafetyTimer = setTimeout(() => {
+        chatSwitchSafetyTimer = null;
+        if (chatSwitching && !controller.state?.switchingChat) {
+          chatSwitching = false;
+          updateHeaderButtons();
+          scheduleInlineBmSync();
+        }
+      }, routeChanged ? 4500 : 850);
+      updateHeaderButtons();
+      if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
+    };
+    const onSidebarNavClick = (e) => {
+      const tgt = e.target;
+      if (!tgt || typeof tgt.closest !== 'function') return;
+      const row = tgt.closest('[data-app-action-sidebar-thread-id], a[href*="/local/"]');
+      if (row) {
+        const rawId = String(row.getAttribute('data-app-action-sidebar-thread-id') || row.getAttribute('href') || '');
+        const m = rawId.match(CODEX_UUID_RE);
+        const clickedKey = m ? `thread:${m[1].toLowerCase()}` : '';
+        if (!clickedKey || clickedKey !== lastRouteKey) {
+          beginChatSwitchLoading(false);
+        }
+        return;
+      }
+      const btn = tgt.closest('button, a');
+      if (btn && /^(?:Новый чат|New chat|New thread)$/i.test((btn.textContent || '').trim()) && lastRouteKey !== 'new-empty') {
+        beginChatSwitchLoading(false);
+      }
+    };
+    document.addEventListener('click', onSidebarNavClick, true);
+
     const syncLiveRoute = (force = false) => {
       const parsed = detectLiveCodexRoute();
       if (!force && parsed.key === lastRouteKey) return;
       lastRouteKey = parsed.key;
+      beginChatSwitchLoading(true);
       if (!managedSlots) {
         ensureMountedInHeader();
         ensureComposerQuotaMounted();
@@ -2092,7 +2196,10 @@
         void refreshBookmarks();
         scheduleInlineBmSync();
       } else {
-        void controller.loadOverview(true);
+        void controller.loadOverview(true).finally(() => {
+          chatSwitching = false;
+          updateHeaderButtons();
+        });
       }
       void refreshQuota(false);
     };
@@ -2154,12 +2261,14 @@
 
     const cleanup = () => {
       clearTimeout(initTimer);
+      if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
       clearInterval(routeTimer);
       clearInterval(quotaPollTimer);
       if (bmSyncRaf) cancelAnimationFrame(bmSyncRaf);
       if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }
       try { mutObs?.disconnect(); } catch {}
       document.removeEventListener('mousemove', onChatMouseMove);
+      document.removeEventListener('click', onSidebarNavClick, true);
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onResize);

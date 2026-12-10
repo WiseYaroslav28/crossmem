@@ -996,6 +996,114 @@ function isCodexGuiRunningWindows() {
   }
 }
 
+const DEFAULT_CODEX_APP_EXEC_ALIAS = 'chatgpt-desktop.exe';
+
+function findCodexExecutionAliasWindows() {
+  if (process.platform !== 'win32') return '';
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const winApps = path.join(localAppData, 'Microsoft', 'WindowsApps');
+  const direct = path.join(winApps, DEFAULT_CODEX_APP_EXEC_ALIAS);
+  if (fs.existsSync(direct)) return direct;
+  try {
+    for (const ent of fs.readdirSync(winApps, { withFileTypes: true })) {
+      if (ent.isDirectory() && ent.name.startsWith('OpenAI.Codex_')) {
+        const nested = path.join(winApps, ent.name, DEFAULT_CODEX_APP_EXEC_ALIAS);
+        if (fs.existsSync(nested)) return nested;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+function buildScrubbedCodexEnv(userDataDir = '') {
+  const env = { ...process.env };
+  for (const k of SCRUBBED_ELECTRON_ENV) delete env[k];
+  if (userDataDir) env.CODEX_ELECTRON_USER_DATA_PATH = userDataDir;
+  return env;
+}
+
+function cleanupStaleCodexTempDirs() {
+  try {
+    const tmpRoot = os.tmpdir();
+    const cutoff = Date.now() - 5 * 60_000;
+    for (const ent of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
+      if (!ent.isDirectory() || !ent.name.startsWith('cm-cx-')) continue;
+      const full = path.join(tmpRoot, ent.name);
+      try {
+        const st = fs.statSync(full);
+        if (st.mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+      } catch {}
+    }
+  } catch {}
+}
+
+/**
+ * Launches Codex Desktop on Windows with `--remote-debugging-port` and ZERO visible console windows:
+ *  1) Fast native path (~5 ms, 0 PowerShell, 0 cmd.exe): spawns official MSIX AppExecutionAlias
+ *     `%LOCALAPPDATA%\Microsoft\WindowsApps\chatgpt-desktop.exe` (Windows GUI Subsystem).
+ *  2) Silent MSIX fallback (if alias is missing): invokes `wscript.exe` running a hidden `.vbs`
+ *     via `Invoke-CommandInDesktopPackage` (NO `cmd.exe` flash, NO broken `detached: true` on PowerShell 5.1!).
+ */
+export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, userDataDir = '' }) {
+  cleanupStaleCodexTempDirs();
+  const safePort = Math.max(1024, Math.min(65535, Number(port) || DEFAULT_CODEX_CDP_PORT));
+  const flags = [
+    `--remote-debugging-port=${safePort}`,
+    `--remote-allow-origins=http://127.0.0.1:${safePort}`,
+    ...(userDataDir ? [`--user-data-dir=${userDataDir}`] : []),
+  ];
+
+  // Fast Path 1: Official Windows MSIX AppExecutionAlias (pure GUI exe, ~5 ms, zero PowerShell, zero console!)
+  const aliasExe = findCodexExecutionAliasWindows();
+  if (aliasExe) {
+    const child = spawn(aliasExe, flags, {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: buildScrubbedCodexEnv(userDataDir),
+    });
+    child.unref?.();
+    return { ok: true, method: 'app-execution-alias', exe: aliasExe, pid: child.pid || 0 };
+  }
+
+  // Fallback Path 2: Silent VBS inside Invoke-CommandInDesktopPackage (zero cmd.exe console flash!)
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
+  let vbsPath = path.join(tmpBase, `launch-${safePort}.vbs`);
+  const cmdLine = `"${appInfo.exePath}" ${flags.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(' ')}`;
+  const vbsEsc = cmdLine.replace(/"/g, '""');
+  const vbsLines = [
+    'Set sh = CreateObject("WScript.Shell")',
+    'Set env = sh.Environment("PROCESS")',
+    ...SCRUBBED_ELECTRON_ENV.map((k) => `env.Remove("${k}")`),
+    ...(userDataDir ? [`env("CODEX_ELECTRON_USER_DATA_PATH") = "${String(userDataDir).replace(/"/g, '""')}"`] : []),
+    `sh.CurrentDirectory = "${path.dirname(appInfo.exePath).replace(/"/g, '""')}"`,
+    `sh.Run "${vbsEsc}", 1, False`,
+    '',
+  ].join('\r\n');
+  fs.writeFileSync(vbsPath, vbsLines, 'utf8');
+  if (/\s/.test(vbsPath)) {
+    try {
+      const shortOut = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${vbsPath}") do @echo %~sI`], {
+        encoding: 'utf8', windowsHide: true, timeout: 2500,
+      }).trim();
+      if (shortOut && !/\s/.test(shortOut) && fs.existsSync(shortOut)) vbsPath = shortOut;
+    } catch {}
+  }
+  const psCmd = [
+    'Import-Module Appx -ErrorAction SilentlyContinue',
+    `Invoke-CommandInDesktopPackage -PackageFamilyName '${appInfo.packageFamilyName}' -AppId '${appInfo.appId}' -Command 'wscript.exe' -Args '//B //NoLogo "${vbsPath}"' -PreventBreakaway | Out-Null`,
+    `for ($i = 0; $i -lt 45; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:${safePort}/json/version' -TimeoutSec 1; if ($r.StatusCode -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 200 }`,
+  ].join('; ');
+  // IMPORTANT: Do NOT set `detached: true` on Windows PowerShell 5.1 — it causes powershell.exe
+  // to abort in ~280 ms without running `-Command`! Using `windowsHide: true` + piped stdio + `.unref()` works cleanly.
+  const psHelper = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  psHelper.unref?.();
+  return { ok: true, method: 'msix-vbs-silent', vbsPath, pid: psHelper.pid || 0 };
+}
+
 /**
  * Fires Codex Desktop startup immediately (non-blocking) so its Electron window begins rendering
  * in parallel with CrossMem Core Daemon warm-up (cuts shortcut perceived launch time by ~4–6 seconds!).
@@ -1023,33 +1131,8 @@ export async function kickOffCodexDesktopWindow(opts = {}) {
   }
 
   if (appInfo.platform === 'win32-msix') {
-    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
-    let wrapperPath = path.join(tmpBase, `launch-${port}.cmd`);
-    fs.writeFileSync(wrapperPath, buildCodexLaunchWrapper({
-      exePath: appInfo.exePath,
-      port,
-      userDataDir: opts.userDataDir || '',
-    }), 'utf8');
-    if (/\s/.test(wrapperPath)) {
-      try {
-        const shortOut = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${wrapperPath}") do @echo %~sI`], {
-          encoding: 'utf8', windowsHide: true, timeout: 2500,
-        }).trim();
-        if (shortOut && !/\s/.test(shortOut) && fs.existsSync(shortOut)) wrapperPath = shortOut;
-      } catch {}
-    }
-    const psCmd = [
-      'Import-Module Appx -ErrorAction SilentlyContinue',
-      `Invoke-CommandInDesktopPackage -PackageFamilyName '${appInfo.packageFamilyName}' -AppId '${appInfo.appId}' -Command 'cmd.exe' -Args '/d /c "${wrapperPath}"' -PreventBreakaway | Out-Null`,
-      `for ($i = 0; $i -lt 45; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:${port}/json/version' -TimeoutSec 1; if ($r.StatusCode -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 200 }`,
-    ].join('; ');
-    const psHelper = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-      detached: true,
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-    psHelper.unref?.();
-    return { ok: true, launched: true, port, appInfo };
+    const launched = spawnCodexMsixSilent({ appInfo, port, userDataDir: opts.userDataDir || '' });
+    return { ok: Boolean(launched.ok), launched: true, method: launched.method, port, appInfo };
   }
 
   if (appInfo.platform === 'darwin') {
@@ -1414,37 +1497,8 @@ export async function launchCodexWithTopbar(opts = {}) {
     }
   }
 
-  let psHelperChild = null;
   if (!opts.launchedByClient && appInfo.platform === 'win32-msix') {
-    // Write wrapper into os.tmpdir() (8.3 short path with ZERO spaces — Invoke-CommandInDesktopPackage
-    // strips inner quotes when forwarding `-Args` to cmd.exe, so paths with spaces fail!).
-    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
-    let wrapperPath = path.join(tmpBase, `launch-${port}.cmd`);
-    const script = buildCodexLaunchWrapper({
-      exePath: appInfo.exePath,
-      port,
-      userDataDir: opts.userDataDir || '',
-    });
-    fs.writeFileSync(wrapperPath, script, 'utf8');
-    if (/\s/.test(wrapperPath)) {
-      try {
-        const shortOut = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${wrapperPath}") do @echo %~sI`], {
-          encoding: 'utf8', windowsHide: true, timeout: 3000,
-        }).trim();
-        if (shortOut && !/\s/.test(shortOut) && fs.existsSync(shortOut)) wrapperPath = shortOut;
-      } catch {}
-    }
-
-    const psCmd = [
-      'Import-Module Appx -ErrorAction SilentlyContinue',
-      `Invoke-CommandInDesktopPackage -PackageFamilyName '${appInfo.packageFamilyName}' -AppId '${appInfo.appId}' -Command 'cmd.exe' -Args '/d /c "${wrapperPath}"' -PreventBreakaway | Out-Null`,
-      `for ($i = 0; $i -lt 50; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:${port}/json/version' -TimeoutSec 1; if ($r.StatusCode -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 300 }`,
-    ].join('; ');
-    psHelperChild = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    psHelperChild.unref?.();
+    spawnCodexMsixSilent({ appInfo, port, userDataDir: opts.userDataDir || '' });
   } else if (!opts.launchedByClient && appInfo.platform === 'darwin') {
     const child = spawn('open', ['-a', appInfo.appPath, '--args', `--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
       detached: true,

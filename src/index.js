@@ -160,6 +160,7 @@ export {
   kickOffCodexDesktopWindow,
   launchCodexWithTopbar,
   probeCodexCdp,
+  spawnCodexMsixSilent,
 } from './codex_launcher.js';
 export { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 export { readCodexLiveQuota } from './quota.js';

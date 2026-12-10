@@ -1375,6 +1375,8 @@
     }
 
     let overviewReqSeq = 0;
+    let chronicleReqSeq = 0;
+    let chatSwitchSeq = 0;
     async function loadOverview(silent = false) {
       const mySeq = ++overviewReqSeq;
       if (!silent) { state.busy = true; render(); }
@@ -1426,6 +1428,7 @@
     }
 
     async function loadChronicle(silent = false) {
+      const myChrSeq = ++chronicleReqSeq;
       if (!silent) { state.busy = true; render(); }
       try {
         const hostSrc = state.hostSource || state.overview?.activeSession?.source || 'agy';
@@ -1434,6 +1437,7 @@
           sessionUid: state.sessionUid || undefined,
           hostSource: ['agy', 'codex', 'claude'].includes(hostSrc) ? hostSrc : 'agy',
         });
+        if (myChrSeq !== chronicleReqSeq) return;
         if (!d || !d.ok) {
           showToast(t('errPrefix') + (d?.error || 'chronicle failed'), true);
         } else {
@@ -4240,6 +4244,7 @@
           version: ov.version || '',
           activeTitle: ov.activeSession?.title || '',
           isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
+          switchingChat: Boolean(state.switchingChat),
           uiPrefs: {
             ctxEnabled: uiPrefs.ctxEnabled !== false,
             ctxTopbarIndicator: uiPrefs.ctxTopbarIndicator !== false,
@@ -4386,9 +4391,11 @@
         }
       },
       setContext({ sessionUid, projectKey, hostSource, isNewEmptyChat } = {}) {
+        const mySwitch = ++chatSwitchSeq;
         if (hostSource) state.hostSource = hostSource;
         state.pinnedLiveRoute = true;
         state.liveIsNewEmptyChat = Boolean(isNewEmptyChat);
+        state.switchingChat = true;
         if (sessionUid !== undefined || isNewEmptyChat !== undefined) {
           state.sessionUid = state.liveIsNewEmptyChat ? '' : String(sessionUid || '');
           state.compactSessionUid = state.sessionUid;
@@ -4398,7 +4405,13 @@
           state.chronicle = null;
         }
         state.projectKey = projectKey !== undefined ? String(projectKey || '') : '';
-        void loadOverview(true).then(() => loadChronicle(true));
+        render();
+        void Promise.all([loadOverview(true), loadChronicle(true)]).finally(() => {
+          if (mySwitch === chatSwitchSeq) {
+            state.switchingChat = false;
+            render();
+          }
+        });
       },
     };
 

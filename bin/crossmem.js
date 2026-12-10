@@ -177,7 +177,7 @@ Usage:
       if (daemon.ok) {
         const endpoint = attachOnly ? '/api/codex/attach' : '/api/codex/launch';
         const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 35_000);
+        const t = setTimeout(() => ctrl.abort(), 46_000);
         try {
           const r = await fetch(`http://127.0.0.1:${daemon.port || daemonPort}${endpoint}`, {
             method: 'POST',
