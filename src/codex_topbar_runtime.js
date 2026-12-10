@@ -50,7 +50,14 @@
       gap: 5px;
       flex-wrap: nowrap;
       -webkit-app-region: no-drag;
-      margin-right: 4px;
+      margin-right: 2px;
+    }
+    .cm-sep {
+      width: 1px;
+      height: 15px;
+      background: rgba(148, 163, 184, 0.24);
+      margin: 0 4px 0 3px;
+      flex-shrink: 0;
     }
     .cm-circle {
       appearance: none;
@@ -303,22 +310,48 @@
     return r.width > 0 && r.height > 0;
   }
 
+  function detectCodexNativeLocale() {
+    try {
+      const cpLoc = globalScope.codexPlus?.locale?.current;
+      if (typeof cpLoc === 'string' && cpLoc.trim()) return cpLoc.trim();
+      const htmlLang = document.documentElement?.getAttribute?.('lang') || document.documentElement?.lang || '';
+      if (htmlLang.trim()) return htmlLang.trim();
+      const navLang = typeof navigator !== 'undefined' ? (navigator.language || '') : '';
+      if (navLang.trim()) return navLang.trim();
+    } catch {}
+    return '';
+  }
+
   function findCodexHeaderMountTarget() {
-    // 1. Codex 26.1201+ right titlebar layout toggle button (exact same anchor as Codex++)
-    const toggles = [...document.querySelectorAll('button[data-app-shell-workspace-layout-toggle]')];
-    const layoutBtn = toggles.find(isVisibleElement);
-    if (layoutBtn?.parentElement?.parentElement) {
-      return {
-        mode: 'inline',
-        parent: layoutBtn.parentElement.parentElement,
-        before: layoutBtn.parentElement,
-      };
-    }
-    // 2. Fallback: right toolbar `.ms-auto` cluster
+    // 1. Primary: insert STRICTLY TO THE LEFT of Codex's entire native right button group
+    //    (`[🔍] [📝 N] [▓▓ N%] i  |  ... ↑ ⋮ [▢]`), NEVER splitting Codex's own buttons!
     const clusters = [...document.querySelectorAll('[data-app-shell-header-toolbar] > .ms-auto')];
     const cluster = clusters.find(isVisibleElement);
     if (cluster) {
-      return { mode: 'inline', parent: cluster, before: cluster.firstChild };
+      const firstNative = [...cluster.children].find((ch) => !ch.hasAttribute?.('data-crossmem-topbar')) || cluster.firstChild;
+      return { mode: 'inline', parent: cluster, before: firstNative };
+    }
+    // 2. Fallback: walk up from workspace layout toggle to the entire right-hand button cluster
+    //    so we STILL mount before ALL Codex native controls (`...`, `↑`, `⋮`, `[▢]`) rather than between them!
+    const layoutBtn = [...document.querySelectorAll('button[data-app-shell-workspace-layout-toggle]')].find(isVisibleElement);
+    if (layoutBtn) {
+      let cur = layoutBtn.parentElement;
+      let bestGroup = null;
+      for (let depth = 0; depth < 5 && cur && cur !== document.body; depth++) {
+        if (cur.hasAttribute?.('data-app-shell-header-toolbar')) break;
+        const cs = getComputedStyle(cur);
+        if (cur.classList?.contains('ms-auto') || cs.marginLeft === 'auto' || cur.querySelectorAll('button').length >= 2) {
+          bestGroup = cur;
+        }
+        cur = cur.parentElement;
+      }
+      if (bestGroup) {
+        const firstNative = [...bestGroup.children].find((ch) => !ch.hasAttribute?.('data-crossmem-topbar')) || bestGroup.firstChild;
+        return { mode: 'inline', parent: bestGroup, before: firstNative };
+      }
+      if (layoutBtn.parentElement?.parentElement) {
+        return { mode: 'inline', parent: layoutBtn.parentElement.parentElement, before: layoutBtn.parentElement.parentElement.firstChild };
+      }
     }
     // 3. Fallback: titlebar content row
     const tb = [...document.querySelectorAll('[data-app-shell-titlebar-content]')].find(isVisibleElement);
@@ -340,8 +373,12 @@
 
     const hostSource = opts.hostSource || 'codex';
     const managedSlots = Boolean(opts.managedSlots);
+    // Codex Desktop already ships 65+ native UI languages; keep header ultra-clean (4 controls: Search, Memory, Context %, Info)
+    // and auto-sync CrossMem language with Codex's active UI locale (manual override remains in `i -> Info`).
+    const showLangPill = Boolean(opts.showLangPill);
     let popoverOpen = false;
     let langMenuOpen = false;
+    let lastNativeLocale = '';
     let activeAnchorEl = null;
     let lastSnap = {
       view: 'chronicle',
@@ -431,7 +468,15 @@
     btnCaret.textContent = '▾';
     langBox.append(btnEn, btnSec, btnCaret);
 
-    strip.append(btnSearch, btnChr, btnCtx, btnInfo, langBox);
+    const sep = document.createElement('span');
+    sep.className = 'cm-sep';
+    sep.setAttribute('aria-hidden', 'true');
+
+    if (showLangPill) {
+      strip.append(btnSearch, btnChr, btnCtx, btnInfo, langBox, sep);
+    } else {
+      strip.append(btnSearch, btnChr, btnCtx, btnInfo, sep);
+    }
     barShadow.append(barStyle, strip);
 
     // 2. Build Overlay Shadow Host (Floating Popover + Unclipped 12-Lang Dropdown)
@@ -673,7 +718,17 @@
       if (document.body) mutObs.observe(document.body, { childList: true, subtree: true });
     }
 
-    // 5. Live Codex route watcher (instant sync when switching chats or opening /new!)
+    // 5. Live Codex route & native-locale watcher (instant sync on chat switch, /new, or Codex UI language change!)
+    const syncNativeLocale = () => {
+      const loc = detectCodexNativeLocale();
+      if (!loc || loc === lastNativeLocale) return;
+      lastNativeLocale = loc;
+      // Only auto-follow Codex's native UI language when user hasn't explicitly pinned a separate CrossMem language in `i -> Info`
+      const savedLang = String(controller.state?.overview?.uiPrefs?.lang || '').trim();
+      if (!savedLang && !controller.state?.langManual) {
+        controller.setLang(loc, { persist: false });
+      }
+    };
     let lastPathname = location.pathname;
     const syncLiveRoute = (force = false) => {
       const curPath = location.pathname;
@@ -691,6 +746,7 @@
     const routeTimer = setInterval(() => {
       if (!managedSlots && !barHost.isConnected) ensureMountedInHeader();
       syncTheme();
+      syncNativeLocale();
       syncLiveRoute(false);
     }, 650);
     window.addEventListener('popstate', () => syncLiveRoute(true));
@@ -699,6 +755,7 @@
     const initRoute = parseLiveCodexPathname(location.pathname);
     const initTimer = setTimeout(() => {
       void controller.init(null).then(() => {
+        syncNativeLocale();
         if (initRoute.threadId || initRoute.isNewEmptyChat) syncLiveRoute(true);
       });
     }, 60);

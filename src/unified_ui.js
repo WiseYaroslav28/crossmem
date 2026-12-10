@@ -1115,13 +1115,16 @@
       return vars ? fmt(raw, vars) : raw;
     };
 
-    function setLang(code) {
+    function setLang(code, langOpts = {}) {
       const resolved = resolveLang(code, 'en');
       state.lang = resolved;
       if (resolved !== 'en') state.secondaryLang = resolved;
-      state.langManual = true;
+      const persist = langOpts?.persist !== false;
+      if (persist) {
+        state.langManual = true;
+        void adapter.saveUiPrefs({ lang: resolved });
+      }
       state.langMenuOpen = false;
-      void adapter.saveUiPrefs({ lang: resolved });
       render();
     }
 

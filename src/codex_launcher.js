@@ -627,6 +627,9 @@ export function createCrossmemHostBridge(opts = {}) {
 
       case 'applyUpdate': {
         const r = await applyCrossmemUpdate(cfg, { channel: p.channel });
+        if (r?.applied && typeof opts.onUpdated === 'function') {
+          try { opts.onUpdated(r); } catch {}
+        }
         return { ...r, updateState: getCachedUpdateState(getCfg()) };
       }
 
@@ -811,14 +814,24 @@ export async function attachCodexCdpTopbar(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const hostSource = opts.hostSource || 'codex';
   const log = typeof opts.log === 'function' ? opts.log : () => {};
-  const bridge = createCrossmemHostBridge({ hostSource });
-  const bundleCode = buildInjectedTopbarBundle(hostSource);
+  const watchedBundleFiles = [
+    path.join(__dirname, 'ui_i18n.js'),
+    path.join(__dirname, 'unified_ui.js'),
+    path.join(__dirname, 'codex_topbar_runtime.js'),
+  ];
+  const readBundleSig = () => watchedBundleFiles.map((f) => {
+    try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
+  }).join('|');
 
+  let bundleCode = buildInjectedTopbarBundle(hostSource);
+  let lastBundleSig = readBundleSig();
   let ws = null;
   let stopped = false;
   let reqId = 1;
   let pending = new Map();
   let watchdogTimer = null;
+  let updateTimer = null;
+  let initialUpdateTimer = null;
 
   const sendCdp = (method, params = {}, timeoutMs = 20_000) => new Promise((resolve, reject) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return reject(new Error('CDP socket not open'));
@@ -828,14 +841,16 @@ export async function attachCodexCdpTopbar(opts = {}) {
     ws.send(JSON.stringify({ id, method, params }));
   });
 
-  async function injectIntoCurrentPage() {
+  async function injectIntoCurrentPage({ force = false } = {}) {
     await sendCdp('Runtime.enable');
     await sendCdp('Runtime.addBinding', { name: '__crossmemCdpCall' });
-    const check = await sendCdp('Runtime.evaluate', {
-      returnByValue: true,
-      expression: 'Boolean(window.__crossmemCodexTopbarAlive && document.getElementById("crossmem-codex-topbar-host"))',
-    });
-    if (check?.result?.result?.value === true) return { alreadyMounted: true };
+    if (!force) {
+      const check = await sendCdp('Runtime.evaluate', {
+        returnByValue: true,
+        expression: 'Boolean(window.__crossmemCodexTopbarAlive && document.getElementById("crossmem-codex-topbar-host"))',
+      });
+      if (check?.result?.result?.value === true) return { alreadyMounted: true };
+    }
     const evalRes = await sendCdp('Runtime.evaluate', {
       returnByValue: true,
       expression: `${bundleCode}\nBoolean(document.getElementById("crossmem-codex-topbar-host"))`,
@@ -843,9 +858,27 @@ export async function attachCodexCdpTopbar(opts = {}) {
     if (evalRes?.result?.exceptionDetails) {
       throw new Error(evalRes.result.exceptionDetails.text || 'Injection runtime exception');
     }
-    log('[CrossMem Codex Topbar] Injected cleanly into Codex titlebar.');
+    log(force ? '[CrossMem Codex Topbar] Hot-reinjected updated Topbar live without restarting Codex.' : '[CrossMem Codex Topbar] Injected cleanly into Codex titlebar.');
     return { alreadyMounted: false, mounted: Boolean(evalRes?.result?.result?.value) };
   }
+
+  async function hotReloadIfBundleChanged(forceReload = false) {
+    if (stopped || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const curSig = readBundleSig();
+    if (!forceReload && curSig === lastBundleSig) return;
+    lastBundleSig = curSig;
+    bundleCode = buildInjectedTopbarBundle(hostSource);
+    try {
+      await injectIntoCurrentPage({ force: true });
+    } catch {}
+  }
+
+  const bridge = createCrossmemHostBridge({
+    hostSource,
+    onUpdated: () => {
+      setTimeout(() => { void hotReloadIfBundleChanged(true); }, 300);
+    },
+  });
 
   async function connectOnce() {
     const found = await probeCodexCdp(port);
@@ -901,7 +934,7 @@ export async function attachCodexCdpTopbar(opts = {}) {
     return { ok: false, error: `Codex CDP endpoint not reachable on 127.0.0.1:${port}` };
   }
 
-  // Lightweight self-healing watchdog (re-attaches if user reloads or opens new Codex window)
+  // Lightweight self-healing watchdog (re-attaches on reload/window change + hot-reinjects if CrossMem updated on disk!)
   watchdogTimer = setInterval(async () => {
     if (stopped) return;
     try {
@@ -912,6 +945,11 @@ export async function attachCodexCdpTopbar(opts = {}) {
           if (typeof opts.onExit === 'function') opts.onExit();
         }
       } else {
+        const curSig = readBundleSig();
+        if (curSig !== lastBundleSig) {
+          await hotReloadIfBundleChanged(true);
+          return;
+        }
         const alive = await sendCdp('Runtime.evaluate', {
           returnByValue: true,
           expression: 'Boolean(document.getElementById("crossmem-codex-topbar-host"))',
@@ -924,10 +962,36 @@ export async function attachCodexCdpTopbar(opts = {}) {
   }, 4000);
   watchdogTimer.unref?.();
 
+  // Background GitHub auto-updater inside the launcher: if CrossMem updates (e.g. selector fix after a Codex update),
+  // automatically hot-reinjects the fresh Topbar live without restarting Codex!
+  const runBgAutoUpdate = async () => {
+    if (stopped || process.env.CROSSMEM_NO_AUTO_SYNC === '1') return;
+    try {
+      const cfg = loadConfig();
+      if (cfg?.ui?.autoUpdate === false) return;
+      const st = await checkCrossmemUpdate(cfg);
+      if (st?.ok && st.updateAvailable) {
+        const applied = await applyCrossmemUpdate(cfg);
+        if (applied?.applied) {
+          log(`[CrossMem AutoUpdate] Updated to v${applied.currentVersion} — hot-reinjecting Codex Topbar...`);
+          await hotReloadIfBundleChanged(true);
+        }
+      }
+    } catch {}
+  };
+  if (opts.disableAutoUpdate !== true) {
+    initialUpdateTimer = setTimeout(() => { void runBgAutoUpdate(); }, 20_000);
+    initialUpdateTimer.unref?.();
+    updateTimer = setInterval(() => { void runBgAutoUpdate(); }, 60 * 60_000);
+    updateTimer.unref?.();
+  }
+
   function stop() {
     if (stopped) return;
     stopped = true;
     if (watchdogTimer) clearInterval(watchdogTimer);
+    if (initialUpdateTimer) clearTimeout(initialUpdateTimer);
+    if (updateTimer) clearInterval(updateTimer);
     try { ws?.close(); } catch {}
     bridge.close();
   }

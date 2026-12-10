@@ -49,17 +49,24 @@
       openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
     };
 
-    const inst = window.mountCrossmemCodexTopbar(adapter, { hostSource, managedSlots: true });
+    const inst = window.mountCrossmemCodexTopbar(adapter, { hostSource, managedSlots: true, showLangPill: false });
 
     if (typeof ctx.registerSlot === 'function') {
       ctx.registerSlot({
         slot: 'titlebar',
-        order: 10,
+        order: -100,
         render: ({ container }) => inst.mountTitlebarInto(container),
       });
       ctx.registerSlot({
         slot: 'overlay',
         render: ({ container }) => inst.mountOverlayInto(container),
+      });
+    }
+    if (typeof ctx.on === 'function') {
+      ctx.on('locale/change', ({ locale } = {}) => {
+        if (locale && !inst.controller?.state?.overview?.uiPrefs?.lang) {
+          inst.controller?.setLang(locale, { persist: false });
+        }
       });
     }
 
