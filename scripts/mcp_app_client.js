@@ -40,6 +40,15 @@ const app = new App(
 let canSendMessage = false;
 let currentDisplayMode = 'inline';
 let availableDisplayModes = ['inline'];
+let detectedHostSource = '';
+
+function inferHostFromName(rawName) {
+  const s = String(rawName || '').toLowerCase();
+  if (/codex|openai|chatgpt/.test(s)) return 'codex';
+  if (/claude|anthropic/.test(s)) return 'claude';
+  if (/antigravity|\bagy\b/.test(s)) return 'agy';
+  return '';
+}
 
 async function callTool(name, args = {}) {
   const res = await app.callServerTool({ name, arguments: args });
@@ -66,19 +75,19 @@ const adapter = {
     action: 'overview',
     ...(projectKey ? { projectKey } : {}),
     ...(sessionUid ? { sessionUid } : {}),
-    ...(hostSource ? { hostSource } : {}),
+    ...((hostSource || detectedHostSource) ? { hostSource: hostSource || detectedHostSource } : {}),
   }),
   getChronicle: ({ projectKey, sessionUid, hostSource } = {}) => callTool('memory_app_state', {
     action: 'chronicle',
     ...(projectKey ? { projectKey } : {}),
     ...(sessionUid ? { sessionUid } : {}),
-    ...(hostSource ? { hostSource } : {}),
+    ...((hostSource || detectedHostSource) ? { hostSource: hostSource || detectedHostSource } : {}),
   }),
   getContextPreview: ({ projectKey, sessionUid, hostSource } = {}) => callTool('memory_app_state', {
     action: 'context_preview',
     ...(projectKey ? { projectKey } : {}),
     ...(sessionUid ? { sessionUid } : {}),
-    ...(hostSource ? { hostSource } : {}),
+    ...((hostSource || detectedHostSource) ? { hostSource: hostSource || detectedHostSource } : {}),
   }),
   previewBranchMerge: ({ projectKey, sessionUid } = {}) => callTool('memory_app_state', {
     action: 'branch_merge_preview',
@@ -109,7 +118,11 @@ const adapter = {
     ...(kind ? { kind } : {}),
     limit: limit || 30,
   }),
-  compactAnalyze: (d) => callTool('memory_app_compact', { action: 'analyze', ...d }),
+  compactAnalyze: (d) => callTool('memory_app_compact', {
+    action: 'analyze',
+    ...d,
+    ...((d?.hostSource || detectedHostSource) ? { hostSource: d?.hostSource || detectedHostSource } : {}),
+  }),
   compactCompile: (d) => callTool('memory_app_compact', { action: 'compile', ...d }),
   saveConfig: (patch) => callTool('memory_app_settings', { action: 'config', ...patch }),
   saveConnection: (d) => callTool('memory_app_settings', {
@@ -191,8 +204,10 @@ app.onhostcontextchanged = (ctx) => {
 let initialReceived = false;
 app.ontoolresult = (res) => {
   const payload = parseToolPayload(res);
-  if (payload && payload.ok) {
+  // Only accept genuine overview payloads (ignore text-only stubs when host strips structuredContent on tab restore!)
+  if (payload && payload.ok && (payload.database || payload.activeSession || payload.config)) {
     initialReceived = true;
+    if (detectedHostSource && !payload.hostSource) payload.hostSource = detectedHostSource;
     void ui.init(payload);
   }
 };
@@ -200,6 +215,12 @@ app.ontoolresult = (res) => {
 (async () => {
   try {
     await app.connect();
+    const hostVer = typeof app.getHostVersion === 'function' ? app.getHostVersion() : null;
+    const hs = inferHostFromName(hostVer?.name || hostVer?.title || '');
+    if (hs) {
+      detectedHostSource = hs;
+      ui.state.hostSource = hs;
+    }
     const hostCtx = typeof app.getHostContext === 'function' ? app.getHostContext() : null;
     applyThemeContext(hostCtx);
     const caps = typeof app.getHostCapabilities === 'function' ? app.getHostCapabilities() : null;

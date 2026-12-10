@@ -884,7 +884,8 @@ export function filterRowsByChroniclePolicy(rows, policy, opts = {}) {
   if (!Array.isArray(rows) || !rows.length || !policy) return Array.isArray(rows) ? rows : [];
   const forWrite = Boolean(opts.forWrite);
   const sess = String(policy.sessionUid || '').trim();
-  if (policy.isChatIsolated && sess) {
+  if (policy.isChatIsolated) {
+    if (!sess) return [];
     return rows.filter((r) => {
       const rScope = String(r.scope_session_uid ?? r.scopeSessionUid ?? '').trim();
       if (rScope) return rScope === sess;

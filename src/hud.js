@@ -287,6 +287,13 @@ export function readLiveCodexThreads(cfg, limit = 10, opts = {}) {
         WHERE coalesce(archived, 0) = 0
           AND coalesce(model, '') NOT LIKE '%auto-review%'
           AND coalesce(title, '') != 'Guardian review'
+          AND coalesce(title, '') NOT LIKE '%CROSSMEM_INTERNAL%'
+          AND coalesce(title, '') NOT LIKE '{REQUIRED JSON OUTPUT SCHEMA%'
+          AND coalesce(title, '') NOT LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
+          AND coalesce(title, '') NOT LIKE 'Do NOT call any tools.%'
+          AND coalesce(first_user_message, '') NOT LIKE '%CROSSMEM_INTERNAL%'
+          AND coalesce(first_user_message, '') NOT LIKE '{REQUIRED JSON OUTPUT SCHEMA%'
+          AND coalesce(first_user_message, '') NOT LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
         ORDER BY coalesce(updated_at_ms, recency_at_ms, created_at_ms, 0) DESC
         LIMIT ?
       `).all(Math.max(1, Math.min(30, Number(limit) || 10)));

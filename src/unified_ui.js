@@ -277,6 +277,9 @@
     }
     .cm-lang-opt.active .cm-lang-code-tag { background: rgba(52, 211, 153, 0.22); color: var(--cm-emerald); }
 
+    @media (max-width: 540px) {
+      .cm-ctx-chip .cm-host-badge { display: none; }
+    }
     @media (max-width: 440px) {
       .cm-topbar { padding: 5px 8px; gap: 5px; }
       .cm-tb-left { display: none; }
@@ -1166,9 +1169,11 @@
     async function loadOverview(silent = false) {
       if (!silent) { state.busy = true; render(); }
       try {
+        // In IDE-embedded panes (Codex/AGY/Claude), never pin a stale sessionUid so live chat switching & empty chats always track!
+        const followLive = opts.allowSessionPicker === false;
         const d = await adapter.getOverview({
-          sessionUid: state.sessionUid || undefined,
-          projectKey: state.projectKey || undefined,
+          sessionUid: followLive ? undefined : (state.sessionUid || undefined),
+          projectKey: followLive ? undefined : (state.projectKey || undefined),
           hostSource: state.hostSource || undefined,
         });
         if (!d || !d.ok) {
@@ -1178,14 +1183,22 @@
         state.overview = d;
         applyUiPrefsFromOverview(d);
         if (d.hostSource) state.hostSource = d.hostSource;
-        if (!state.sessionUid && d.activeSession?.sessionUid) {
-          state.sessionUid = d.activeSession.sessionUid;
+        const nextUid = String(d.activeSession?.sessionUid || '');
+        const nextPk = String(d.activeSession?.projectKey || 'global-unassigned');
+        const switchedChat = followLive && (nextUid !== state.sessionUid || Boolean(d.activeSession?.isNewEmptyChat));
+        if (followLive || !state.sessionUid) {
+          state.sessionUid = nextUid;
         }
-        if (!state.projectKey) {
-          state.projectKey = d.activeSession?.projectKey || 'global-unassigned';
+        if (followLive || !state.projectKey) {
+          state.projectKey = nextPk;
         }
-        if (!state.compactSessionUid) {
-          state.compactSessionUid = state.sessionUid || d.recentSessions?.[0]?.session_uid || '';
+        if (switchedChat) {
+          state.compactSessionUid = nextUid;
+          state.compactData = null;
+          state.compactPlan = null;
+          state.compactStats = null;
+        } else if (!state.compactSessionUid) {
+          state.compactSessionUid = state.sessionUid || (followLive ? '' : (d.recentSessions?.[0]?.session_uid || ''));
         }
       } catch (err) {
         showToast(t('errPrefix') + (err?.message || err), true);
@@ -1328,8 +1341,19 @@
     }
 
     async function runCompactAnalyze(forceSessionUid = '') {
-      const sessUid = forceSessionUid || state.compactSessionUid || state.sessionUid || state.overview?.activeSession?.sessionUid || state.overview?.recentSessions?.[0]?.session_uid || '';
-      if (!sessUid) return;
+      const ov = state.overview || {};
+      const isLiveEmpty = Boolean(ov.activeSession?.isNewEmptyChat);
+      const sessUid = forceSessionUid
+        || state.compactSessionUid
+        || state.sessionUid
+        || ov.activeSession?.sessionUid
+        || (opts.allowSessionPicker !== false ? (ov.recentSessions?.[0]?.session_uid || '') : '');
+      if (isLiveEmpty || !sessUid) {
+        state.compactLoading = false;
+        state.compactData = { ok: false, isEmptyChat: true, error: t('scNoTurns') };
+        render();
+        return;
+      }
       state.compactSessionUid = sessUid;
       state.compactLoading = true;
       state.compactData = null;
@@ -1340,6 +1364,7 @@
       try {
         const d = await adapter.compactAnalyze({
           sessionUid: sessUid,
+          hostSource: state.hostSource || undefined,
           useAi: true,
           lang: (state.lang === 'ru' || state.lang === 'uk') ? 'ru' : 'en',
         });
@@ -3498,10 +3523,15 @@
             else state.view = initialPayload.initialTab;
           }
           if (initialPayload.initialQuery) state.searchQuery = initialPayload.initialQuery;
-          if (initialPayload.activeSession?.sessionUid) state.sessionUid = initialPayload.activeSession.sessionUid;
+          if (initialPayload.activeSession?.isNewEmptyChat) {
+            state.sessionUid = '';
+            state.compactSessionUid = '';
+          } else {
+            if (initialPayload.activeSession?.sessionUid) state.sessionUid = initialPayload.activeSession.sessionUid;
+            state.compactSessionUid = state.sessionUid || (opts.allowSessionPicker !== false ? (initialPayload.recentSessions?.[0]?.session_uid || '') : '');
+          }
           if (initialPayload.activeSession?.projectKey) state.projectKey = initialPayload.activeSession.projectKey;
           else if (initialPayload.initialWorkspace) state.projectKey = initialPayload.initialWorkspace;
-          state.compactSessionUid = state.sessionUid || initialPayload.recentSessions?.[0]?.session_uid || '';
           render();
         } else {
           await loadOverview(false);

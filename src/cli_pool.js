@@ -612,8 +612,8 @@ class WarmJsonRpcWorker {
           return { text: chunks.join('').trim(), elapsedMs: Date.now() - t0, modelUsed: effModel || sess?.models?.currentModelId || 'agy', warm: this.turnsServed > 1 };
         }
 
-        // Codex app-server
-        const thParams = { cwd: sandboxDir, approvalPolicy: 'never', sandbox: 'read-only' };
+        // Codex app-server (ephemeral: true so internal JSON calls never pollute Codex Desktop's Recent sidebar!)
+        const thParams = { cwd: sandboxDir, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true };
         if (model) thParams.model = model;
         const th = await this.sendRpc('thread/start', thParams, Math.min(timeoutMs, 20_000));
         const tid = th?.thread?.id || th?.threadId || th?.id;

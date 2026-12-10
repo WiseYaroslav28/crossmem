@@ -209,11 +209,12 @@ export function resolveChronicleMemoryPolicy(cfg, opts = {}) {
   const normScope = (v) => (v === 'chat' || v === 'session' ? 'chat' : (v === 'project' ? 'project' : ''));
   const storedSessionScope = sessionUid ? normScope(ownGet(sessionScopes, sessionUid)) : '';
   const explicitScope = opts.forceScope ? normScope(opts.forceScope) : (normScope(opts.scope) === 'chat' ? 'chat' : '');
-  const isProjectless = !projectKey || projectKey === 'global-unassigned';
+  const isExplicitUnassigned = projectKey === 'global-unassigned';
+  const isProjectless = !projectKey || isExplicitUnassigned;
   const hasRealSession = Boolean(sessionUid && !sessionUid.startsWith('agy:hook-') && !sessionUid.startsWith('preview:'));
   // Projectless chats (`global-unassigned` / outside-of-project) are STRICTLY isolated per chat by default
-  // so unrelated dialogues (and projectless Codex/Claude chats) NEVER leak into one shared bucket!
-  const requestedScope = (isProjectless && hasRealSession && opts.forceScope !== 'project')
+  // so unrelated dialogues (and empty `/new` or projectless Codex/Claude chats) NEVER leak into one shared bucket!
+  const requestedScope = ((isExplicitUnassigned || (isProjectless && hasRealSession)) && opts.forceScope !== 'project')
     ? 'chat'
     : (explicitScope
       || storedSessionScope
@@ -221,7 +222,7 @@ export function resolveChronicleMemoryPolicy(cfg, opts = {}) {
       || normScope(projPol.defaultScope)
       || normScope(ch.defaultScope)
       || 'project');
-  const isChatIsolated = Boolean(requestedScope === 'chat' && hasRealSession);
+  const isChatIsolated = Boolean(requestedScope === 'chat' && (hasRealSession || isExplicitUnassigned));
   const scope = isChatIsolated ? 'chat' : 'project';
 
   let configuredExternalSources;

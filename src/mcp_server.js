@@ -1,3 +1,4 @@
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -495,6 +496,44 @@ export function createCrossmemServer(opts = {}) {
 
   let lastNativeProjectSyncMs = 0;
   let lastHostQuickIndexMs = 0;
+  let cachedParentHost = '';
+  let parentHostProbed = false;
+  const parseParentHostName = (stdout) => {
+    const low = String(stdout || '').toLowerCase();
+    if (/\bcodex\b|openai\.codex/.test(low)) return 'codex';
+    if (/claude/.test(low)) return 'claude';
+    if (/antigravity|language_server|\bagy\b/.test(low)) return 'agy';
+    return '';
+  };
+  const probeParentHostSyncOnce = () => {
+    if (parentHostProbed || opts.hostSource || !(process.ppid > 1)) return cachedParentHost;
+    parentHostProbed = true;
+    try {
+      const cmd = process.platform === 'win32' ? 'tasklist' : 'ps';
+      const args = process.platform === 'win32'
+        ? ['/FI', `PID eq ${process.ppid}`, '/FO', 'CSV', '/NH']
+        : ['-p', String(process.ppid), '-o', 'comm='];
+      const out = execFileSync(cmd, args, { windowsHide: true, timeout: 500, encoding: 'utf8' });
+      cachedParentHost = parseParentHostName(out);
+    } catch {}
+    return cachedParentHost;
+  };
+  // Detect parent IDE process once in background (`codex.exe` -> 'codex', `language_server`/`antigravity` -> 'agy', `claude` -> 'claude')
+  // so even if an MCP App host omits env vars or sends a generic clientInfo.name, strict IDE isolation STILL holds 100%!
+  if (!opts.hostSource && process.ppid > 1) {
+    try {
+      const cmd = process.platform === 'win32' ? 'tasklist' : 'ps';
+      const args = process.platform === 'win32'
+        ? ['/FI', `PID eq ${process.ppid}`, '/FO', 'CSV', '/NH']
+        : ['-p', String(process.ppid), '-o', 'comm='];
+      execFile(cmd, args, { windowsHide: true, timeout: 1500 }, (err, stdout) => {
+        parentHostProbed = true;
+        if (err || !stdout) return;
+        cachedParentHost = parseParentHostName(stdout);
+      });
+    } catch {}
+  }
+
   const ensureNativeProjectsSynced = (cfg) => {
     const now = Date.now();
     if (now - lastNativeProjectSyncMs < 60_000) return;
@@ -511,19 +550,22 @@ export function createCrossmemServer(opts = {}) {
     try {
       const cv = server?.server?.getClientVersion?.();
       const cname = String(cv?.name || '').toLowerCase();
-      if (/codex|openai/.test(cname)) return 'codex';
+      if (/codex|openai|chatgpt/.test(cname)) return 'codex';
       if (/claude|anthropic/.test(cname)) return 'claude';
       if (/antigravity|\bagy\b/.test(cname)) return 'agy';
     } catch {}
-    if (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CODEX_SANDBOX || process.env.CODEX_CI || process.env.CODEX_HOME) {
+    // ONLY session/runtime-scoped env vars (NEVER global CODEX_HOME / AGY_HOME config paths!)
+    if (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CODEX_SANDBOX || process.env.CODEX_CI) {
       return 'codex';
     }
     if (process.env.CLAUDE_CODE || process.env.CLAUDE_PROJECT_DIR || process.env.CLAUDE_CODE_SSE_PORT) {
       return 'claude';
     }
-    if (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_CSRF_TOKEN || process.env.AGY_HOME) {
+    if (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_CSRF_TOKEN) {
       return 'agy';
     }
+    if (cachedParentHost) return cachedParentHost;
+    if (!parentHostProbed) return probeParentHostSyncOnce();
     return '';
   };
 
@@ -560,7 +602,10 @@ export function createCrossmemServer(opts = {}) {
   };
 
   const resolveActiveSessionContext = (preferredSessionUid = '', ctxOpts = {}) => {
-    const explicit = String(preferredSessionUid || '').trim();
+    const host = detectMcpHostSource(ctxOpts.hostSource || '');
+    const explicitRaw = String(preferredSessionUid || '').trim();
+    // STRICT CROSS-IDE FIREWALL: NEVER allow an agy:* sessionUid to bind into Codex/Claude or vice versa!
+    const explicit = (host && explicitRaw.includes(':') && !explicitRaw.startsWith(`${host}:`)) ? '' : explicitRaw;
     const pickRow = (uid) => {
       if (!uid) return null;
       return db.prepare(`
@@ -576,7 +621,6 @@ export function createCrossmemServer(opts = {}) {
       if (r) return r;
     }
 
-    const host = detectMcpHostSource(ctxOpts.hostSource || '');
     const hintPath = normalizeFsPathSafe(ctxOpts.cwd || ctxOpts.workspace || (host === 'claude' ? process.env.CLAUDE_PROJECT_DIR : '') || '');
 
     // STRICT IDE ISOLATION: Never leak AntiGravity's PreInvocation hook session into Codex or Claude!
@@ -589,9 +633,38 @@ export function createCrossmemServer(opts = {}) {
       if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
         try {
           const liveRoute = readLiveCodexActiveRoute(getCfg());
+          const liveProjKey = liveRoute?.projectId
+            ? `codex:${liveRoute.projectId}`
+            : (liveRoute?.projectKey || 'global-unassigned');
+          // Brand-new empty chat in Codex Desktop -> honestly 0% empty session in selected project (NEVER hijack an old chat!)
+          if (liveRoute?.isNewEmptyChat) {
+            return {
+              sessionUid: '',
+              source: 'codex',
+              isNewEmptyChat: true,
+              title: '',
+              cwd: liveRoute.projectRoot || '',
+              projectKey: liveProjKey,
+              projectLabel: liveRoute.projectName || '',
+              turnCount: 0,
+              lastActivityAt: '',
+            };
+          }
           if (liveRoute?.threadId) {
             const hit = pickRow(`codex:${liveRoute.threadId}`);
             if (hit) return hit;
+            // Fresh thread not yet flushed to SQLite -> honest 0-turn live stub bound to exact thread & project
+            return {
+              sessionUid: `codex:${liveRoute.threadId}`,
+              source: 'codex',
+              isNewEmptyChat: true,
+              title: '',
+              cwd: liveRoute.projectRoot || '',
+              projectKey: liveProjKey,
+              projectLabel: liveRoute.projectName || '',
+              turnCount: 0,
+              lastActivityAt: '',
+            };
           }
         } catch {}
       }
@@ -698,6 +771,7 @@ export function createCrossmemServer(opts = {}) {
     const contextUsage = readSessionContextUsage(db, cfg, activeSession);
     const updateState = getCachedUpdateState(cfg);
     return {
+      ...extra,
       ok: true,
       version: liveVersion,
       hostSource: hostSource || activeSession?.source || 'agy',
@@ -738,7 +812,6 @@ export function createCrossmemServer(opts = {}) {
       desktopApps,
       projects: readProjectsSummary(activeSession?.projectKey || ''),
       recentSessions: readRecentSessions(40, hostSource),
-      ...extra,
     };
   };
 
@@ -946,10 +1019,12 @@ export function createCrossmemServer(opts = {}) {
       }
       if (args.action === 'chronicle') {
         ensureNativeProjectsSynced(cfg);
-        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const rawUid = String(args.sessionUid || '').trim();
+        const crossIdeBlocked = Boolean(host && rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
+        const active = resolveActiveSessionContext(rawUid, { hostSource: host });
+        const sessUid = String(active?.sessionUid || '').trim();
         const hostSrc = host || active?.source || 'agy';
-        const pk = args.projectKey || active?.projectKey || 'global-unassigned';
+        const pk = (!crossIdeBlocked && args.projectKey) ? args.projectKey : (active?.projectKey || 'global-unassigned');
         const data = listChronicleCardsByPlanes(db, {
           projectKey: pk,
           sessionUid: sessUid,
@@ -968,9 +1043,11 @@ export function createCrossmemServer(opts = {}) {
         });
       }
       if (args.action === 'context_preview') {
-        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
-        const pk = String(args.projectKey || active?.projectKey || 'global-unassigned').trim();
+        const rawUid = String(args.sessionUid || '').trim();
+        const crossIdeBlocked = Boolean(host && rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
+        const active = resolveActiveSessionContext(rawUid, { hostSource: host });
+        const sessUid = String(active?.sessionUid || '').trim();
+        const pk = String((!crossIdeBlocked && args.projectKey) ? args.projectKey : (active?.projectKey || 'global-unassigned')).trim();
         const hostSrc = host || active?.source || 'agy';
         const current = buildChronicleShowcase(db, cfg, {
           workspace: pk,
@@ -989,9 +1066,11 @@ export function createCrossmemServer(opts = {}) {
         });
       }
       if (args.action === 'branch_merge_preview') {
-        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
-        const pk = String(args.projectKey || active?.projectKey || '').trim();
+        const rawUid = String(args.sessionUid || '').trim();
+        const crossIdeBlocked = Boolean(host && rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
+        const active = resolveActiveSessionContext(rawUid, { hostSource: host });
+        const sessUid = String(active?.sessionUid || '').trim();
+        const pk = String((!crossIdeBlocked && args.projectKey) ? args.projectKey : (active?.projectKey || '')).trim();
         const res = previewBranchMerge(db, cfg, { projectKey: pk, sessionUid: sessUid });
         return asAppResult(res, '', !res.ok);
       }
@@ -1404,6 +1483,7 @@ export function createCrossmemServer(opts = {}) {
       inputSchema: {
         action: z.enum(['analyze', 'compile']),
         sessionUid: z.string().optional(),
+        hostSource: z.enum(['agy', 'codex', 'claude']).optional(),
         useAi: z.boolean().optional(),
         lang: z.enum(['ru', 'en']).optional(),
         plan: z.record(z.string(), z.any()).optional(),
@@ -1421,8 +1501,16 @@ export function createCrossmemServer(opts = {}) {
         const compiled = compileCompactInstructions(args.plan, args.overrides || {});
         return asAppResult({ ok: true, ...compiled });
       }
-      const sessUid = String(args.sessionUid || resolveActiveSessionContext('')?.sessionUid || '').trim();
-      if (!sessUid) return asAppResult({ ok: false, error: 'No session selected' }, '', true);
+      const host = detectMcpHostSource(args.hostSource || '');
+      const resolved = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
+      const sessUid = String(resolved?.sessionUid || '').trim();
+      if (!sessUid || resolved?.isNewEmptyChat) {
+        return asAppResult({
+          ok: false,
+          isEmptyChat: true,
+          error: lang === 'ru' ? 'В текущем чате пока нет сообщений.' : 'No messages in active chat yet.',
+        }, '', true);
+      }
       if (args.useAi !== false) {
         const plan = await extractSmartCompactPlan(db, cfg, {
           sessionUid: sessUid,

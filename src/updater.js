@@ -285,11 +285,15 @@ function readTranscriptTailTokenUsage(filePath, defaultLimit = 200_000) {
  * for the active session across Codex Desktop, AntiGravity, and Claude Code.
  */
 export function readSessionContextUsage(db, cfg, activeSession) {
-  if (!activeSession || !activeSession.sessionUid) {
+  if (!activeSession) {
     return { available: false, percent: 0, tokensUsed: 0, contextLimit: 200_000, hasExactTokens: false, modelName: '' };
   }
+  const src = String(activeSession.source || String(activeSession.sessionUid || '').split(':')[0] || '').toLowerCase();
+  const defaultSrcLim = src === 'codex' ? 258_400 : 200_000;
+  if (activeSession.isNewEmptyChat || !activeSession.sessionUid || activeSession.turnCount === 0) {
+    return { available: true, percent: 0, tokensUsed: 0, contextLimit: defaultSrcLim, hasExactTokens: true, modelName: '' };
+  }
   const uid = String(activeSession.sessionUid);
-  const src = String(activeSession.source || uid.split(':')[0] || '').toLowerCase();
   const nativeId = uid.includes(':') ? uid.slice(uid.indexOf(':') + 1) : uid;
 
   // 1. Codex: exact live token_count + model_context_window from rollout JSONL!
@@ -333,7 +337,18 @@ export function readSessionContextUsage(db, cfg, activeSession) {
     const defaultLim = src === 'agy' && /gemini/i.test(modelHint) ? 1_000_000 : (src === 'codex' ? 258_400 : 200_000);
     const fromTail = readTranscriptTailTokenUsage(row?.file_path, defaultLim);
     if (fromTail) {
-      return { available: true, ...fromTail, modelName: modelHint };
+      let lim = fromTail.contextLimit;
+      // AntiGravity Gemini chats often leave model_hint empty; >200k input tokens proves a 1M context model!
+      if (src === 'agy' && !/claude/i.test(modelHint) && fromTail.tokensUsed > 200_000 && lim <= 200_000) {
+        lim = 1_000_000;
+      }
+      return {
+        available: true,
+        ...fromTail,
+        contextLimit: lim,
+        percent: Math.max(0, Math.min(99, Math.round((fromTail.tokensUsed / lim) * 100))),
+        modelName: modelHint,
+      };
     }
     // Fallback: active window estimate from DB turns (never returns fake 0% when turns exist!)
     const skel = buildActiveWindowSkeleton(db, uid);

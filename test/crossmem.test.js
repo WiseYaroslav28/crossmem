@@ -4981,3 +4981,168 @@ test('v1.7.0-beta.8 updater semver, live Codex context % reader & ui_prefs autoU
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, empty chat 0%, strict AGY firewall & 1M Gemini cap', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { loadCodexNativeProjects, syncNativeProjectsAndAutoLinks } = await import('../src/projects.js');
+  const { readSessionContextUsage } = await import('../src/updater.js');
+  const tmp = makeTmpDir('crossmem-v17b9-');
+  const codexHome = path.join(tmp, 'codex-home');
+  fs.mkdirSync(codexHome, { recursive: true });
+  const dbPath = path.join(tmp, 'memory.db');
+  const db = openDatabase(dbPath);
+  try {
+    // 1. Create modern Codex .codex-global-state.sqlite with multi-folder project `itsiHub.com` & active empty route `/new`
+    const gsPath = path.join(codexHome, '.codex-global-state.sqlite');
+    const gs = new DatabaseSync(gsPath);
+    gs.exec('CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)');
+    const insGs = gs.prepare('INSERT INTO settings(scope, key, value) VALUES (?, ?, ?)');
+    insGs.run('global', 'local-projects', JSON.stringify({
+      'b2c26ae6-a7c8-4fee-9161-49dd18d73776': {
+        id: 'b2c26ae6-a7c8-4fee-9161-49dd18d73776',
+        name: 'itsiHub.com',
+        rootPaths: ['C:\\Projects\\invest-hub', 'C:\\Projects\\EvoEvaBots'],
+      },
+    }));
+    insGs.run('global', 'thread-project-assignments', JSON.stringify({
+      'cx-thread-1': { projectKind: 'local', projectId: 'b2c26ae6-a7c8-4fee-9161-49dd18d73776' },
+    }));
+    insGs.run('owner', 'desktop-last-route-v1', JSON.stringify('/new'));
+    gs.close();
+
+    // Seed legacy folder project + session under bare folder key + ephemeral `sessions` dir
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'invest-hub-legacy', label: 'invest-hub', canonicalPaths: ['c:/projects/invest-hub'] });
+    upsertProject(db, { projectKey: 'sessions-eph', label: 'sessions', canonicalPaths: ['c:/users/public/codexhome/sessions'], isEphemeral: 1 });
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, turn_count, started_at, last_activity_at)
+      VALUES ('codex:cx-thread-1', 'codex', 'cx-thread-1', 'Inspect crossmem skill', 'invest-hub-legacy', 'C:\\Projects\\invest-hub', 'sqlite:none', 4, ?, ?)
+    `).run(nowIso, nowIso);
+
+    const loaded = loadCodexNativeProjects({ codexHomes: [codexHome], skipGit: true });
+    assert.ok(loaded.projects.has('b2c26ae6-a7c8-4fee-9161-49dd18d73776'), 'Must load multi-folder project from .codex-global-state.sqlite');
+    assert.equal(loaded.projects.get('b2c26ae6-a7c8-4fee-9161-49dd18d73776').canonicalPaths.length, 2);
+    assert.equal(loaded.threadToProject.get('cx-thread-1'), 'b2c26ae6-a7c8-4fee-9161-49dd18d73776');
+
+    syncNativeProjectsAndAutoLinks(db, { customPaths: { codexHome } }, { codexHomes: [codexHome], agyProjectsDir: path.join(tmp, 'no-agy'), skipGit: true });
+    const rehomed = db.prepare("SELECT project_key FROM sessions WHERE session_uid = 'codex:cx-thread-1'").get();
+    assert.equal(rehomed?.project_key, 'codex:b2c26ae6-a7c8-4fee-9161-49dd18d73776', 'Session must be bound to native Codex project ID');
+    const projLinks = db.prepare("SELECT linked_keys_json FROM projects WHERE project_key = 'invest-hub-legacy'").get();
+    assert.ok(!String(projLinks?.linked_keys_json || '').includes('sessions-eph'), 'Ephemeral sessions folder must never appear in linked_keys_json');
+
+    // 2. Empty new chat -> honestly 0% (never 99%!)
+    const emptyCtx = readSessionContextUsage(db, { customPaths: { codexHome } }, { sessionUid: '', source: 'codex', isNewEmptyChat: true, turnCount: 0 });
+    assert.equal(emptyCtx.percent, 0);
+    assert.equal(emptyCtx.tokensUsed, 0);
+
+    // 3. AntiGravity Gemini 1M chat with empty model_hint (>200k tokens) -> ~33%, NOT clamped 99%
+    upsertProject(db, { projectKey: 'global-unassigned', label: 'Unassigned' });
+    const agyLog = path.join(tmp, 'agy-1m.jsonl');
+    fs.writeFileSync(agyLog, JSON.stringify({ type: 'USER_INPUT', input_tokens: 330000, cache_read_tokens: 0 }) + '\n', 'utf8');
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, model_hint, turn_count, started_at, last_activity_at)
+      VALUES ('agy:big-1m', 'agy', 'big-1m', 'Long Gemini Chat', 'global-unassigned', '', ?, '', 50, ?, ?)
+    `).run(agyLog, nowIso, nowIso);
+    db.prepare(`
+      INSERT INTO messages(session_uid, turn_index, role, text, created_at)
+      VALUES ('agy:big-1m', 0, 'user', 'AntiGravity localization secret note', ?)
+    `).run(nowIso);
+    saveChronicleCard(db, {}, {
+      workspace: 'global-unassigned',
+      sessionUid: 'agy:big-1m',
+      title: 'AGY Localization Leak',
+      kind: 'note',
+      state: 'foreground_active',
+      layer2Summary: 'Must never appear in Codex',
+    });
+    const agyCtx = readSessionContextUsage(db, {}, { sessionUid: 'agy:big-1m', source: 'agy' });
+    assert.equal(agyCtx.contextLimit, 1_000_000);
+    assert.equal(agyCtx.percent, 33);
+
+    // 4. Real stdio MCP server as Codex Desktop (`clientInfo.name = 'codex-desktop'`):
+    //    MUST strictly firewall `agy:big-1m`, report 0% on `/new` empty route, and NEVER leak AGY cards or compact plan!
+    fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify({
+      customPaths: { codexHome },
+      chronicle: { provider: 'off' },
+    }), 'utf8');
+    db.close();
+
+    const child = spawn(process.execPath, [BIN_PATH], {
+      env: {
+        ...process.env,
+        CROSSMEM_HOME: tmp,
+        CODEX_HOME: codexHome,
+        CROSSMEM_NO_AUTO_SYNC: '0',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    try {
+      const pending = new Map();
+      let buf = '';
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          try {
+            const msg = JSON.parse(line);
+            if (msg.id && pending.has(msg.id)) {
+              const fn = pending.get(msg.id);
+              pending.delete(msg.id);
+              fn(msg);
+            }
+          } catch {}
+        }
+      });
+      const rpc = (id, method, params = {}) => new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(`timeout rpc ${method}#${id}`)), 8000);
+        pending.set(id, (msg) => { clearTimeout(t); resolve(msg); });
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+
+      await rpc(1, 'initialize', {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'codex-desktop', version: '1.0.0' },
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+      // 4a. Overview with stale AGY sessionUid -> firewall rejects AGY, binds empty `/new` Codex chat at 0%
+      const ovRes = await rpc(2, 'tools/call', {
+        name: 'memory_app_state',
+        arguments: { action: 'overview', sessionUid: 'agy:big-1m' },
+      });
+      const ov = ovRes.result?.structuredContent || {};
+      assert.equal(ov.hostSource, 'codex');
+      assert.equal(ov.activeSession?.isNewEmptyChat, true);
+      assert.equal(ov.activeSession?.sessionUid, '');
+      assert.equal(ov.contextUsage?.percent, 0);
+
+      // 4b. Chronicle with stale AGY sessionUid + global-unassigned -> firewall rejects AGY & never leaks AGY cards!
+      const chrRes = await rpc(3, 'tools/call', {
+        name: 'memory_app_state',
+        arguments: { action: 'chronicle', sessionUid: 'agy:big-1m', projectKey: 'global-unassigned' },
+      });
+      const chr = chrRes.result?.structuredContent || {};
+      assert.equal(chr.hostSource, 'codex');
+      const allTitles = [...(chr.plane1 || []), ...(chr.plane2 || []), ...(chr.plane3 || [])].map((c) => c.title);
+      assert.ok(!allTitles.includes('AGY Localization Leak'), 'Codex chronicle must NEVER leak AntiGravity cards');
+
+      // 4c. Smart Compact with stale AGY sessionUid on empty `/new` -> honestly reports empty chat, NEVER analyzes AGY!
+      const cmpRes = await rpc(4, 'tools/call', {
+        name: 'memory_app_compact',
+        arguments: { action: 'analyze', sessionUid: 'agy:big-1m', useAi: false, lang: 'ru' },
+      });
+      const cmp = cmpRes.result?.structuredContent || {};
+      assert.equal(cmp.ok, false);
+      assert.equal(cmp.isEmptyChat, true);
+    } finally {
+      try { child.stdin?.end(); child.kill('SIGKILL'); } catch {}
+    }
+  } finally {
+    try { db.close(); } catch {}
+    cleanupTmpDir(tmp);
+  }
+});

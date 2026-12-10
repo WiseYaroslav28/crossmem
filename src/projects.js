@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { loadConfig, saveConfig } from './config.js';
 import { upsertProject } from './db.js';
 import { resolveProjectKey } from './project_key.js';
@@ -131,7 +132,7 @@ export function loadAntigravityNativeProjects(opts = {}) {
 
 /**
  * Reads native Codex Desktop project entities (`local-projects`, `thread-project-assignments`,
- * `projectless-thread-ids`) from `.codex-global-state.json`.
+ * `projectless-thread-ids`) from BOTH `.codex-global-state.json` (legacy) AND `.codex-global-state.sqlite` (modern).
  */
 export function loadCodexNativeProjects(opts = {}) {
   const homes = Array.isArray(opts.codexHomes) && opts.codexHomes.length
@@ -144,75 +145,105 @@ export function loadCodexNativeProjects(opts = {}) {
   const projectlessThreads = new Set();
   const appServerToLegacy = new Map();
 
+  const ingestStateObj = (raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const lp = raw && typeof raw['local-projects'] === 'object' ? raw['local-projects'] : null;
+    if (lp) {
+      for (const [idKey, entry] of Object.entries(lp)) {
+        const id = String(entry?.id || idKey || '').trim();
+        if (!id) continue;
+        const name = String(entry?.name || id).trim();
+        const rootPaths = Array.isArray(entry?.rootPaths) ? entry.rootPaths : [];
+        const canonicalPaths = [];
+        let gitRemoteNorm = '';
+        for (const rp of rootPaths) {
+          const norm = normalizeFsPathSafe(rp);
+          if (norm && !canonicalPaths.includes(norm)) canonicalPaths.push(norm);
+          if (!gitRemoteNorm && rp && !skipGit) {
+            try {
+              const info = resolveProjectKey(rp, { skipGit: false });
+              if (info?.gitRemoteNorm) gitRemoteNorm = info.gitRemoteNorm;
+            } catch {}
+          }
+        }
+        projects.set(id, {
+          nativeId: id,
+          nativeSource: 'codex',
+          projectKey: `codex:${id}`,
+          label: name,
+          canonicalPaths,
+          canonicalPath: canonicalPaths[0] || '',
+          gitRemoteNorm,
+        });
+      }
+    }
+
+    const byHost = raw?.['app-server-project-id-by-legacy-project-id-by-host'];
+    if (byHost && typeof byHost === 'object') {
+      for (const hostMap of Object.values(byHost)) {
+        if (!hostMap || typeof hostMap !== 'object') continue;
+        for (const [legacyId, appId] of Object.entries(hostMap)) {
+          if (appId && legacyId) appServerToLegacy.set(String(appId), String(legacyId));
+        }
+      }
+    }
+
+    const tpa = raw?.['thread-project-assignments'];
+    if (tpa && typeof tpa === 'object') {
+      for (const [tid, assign] of Object.entries(tpa)) {
+        const rawPid = String(assign?.projectId || '').trim();
+        if (!rawPid) continue;
+        const mappedId = appServerToLegacy.get(rawPid) || rawPid;
+        if (projects.has(mappedId)) {
+          threadToProject.set(String(tid), mappedId);
+          projectlessThreads.delete(String(tid));
+        } else if (projects.has(rawPid)) {
+          threadToProject.set(String(tid), rawPid);
+          projectlessThreads.delete(String(tid));
+        }
+      }
+    }
+
+    const pl = raw?.['projectless-thread-ids'];
+    if (Array.isArray(pl)) {
+      for (const tid of pl) {
+        if (tid && !threadToProject.has(String(tid))) {
+          projectlessThreads.add(String(tid));
+        }
+      }
+    }
+  };
+
   for (const home of homes) {
+    // 1. Legacy JSON state
     const stateFile = path.join(home, '.codex-global-state.json');
-    if (!fs.existsSync(stateFile)) continue;
-    try {
-      const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      const lp = raw && typeof raw['local-projects'] === 'object' ? raw['local-projects'] : null;
-      if (lp) {
-        for (const [idKey, entry] of Object.entries(lp)) {
-          const id = String(entry?.id || idKey || '').trim();
-          if (!id) continue;
-          const name = String(entry?.name || id).trim();
-          const rootPaths = Array.isArray(entry?.rootPaths) ? entry.rootPaths : [];
-          const canonicalPaths = [];
-          let gitRemoteNorm = '';
-          for (const rp of rootPaths) {
-            const norm = normalizeFsPathSafe(rp);
-            if (norm && !canonicalPaths.includes(norm)) canonicalPaths.push(norm);
-            if (!gitRemoteNorm && rp && !skipGit) {
-              try {
-                const info = resolveProjectKey(rp, { skipGit: false });
-                if (info?.gitRemoteNorm) gitRemoteNorm = info.gitRemoteNorm;
-              } catch {}
-            }
-          }
-          projects.set(id, {
-            nativeId: id,
-            nativeSource: 'codex',
-            projectKey: `codex:${id}`,
-            label: name,
-            canonicalPaths,
-            canonicalPath: canonicalPaths[0] || '',
-            gitRemoteNorm,
-          });
+    if (fs.existsSync(stateFile)) {
+      try {
+        ingestStateObj(JSON.parse(fs.readFileSync(stateFile, 'utf8')));
+      } catch {}
+    }
+    // 2. Modern Codex Desktop SQLite state (overrides / extends legacy JSON!)
+    const sqliteFile = path.join(home, '.codex-global-state.sqlite');
+    if (fs.existsSync(sqliteFile)) {
+      let sdb = null;
+      try {
+        sdb = new DatabaseSync(sqliteFile, { open: true, readOnly: true });
+        const rows = sdb.prepare(`
+          SELECT scope, key, value FROM settings
+          WHERE key IN ('local-projects', 'app-server-project-id-by-legacy-project-id-by-host', 'thread-project-assignments', 'projectless-thread-ids')
+        `).all();
+        const combined = {};
+        for (const r of rows) {
+          const k = String(r.key || '');
+          const isSignedOut = String(r.scope || '').includes('signed-out');
+          if (combined[k] && isSignedOut) continue;
+          try { combined[k] = JSON.parse(String(r.value || 'null')); } catch {}
         }
+        ingestStateObj(combined);
+      } catch {} finally {
+        try { if (sdb) sdb.close(); } catch {}
       }
-
-      const byHost = raw?.['app-server-project-id-by-legacy-project-id-by-host'];
-      if (byHost && typeof byHost === 'object') {
-        for (const hostMap of Object.values(byHost)) {
-          if (!hostMap || typeof hostMap !== 'object') continue;
-          for (const [legacyId, appId] of Object.entries(hostMap)) {
-            if (appId && legacyId) appServerToLegacy.set(String(appId), String(legacyId));
-          }
-        }
-      }
-
-      const tpa = raw?.['thread-project-assignments'];
-      if (tpa && typeof tpa === 'object') {
-        for (const [tid, assign] of Object.entries(tpa)) {
-          const rawPid = String(assign?.projectId || '').trim();
-          if (!rawPid) continue;
-          const mappedId = appServerToLegacy.get(rawPid) || rawPid;
-          if (projects.has(mappedId)) {
-            threadToProject.set(String(tid), mappedId);
-          } else if (projects.has(rawPid)) {
-            threadToProject.set(String(tid), rawPid);
-          }
-        }
-      }
-
-      const pl = raw?.['projectless-thread-ids'];
-      if (Array.isArray(pl)) {
-        for (const tid of pl) {
-          if (tid && !threadToProject.has(String(tid))) {
-            projectlessThreads.add(String(tid));
-          }
-        }
-      }
-    } catch {}
+    }
   }
 
   return { projects, threadToProject, projectlessThreads, appServerToLegacy };
@@ -248,6 +279,19 @@ export function syncNativeProjectsAndAutoLinks(db, cfg = null, opts = {}) {
   }
   for (const p of codexNative.projects.values()) {
     upsertProject(db, p, effectiveCfg);
+  }
+
+  // Bind existing Codex sessions to their authoritative native Codex project ID from thread-project-assignments
+  if (codexNative.threadToProject && codexNative.threadToProject.size > 0) {
+    try {
+      const updSessProj = db.prepare(
+        "UPDATE sessions SET project_key = ? WHERE session_uid = ? AND source = 'codex' AND coalesce(project_key, '') != ?"
+      );
+      for (const [tid, pid] of codexNative.threadToProject.entries()) {
+        const targetPk = `codex:${pid}`;
+        updSessProj.run(targetPk, `codex:${tid}`, targetPk);
+      }
+    } catch {}
   }
 
   // Flag legacy ephemeral scratch folders in projects table (idempotent)
@@ -289,11 +333,13 @@ export function syncNativeProjectsAndAutoLinks(db, cfg = null, opts = {}) {
     return la.includes(b) || lb.includes(a);
   };
 
+  const ephemeralKeys = new Set(normalizedRows.filter((r) => r.isEphemeral).map((r) => r.projectKey));
   const linksByKey = new Map();
   for (const row of normalizedRows) linksByKey.set(row.projectKey, new Set());
 
   const addLink = (a, b) => {
     if (!a || !b || a === b) return;
+    if (ephemeralKeys.has(a) || ephemeralKeys.has(b)) return;
     if (!linksByKey.has(a) || !linksByKey.has(b)) return;
     if (isBlockedPair(a, b)) return;
     linksByKey.get(a).add(b);

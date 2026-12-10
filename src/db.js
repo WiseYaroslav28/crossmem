@@ -316,6 +316,7 @@ export function openDatabase(customDbPath) {
         AND coalesce(is_subagent, 0) = 0
         AND (
           title LIKE '{REQUIRED JSON OUTPUT SCHEMA:%'
+          OR title LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
           OR title LIKE 'Do NOT call any tools.%'
           OR title LIKE 'Return ONLY valid JSON%'
           OR title LIKE '%CROSSMEM_INTERNAL%'
