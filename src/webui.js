@@ -18,7 +18,7 @@ import {
   unlinkProjectsManually,
 } from './projects.js';
 import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
-import { getPaths, loadConfig, loadProvidersSafe, patchConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
+import { applyProfileToAllIdes, getPaths, loadConfig, loadProvidersSafe, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
@@ -1034,6 +1034,22 @@ export function createWebUiServer(opts = {}) {
           timeoutMs: 45_000,
         });
         return sendJson(res, r?.ok ? 200 : 400, { ...r, hotPool: getHotCliPoolStatus() });
+      }
+
+      // Apply current IDE profile settings explicitly to all IDEs (AntiGravity, Codex, Claude)
+      if (method === 'POST' && pathname === '/api/profile/apply-all') {
+        const body = await readJsonBody(req);
+        const srcIde = String(body.hostSource || body.sourceIde || 'agy').trim().toLowerCase();
+        const sections = Array.isArray(body.sections) ? body.sections : (body.section ? [body.section] : ['chronicle', 'ui', 'modules']);
+        const r = applyProfileToAllIdes(srcIde, sections);
+        if (r?.ok && r.appliedSections?.includes('chronicle')) {
+          try {
+            configureAntigravityRadarHook(r.config?.chronicle?.injectMode || 'on_demand', {
+              recordEnabled: r.config?.chronicle?.recordEnabled !== false,
+            });
+          } catch {}
+        }
+        return sendJson(res, 200, r);
       }
 
       // 1-click Desktop App MCP setup (Codex, Claude, AntiGravity)

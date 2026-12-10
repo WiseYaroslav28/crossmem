@@ -3,6 +3,40 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const KNOWN_CHRONICLE_SOURCES = Object.freeze(['agy', 'codex', 'claude']);
+export const KNOWN_IDE_PROFILES = Object.freeze(['agy', 'codex', 'claude']);
+
+const PER_IDE_UI_KEYS = new Set([
+  'ctxEnabled',
+  'ctxTopbarIndicator',
+  'ctxAutoAlert',
+  'ctxAlertThreshold',
+  'chatWidth',
+  'bookmarksEnabled',
+  'quotaEnabled',
+  'showLangPill',
+]);
+const PER_IDE_MODULE_KEYS = new Set([
+  'smartSearch',
+  'projectMemoryEnabled',
+  'smartCompactEnabled',
+  'quotaEnabled',
+]);
+const PER_IDE_CHRONICLE_KEYS = new Set([
+  'provider',
+  'activeConnectionId',
+  'model',
+  'liveModel',
+  'backgroundModel',
+  'visionModel',
+  'recordEnabled',
+  'injectMode',
+  'twoPhase',
+  'radarEnabled',
+  'decisionGate',
+  'realtimeStopHook',
+  'waitForFreshMemory',
+  'routing',
+]);
 
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1,
@@ -106,6 +140,10 @@ export const DEFAULT_CONFIG = Object.freeze({
     quotaEnabled: true,
     showLangPill: false,
   },
+  // Per-IDE independent overrides (`profiles.agy`, `profiles.codex`, `profiles.claude`)
+  // so changing UI toggles, CLI subscriptions, task routing, or Chronicle mode in one IDE
+  // NEVER disrupts parallel work in another IDE!
+  profiles: {},
 });
 
 export function getCrossmemHome() {
@@ -193,6 +231,212 @@ export function saveConfig(cfg) {
   const merged = deepMerge(base, cfg);
   writeConfigAtomic(configPath, merged);
   return merged;
+}
+
+/**
+ * Normalizes an IDE identifier (`agy`, `antigravity`, `codex`, `claude`, `mcp-codex`, etc.)
+ * into one of the canonical per-IDE profile keys (`'agy' | 'codex' | 'claude'`), or `''` for global.
+ */
+export function normalizeIdeProfileKey(hostIde) {
+  const s = String(hostIde || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'agy' || s === 'antigravity' || s === 'mcp-agy' || s.startsWith('antigravity')) return 'agy';
+  if (s === 'codex' || s === 'mcp-codex' || s.startsWith('codex')) return 'codex';
+  if (s === 'claude' || s === 'mcp-claude' || s.startsWith('claude')) return 'claude';
+  return '';
+}
+
+/**
+ * Resolves the effective configuration for a specific IDE (`agy` | `codex` | `claude`):
+ * - Global layers stay shared across all IDEs (DB, search index, API key pool, decisionCap, keyRotation,
+ *   autoUpdate, updateChannel, projectPolicies, sessionScopes, manualProjectLinks).
+ * - Per-IDE layers (`ui` appearance toggles, `modules`, and `chronicle` provider/routing/mode)
+ *   cleanly overlay `cfg.profiles[ide]` on top of global defaults with 100% backward compatibility.
+ */
+export function resolveEffectiveConfig(cfg, hostIde = '') {
+  const base = (cfg && typeof cfg === 'object') ? structuredClone(cfg) : loadConfig();
+  const ide = normalizeIdeProfileKey(hostIde);
+  if (!ide) return base;
+  const prof = (base.profiles && typeof base.profiles === 'object' && base.profiles[ide] && typeof base.profiles[ide] === 'object')
+    ? base.profiles[ide]
+    : null;
+  if (!prof) {
+    return { ...base, activeProfile: ide };
+  }
+
+  const out = { ...base, activeProfile: ide };
+  if (prof.ui && typeof prof.ui === 'object') {
+    const nextUi = { ...(base.ui || {}) };
+    for (const k of PER_IDE_UI_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(prof.ui, k) && prof.ui[k] !== undefined) {
+        nextUi[k] = prof.ui[k];
+      }
+    }
+    out.ui = nextUi;
+  }
+  if (prof.modules && typeof prof.modules === 'object') {
+    const nextMod = { ...(base.modules || {}) };
+    for (const k of PER_IDE_MODULE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(prof.modules, k) && prof.modules[k] !== undefined) {
+        nextMod[k] = prof.modules[k];
+      }
+    }
+    out.modules = nextMod;
+  }
+  if (prof.chronicle && typeof prof.chronicle === 'object') {
+    const nextCh = { ...(base.chronicle || {}) };
+    for (const k of PER_IDE_CHRONICLE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(prof.chronicle, k) && prof.chronicle[k] !== undefined) {
+        if (k === 'routing' && prof.chronicle.routing && typeof prof.chronicle.routing === 'object') {
+          nextCh.routing = deepMerge(nextCh.routing || DEFAULT_CONFIG.chronicle.routing, prof.chronicle.routing);
+        } else {
+          nextCh[k] = prof.chronicle[k];
+        }
+      }
+    }
+    out.chronicle = nextCh;
+  }
+  return out;
+}
+
+/**
+ * Patches ONLY the specified IDE's isolated profile (`profiles[ide]`) for per-IDE settings
+ * (`ui` layout/toggles, `modules`, `chronicle` provider/routing/mode) while routing global
+ * settings (`autoUpdate`, `updateChannel`, `decisionCap`, `keyRotation`, `search`, `enabledSources`,
+ * `strictWorkspace`) to the shared top-level config.
+ */
+export function patchIdeProfile(hostIde, patch = {}) {
+  const ide = normalizeIdeProfileKey(hostIde);
+  if (!ide) return patchConfig(patch);
+
+  const { configPath } = ensureCrossmemDirs();
+  const base = loadConfig();
+  const next = structuredClone(base);
+  if (!next.profiles || typeof next.profiles !== 'object' || Array.isArray(next.profiles)) {
+    next.profiles = {};
+  }
+  if (!next.profiles[ide] || typeof next.profiles[ide] !== 'object') {
+    next.profiles[ide] = {};
+  }
+  const prof = next.profiles[ide];
+
+  if (patch.ui && typeof patch.ui === 'object') {
+    for (const [k, v] of Object.entries(patch.ui)) {
+      if (v === undefined) continue;
+      if (PER_IDE_UI_KEYS.has(k)) {
+        if (!prof.ui || typeof prof.ui !== 'object') prof.ui = {};
+        prof.ui[k] = v;
+      } else {
+        if (!next.ui || typeof next.ui !== 'object') next.ui = {};
+        next.ui[k] = v;
+      }
+    }
+  }
+
+  if (patch.modules && typeof patch.modules === 'object') {
+    for (const [k, v] of Object.entries(patch.modules)) {
+      if (v === undefined) continue;
+      if (PER_IDE_MODULE_KEYS.has(k)) {
+        if (!prof.modules || typeof prof.modules !== 'object') prof.modules = {};
+        prof.modules[k] = v;
+      } else {
+        if (!next.modules || typeof next.modules !== 'object') next.modules = {};
+        next.modules[k] = v;
+      }
+    }
+  }
+
+  if (patch.chronicle && typeof patch.chronicle === 'object') {
+    for (const [k, v] of Object.entries(patch.chronicle)) {
+      if (v === undefined) continue;
+      if (PER_IDE_CHRONICLE_KEYS.has(k)) {
+        if (!prof.chronicle || typeof prof.chronicle !== 'object') prof.chronicle = {};
+        if (k === 'routing' && v && typeof v === 'object') {
+          const curRouting = prof.chronicle.routing || next.chronicle?.routing || DEFAULT_CONFIG.chronicle.routing;
+          prof.chronicle.routing = deepMerge(curRouting, v);
+        } else {
+          prof.chronicle[k] = v;
+        }
+      } else {
+        if (!next.chronicle || typeof next.chronicle !== 'object') next.chronicle = {};
+        next.chronicle[k] = v;
+      }
+    }
+  }
+
+  // Global top-level keys
+  if (patch.search && typeof patch.search === 'object') {
+    next.search = deepMerge(next.search || DEFAULT_CONFIG.search, patch.search);
+  }
+  if (Array.isArray(patch.enabledSources)) next.enabledSources = patch.enabledSources;
+  if (typeof patch.strictWorkspace === 'boolean') next.strictWorkspace = patch.strictWorkspace;
+
+  writeConfigAtomic(configPath, next);
+  return resolveEffectiveConfig(next, ide);
+}
+
+/**
+ * Explicitly copies the active IDE's effective profile section(s) (`chronicle`, `ui`, `modules`)
+ * to ALL IDEs (`agy`, `codex`, `claude`) + top-level defaults when the user clicks "Apply to all IDEs".
+ */
+export function applyProfileToAllIdes(sourceIde, sections = ['chronicle', 'ui', 'modules']) {
+  const src = normalizeIdeProfileKey(sourceIde) || 'agy';
+  const secSet = new Set(
+    (Array.isArray(sections) ? sections : [sections])
+      .flatMap((s) => (s === 'all' ? ['chronicle', 'ui', 'modules'] : [String(s || '').trim().toLowerCase()]))
+      .filter((s) => ['chronicle', 'ui', 'modules'].includes(s))
+  );
+  if (!secSet.size) secSet.add('chronicle');
+
+  const { configPath } = ensureCrossmemDirs();
+  const raw = loadConfig();
+  const eff = resolveEffectiveConfig(raw, src);
+  const next = structuredClone(raw);
+  if (!next.profiles || typeof next.profiles !== 'object' || Array.isArray(next.profiles)) {
+    next.profiles = {};
+  }
+
+  for (const ide of KNOWN_IDE_PROFILES) {
+    if (!next.profiles[ide] || typeof next.profiles[ide] !== 'object') next.profiles[ide] = {};
+    const p = next.profiles[ide];
+
+    if (secSet.has('ui')) {
+      if (!p.ui || typeof p.ui !== 'object') p.ui = {};
+      for (const k of PER_IDE_UI_KEYS) {
+        if (eff.ui && eff.ui[k] !== undefined) {
+          p.ui[k] = structuredClone(eff.ui[k]);
+          next.ui[k] = structuredClone(eff.ui[k]);
+        }
+      }
+    }
+    if (secSet.has('modules')) {
+      if (!p.modules || typeof p.modules !== 'object') p.modules = {};
+      for (const k of PER_IDE_MODULE_KEYS) {
+        if (eff.modules && eff.modules[k] !== undefined) {
+          p.modules[k] = eff.modules[k];
+          next.modules[k] = eff.modules[k];
+        }
+      }
+    }
+    if (secSet.has('chronicle')) {
+      if (!p.chronicle || typeof p.chronicle !== 'object') p.chronicle = {};
+      for (const k of PER_IDE_CHRONICLE_KEYS) {
+        if (eff.chronicle && eff.chronicle[k] !== undefined) {
+          p.chronicle[k] = structuredClone(eff.chronicle[k]);
+          next.chronicle[k] = structuredClone(eff.chronicle[k]);
+        }
+      }
+    }
+  }
+
+  writeConfigAtomic(configPath, next);
+  return {
+    ok: true,
+    sourceIde: src,
+    appliedSections: Array.from(secSet),
+    targets: [...KNOWN_IDE_PROFILES],
+    config: resolveEffectiveConfig(next, src),
+  };
 }
 
 function inferHostSourceFromSession(sessionUid, explicitHost) {

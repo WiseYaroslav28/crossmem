@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { callCliJson, DEFAULT_CLI_MODELS, detectInstalledClis, getHotCliPoolStatus, SUPPORTED_CLI_RUNNERS } from './cli_pool.js';
-import { getPaths, isSourceDisabledForProject, loadConfig, loadProvidersSafe, resolveChronicleMemoryPolicy, saveConfig, saveProviders } from './config.js';
+import { getPaths, isSourceDisabledForProject, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchIdeProfile, resolveChronicleMemoryPolicy, resolveEffectiveConfig, saveConfig, saveProviders } from './config.js';
 import {
   autoCoolStaleCards,
   buildHierarchicalToc,
@@ -876,40 +876,42 @@ export function deleteNamedConnection(id) {
  */
 export function saveCustomProviderSettings(patch = {}) {
   const allowedProviders = new Set(['off', 'byok-gemini', 'openrouter', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']);
-  const cfg = loadConfig();
-  cfg.chronicle = cfg.chronicle || {};
+  const hostIde = normalizeIdeProfileKey(patch.hostIde || patch.hostSource || '');
+  const rawCfg = loadConfig();
+  const baseCfg = hostIde ? resolveEffectiveConfig(rawCfg, hostIde) : rawCfg;
+  const chPatch = {};
 
   if (patch.provider !== undefined) {
     const pv = String(patch.provider).trim();
     if (!allowedProviders.has(pv)) return { ok: false, error: `Unsupported provider: ${pv}` };
-    cfg.chronicle.provider = pv;
-    if (pv === 'byok-gemini' || pv === 'off') cfg.chronicle.activeConnectionId = '';
+    chPatch.provider = pv;
+    if (pv === 'byok-gemini' || pv === 'off') chPatch.activeConnectionId = '';
   }
   if (patch.activeConnectionId !== undefined) {
     const cid = String(patch.activeConnectionId || '').trim();
-    cfg.chronicle.activeConnectionId = cid;
+    chPatch.activeConnectionId = cid;
     if (cid) {
       const pTmp = loadProvidersSafe();
       const found = Array.isArray(pTmp.connections) ? pTmp.connections.find((c) => c.id === cid) : null;
       if (found) {
-        cfg.chronicle.provider = found.protocol;
-        if (found.liveModel && patch.liveModel === undefined) cfg.chronicle.liveModel = found.liveModel;
-        if (found.backgroundModel && patch.backgroundModel === undefined) cfg.chronicle.backgroundModel = found.backgroundModel;
+        chPatch.provider = found.protocol;
+        if (found.liveModel && patch.liveModel === undefined) chPatch.liveModel = found.liveModel;
+        if (found.backgroundModel && patch.backgroundModel === undefined) chPatch.backgroundModel = found.backgroundModel;
       }
     }
   }
-  if (patch.model !== undefined) cfg.chronicle.model = String(patch.model || '').trim().slice(0, 120);
-  if (patch.liveModel !== undefined) cfg.chronicle.liveModel = String(patch.liveModel || '').trim().slice(0, 120);
-  if (patch.backgroundModel !== undefined) cfg.chronicle.backgroundModel = String(patch.backgroundModel || '').trim().slice(0, 120);
-  if (patch.visionModel !== undefined) cfg.chronicle.visionModel = String(patch.visionModel || '').trim().slice(0, 120);
-  if (typeof patch.recordEnabled === 'boolean') cfg.chronicle.recordEnabled = patch.recordEnabled;
-  if (typeof patch.twoPhase === 'boolean') cfg.chronicle.twoPhase = patch.twoPhase;
-  if (typeof patch.radarEnabled === 'boolean') cfg.chronicle.radarEnabled = patch.radarEnabled;
-  if (typeof patch.realtimeStopHook === 'boolean') cfg.chronicle.realtimeStopHook = patch.realtimeStopHook;
-  if (typeof patch.waitForFreshMemory === 'boolean') cfg.chronicle.waitForFreshMemory = patch.waitForFreshMemory;
+  if (patch.model !== undefined) chPatch.model = String(patch.model || '').trim().slice(0, 120);
+  if (patch.liveModel !== undefined) chPatch.liveModel = String(patch.liveModel || '').trim().slice(0, 120);
+  if (patch.backgroundModel !== undefined) chPatch.backgroundModel = String(patch.backgroundModel || '').trim().slice(0, 120);
+  if (patch.visionModel !== undefined) chPatch.visionModel = String(patch.visionModel || '').trim().slice(0, 120);
+  if (typeof patch.recordEnabled === 'boolean') chPatch.recordEnabled = patch.recordEnabled;
+  if (typeof patch.twoPhase === 'boolean') chPatch.twoPhase = patch.twoPhase;
+  if (typeof patch.radarEnabled === 'boolean') chPatch.radarEnabled = patch.radarEnabled;
+  if (typeof patch.realtimeStopHook === 'boolean') chPatch.realtimeStopHook = patch.realtimeStopHook;
+  if (typeof patch.waitForFreshMemory === 'boolean') chPatch.waitForFreshMemory = patch.waitForFreshMemory;
   if (patch.routing && typeof patch.routing === 'object') {
-    const prevR = normalizeRoutingConfig(cfg.chronicle.routing);
-    cfg.chronicle.routing = normalizeRoutingConfig({
+    const prevR = normalizeRoutingConfig(baseCfg.chronicle?.routing);
+    chPatch.routing = normalizeRoutingConfig({
       ...prevR,
       ...patch.routing,
       cliModels: { ...prevR.cliModels, ...(patch.routing.cliModels || {}) },
@@ -919,10 +921,17 @@ export function saveCustomProviderSettings(patch = {}) {
   if (patch.injectMode !== undefined) {
     const im = String(patch.injectMode).trim();
     if (['on_demand', 'session_start', 'every_turn'].includes(im)) {
-      cfg.chronicle.injectMode = im;
+      chPatch.injectMode = im;
     }
   }
-  saveConfig(cfg);
+
+  let cfg;
+  if (hostIde) {
+    cfg = Object.keys(chPatch).length ? patchIdeProfile(hostIde, { chronicle: chPatch }) : baseCfg;
+  } else {
+    cfg = { ...rawCfg, chronicle: { ...(rawCfg.chronicle || {}), ...chPatch } };
+    saveConfig(cfg);
+  }
 
   const p = loadProvidersSafe();
   let dirtyP = false;

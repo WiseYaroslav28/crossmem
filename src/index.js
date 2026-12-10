@@ -1,4 +1,5 @@
 export {
+  applyProfileToAllIdes,
   DEFAULT_CONFIG,
   discoverSourceLocations,
   ensureCrossmemDirs,
@@ -7,9 +8,13 @@ export {
   isPathExcluded,
   isSourceDisabledForProject,
   KNOWN_CHRONICLE_SOURCES,
+  KNOWN_IDE_PROFILES,
   loadConfig,
+  normalizeIdeProfileKey,
   patchConfig,
+  patchIdeProfile,
   resolveChronicleMemoryPolicy,
+  resolveEffectiveConfig,
   saveConfig,
   setChronicleMemoryPolicy,
 } from './config.js';
@@ -152,6 +157,7 @@ export {
   createCrossmemHostBridge,
   DEFAULT_CODEX_CDP_PORT,
   discoverCodexDesktopApp,
+  kickOffCodexDesktopWindow,
   launchCodexWithTopbar,
   probeCodexCdp,
 } from './codex_launcher.js';

@@ -91,6 +91,7 @@
     setupIde: (target) => api('/api/setup', 'POST', { target }),
     reindex: () => api('/api/reindex', 'POST', {}),
     saveUiPrefs: (patch) => api('/api/ui-prefs', 'POST', patch),
+    applyProfileToAll: (d) => api('/api/profile/apply-all', 'POST', { sourceIde: 'agy', ...(d || {}) }),
     checkUpdate: (ch) => api('/api/update/check' + (ch ? ('?channel=' + encodeURIComponent(ch)) : '')),
     applyUpdate: (ch) => api('/api/update/apply', 'POST', ch ? { channel: ch } : {}),
   };

@@ -23,10 +23,13 @@ import {
 } from './cli_pool.js';
 import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
 import {
+  applyProfileToAllIdes,
   getPaths,
   loadConfig,
   loadProvidersSafe,
   patchConfig,
+  patchIdeProfile,
+  resolveEffectiveConfig,
   saveConfig,
   saveProviders,
   setChronicleMemoryPolicy,
@@ -126,7 +129,7 @@ export function createCrossmemHostBridge(opts = {}) {
     return cachedCliTools;
   };
 
-  const getCfg = () => loadConfig();
+  const getCfg = (hostIde = defaultHost) => resolveEffectiveConfig(loadConfig(), hostIde);
 
   const ensureNativeSynced = (cfg) => {
     const now = Date.now();
@@ -275,10 +278,10 @@ export function createCrossmemHostBridge(opts = {}) {
   };
 
   async function handle(method, params = {}) {
-    const cfg = getCfg();
     const p = (params && typeof params === 'object') ? params : {};
     const host = (p.hostSource === 'codex' || p.hostSource === 'claude' || p.hostSource === 'agy')
       ? p.hostSource : defaultHost;
+    const cfg = getCfg(host);
 
     switch (method) {
       case 'getOverview': {
@@ -558,42 +561,42 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'saveConfig': {
-        const nextCh = { ...(cfg.chronicle || {}) };
-        if (p.provider !== undefined) nextCh.provider = p.provider;
-        if (p.model !== undefined) nextCh.model = p.model;
-        if (p.activeConnectionId !== undefined) nextCh.activeConnectionId = p.activeConnectionId;
-        if (typeof p.decisionGate === 'boolean') nextCh.decisionGate = p.decisionGate;
-        if (Number.isFinite(Number(p.decisionCap)) && Number(p.decisionCap) >= 1000) nextCh.decisionCap = Math.trunc(Number(p.decisionCap));
-        if (p.keyRotation === 'failover' || p.keyRotation === 'round-robin') nextCh.keyRotation = p.keyRotation;
-        if (typeof p.recordEnabled === 'boolean') nextCh.recordEnabled = p.recordEnabled;
-        if (p.injectMode !== undefined) nextCh.injectMode = p.injectMode;
-        if (typeof p.twoPhase === 'boolean') nextCh.twoPhase = p.twoPhase;
-        if (typeof p.realtimeStopHook === 'boolean') nextCh.realtimeStopHook = p.realtimeStopHook;
-        if (typeof p.waitForFreshMemory === 'boolean') nextCh.waitForFreshMemory = p.waitForFreshMemory;
+        const chPatch = {};
+        if (p.provider !== undefined) chPatch.provider = p.provider;
+        if (p.model !== undefined) chPatch.model = p.model;
+        if (p.activeConnectionId !== undefined) chPatch.activeConnectionId = p.activeConnectionId;
+        if (typeof p.decisionGate === 'boolean') chPatch.decisionGate = p.decisionGate;
+        if (Number.isFinite(Number(p.decisionCap)) && Number(p.decisionCap) >= 1000) chPatch.decisionCap = Math.trunc(Number(p.decisionCap));
+        if (p.keyRotation === 'failover' || p.keyRotation === 'round-robin') chPatch.keyRotation = p.keyRotation;
+        if (typeof p.recordEnabled === 'boolean') chPatch.recordEnabled = p.recordEnabled;
+        if (p.injectMode !== undefined) chPatch.injectMode = p.injectMode;
+        if (typeof p.twoPhase === 'boolean') chPatch.twoPhase = p.twoPhase;
+        if (typeof p.realtimeStopHook === 'boolean') chPatch.realtimeStopHook = p.realtimeStopHook;
+        if (typeof p.waitForFreshMemory === 'boolean') chPatch.waitForFreshMemory = p.waitForFreshMemory;
         if (p.routing && typeof p.routing === 'object') {
-          nextCh.routing = normalizeRoutingConfig({ ...(cfg.chronicle?.routing || {}), ...p.routing });
+          chPatch.routing = normalizeRoutingConfig({ ...(cfg.chronicle?.routing || {}), ...p.routing });
         }
-        const nextSearch = { ...(cfg.search || {}) };
-        if (typeof p.smartSearch === 'boolean') nextSearch.smartSearch = p.smartSearch;
-        if (typeof p.graphEnabled === 'boolean') nextSearch.graphEnabled = p.graphEnabled;
-        if (typeof p.vectorEnabled === 'boolean') nextSearch.vectorEnabled = p.vectorEnabled;
-        if (typeof p.vectorModel === 'string' && p.vectorModel.trim()) nextSearch.vectorModel = normalizeVectorProfile(p.vectorModel);
-        if (typeof p.rerankEnabled === 'boolean') nextSearch.rerankEnabled = p.rerankEnabled;
-        const nextModules = { ...(cfg.modules || {}) };
+        const searchPatch = {};
+        if (typeof p.smartSearch === 'boolean') searchPatch.smartSearch = p.smartSearch;
+        if (typeof p.graphEnabled === 'boolean') searchPatch.graphEnabled = p.graphEnabled;
+        if (typeof p.vectorEnabled === 'boolean') searchPatch.vectorEnabled = p.vectorEnabled;
+        if (typeof p.vectorModel === 'string' && p.vectorModel.trim()) searchPatch.vectorModel = normalizeVectorProfile(p.vectorModel);
+        if (typeof p.rerankEnabled === 'boolean') searchPatch.rerankEnabled = p.rerankEnabled;
+        const modPatch = {};
         if (p.modules && typeof p.modules === 'object') {
           for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
-            if (typeof p.modules[mk] === 'boolean') nextModules[mk] = p.modules[mk];
+            if (typeof p.modules[mk] === 'boolean') modPatch[mk] = p.modules[mk];
           }
         }
-        const saved = saveConfig({
-          ...cfg,
+        const saved = patchIdeProfile(host, {
           ...(Array.isArray(p.enabledSources) ? { enabledSources: p.enabledSources } : {}),
           ...(typeof p.strictWorkspace === 'boolean' ? { strictWorkspace: p.strictWorkspace } : {}),
-          search: nextSearch,
-          modules: nextModules,
-          chronicle: nextCh,
+          ...(Object.keys(searchPatch).length ? { search: searchPatch } : {}),
+          ...(Object.keys(modPatch).length ? { modules: modPatch } : {}),
+          ...(Object.keys(chPatch).length ? { chronicle: chPatch } : {}),
         });
-        if (p.injectMode !== undefined || p.recordEnabled !== undefined) {
+        // Only update AntiGravity hooks when saving AntiGravity's own profile (never clobber AGY hooks from Codex/Claude!)
+        if (host === 'agy' && (p.injectMode !== undefined || p.recordEnabled !== undefined)) {
           try {
             configureAntigravityRadarHook(saved.chronicle?.injectMode || 'on_demand', {
               recordEnabled: saved.chronicle?.recordEnabled !== false,
@@ -603,7 +606,20 @@ export function createCrossmemHostBridge(opts = {}) {
         if (p.openaiBaseUrl !== undefined || p.openaiApiKey !== undefined || p.anthropicApiKey !== undefined || p.ollamaUrl !== undefined) {
           saveCustomProviderSettings(p);
         }
-        return { ok: true, config: saved, provider: getProviderStatus(saved) };
+        return { ok: true, config: saved, provider: getProviderStatus(saved), activeProfile: host };
+      }
+
+      case 'applyProfileToAll': {
+        const sections = Array.isArray(p.sections) ? p.sections : (p.section ? [p.section] : ['chronicle', 'ui', 'modules']);
+        const res = applyProfileToAllIdes(host, sections);
+        if (res?.ok && res.appliedSections?.includes('chronicle')) {
+          try {
+            configureAntigravityRadarHook(res.config?.chronicle?.injectMode || 'on_demand', {
+              recordEnabled: res.config?.chronicle?.recordEnabled !== false,
+            });
+          } catch {}
+        }
+        return res;
       }
 
       case 'saveConnection': {
@@ -695,8 +711,8 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = p.bookmarksEnabled;
         if (typeof p.quotaEnabled === 'boolean') uiPatch.quotaEnabled = p.quotaEnabled;
         if (typeof p.showLangPill === 'boolean') uiPatch.showLangPill = p.showLangPill;
-        const saved = patchConfig({ ui: uiPatch });
-        return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
+        const saved = patchIdeProfile(host, { ui: uiPatch });
+        return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved), activeProfile: host };
       }
 
       case 'getVectorStatus': {
@@ -838,10 +854,40 @@ export function createCrossmemHostBridge(opts = {}) {
   };
 }
 
+let _codexAppMemCache = null;
+
+function getCodexAppCachePath() {
+  try {
+    const { locksDir } = getPaths();
+    fs.mkdirSync(locksDir, { recursive: true });
+    return path.join(locksDir, 'codex-app-cache.json');
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Discovers the installed Codex Desktop application on Windows (Microsoft Store MSIX) or macOS.
+ * Caches the resolved MSIX install path on disk and validates via `fs.existsSync(exePath)` (~0.1 ms)
+ * instead of paying a ~2s PowerShell `Get-AppxPackage` cold-start on every launch!
  */
-export function discoverCodexDesktopApp() {
+export function discoverCodexDesktopApp(opts = {}) {
+  const force = Boolean(opts.force);
+  if (!force && _codexAppMemCache?.found && _codexAppMemCache.exePath && fs.existsSync(_codexAppMemCache.exePath)) {
+    return _codexAppMemCache;
+  }
+
+  const cachePath = getCodexAppCachePath();
+  if (!force && cachePath && fs.existsSync(cachePath)) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (cached?.found && cached.platform && cached.exePath && fs.existsSync(cached.exePath)) {
+        _codexAppMemCache = cached;
+        return cached;
+      }
+    } catch {}
+  }
+
   if (process.platform === 'win32') {
     try {
       const out = execFileSync('powershell.exe', [
@@ -851,7 +897,7 @@ export function discoverCodexDesktopApp() {
       if (out && out.startsWith('{')) {
         const pkg = JSON.parse(out);
         const exePath = path.join(pkg.install, String(pkg.exe || 'app\\ChatGPT.exe').replace(/\//g, '\\'));
-        return {
+        const info = {
           found: true,
           platform: 'win32-msix',
           name: pkg.name,
@@ -861,6 +907,11 @@ export function discoverCodexDesktopApp() {
           installLocation: pkg.install,
           exePath,
         };
+        _codexAppMemCache = info;
+        if (cachePath) {
+          try { fs.writeFileSync(cachePath, JSON.stringify(info, null, 2) + '\n', 'utf8'); } catch {}
+        }
+        return info;
       }
     } catch {}
     return { found: false, platform: 'win32', reason: 'msix_not_found' };
@@ -869,7 +920,9 @@ export function discoverCodexDesktopApp() {
     const candidates = ['/Applications/Codex.app', path.join(os.homedir(), 'Applications', 'Codex.app')];
     for (const appPath of candidates) {
       if (fs.existsSync(appPath)) {
-        return { found: true, platform: 'darwin', appPath, exePath: path.join(appPath, 'Contents', 'MacOS', 'Codex') };
+        const info = { found: true, platform: 'darwin', appPath, exePath: path.join(appPath, 'Contents', 'MacOS', 'Codex') };
+        _codexAppMemCache = info;
+        return info;
       }
     }
     return { found: false, platform: 'darwin', reason: 'app_not_found' };
@@ -923,6 +976,15 @@ export async function probeCodexCdp(port = DEFAULT_CODEX_CDP_PORT) {
 
 function isCodexGuiRunningWindows() {
   if (process.platform !== 'win32') return false;
+  // Fast path (~35ms via native tasklist.exe instead of ~1.5s PowerShell Get-CimInstance cold-start!)
+  try {
+    const out = execFileSync('tasklist.exe', ['/FI', 'IMAGENAME eq ChatGPT.exe', '/NH', '/FO', 'CSV'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 2500,
+    });
+    return /"ChatGPT\.exe"/i.test(out);
+  } catch {}
   try {
     const out = execFileSync('powershell.exe', [
       '-NoProfile', '-Command',
@@ -932,6 +994,73 @@ function isCodexGuiRunningWindows() {
   } catch {
     return false;
   }
+}
+
+/**
+ * Fires Codex Desktop startup immediately (non-blocking) so its Electron window begins rendering
+ * in parallel with CrossMem Core Daemon warm-up (cuts shortcut perceived launch time by ~4–6 seconds!).
+ */
+export async function kickOffCodexDesktopWindow(opts = {}) {
+  const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
+  const existing = await probeCodexCdp(port);
+  if (existing) return { ok: true, alreadyRunningCdp: true, port };
+
+  const appInfo = discoverCodexDesktopApp();
+  if (!appInfo.found) return { ok: false, reason: appInfo.reason || 'not_found' };
+
+  if (process.platform === 'win32' && !opts.userDataDir && isCodexGuiRunningWindows()) {
+    if (!opts.restart) return { ok: false, needsRestart: true };
+    try {
+      execFileSync('powershell.exe', [
+        '-NoProfile', '-Command',
+        'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }',
+      ], { windowsHide: true, timeout: 5000 });
+      const killDeadline = Date.now() + 1800;
+      while (Date.now() < killDeadline && isCodexGuiRunningWindows()) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    } catch {}
+  }
+
+  if (appInfo.platform === 'win32-msix') {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
+    let wrapperPath = path.join(tmpBase, `launch-${port}.cmd`);
+    fs.writeFileSync(wrapperPath, buildCodexLaunchWrapper({
+      exePath: appInfo.exePath,
+      port,
+      userDataDir: opts.userDataDir || '',
+    }), 'utf8');
+    if (/\s/.test(wrapperPath)) {
+      try {
+        const shortOut = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${wrapperPath}") do @echo %~sI`], {
+          encoding: 'utf8', windowsHide: true, timeout: 2500,
+        }).trim();
+        if (shortOut && !/\s/.test(shortOut) && fs.existsSync(shortOut)) wrapperPath = shortOut;
+      } catch {}
+    }
+    const psCmd = [
+      'Import-Module Appx -ErrorAction SilentlyContinue',
+      `Invoke-CommandInDesktopPackage -PackageFamilyName '${appInfo.packageFamilyName}' -AppId '${appInfo.appId}' -Command 'cmd.exe' -Args '/d /c "${wrapperPath}"' -PreventBreakaway | Out-Null`,
+      `for ($i = 0; $i -lt 45; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:${port}/json/version' -TimeoutSec 1; if ($r.StatusCode -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 200 }`,
+    ].join('; ');
+    const psHelper = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    psHelper.unref?.();
+    return { ok: true, launched: true, port, appInfo };
+  }
+
+  if (appInfo.platform === 'darwin') {
+    const child = spawn('open', ['-a', appInfo.appPath, '--args', `--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    return { ok: true, launched: true, port, appInfo };
+  }
+  return { ok: false, reason: 'unsupported_platform' };
 }
 
 export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', customI18nSrc = '') {
@@ -991,6 +1120,7 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
     setupIde: (t) => callBridge('setupIde', { setupTarget: t }),
     reindex: () => callBridge('reindex', {}),
     saveUiPrefs: (d) => callBridge('saveUiPrefs', d),
+    applyProfileToAll: (d) => callBridge('applyProfileToAll', d),
     getBookmarks: (d) => callBridge('getBookmarks', d),
     saveBookmark: (d) => callBridge('saveBookmark', d),
     deleteBookmark: (d) => callBridge('deleteBookmark', d),
@@ -1261,16 +1391,19 @@ export async function launchCodexWithTopbar(opts = {}) {
     return { ok: false, error: `Codex Desktop not found (${appInfo.reason || 'unknown'}).` };
   }
 
-  // Single-instance check on Windows: if Codex is already running WITHOUT CDP and user didn't pass --user-data-dir/--restart
-  if (process.platform === 'win32' && !opts.userDataDir && isCodexGuiRunningWindows()) {
+  // Single-instance check on Windows: skip when client already kicked off the fresh Codex window in parallel!
+  if (!opts.launchedByClient && process.platform === 'win32' && !opts.userDataDir && isCodexGuiRunningWindows()) {
     if (opts.restart) {
       log('[CrossMem] Closing existing non-CDP Codex window so it can relaunch with CrossMem Topbar...');
       try {
         execFileSync('powershell.exe', [
           '-NoProfile', '-Command',
           'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }',
-        ], { windowsHide: true, timeout: 6000 });
-        await new Promise((r) => setTimeout(r, 1400));
+        ], { windowsHide: true, timeout: 5000 });
+        const killDeadline = Date.now() + 1800;
+        while (Date.now() < killDeadline && isCodexGuiRunningWindows()) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
       } catch {}
     } else {
       return {
@@ -1282,7 +1415,7 @@ export async function launchCodexWithTopbar(opts = {}) {
   }
 
   let psHelperChild = null;
-  if (appInfo.platform === 'win32-msix') {
+  if (!opts.launchedByClient && appInfo.platform === 'win32-msix') {
     // Write wrapper into os.tmpdir() (8.3 short path with ZERO spaces — Invoke-CommandInDesktopPackage
     // strips inner quotes when forwarding `-Args` to cmd.exe, so paths with spaces fail!).
     const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-cx-'));
@@ -1312,7 +1445,7 @@ export async function launchCodexWithTopbar(opts = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     psHelperChild.unref?.();
-  } else if (appInfo.platform === 'darwin') {
+  } else if (!opts.launchedByClient && appInfo.platform === 'darwin') {
     const child = spawn('open', ['-a', appInfo.appPath, '--args', `--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
       detached: true,
       stdio: 'ignore',
@@ -1320,12 +1453,12 @@ export async function launchCodexWithTopbar(opts = {}) {
     child.unref();
   }
 
-  // Wait up to 40s for CDP target to appear (exits immediately as soon as page responds, usually 3-8s)
+  // Wait up to 40s for CDP target to appear (exits immediately as soon as page responds, polling every 200ms)
   const deadline = Date.now() + 40_000;
   while (Date.now() < deadline) {
     const ready = await probeCodexCdp(port);
     if (ready) break;
-    await new Promise((r) => setTimeout(r, 350));
+    await new Promise((r) => setTimeout(r, 200));
   }
 
   if (opts.disableCliBroker !== true) {

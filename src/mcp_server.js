@@ -26,10 +26,13 @@ import {
 } from './projects.js';
 import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
 import {
+  applyProfileToAllIdes,
   getPaths,
   loadConfig,
   loadProvidersSafe,
   patchConfig,
+  patchIdeProfile,
+  resolveEffectiveConfig,
   saveConfig,
   saveProviders,
   setChronicleMemoryPolicy,
@@ -100,7 +103,7 @@ function readPackageVersion() {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.7.2';
+  return '1.7.3';
 }
 
 export const CROSSMEM_VERSION = readPackageVersion();
@@ -189,7 +192,10 @@ export function createCrossmemServer(opts = {}) {
   const paths = getPaths();
   const dbPath = opts.dbPath || paths.dbPath;
   const db = opts.db || openDatabase(dbPath);
-  const getCfg = () => (opts.config ? opts.config : loadConfig());
+  const getCfg = (hostIde = '') => {
+    const raw = opts.config ? opts.config : loadConfig();
+    return hostIde ? resolveEffectiveConfig(raw, hostIde) : raw;
+  };
 
   let lastSyncMs = 0;
   let syncScheduled = false;
@@ -778,9 +784,10 @@ export function createCrossmemServer(opts = {}) {
     return ui;
   };
 
-  const buildOverviewPayload = (cfg, extra = {}) => {
-    ensureNativeProjectsSynced(cfg);
+  const buildOverviewPayload = (cfgRaw, extra = {}) => {
     const hostSource = detectMcpHostSource(extra.hostSource || '');
+    const cfg = hostSource ? resolveEffectiveConfig(cfgRaw, hostSource) : cfgRaw;
+    ensureNativeProjectsSynced(cfg);
     const activeSession = resolveActiveSessionContext(extra.initialSessionUid || '', {
       hostSource,
       workspace: extra.initialWorkspace || '',
@@ -1031,8 +1038,8 @@ export function createCrossmemServer(opts = {}) {
       _meta: { ui: { visibility: ['app'] } },
     },
     async (args) => {
-      const cfg = getCfg();
       const host = detectMcpHostSource(args.hostSource || '');
+      const cfg = getCfg(host);
       if (args.action === 'overview') {
         return asAppResult(buildOverviewPayload(cfg, {
           hostSource: host,
@@ -1157,12 +1164,30 @@ export function createCrossmemServer(opts = {}) {
       description: 'Internal MCP App settings/keys/setup writer (app-only visibility, never echoes raw secrets).',
       inputSchema: {
         action: z.enum([
-          'config', 'ui_prefs', 'add_key', 'toggle_key', 'delete_key', 'policy',
+          'config', 'ui_prefs', 'apply_profile_all', 'add_key', 'toggle_key', 'delete_key', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
           'save_card', 'extract_chronicle', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
           'setup_ide', 'reindex', 'check_update', 'apply_update',
         ]),
+        sections: z.array(z.enum(['ui', 'modules', 'chronicle'])).optional(),
+        sourceIde: z.enum(['agy', 'codex', 'claude']).optional(),
         uiLang: z.string().optional(),
+        ctxEnabled: z.boolean().optional(),
+        ctxTopbarIndicator: z.boolean().optional(),
+        ctxAutoAlert: z.boolean().optional(),
+        ctxAlertThreshold: z.number().optional(),
+        chatWidth: z.enum(['default', 'wide', 'wider', 'full']).optional(),
+        bookmarksEnabled: z.boolean().optional(),
+        quotaEnabled: z.boolean().optional(),
+        showLangPill: z.boolean().optional(),
+        modules: z.record(z.string(), z.boolean()).optional(),
+        smartSearch: z.boolean().optional(),
+        graphEnabled: z.boolean().optional(),
+        vectorEnabled: z.boolean().optional(),
+        vectorModel: z.string().optional(),
+        rerankEnabled: z.boolean().optional(),
+        decisionCap: z.number().optional(),
+        keyRotation: z.enum(['failover', 'round-robin']).optional(),
         starPromptDone: z.boolean().optional(),
         lastSeenWhatsNewVersion: z.string().optional(),
         autoUpdate: z.boolean().optional(),
@@ -1215,7 +1240,23 @@ export function createCrossmemServer(opts = {}) {
       _meta: { ui: { visibility: ['app'] } },
     },
     async (args) => {
-      const current = getCfg();
+      const host = detectMcpHostSource(args.hostSource || '');
+      const current = getCfg(host);
+      if (args.action === 'apply_profile_all') {
+        const srcIde = args.sourceIde || host || 'agy';
+        const sections = Array.isArray(args.sections) && args.sections.length ? args.sections : ['chronicle', 'ui', 'modules'];
+        const res = applyProfileToAllIdes(srcIde, sections);
+        if (res?.ok && res.appliedSections?.includes('chronicle')) {
+          try {
+            const agyEff = resolveEffectiveConfig(res.config, 'agy');
+            configureAntigravityRadarHook(
+              String(agyEff?.chronicle?.injectMode || 'on_demand'),
+              { recordEnabled: agyEff?.chronicle?.recordEnabled !== false }
+            );
+          } catch {}
+        }
+        return asAppResult(res, '', !res?.ok);
+      }
       if (args.action === 'ui_prefs') {
         const uiPatch = {};
         if (typeof args.uiLang === 'string' && args.uiLang.trim()) uiPatch.lang = args.uiLang.trim().slice(0, 12);
@@ -1223,8 +1264,19 @@ export function createCrossmemServer(opts = {}) {
         if (typeof args.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = args.lastSeenWhatsNewVersion.trim().slice(0, 24);
         if (typeof args.autoUpdate === 'boolean') uiPatch.autoUpdate = args.autoUpdate;
         if (args.updateChannel === 'stable' || args.updateChannel === 'beta') uiPatch.updateChannel = args.updateChannel;
-        const saved = patchConfig({ ui: uiPatch });
-        return asAppResult({ ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
+        if (typeof args.ctxEnabled === 'boolean') uiPatch.ctxEnabled = args.ctxEnabled;
+        if (typeof args.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = args.ctxTopbarIndicator;
+        if (typeof args.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = args.ctxAutoAlert;
+        if (Number.isFinite(Number(args.ctxAlertThreshold))) {
+          uiPatch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(args.ctxAlertThreshold) / 5) * 5));
+        }
+        if (['default', 'wide', 'wider', 'full'].includes(args.chatWidth)) uiPatch.chatWidth = args.chatWidth;
+        if (typeof args.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = args.bookmarksEnabled;
+        if (typeof args.quotaEnabled === 'boolean') uiPatch.quotaEnabled = args.quotaEnabled;
+        if (typeof args.showLangPill === 'boolean') uiPatch.showLangPill = args.showLangPill;
+        const saved = host ? patchIdeProfile(host, { ui: uiPatch }) : patchConfig({ ui: uiPatch });
+        const eff = host ? resolveEffectiveConfig(saved, host) : saved;
+        return asAppResult({ ok: true, uiPrefs: eff.ui, updateState: getCachedUpdateState(eff) });
       }
       if (args.action === 'check_update') {
         const st = await checkCrossmemUpdate(current, { channel: args.updateChannel });
@@ -1251,26 +1303,43 @@ export function createCrossmemServer(opts = {}) {
         if (Array.isArray(args.enabledSources) && args.enabledSources.length === 0) {
           return asAppResult({ ok: false, error: 'Select at least one IDE source.' }, '', true);
         }
-        const nextChronicle = { ...(current.chronicle || {}) };
-        if (args.provider !== undefined) nextChronicle.provider = args.provider;
-        if (typeof args.model === 'string') nextChronicle.model = args.model.trim().slice(0, 120);
-        if (typeof args.decisionGate === 'boolean') nextChronicle.decisionGate = args.decisionGate;
-        if (typeof args.recordEnabled === 'boolean') nextChronicle.recordEnabled = args.recordEnabled;
-        if (typeof args.injectMode === 'string') nextChronicle.injectMode = args.injectMode;
-        if (typeof args.twoPhase === 'boolean') nextChronicle.twoPhase = args.twoPhase;
-        if (typeof args.activeConnectionId === 'string') nextChronicle.activeConnectionId = args.activeConnectionId.trim();
-        if (typeof args.realtimeStopHook === 'boolean') nextChronicle.realtimeStopHook = args.realtimeStopHook;
-        if (typeof args.waitForFreshMemory === 'boolean') nextChronicle.waitForFreshMemory = args.waitForFreshMemory;
+        const chPatch = {};
+        if (args.provider !== undefined) chPatch.provider = args.provider;
+        if (typeof args.model === 'string') chPatch.model = args.model.trim().slice(0, 120);
+        if (typeof args.decisionGate === 'boolean') chPatch.decisionGate = args.decisionGate;
+        if (Number.isFinite(Number(args.decisionCap)) && Number(args.decisionCap) >= 1000) chPatch.decisionCap = Math.trunc(Number(args.decisionCap));
+        if (args.keyRotation === 'failover' || args.keyRotation === 'round-robin') chPatch.keyRotation = args.keyRotation;
+        if (typeof args.recordEnabled === 'boolean') chPatch.recordEnabled = args.recordEnabled;
+        if (typeof args.injectMode === 'string') chPatch.injectMode = args.injectMode;
+        if (typeof args.twoPhase === 'boolean') chPatch.twoPhase = args.twoPhase;
+        if (typeof args.activeConnectionId === 'string') chPatch.activeConnectionId = args.activeConnectionId.trim();
+        if (typeof args.realtimeStopHook === 'boolean') chPatch.realtimeStopHook = args.realtimeStopHook;
+        if (typeof args.waitForFreshMemory === 'boolean') chPatch.waitForFreshMemory = args.waitForFreshMemory;
         if (args.routing && typeof args.routing === 'object') {
-          nextChronicle.routing = normalizeRoutingConfig({ ...(current.chronicle?.routing || {}), ...args.routing });
+          chPatch.routing = normalizeRoutingConfig({ ...(current.chronicle?.routing || {}), ...args.routing });
         }
-        const saved = saveConfig({
-          ...current,
+        const searchPatch = {};
+        if (typeof args.smartSearch === 'boolean') searchPatch.smartSearch = args.smartSearch;
+        if (typeof args.graphEnabled === 'boolean') searchPatch.graphEnabled = args.graphEnabled;
+        if (typeof args.vectorEnabled === 'boolean') searchPatch.vectorEnabled = args.vectorEnabled;
+        if (typeof args.vectorModel === 'string' && args.vectorModel.trim()) searchPatch.vectorModel = args.vectorModel.trim();
+        if (typeof args.rerankEnabled === 'boolean') searchPatch.rerankEnabled = args.rerankEnabled;
+        const modPatch = {};
+        if (args.modules && typeof args.modules === 'object') {
+          for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
+            if (typeof args.modules[mk] === 'boolean') modPatch[mk] = args.modules[mk];
+          }
+        }
+        const fullPatch = {
           ...(Array.isArray(args.enabledSources) ? { enabledSources: args.enabledSources } : {}),
           ...(typeof args.strictWorkspace === 'boolean' ? { strictWorkspace: args.strictWorkspace } : {}),
-          chronicle: nextChronicle,
-        });
-        if (typeof args.injectMode === 'string' || typeof args.recordEnabled === 'boolean') {
+          ...(Object.keys(searchPatch).length ? { search: searchPatch } : {}),
+          ...(Object.keys(modPatch).length ? { modules: modPatch } : {}),
+          ...(Object.keys(chPatch).length ? { chronicle: chPatch } : {}),
+        };
+        const savedRaw = host ? patchIdeProfile(host, fullPatch) : patchConfig(fullPatch);
+        const saved = host ? resolveEffectiveConfig(savedRaw, host) : savedRaw;
+        if ((!host || host === 'agy') && (typeof args.injectMode === 'string' || typeof args.recordEnabled === 'boolean')) {
           try {
             configureAntigravityRadarHook(
               String(saved?.chronicle?.injectMode || 'on_demand'),
@@ -1297,9 +1366,10 @@ export function createCrossmemServer(opts = {}) {
         let customProvider = prevCp;
         if (Object.keys(cpPatch).length > 0) {
           cpPatch.activeConnectionId = '';
+          if (host) cpPatch.hostIde = host;
           customProvider = saveCustomProviderSettings(cpPatch);
         }
-        const latest = opts.config ? saved : loadConfig();
+        const latest = opts.config ? saved : getCfg(host);
         return asAppResult({
           ok: true,
           config: latest,
@@ -1514,7 +1584,8 @@ export function createCrossmemServer(opts = {}) {
       _meta: { ui: { visibility: ['app'] } },
     },
     async (args) => {
-      const cfg = getCfg();
+      const host = detectMcpHostSource(args.hostSource || '');
+      const cfg = getCfg(host);
       const lang = args.lang === 'ru' ? 'ru' : 'en';
       if (args.action === 'compile') {
         if (!args.plan || typeof args.plan !== 'object') {
@@ -1523,7 +1594,6 @@ export function createCrossmemServer(opts = {}) {
         const compiled = compileCompactInstructions(args.plan, args.overrides || {});
         return asAppResult({ ok: true, ...compiled });
       }
-      const host = detectMcpHostSource(args.hostSource || '');
       const resolved = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
       const sessUid = String(resolved?.sessionUid || '').trim();
       if (!sessUid || resolved?.isNewEmptyChat) {

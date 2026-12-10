@@ -6065,3 +6065,151 @@ test('v1.7.2: Codex live quota prefers unexpired freshest event timestamp over r
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.3: Per-IDE profiles isolate Codex vs AntiGravity vs Claude while preserving global layer & Apply-to-all sync', async () => {
+  const {
+    applyProfileToAllIdes,
+    createCrossmemHostBridge,
+    loadConfig,
+    patchIdeProfile,
+    resolveEffectiveConfig,
+    saveCustomProviderSettings,
+  } = await import('../src/index.js');
+
+  const tmp = makeTmpDir('crossmem-per-ide-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+
+  try {
+    // 1. Configure AntiGravity profile: byok-gemini + cli:agy + every_turn + bookmarks ON
+    patchIdeProfile('agy', {
+      ui: { bookmarksEnabled: true, chatWidth: 'wide' },
+      modules: { quotaEnabled: true, smartCompactEnabled: true },
+      chronicle: {
+        provider: 'byok-gemini',
+        model: 'gemini-3.5-flash-lite',
+        injectMode: 'every_turn',
+        recordEnabled: true,
+        decisionCap: 8500, // GLOBAL
+        keyRotation: 'round-robin', // GLOBAL
+        routing: { enabled: true, cliEnabled: ['agy'], byTask: { chronicle: 'cli:agy', radar: 'byok-gemini' } },
+      },
+    });
+
+    // 2. Configure Codex profile independently: cli:codex + on_demand + recordEnabled=false + bookmarks OFF + chatWidth=full
+    saveCustomProviderSettings({
+      hostIde: 'codex',
+      provider: 'cli:codex',
+      injectMode: 'on_demand',
+      recordEnabled: false,
+      routing: { enabled: true, cliEnabled: ['codex'], byTask: { chronicle: 'cli:codex', compact: 'cli:codex' } },
+    });
+    patchIdeProfile('codex', {
+      ui: { bookmarksEnabled: false, chatWidth: 'full', autoUpdate: false }, // autoUpdate is GLOBAL!
+      modules: { quotaEnabled: false },
+      search: { rerankEnabled: true }, // search is GLOBAL!
+    });
+
+    // 3. Verify strict isolation between AGY and Codex!
+    const raw = loadConfig();
+    const agyCfg = resolveEffectiveConfig(raw, 'agy');
+    const codexCfg = resolveEffectiveConfig(raw, 'codex');
+    const claudeCfg = resolveEffectiveConfig(raw, 'claude');
+
+    assert.equal(agyCfg.chronicle.provider, 'byok-gemini', 'AGY provider must remain byok-gemini');
+    assert.equal(agyCfg.chronicle.injectMode, 'every_turn', 'AGY injectMode must remain every_turn');
+    assert.equal(agyCfg.chronicle.recordEnabled, true, 'AGY recordEnabled must remain true');
+    assert.deepEqual(agyCfg.chronicle.routing.cliEnabled, ['agy'], 'AGY CLI pool must stay cli:agy');
+    assert.equal(agyCfg.ui.bookmarksEnabled, true);
+    assert.equal(agyCfg.ui.chatWidth, 'wide');
+    assert.equal(agyCfg.modules.quotaEnabled, true);
+
+    assert.equal(codexCfg.chronicle.provider, 'cli:codex', 'Codex provider must be cli:codex');
+    assert.equal(codexCfg.chronicle.injectMode, 'on_demand');
+    assert.equal(codexCfg.chronicle.recordEnabled, false);
+    assert.deepEqual(codexCfg.chronicle.routing.cliEnabled, ['codex']);
+    assert.equal(codexCfg.ui.bookmarksEnabled, false);
+    assert.equal(codexCfg.ui.chatWidth, 'full');
+    assert.equal(codexCfg.modules.quotaEnabled, false);
+
+    // 4. Verify GLOBAL keys stayed shared across ALL IDEs!
+    for (const c of [agyCfg, codexCfg, claudeCfg]) {
+      assert.equal(c.chronicle.decisionCap, 8500, 'decisionCap must be global');
+      assert.equal(c.chronicle.keyRotation, 'round-robin', 'keyRotation must be global');
+      assert.equal(c.ui.autoUpdate, false, 'autoUpdate must be global');
+      assert.equal(c.search.rerankEnabled, true, 'search.rerankEnabled must be global');
+    }
+
+    // 5. Explicit "Apply to all IDEs" copies ONLY requested section (`chronicle`) without touching AGY's UI!
+    const applied = applyProfileToAllIdes('codex', ['chronicle']);
+    assert.equal(applied.ok, true);
+    const rawAfter = loadConfig();
+    const agyAfter = resolveEffectiveConfig(rawAfter, 'agy');
+    const claudeAfter = resolveEffectiveConfig(rawAfter, 'claude');
+    assert.equal(agyAfter.chronicle.provider, 'cli:codex', 'Apply-all chronicle must propagate to AGY');
+    assert.equal(claudeAfter.chronicle.provider, 'cli:codex', 'Apply-all chronicle must propagate to Claude');
+    assert.equal(agyAfter.ui.chatWidth, 'wide', 'Apply-all chronicle must NOT overwrite AGY UI settings');
+    assert.equal(agyAfter.ui.bookmarksEnabled, true, 'Apply-all chronicle must NOT overwrite AGY bookmarks');
+
+    // 6. Bridge RPC round-trip (Codex host bridge saves to codex profile and supports applyProfileToAll)
+    const dbPath = path.join(tmp, 'memory.db');
+    const db = openDatabase(dbPath);
+    try {
+      const codexBridge = createCrossmemHostBridge({ hostSource: 'codex', db, dbPath });
+      const resUi = await codexBridge.handle('saveUiPrefs', { chatWidth: 'wider' });
+      assert.equal(resUi.ok, true);
+      assert.equal(resUi.uiPrefs.chatWidth, 'wider');
+      assert.equal(resolveEffectiveConfig(loadConfig(), 'agy').ui.chatWidth, 'wide');
+      const resAll = await codexBridge.handle('applyProfileToAll', { sourceIde: 'codex', sections: ['ui'] });
+      assert.equal(resAll.ok, true);
+      assert.equal(resolveEffectiveConfig(loadConfig(), 'agy').ui.chatWidth, 'wider');
+      codexBridge.close();
+    } finally {
+      db.close();
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v1.7.3: Fast Codex Desktop app discovery disk cache & parallel kickOff export', async () => {
+  const { discoverCodexDesktopApp, kickOffCodexDesktopWindow } = await import('../src/index.js');
+  assert.equal(typeof discoverCodexDesktopApp, 'function');
+  assert.equal(typeof kickOffCodexDesktopWindow, 'function');
+
+  if (process.platform === 'win32') {
+    const tmp = makeTmpDir('crossmem-codex-cache-');
+    const prevHome = process.env.CROSSMEM_HOME;
+    process.env.CROSSMEM_HOME = tmp;
+    try {
+      const locksDir = path.join(tmp, 'locks');
+      fs.mkdirSync(locksDir, { recursive: true });
+      const fakeExe = path.join(tmp, 'Codex.exe');
+      fs.writeFileSync(fakeExe, 'MZ', 'utf8');
+      fs.writeFileSync(
+        path.join(locksDir, 'codex-app-cache.json'),
+        JSON.stringify({
+          found: true,
+          platform: 'win32',
+          exePath: fakeExe,
+          packageFamilyName: 'OpenAI.Codex_test',
+          version: '26.1201.5006.0',
+          cachedAt: Date.now(),
+        }),
+        'utf8'
+      );
+      const t0 = Date.now();
+      const info = discoverCodexDesktopApp({ forceRefresh: false });
+      const elapsed = Date.now() - t0;
+      assert.equal(info.found, true);
+      assert.equal(info.exePath, fakeExe);
+      assert.ok(elapsed < 500, `Cached discovery should be instantaneous, took ${elapsed}ms`);
+    } finally {
+      if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+      else process.env.CROSSMEM_HOME = prevHome;
+      cleanupTmpDir(tmp);
+    }
+  }
+});

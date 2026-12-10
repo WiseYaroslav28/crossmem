@@ -720,6 +720,14 @@
       display: flex; flex-direction: column; gap: 7px;
     }
     .cm-card.support-card { border-color: rgba(167, 139, 250, 0.42); background: rgba(167, 139, 250, 0.06); }
+    .cm-profile-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 6px 10px; border-radius: 9px;
+      background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.22);
+      font-size: 11px; color: var(--cm-muted);
+    }
+    .cm-profile-bar-lbl { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--cm-fg); }
+    .cm-profile-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--cm-emerald); flex-shrink: 0; }
     .cm-input, .cm-select, .cm-textarea {
       width: 100%; background: var(--cm-surface); color: var(--cm-fg);
       border: 1px solid var(--cm-border); border-radius: 8px;
@@ -3031,6 +3039,28 @@
         ['info', 'refresh', t('setTabInfo')],
       ];
       const curTabLbl = (sTabs.find(([k]) => k === state.settingsTab) || sTabs[0])[2];
+      const activeHostKey = String(ov.hostSource || state.hostSource || opts.hostSource || 'agy').toLowerCase();
+      const activeIdeName = activeHostKey === 'codex' ? 'Codex' : (activeHostKey === 'claude' ? 'Claude' : 'AntiGravity');
+
+      const renderProfileScopeBar = (sections) => el('div', { class: 'cm-profile-bar', 'data-profile-ide': activeHostKey },
+        el('span', { class: 'cm-profile-bar-lbl' },
+          el('span', { class: 'cm-profile-dot' }),
+          el('span', { text: t('profileScopeBanner', { ide: activeIdeName }) }),
+        ),
+        typeof adapter.applyProfileToAll === 'function'
+          ? el('button', {
+              type: 'button',
+              class: 'cm-btn sm',
+              'data-action': 'apply-profile-all',
+              text: t('applyAllIdesBtn'),
+              onclick: async () => {
+                const r = await adapter.applyProfileToAll({ sourceIde: activeHostKey, sections });
+                showToast(r?.ok ? t('applyAllIdesDone', { ide: activeIdeName }) : (r?.error || 'Error'), !r?.ok);
+                await loadOverview(true);
+              },
+            })
+          : null,
+      );
 
       const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
 
@@ -3101,6 +3131,7 @@
         const curWidthLbl = (widthOpts.find(([k]) => k === chatWidth) || widthOpts[0])[1];
 
         panel.append(
+          renderProfileScopeBar(['ui']),
           // Card 1: Chat Context
           el('div', { class: 'cm-card' },
             el('div', { class: 'cm-switch-row' },
@@ -3423,6 +3454,7 @@
       }
 
       if (state.settingsTab === 'models') {
+        panel.append(renderProfileScopeBar(['chronicle']));
         // 1. Connect Models card
         const addKeyLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
         const addKeyVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
@@ -3957,6 +3989,7 @@
         }
 
         panel.append(
+          renderProfileScopeBar(['modules']),
           modsCard,
           appCard,
           el('details', { class: 'cm-adv-details' },

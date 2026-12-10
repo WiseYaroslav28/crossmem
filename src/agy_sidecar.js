@@ -25,10 +25,13 @@ import {
 } from './cli_pool.js';
 import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
 import {
+  applyProfileToAllIdes,
   getPaths,
   loadConfig,
   loadProvidersSafe,
   patchConfig,
+  patchIdeProfile,
+  resolveEffectiveConfig,
   saveConfig,
   saveProviders,
   setChronicleMemoryPolicy,
@@ -102,7 +105,7 @@ function normalizeSessionUid(raw) {
  * so plane counts, active radar lifts, scope isolation and Smart /compact match 1-in-1!
  */
 export function createSidecarHandlers(opts = {}) {
-  const getCfg = () => (opts.config ? opts.config : loadConfig());
+  const getCfg = () => resolveEffectiveConfig(opts.config ? opts.config : loadConfig(), 'agy');
   const withDb = (fn) => {
     const dbPath = opts.dbPath || getPaths().dbPath;
     const db = opts.db || openDatabase(dbPath);
@@ -157,8 +160,22 @@ export function createSidecarHandlers(opts = {}) {
       if (typeof data.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = data.lastSeenWhatsNewVersion.trim().slice(0, 24);
       if (typeof data.autoUpdate === 'boolean') uiPatch.autoUpdate = data.autoUpdate;
       if (data.updateChannel === 'stable' || data.updateChannel === 'beta') uiPatch.updateChannel = data.updateChannel;
-      const saved = patchConfig({ ui: uiPatch });
+      if (typeof data.ctxEnabled === 'boolean') uiPatch.ctxEnabled = data.ctxEnabled;
+      if (typeof data.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = data.ctxTopbarIndicator;
+      if (typeof data.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = data.ctxAutoAlert;
+      if (Number.isFinite(Number(data.ctxAlertThreshold))) uiPatch.ctxAlertThreshold = Number(data.ctxAlertThreshold);
+      if (['default', 'wide', 'wider', 'full'].includes(data.chatWidth)) uiPatch.chatWidth = data.chatWidth;
+      if (typeof data.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = data.bookmarksEnabled;
+      if (typeof data.quotaEnabled === 'boolean') uiPatch.quotaEnabled = data.quotaEnabled;
+      if (typeof data.showLangPill === 'boolean') uiPatch.showLangPill = data.showLangPill;
+      const saved = resolveEffectiveConfig(patchIdeProfile('agy', { ui: uiPatch }), 'agy');
       return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
+    },
+
+    applyProfileToAll(data = {}) {
+      const sections = Array.isArray(data.sections) && data.sections.length ? data.sections : ['chronicle', 'ui', 'modules'];
+      const r = applyProfileToAllIdes('agy', sections);
+      return r;
     },
 
     async checkUpdate(data = {}) {
@@ -378,8 +395,8 @@ export function createSidecarHandlers(opts = {}) {
     },
 
     saveProviders(data = {}) {
-      const saved = saveCustomProviderSettings(data || {});
-      const cfg = loadConfig();
+      const saved = saveCustomProviderSettings({ ...(data || {}), hostIde: 'agy' });
+      const cfg = getCfg();
       let hookStatus = null;
       if (data && (typeof data.injectMode === 'string' || typeof data.recordEnabled === 'boolean')) {
         try {
@@ -548,6 +565,7 @@ async function runAsSidecar() {
   app.api('/api/turns', (d) => h.turns(d), 'GET');
   app.api('/api/media', (d) => h.media(d), 'GET');
   app.api('/api/providers', (d) => h.saveProviders(d), 'POST');
+  app.api('/api/profile/apply-all', (d) => h.applyProfileToAll(d), 'POST');
   app.api('/api/providers/test', (d) => h.testProvider(d), 'POST');
   app.api('/api/connections/save', (d) => h.saveConnection(d), 'POST');
   app.api('/api/connections/delete', (d) => h.deleteConnection(d), 'POST');

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, setEphemeralRadarState } from '../src/chronicle.js';
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
-import { getPaths, loadConfig } from '../src/config.js';
+import { getPaths, loadConfig, resolveEffectiveConfig } from '../src/config.js';
 import { getDatabaseStats, openDatabase } from '../src/db.js';
 import { CROSSMEM_VERSION, startStdioMcpServer } from '../src/mcp_server.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/media_indexer.js';
@@ -16,7 +16,7 @@ import { indexAllSources } from '../src/parsers/index.js';
 import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension } from '../src/setup.js';
-import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, launchCodexWithTopbar } from '../src/codex_launcher.js';
+import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar } from '../src/codex_launcher.js';
 import {
   DEFAULT_CORE_DAEMON_PORT,
   ensureCoreDaemonRunning,
@@ -84,7 +84,7 @@ Usage:
     return;
   }
 
-  const cfg = loadConfig();
+  let cfg = loadConfig();
   const { dbPath } = getPaths();
 
   if (cmd === 'setup') {
@@ -165,10 +165,15 @@ Usage:
     const attachOnly = hasFlag('--attach-only');
     const standalone = hasFlag('--standalone');
 
-    // Unified single-daemon mode (default): delegate Codex launch/attach to the shared CrossMem Core Daemon
-    // so AntiGravity Features, Codex, Codex++, Claude, Bookmarks, Quota & Auto-Updater share ONE resident engine!
+    // Unified single-daemon mode (default):
+    // Kick off Codex Desktop's window IMMEDIATELY in parallel with Core Daemon warm-up
+    // so the user sees Codex open at native speed while CrossMem attaches in the background!
     if (!standalone) {
-      const daemon = await ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+      const kickPromise = attachOnly
+        ? Promise.resolve({ ok: true, attachOnly: true })
+        : kickOffCodexDesktopWindow({ port, restart }).catch(() => ({ ok: false }));
+      const daemonPromise = ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+      const [kickRes, daemon] = await Promise.all([kickPromise, daemonPromise]);
       if (daemon.ok) {
         const endpoint = attachOnly ? '/api/codex/attach' : '/api/codex/launch';
         const ctrl = new AbortController();
@@ -177,7 +182,12 @@ Usage:
           const r = await fetch(`http://127.0.0.1:${daemon.port || daemonPort}${endpoint}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ port, restart, attachOnly }),
+            body: JSON.stringify({
+              port,
+              restart: kickRes?.launched ? false : restart,
+              attachOnly,
+              launchedByClient: Boolean(kickRes?.launched),
+            }),
             signal: ctrl.signal,
           });
           clearTimeout(t);
@@ -535,9 +545,11 @@ Usage:
       if (rawIn.trim()) {
         try { payload = JSON.parse(rawIn); } catch {}
       }
-      const injectMode = String(cfg.chronicle?.injectMode || 'on_demand');
       const convId = String(payload.conversationId || payload.sessionUid || '').trim();
       const sessionUid = convId && !convId.includes(':') ? `agy:${convId}` : convId;
+      const hookHost = sessionUid.startsWith('codex:') ? 'codex' : (sessionUid.startsWith('claude:') ? 'claude' : 'agy');
+      cfg = resolveEffectiveConfig(cfg, hookHost);
+      const injectMode = String(cfg.chronicle?.injectMode || 'on_demand');
       const wsPath = (Array.isArray(payload.workspacePaths) && payload.workspacePaths[0])
         ? String(payload.workspacePaths[0])
         : String(payload.projectKey || payload.workspace || payload.cwd || '').trim();

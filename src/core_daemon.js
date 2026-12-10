@@ -513,7 +513,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     return typeof codexSession.isConnected === 'function' ? Boolean(codexSession.isConnected()) : true;
   }
 
-  async function attachOrLaunchCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '' } = {}) {
+  async function attachOrLaunchCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '', launchedByClient = false } = {}) {
     if (codexSession && codexSession.port === cdpPort && !restart && isCodexSessionConnected()) {
       return {
         ok: true,
@@ -547,6 +547,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       : await launchCodexWithTopbar({
           port: cdpPort,
           restart: Boolean(restart),
+          launchedByClient: Boolean(launchedByClient),
           userDataDir: userDataDir || '',
           db,
           dbPath,
@@ -779,6 +780,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const resAttach = await attachOrLaunchCodexSession(db, dbPath, cdpPort, {
         attachOnly,
         restart: Boolean(body?.restart),
+        launchedByClient: Boolean(body?.launchedByClient),
         userDataDir: body?.userDataDir || '',
       });
       sendJson(res, resAttach?.ok ? 200 : 400, resAttach);
