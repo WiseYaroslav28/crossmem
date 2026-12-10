@@ -66,7 +66,7 @@ import {
   startHotCliBroker,
   stopHotCliBroker,
 } from './cli_pool.js';
-import { readSessionTurns, searchMemory } from './search.js';
+import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
 import { readLiveCodexActiveRoute } from './hud.js';
 import { readCodexLiveQuota } from './quota.js';
 import {
@@ -257,7 +257,8 @@ export function createCrossmemServer(opts = {}) {
     async (args) => {
       if (args.syncFirst === true) runIncrementalSyncNow(false);
       else scheduleBackgroundSync();
-      const res = searchMemory(db, getCfg(), args);
+      const host = detectMcpHostSource('');
+      const res = await searchMemoryEnhanced(db, getCfg(host), args);
       return asTextResult(formatSearchMarkdown(res));
     }
   );
@@ -1027,6 +1028,10 @@ export function createCrossmemServer(opts = {}) {
         projectKey: z.string().optional(),
         query: z.string().optional(),
         source: z.enum(['agy', 'codex', 'claude']).optional(),
+        sources: z.array(z.enum(['agy', 'codex', 'claude'])).optional(),
+        scope: z.enum(['all', 'project', 'current']).optional(),
+        role: z.enum(['all', 'user', 'assistant', 'checkpoint', 'error']).optional(),
+        includeSubagents: z.boolean().optional(),
         hostSource: z.enum(['agy', 'codex', 'claude']).optional(),
         sessionUid: z.string().optional(),
         turnFrom: z.number().int().min(0).optional(),
@@ -1115,13 +1120,28 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'search') {
         const q = String(args.query || '').trim();
         if (!q) return asAppResult({ ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 });
-        const res = searchMemory(db, cfg, {
+        const searchArea = args.scope === 'current' ? 'current' : (args.scope === 'project' ? 'project' : 'all');
+        const sourcesArr = Array.isArray(args.sources) && args.sources.length
+          ? args.sources
+          : (args.source ? [args.source] : undefined);
+        const rawUid = String(args.sessionUid || '').trim();
+        const active = (searchArea === 'current' || searchArea === 'project')
+          ? resolveActiveSessionContext(rawUid, { hostSource: host })
+          : null;
+        const effSessionUid = searchArea === 'current' ? String(active?.sessionUid || rawUid).trim() : '';
+        const effWorkspace = searchArea === 'project' ? String(args.projectKey || active?.projectKey || '').trim() : '';
+        const res = await searchMemoryEnhanced(db, cfg, {
           query: q,
-          sources: args.source ? [args.source] : undefined,
-          scope: 'all',
-          limit: args.limit || 16,
-          includeChronicle: true,
-          includeMedia: true,
+          sources: searchArea === 'current' ? undefined : sourcesArr,
+          scope: searchArea === 'project' && effWorkspace ? 'project' : 'all',
+          workspace: effWorkspace || undefined,
+          sessionUid: effSessionUid || undefined,
+          activeSessionUid: String(active?.sessionUid || rawUid || '').trim() || undefined,
+          role: args.role || 'all',
+          includeSubagents: args.includeSubagents === true,
+          limit: args.limit || 20,
+          includeChronicle: searchArea !== 'current',
+          includeMedia: searchArea !== 'current',
         });
         return asAppResult(res);
       }
@@ -1169,7 +1189,7 @@ export function createCrossmemServer(opts = {}) {
           'save_card', 'extract_chronicle', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
           'setup_ide', 'reindex', 'check_update', 'apply_update',
         ]),
-        sections: z.array(z.enum(['ui', 'modules', 'chronicle'])).optional(),
+        sections: z.array(z.enum(['ui', 'modules', 'chronicle', 'search'])).optional(),
         sourceIde: z.enum(['agy', 'codex', 'claude']).optional(),
         uiLang: z.string().optional(),
         ctxEnabled: z.boolean().optional(),
@@ -1185,7 +1205,11 @@ export function createCrossmemServer(opts = {}) {
         graphEnabled: z.boolean().optional(),
         vectorEnabled: z.boolean().optional(),
         vectorModel: z.string().optional(),
+        embeddingProvider: z.enum(['onnx', 'ollama', 'gemini']).optional(),
+        ollamaEmbedModel: z.string().optional(),
+        geminiEmbedModel: z.string().optional(),
         rerankEnabled: z.boolean().optional(),
+        rerankEngine: z.enum(['decision', 'ollama', 'llm']).optional(),
         decisionCap: z.number().optional(),
         keyRotation: z.enum(['failover', 'round-robin']).optional(),
         starPromptDone: z.boolean().optional(),
@@ -1244,7 +1268,7 @@ export function createCrossmemServer(opts = {}) {
       const current = getCfg(host);
       if (args.action === 'apply_profile_all') {
         const srcIde = args.sourceIde || host || 'agy';
-        const sections = Array.isArray(args.sections) && args.sections.length ? args.sections : ['chronicle', 'ui', 'modules'];
+        const sections = Array.isArray(args.sections) && args.sections.length ? args.sections : ['chronicle', 'search', 'ui', 'modules'];
         const res = applyProfileToAllIdes(srcIde, sections);
         if (res?.ok && res.appliedSections?.includes('chronicle')) {
           try {
@@ -1323,7 +1347,19 @@ export function createCrossmemServer(opts = {}) {
         if (typeof args.graphEnabled === 'boolean') searchPatch.graphEnabled = args.graphEnabled;
         if (typeof args.vectorEnabled === 'boolean') searchPatch.vectorEnabled = args.vectorEnabled;
         if (typeof args.vectorModel === 'string' && args.vectorModel.trim()) searchPatch.vectorModel = args.vectorModel.trim();
+        if (args.embeddingProvider === 'onnx' || args.embeddingProvider === 'ollama' || args.embeddingProvider === 'gemini') {
+          searchPatch.embeddingProvider = args.embeddingProvider;
+        }
+        if (typeof args.ollamaEmbedModel === 'string' && args.ollamaEmbedModel.trim()) {
+          searchPatch.ollamaEmbedModel = args.ollamaEmbedModel.trim().slice(0, 120);
+        }
+        if (typeof args.geminiEmbedModel === 'string' && args.geminiEmbedModel.trim()) {
+          searchPatch.geminiEmbedModel = args.geminiEmbedModel.trim().slice(0, 120);
+        }
         if (typeof args.rerankEnabled === 'boolean') searchPatch.rerankEnabled = args.rerankEnabled;
+        if (args.rerankEngine === 'decision' || args.rerankEngine === 'ollama' || args.rerankEngine === 'llm') {
+          searchPatch.rerankEngine = args.rerankEngine;
+        }
         const modPatch = {};
         if (args.modules && typeof args.modules === 'object') {
           for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {

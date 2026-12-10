@@ -17,9 +17,12 @@ description: >-
 2. **Respect epistemic trust & rejected branches (`epistemicStatus`):**
    - `user_canon` and `verified` are hard constraints; verify `unverified` claims in code before acting.
    - Do **not** re-propose `rejected_verified` / `refuted_myth` option branches unless new evidence invalidates the old reason.
-3. **Honor native project & IDE isolation:**
-   - Default to the active project (`scope: "project"`). Expand to `scope: "all"` only when explicitly searching across projects.
-   - When the user names an IDE (*"how we fixed this in Codex"*), pass `sources: ["codex"]` (`agy | codex | claude`).
+3. **Narrow-First Search & Native Project/IDE Isolation (`memory_search`):**
+   - **Always start narrow, widen ONLY if needed** — never dump global hits when the question is local:
+     1. *Inside this chat* (*"what did I say earlier here?"*): pass **`sessionUid`** (single-chat search — 0 cross-chat noise).
+     2. *Inside this project*: pass **`workspace` + `scope: "project"`** (add **`sources: ["codex"]`** or **`["agy","codex"]`** when the user names specific IDE(s), or **`excludeSources`** to omit one).
+     3. *Across projects / global*: expand to **`scope: "all"`** only when narrow search misses or the task explicitly spans projects.
+   - Use **`role: "user" | "assistant" | "error"`**, **`since: "7d"`**, and **`includeSubagents: true`** only when filtering by speaker, recency, or subagent logs.
    - Standalone projectless chats (`global-unassigned`) are strictly isolated per chat and never share memory with other chats.
    - If the user uses **Record-only (`on_demand`)** mode, Chronicle is not auto-injected — call `memory_showcase` explicitly when project history is relevant.
 4. **Chain multi-step lookups in 1 call (`memory_pipeline`):**

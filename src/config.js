@@ -21,6 +21,19 @@ const PER_IDE_MODULE_KEYS = new Set([
   'smartCompactEnabled',
   'quotaEnabled',
 ]);
+const PER_IDE_SEARCH_KEYS = new Set([
+  'smartSearch',
+  'graphEnabled',
+  'vectorEnabled',
+  'rerankEnabled',
+  'rerankEngine',
+]);
+const GLOBAL_SEARCH_SYNC_KEYS = [
+  'vectorModel',
+  'embeddingProvider',
+  'ollamaEmbedModel',
+  'geminiEmbedModel',
+];
 const PER_IDE_CHRONICLE_KEYS = new Set([
   'provider',
   'activeConnectionId',
@@ -103,11 +116,15 @@ export const DEFAULT_CONFIG = Object.freeze({
     minScore: 0.12,
     recencyHalfLifeDays: 30,
     includeSubagents: false,
-    smartSearch: true,    // BM25+ stemming, phrase ranking & MCP skill
-    graphEnabled: true,   // chat relation graph boost (~3 ms)
-    vectorEnabled: false, // optional local ONNX semantic search (e5-small / gemma-300m)
-    vectorModel: 'e5-small',
-    rerankEnabled: false, // precision Gemini Decision top-12 rerank (1 req/search)
+    smartSearch: true,            // BM25+ stemming, phrase ranking & MCP skill (per-IDE)
+    graphEnabled: true,           // chat relation graph boost (~3 ms) (per-IDE)
+    vectorEnabled: false,         // semantic embedding search toggle (per-IDE)
+    embeddingProvider: 'onnx',    // 'onnx' | 'ollama' | 'gemini' (GLOBAL PC-level index)
+    vectorModel: 'e5-small',      // ONNX profile: 'e5-small' | 'gemma-300m' (GLOBAL)
+    ollamaEmbedModel: 'bge-m3',   // Ollama embedding model on GPU/CPU (GLOBAL)
+    geminiEmbedModel: 'gemini-embedding-001', // Cloud Gemini embedding model (GLOBAL)
+    rerankEnabled: false,         // precision top-12 rerank toggle (per-IDE)
+    rerankEngine: 'decision',     // 'decision' (gemini-decision-1) | 'ollama' | 'llm' (per-IDE)
     syncedAt: 0,
   },
   modules: {
@@ -216,7 +233,7 @@ export function patchConfig(patch) {
   const { configPath } = ensureCrossmemDirs();
   const base = loadConfig();
   const merged = deepMerge(base, patch);
-  if (patch && typeof patch.search === 'object' && patch.search !== null && Object.keys(patch.search).some((k) => ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled'].includes(k))) {
+  if (patch && typeof patch.search === 'object' && patch.search !== null && Object.keys(patch.search).some((k) => GLOBAL_SEARCH_SYNC_KEYS.includes(k))) {
     if (!merged.search || typeof merged.search !== 'object') merged.search = structuredClone(DEFAULT_CONFIG.search);
     merged.search.syncedAt = Date.now();
   }
@@ -236,8 +253,7 @@ export function saveConfig(cfg) {
   const base = (isPartialPatch && prevOnDisk) ? prevOnDisk : DEFAULT_CONFIG;
   const merged = deepMerge(base, cfg);
   if (cfg && typeof cfg.search === 'object' && cfg.search !== null) {
-    const syncKeys = ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled'];
-    const changed = syncKeys.some((k) => {
+    const changed = GLOBAL_SEARCH_SYNC_KEYS.some((k) => {
       const nextVal = merged.search?.[k];
       const prevVal = prevOnDisk?.search?.[k];
       return prevOnDisk ? nextVal !== prevVal : Object.prototype.hasOwnProperty.call(cfg.search, k);
@@ -313,6 +329,15 @@ export function resolveEffectiveConfig(cfg, hostIde = '') {
     }
     out.chronicle = nextCh;
   }
+  if (prof.search && typeof prof.search === 'object') {
+    const nextSearch = { ...(base.search || DEFAULT_CONFIG.search) };
+    for (const k of PER_IDE_SEARCH_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(prof.search, k) && prof.search[k] !== undefined) {
+        nextSearch[k] = prof.search[k];
+      }
+    }
+    out.search = nextSearch;
+  }
   return out;
 }
 
@@ -381,10 +406,24 @@ export function patchIdeProfile(hostIde, patch = {}) {
     }
   }
 
-  // Global top-level keys
+  // Search: per-IDE layer toggles (`smartSearch`, `graphEnabled`, `vectorEnabled`, `rerankEnabled`, `rerankEngine`)
+  // stay isolated in `profiles[ide].search`, while physical embedding model/provider (`embeddingProvider`, `vectorModel`,
+  // `ollamaEmbedModel`, `geminiEmbedModel`) stays global on the machine so we NEVER duplicate indexes on disk!
   if (patch.search && typeof patch.search === 'object') {
-    next.search = deepMerge(next.search || DEFAULT_CONFIG.search, patch.search);
-    if (Object.keys(patch.search).some((k) => ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled'].includes(k))) {
+    let globalSearchTouched = false;
+    for (const [k, v] of Object.entries(patch.search)) {
+      if (v === undefined) continue;
+      if (PER_IDE_SEARCH_KEYS.has(k)) {
+        if (!prof.search || typeof prof.search !== 'object') prof.search = {};
+        prof.search[k] = v;
+      } else {
+        if (!next.search || typeof next.search !== 'object') next.search = structuredClone(DEFAULT_CONFIG.search);
+        next.search[k] = v;
+        if (GLOBAL_SEARCH_SYNC_KEYS.includes(k)) globalSearchTouched = true;
+      }
+    }
+    if (globalSearchTouched) {
+      if (!next.search || typeof next.search !== 'object') next.search = structuredClone(DEFAULT_CONFIG.search);
       next.search.syncedAt = Date.now();
     }
   }
@@ -396,15 +435,15 @@ export function patchIdeProfile(hostIde, patch = {}) {
 }
 
 /**
- * Explicitly copies the active IDE's effective profile section(s) (`chronicle`, `ui`, `modules`)
+ * Explicitly copies the active IDE's effective profile section(s) (`chronicle`, `ui`, `modules`, `search`)
  * to ALL IDEs (`agy`, `codex`, `claude`) + top-level defaults when the user clicks "Apply to all IDEs".
  */
-export function applyProfileToAllIdes(sourceIde, sections = ['chronicle', 'ui', 'modules']) {
+export function applyProfileToAllIdes(sourceIde, sections = ['chronicle', 'ui', 'modules', 'search']) {
   const src = normalizeIdeProfileKey(sourceIde) || 'agy';
   const secSet = new Set(
     (Array.isArray(sections) ? sections : [sections])
-      .flatMap((s) => (s === 'all' ? ['chronicle', 'ui', 'modules'] : [String(s || '').trim().toLowerCase()]))
-      .filter((s) => ['chronicle', 'ui', 'modules'].includes(s))
+      .flatMap((s) => (s === 'all' ? ['chronicle', 'ui', 'modules', 'search'] : [String(s || '').trim().toLowerCase()]))
+      .filter((s) => ['chronicle', 'ui', 'modules', 'search'].includes(s))
   );
   if (!secSet.size) secSet.add('chronicle');
 
@@ -446,6 +485,17 @@ export function applyProfileToAllIdes(sourceIde, sections = ['chronicle', 'ui', 
           next.chronicle[k] = structuredClone(eff.chronicle[k]);
         }
       }
+    }
+    if (secSet.has('search')) {
+      if (!p.search || typeof p.search !== 'object') p.search = {};
+      if (!next.search || typeof next.search !== 'object') next.search = structuredClone(DEFAULT_CONFIG.search);
+      for (const k of PER_IDE_SEARCH_KEYS) {
+        if (eff.search && eff.search[k] !== undefined) {
+          p.search[k] = structuredClone(eff.search[k]);
+          next.search[k] = structuredClone(eff.search[k]);
+        }
+      }
+      next.search.syncedAt = Date.now();
     }
   }
 

@@ -86,7 +86,7 @@ function reapDeadParentCrossmemHelpers() {
     if (process.platform === 'win32') {
       const psScript = [
         '$ErrorActionPreference = "SilentlyContinue"',
-        '$procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -match "crossmem" -and $_.CommandLine -match "cli_worker|cli-worker|crossmem-cli-worker") }',
+        '$procs = Get-CimInstance Win32_Process -Filter "Name = \'node.exe\'" | Where-Object { $_.CommandLine -and ($_.CommandLine -match "crossmem" -and $_.CommandLine -match "cli_worker|cli-worker|crossmem-cli-worker") }',
         '$out = @()',
         'foreach ($p in $procs) { $out += [PSCustomObject]@{ pid = [int]$p.ProcessId; ppid = [int]$p.ParentProcessId } }',
         '$out | ConvertTo-Json -Compress',

@@ -1162,10 +1162,13 @@
       mergeResolutions: {},
       archiveQuery: '',
       archiveShowAll: false,
-      // Unified Search (All | Chats | Memory | Media)
+      // Unified Search (All | Chats | Memory | Media + Narrow-First filters)
       searchQuery: opts.initialQuery || '',
       searchScope: rawInitialView === 'media' ? 'media' : 'all',
-      searchSource: 'all',
+      searchArea: 'all', // 'all' | 'project' | 'chat'
+      searchRole: 'all', // 'all' | 'user' | 'assistant'
+      searchSubagents: false,
+      searchSources: ['agy', 'codex', 'claude'], // multi-select IDE combination
       searchRes: null,
       mediaKind: 'all',
       mediaItems: null,
@@ -1339,7 +1342,13 @@
       if (typeof adapter.getVectorStatus !== 'function') return;
       state.vecPollTimer = setInterval(async () => {
         try {
-          const st = await adapter.getVectorStatus({ modelProfile: state.overview?.config?.search?.vectorModel });
+          const s = state.overview?.config?.search || {};
+          const st = await adapter.getVectorStatus({
+            embeddingProvider: s.embeddingProvider,
+            modelProfile: s.vectorModel,
+            ollamaEmbedModel: s.ollamaEmbedModel,
+            geminiEmbedModel: s.geminiEmbedModel,
+          });
           if (st?.ok && state.overview) {
             state.overview.vectorStatus = st;
             if (state.view === 'settings' && state.settingsTab === 'search') render();
@@ -1510,9 +1519,17 @@
       state.busy = true;
       render();
       try {
+        const activeSrcs = Array.isArray(state.searchSources) && state.searchSources.length
+          ? state.searchSources
+          : ['agy', 'codex', 'claude'];
         state.searchRes = await adapter.search({
           query: q,
-          source: state.searchSource === 'all' ? undefined : state.searchSource,
+          searchArea: state.searchArea || 'all',
+          sources: state.searchArea === 'chat' ? [state.hostSource || 'codex'] : activeSrcs,
+          sessionUid: state.sessionUid || undefined,
+          projectKey: state.projectKey || undefined,
+          role: state.searchRole || 'all',
+          includeSubagents: Boolean(state.searchSubagents),
           limit: 18,
         });
       } catch (err) {
@@ -2552,6 +2569,22 @@
         onkeydown: (e) => { if (e.key === 'Enter') void runSearch(); },
       });
 
+      const hasActiveChat = Boolean(state.sessionUid && !state.liveIsNewEmptyChat);
+      const hasActiveProj = Boolean(state.projectKey && state.projectKey !== 'global-unassigned');
+      if (state.searchArea === 'chat' && !hasActiveChat) state.searchArea = 'all';
+      if (state.searchArea === 'project' && !hasActiveProj) state.searchArea = 'all';
+      const selectedSrcs = new Set(Array.isArray(state.searchSources) && state.searchSources.length ? state.searchSources : ['agy', 'codex', 'claude']);
+
+      const areaTabs = [
+        ['all', t('searchAreaAll'), false],
+        ['project', t('searchAreaProject'), !hasActiveProj],
+        ['chat', t('searchAreaChat'), !hasActiveChat],
+      ];
+      const roleTabs = [
+        ['all', t('searchRoleAll')],
+        ['user', t('searchRoleUser')],
+        ['assistant', t('searchRoleAi')],
+      ];
       const scopeTabs = [
         ['all', t('searchTabAll')],
         ['chats', t('searchTabChats')],
@@ -2564,6 +2597,52 @@
           inp,
           el('button', { type: 'button', class: 'cm-btn primary', text: t('find'), onclick: () => void runSearch() }),
         ),
+        // Row 1: Narrow-First scope (All | Project | Current chat) + Role (All | You | AI) + Subagents
+        state.searchScope !== 'media'
+          ? el('div', { class: 'cm-nav-row', 'data-search-filters': 'scope' },
+              el('div', { class: 'cm-pills' }, ...areaTabs.map(([ar, lbl, dis]) => el('button', {
+                type: 'button',
+                class: 'cm-pill' + (state.searchArea === ar ? ' on' : ''),
+                'data-search-area': ar,
+                disabled: dis ? 'disabled' : null,
+                text: lbl,
+                onclick: () => {
+                  if (dis) return;
+                  state.searchArea = ar;
+                  if (state.searchQuery.trim()) void runSearch();
+                  else render();
+                },
+              }))),
+              el('div', { class: 'cm-row', style: 'gap:6px;' },
+                el('div', { class: 'cm-pills' }, ...roleTabs.map(([rk, lbl]) => el('button', {
+                  type: 'button',
+                  class: 'cm-pill' + (state.searchRole === rk ? ' on' : ''),
+                  'data-search-role': rk,
+                  text: lbl,
+                  onclick: () => {
+                    state.searchRole = rk;
+                    if (state.searchQuery.trim()) void runSearch();
+                    else render();
+                  },
+                }))),
+                state.searchArea !== 'chat'
+                  ? el('label', { class: 'cm-chk', style: 'font-size:11px;' },
+                      el('input', {
+                        type: 'checkbox',
+                        checked: Boolean(state.searchSubagents),
+                        onchange: (e) => {
+                          state.searchSubagents = Boolean(e.target.checked);
+                          if (state.searchQuery.trim()) void runSearch();
+                          else render();
+                        },
+                      }),
+                      el('span', { text: t('searchSubagents') }),
+                    )
+                  : null,
+              ),
+            )
+          : null,
+        // Row 2: Content type (All | Chats | Memory | Media) + Multi-select IDE combination (AGY + Codex + Claude)
         el('div', { class: 'cm-nav-row' },
           el('div', { class: 'cm-pills' }, ...scopeTabs.map(([sc, lbl]) => el('button', {
             type: 'button',
@@ -2577,10 +2656,29 @@
             },
           }))),
           state.searchScope !== 'media'
-            ? el('div', { class: 'cm-pills' }, ...[['all', t('all')], ['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => el('button', {
-                type: 'button', class: 'cm-pill' + (state.searchSource === s ? ' on' : ''), text: lbl,
-                onclick: () => { state.searchSource = s; if (state.searchQuery.trim()) void runSearch(); else render(); },
-              })))
+            ? (state.searchArea === 'chat'
+                ? el('span', { class: 'cm-kbd-pill', text: String(state.hostSource || 'codex').toUpperCase() })
+                : el('div', { class: 'cm-pills', 'data-search-ide-multi': '1' }, ...[['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => {
+                    const isOn = selectedSrcs.has(s);
+                    return el('button', {
+                      type: 'button',
+                      class: 'cm-pill' + (isOn ? ' on' : ''),
+                      'data-search-ide': s,
+                      'aria-pressed': String(isOn),
+                      text: lbl,
+                      onclick: () => {
+                        const next = new Set(selectedSrcs);
+                        if (next.has(s)) {
+                          if (next.size > 1) next.delete(s);
+                        } else {
+                          next.add(s);
+                        }
+                        state.searchSources = [...next];
+                        if (state.searchQuery.trim()) void runSearch();
+                        else render();
+                      },
+                    });
+                  })))
             : el('div', { class: 'cm-pills' }, ...[
                 ['all', t('mediaAll')],
                 ['image', t('mediaImages')],
@@ -3272,22 +3370,32 @@
       }
 
       // ────────────────────────────────────────────────────────────────────────
-      // TAB 2: ПОИСК (Exact 1-in-1 match to AntiGravity Features Search tab!)
+      // TAB 2: ПОИСК (Per-IDE Search layers + Shared PC Embedding Engine + Rerank Engine!)
       // ────────────────────────────────────────────────────────────────────────
       if (state.settingsTab === 'search') {
         const bm25On = cfgSearch.smartSearch !== false;
         const graphOn = cfgSearch.graphEnabled !== false;
         const vecOn = Boolean(cfgSearch.vectorEnabled);
+        const embProv = ['onnx', 'ollama', 'gemini'].includes(String(cfgSearch.embeddingProvider || 'onnx'))
+          ? String(cfgSearch.embeddingProvider || 'onnx')
+          : 'onnx';
         const vecModel = String(cfgSearch.vectorModel || 'e5-small');
+        const ollamaEmbedModel = String(cfgSearch.ollamaEmbedModel || 'bge-m3');
+        const geminiEmbedModel = String(cfgSearch.geminiEmbedModel || 'gemini-embedding-001');
         const rerankOn = Boolean(cfgSearch.rerankEnabled);
+        const rerankEngine = ['decision', 'ollama', 'llm'].includes(String(cfgSearch.rerankEngine || 'decision'))
+          ? String(cfgSearch.rerankEngine || 'decision')
+          : 'decision';
         const vecSt = ov.vectorStatus || { phase: 'idle', indexedDocs: 0, profiles: [] };
         if (vecSt.busy) ensureVectorPolling();
 
         const layerParts = [];
         if (bm25On) layerParts.push('FTS5+');
         if (graphOn) layerParts.push('Graph');
-        if (vecOn && (vecSt.phase === 'ready' || vecSt.indexedDocs > 0)) layerParts.push('AI');
-        if (rerankOn && hasGeminiKey) layerParts.push('Rerank');
+        if (vecOn && (vecSt.phase === 'ready' || vecSt.indexedDocs > 0)) {
+          layerParts.push(embProv === 'ollama' ? 'Ollama' : (embProv === 'gemini' ? 'Gemini' : 'ONNX'));
+        }
+        if (rerankOn) layerParts.push(rerankEngine === 'ollama' ? 'Rerank·Ollama' : (rerankEngine === 'llm' ? 'Rerank·LLM' : 'Rerank'));
         layerParts.push('MCP');
 
         const saveSearchPref = async (patch) => {
@@ -3324,7 +3432,7 @@
             ),
             makeSwitch(graphOn, (v) => saveSearchPref({ graphEnabled: v }), { 'data-search-pref': 'graphEnabled' }),
           ),
-          // 3) AI semantic search (local ONNX)
+          // 3) AI semantic search (ONNX CPU / Ollama GPU / Gemini API — shared index on PC)
           el('div', { class: 'cm-switch-row' },
             el('div', { class: 'cm-grow' },
               el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchVecLbl') }),
@@ -3334,7 +3442,6 @@
           ),
         );
 
-        // Recessed ONNX model picker panel (exact match to AntiGravity Features screenshot!)
         if (vecOn) {
           const dotCls = vecSt.phase === 'ready' ? ' ok' : (vecSt.busy || vecSt.phase === 'cached' ? ' warn' : '');
           const statusTxt = vecSt.phase === 'installing_runtime'
@@ -3350,19 +3457,62 @@
                     : (vecSt.lastError ? `${t('errPrefix')}${vecSt.lastError}` : t('searchVecIdle'));
           const pctBar = vecSt.phase === 'indexing' ? (vecSt.indexPct || 5) : (vecSt.phase === 'downloading_model' ? (vecSt.downloadPct || 5) : 0);
 
-          const vecBox = el('div', { class: 'cm-vec-box' },
+          const vecBox = el('div', { class: 'cm-vec-box', 'data-embed-box': embProv },
+            el('div', { class: 'cm-muted', style: 'font-size:10.8px;', text: t('searchEmbedGlobalNote') }),
             el('div', { class: 'cm-seg-group' },
-              el('button', {
-                type: 'button', class: 'cm-seg-btn' + (vecModel === 'e5-small' ? ' active' : ''),
-                text: t('searchVecFast'),
-                onclick: () => saveSearchPref({ vectorModel: 'e5-small' }),
-              }),
-              el('button', {
-                type: 'button', class: 'cm-seg-btn' + (vecModel === 'gemma-300m' ? ' active' : ''),
-                text: t('searchVecAcc'),
-                onclick: () => saveSearchPref({ vectorModel: 'gemma-300m' }),
-              }),
+              ...[['onnx', t('searchEmbedOnnx')], ['ollama', t('searchEmbedOllama')], ['gemini', t('searchEmbedGemini')]].map(([pk, plbl]) => el('button', {
+                type: 'button',
+                class: 'cm-seg-btn' + (embProv === pk ? ' active' : ''),
+                'data-embed-provider': pk,
+                text: plbl,
+                onclick: () => saveSearchPref({ embeddingProvider: pk }),
+              })),
             ),
+          );
+
+          if (embProv === 'onnx') {
+            vecBox.append(
+              el('div', { class: 'cm-seg-group' },
+                el('button', {
+                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'e5-small' ? ' active' : ''),
+                  text: t('searchVecFast'),
+                  onclick: () => saveSearchPref({ vectorModel: 'e5-small' }),
+                }),
+                el('button', {
+                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'gemma-300m' ? ' active' : ''),
+                  text: t('searchVecAcc'),
+                  onclick: () => saveSearchPref({ vectorModel: 'gemma-300m' }),
+                }),
+              ),
+            );
+          } else if (embProv === 'ollama') {
+            const olInp = el('input', {
+              type: 'text',
+              class: 'cm-input',
+              style: 'height:28px;font-size:11.5px;',
+              value: ollamaEmbedModel,
+              placeholder: t('searchOllamaEmbedPh'),
+              onchange: (e) => {
+                const v = e.target.value.trim();
+                if (v) void saveSearchPref({ ollamaEmbedModel: v });
+              },
+            });
+            vecBox.append(
+              el('div', { class: 'cm-pills' }, ...['bge-m3', 'qwen3-embedding', 'nomic-embed-text', 'mxbai-embed-large'].map((m) => el('button', {
+                type: 'button',
+                class: 'cm-pill' + (ollamaEmbedModel === m ? ' on' : ''),
+                text: m,
+                onclick: () => saveSearchPref({ ollamaEmbedModel: m }),
+              }))),
+              olInp,
+            );
+          } else {
+            vecBox.append(
+              el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('searchGeminiEmbedSub') }),
+            );
+          }
+
+          vecBox.append(
             el('div', { class: 'cm-row' },
               el('span', { class: 'cm-dot-sm' + dotCls }),
               el('span', { class: 'cm-muted', style: 'font-size:11.5px;', text: statusTxt }),
@@ -3371,31 +3521,35 @@
               ? el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(4, pctBar)}%` }))
               : null,
             el('div', { class: 'cm-row' },
-              (!vecSt.modelCached && !vecSt.busy)
+              (embProv === 'gemini' && !hasGeminiKey)
                 ? el('button', {
-                    type: 'button', class: 'cm-btn sm primary', text: t('searchVecInstallBtn'),
-                    onclick: async () => {
-                      if (typeof adapter.vectorInstall !== 'function') return;
-                      const r = await adapter.vectorInstall({ modelProfile: vecModel });
-                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                      ensureVectorPolling();
-                      render();
-                    },
+                    type: 'button', class: 'cm-btn sm', text: t('searchSetupGo'),
+                    onclick: () => { state.settingsTab = 'models'; render(); },
                   })
-                : null,
-              (vecSt.modelCached && !vecSt.busy)
-                ? el('button', {
-                    type: 'button', class: 'cm-btn sm', text: t('searchVecSyncBtn'),
-                    onclick: async () => {
-                      if (typeof adapter.vectorSync !== 'function') return;
-                      const r = await adapter.vectorSync({ modelProfile: vecModel });
-                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                      ensureVectorPolling();
-                      render();
-                    },
-                  })
-                : null,
-              ((vecSt.runtimeInstalled && !vecSt.sharedWithAgy) || vecSt.indexedDocs > 0) && !vecSt.busy
+                : (!vecSt.modelCached && !vecSt.busy && embProv === 'onnx')
+                  ? el('button', {
+                      type: 'button', class: 'cm-btn sm primary', text: t('searchVecInstallBtn'),
+                      onclick: async () => {
+                        if (typeof adapter.vectorInstall !== 'function') return;
+                        const r = await adapter.vectorInstall({ embeddingProvider: embProv, modelProfile: vecModel, ollamaEmbedModel, geminiEmbedModel });
+                        if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                        ensureVectorPolling();
+                        render();
+                      },
+                    })
+                  : (!vecSt.busy)
+                    ? el('button', {
+                        type: 'button', class: 'cm-btn sm primary', text: t('searchVecSyncBtn'),
+                        onclick: async () => {
+                          if (typeof adapter.vectorSync !== 'function') return;
+                          const r = await adapter.vectorSync({ embeddingProvider: embProv, modelProfile: vecModel, ollamaEmbedModel, geminiEmbedModel });
+                          if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                          ensureVectorPolling();
+                          render();
+                        },
+                      })
+                    : null,
+              (embProv === 'onnx' && ((vecSt.runtimeInstalled && !vecSt.sharedWithAgy) || vecSt.indexedDocs > 0) && !vecSt.busy)
                 ? el('button', {
                     type: 'button', class: 'cm-link-btn muted', text: t('searchVecRemoveBtn'),
                     onclick: async () => {
@@ -3412,21 +3566,38 @@
           searchCard.append(vecBox);
         }
 
-        // 4) Precision Rerank (Gemini)
+        // 4) Precision Rerank (per-IDE toggle + engine picker: Gemini Decision | Ollama offline | API LLM)
         searchCard.append(
           el('div', { class: 'cm-switch-row' },
             el('div', { class: 'cm-grow' },
               el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchRerankLbl') }),
-              el('div', { class: 'cm-muted', text: hasGeminiKey ? t('searchRerankSub') : t('searchRerankNeedKey') }),
+              el('div', { class: 'cm-muted', text: (rerankEngine === 'decision' && !hasGeminiKey) ? t('searchRerankNeedKey') : t('searchRerankSub') }),
             ),
-            hasGeminiKey
-              ? makeSwitch(rerankOn, (v) => saveSearchPref({ rerankEnabled: v }), { 'data-search-pref': 'rerankEnabled' })
-              : el('button', {
-                  type: 'button', class: 'cm-btn sm', text: t('searchSetupGo'),
-                  onclick: () => { state.settingsTab = 'models'; render(); },
-                }),
+            makeSwitch(rerankOn, (v) => saveSearchPref({ rerankEnabled: v }), { 'data-search-pref': 'rerankEnabled' }),
           ),
         );
+        if (rerankOn) {
+          searchCard.append(
+            el('div', { class: 'cm-vec-box', 'data-rerank-engine-box': rerankEngine },
+              el('div', { class: 'cm-muted', style: 'font-size:11px;', text: t('searchRerankEngineLbl') }),
+              el('div', { class: 'cm-seg-group' },
+                ...[['decision', t('searchRerankDecision')], ['ollama', t('searchRerankOllama')], ['llm', t('searchRerankLlm')]].map(([ek, elbl]) => el('button', {
+                  type: 'button',
+                  class: 'cm-seg-btn' + (rerankEngine === ek ? ' active' : ''),
+                  'data-rerank-engine': ek,
+                  text: elbl,
+                  onclick: () => saveSearchPref({ rerankEngine: ek }),
+                })),
+              ),
+              (rerankEngine === 'decision' && !hasGeminiKey)
+                ? el('button', {
+                    type: 'button', class: 'cm-btn sm', style: 'align-self:flex-start;', text: t('searchSetupGo'),
+                    onclick: () => { state.settingsTab = 'models'; render(); },
+                  })
+                : null,
+            ),
+          );
+        }
 
         // Card 2: Cross-IDE indexing & isolation
         const enabled = new Set(Array.isArray(cfg.enabledSources) ? cfg.enabledSources : ['agy', 'codex', 'claude']);
@@ -3468,6 +3639,7 @@
         );
 
         panel.append(
+          renderProfileScopeBar(['search']),
           el('button', {
             type: 'button', class: 'cm-export-row', 'data-action': 'open-search-from-tab',
             onclick: () => { state.view = 'search'; render(); },

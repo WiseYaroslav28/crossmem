@@ -1,8 +1,8 @@
 import { expandLinkedTopics } from './chronicle.js';
 import { getGraphBoostMap } from './graph.js';
 import { resolveProjectKey } from './project_key.js';
-import { rerankSearchHitsWithDecisions } from './providers.js';
-import { normalizeVectorProfile, searchVectorsLocal } from './vectors.js';
+import { normalizeRerankEngine, rerankSearchHits } from './providers.js';
+import { normalizeEmbeddingProvider, normalizeVectorProfile, searchVectorsLocal } from './vectors.js';
 
 const RU_SUFFIX_RE = /(?:иями|ями|ами|ого|ему|ому|ыми|ими|его|ей|ой|ий|ый|ое|ее|ые|ие|ов|ев|ом|ем|ам|ям|ах|ях|ую|юю|ия|ья|ие|ье|ть|ти|ся|сь|ет|ут|ют|ат|ят|ил|ал|ел|ла|ло|ли|а|я|о|е|у|ю|ы|и|ь)$/i;
 const EN_SUFFIX_RE = /(?:ations|ation|ments|ment|ingly|edly|iness|ness|ities|ity|ings|ing|ers|ies|ied|es|ed|ly|s)$/i;
@@ -455,38 +455,57 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
   const query = String(params.query || '').trim();
   const limit = Math.max(1, Math.min(30, Number(params.limit || cfg?.search?.defaultLimit || 8)));
   const allowedSources = resolveAllowedSources(cfg, params.sources, params.excludeSources);
+  const projFilter = resolveProjectFilter(db, cfg, params.workspace || params.projectKey, params.scope);
+  const sessionFilter = params.sessionUid ? String(params.sessionUid).trim() : '';
+  const roleFilter = params.role && params.role !== 'all' ? String(params.role) : '';
   const vectorOn = params.vectorEnabled !== undefined ? Boolean(params.vectorEnabled) : Boolean(cfg?.search?.vectorEnabled);
   const rerankOn = params.rerankEnabled !== undefined ? Boolean(params.rerankEnabled) : Boolean(cfg?.search?.rerankEnabled);
+  const embeddingProvider = normalizeEmbeddingProvider(params.embeddingProvider || cfg?.search?.embeddingProvider);
+  const ollamaEmbedModel = String(params.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3').trim();
+  const geminiEmbedModel = String(params.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001').trim();
+  const rerankEngine = normalizeRerankEngine(params.rerankEngine || cfg?.search?.rerankEngine);
 
   let hits = Array.isArray(base.hits) ? [...base.hits] : [];
   let vectorUsed = false;
   let rerankUsed = false;
 
-  // Layer 3: Local ONNX semantic vector RRF fusion
+  // Layer 3: Semantic Vector RRF fusion (ONNX CPU / Ollama GPU / Gemini Embedding API)
+  // Respects Narrow-First filters (sessionUid, project scope, role, multi-IDE sources, subagents)!
   if (vectorOn && query.length >= 2) {
     try {
       const vecRes = await searchVectorsLocal({
         query,
+        embeddingProvider,
         modelProfile: normalizeVectorProfile(params.vectorModel || cfg?.search?.vectorModel),
+        ollamaEmbedModel,
+        geminiEmbedModel,
         allowedSources,
+        allowedProjectKeys: (projFilter.scope === 'project' || projFilter.scope === 'linked') ? projFilter.allowedKeys : null,
+        sessionUid: sessionFilter,
+        role: roleFilter,
         includeSubagents: Boolean(params.includeSubagents || cfg?.search?.includeSubagents),
         limit: Math.max(10, limit),
+        vectorsDbPath: params.vectorsDbPath,
+        fetchImpl: params.fetchImpl,
+        providersOverride: params.providersOverride,
       });
       if (vecRes?.ok && vecRes.available && Array.isArray(vecRes.results) && vecRes.results.length) {
         vectorUsed = true;
         const RRF_K = 40;
         const fused = new Map();
+        const keyOf = (item) => (sessionFilter ? `${item.sessionUid}#${item.turnIndex}` : item.sessionUid);
         hits.forEach((h, i) => {
-          fused.set(h.sessionUid, { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
+          fused.set(keyOf(h), { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
         });
         vecRes.results.forEach((v, i) => {
-          const prev = fused.get(v.sessionUid);
+          const k = keyOf(v);
+          const prev = fused.get(k);
           if (prev) {
             prev.rrf += 1.15 / (RRF_K + i + 1);
             prev.item.semanticBoost = true;
             prev.item.cosine = v.cosine;
           } else {
-            fused.set(v.sessionUid, { item: { ...v, semanticBoost: true }, rrf: 0.95 / (RRF_K + i + 1) });
+            fused.set(k, { item: { ...v, semanticBoost: true }, rrf: 0.95 / (RRF_K + i + 1) });
           }
         });
         hits = [...fused.values()]
@@ -497,19 +516,21 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
     } catch {}
   }
 
-  // Layer 4: Optional 1-call Gemini Decision precision rerank over top 12 hits (0 output tokens!)
+  // Layer 4: Optional precision rerank over top 12 hits (Gemini Decision / Ollama / API LLM)
   if (rerankOn && hits.length >= 2) {
     try {
-      const rr = await rerankSearchHitsWithDecisions(cfg, {
+      const rr = await rerankSearchHits(cfg, {
         query,
         hits,
         limit,
         maxCandidates: 12,
+        rerankEngine,
         fetchImpl: params.fetchImpl,
+        providersOverride: params.providersOverride,
       });
       if (rr?.ok && Array.isArray(rr.hits)) {
         rerankUsed = true;
-        hits = rr.hits.map((h) => ({ ...h, reranked: true }));
+        hits = rr.hits.map((h) => ({ ...h, reranked: true, rerankEngine: rr.engine || rerankEngine }));
       } else {
         hits = hits.slice(0, limit);
       }
@@ -526,7 +547,9 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
     layers: {
       ...(base.layers || {}),
       vector: vectorUsed,
+      embeddingProvider: vectorUsed ? embeddingProvider : '',
       rerank: rerankUsed,
+      rerankEngine: rerankUsed ? rerankEngine : '',
     },
     hits,
   };

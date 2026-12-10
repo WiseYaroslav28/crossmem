@@ -60,6 +60,7 @@ import {
 import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
 import {
   getVectorStatus,
+  normalizeEmbeddingProvider,
   normalizeVectorProfile,
   startVectorInstallAndIndex,
   syncVectorIndex,
@@ -321,7 +322,12 @@ export function createCrossmemHostBridge(opts = {}) {
           uiPrefs: ui,
           searchPrefs: cfg.search || {},
           modules: cfg.modules || {},
-          vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
+          vectorStatus: getVectorStatus({
+            embeddingProvider: cfg?.search?.embeddingProvider,
+            modelProfile: cfg?.search?.vectorModel,
+            ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+            geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+          }),
           provider: getProviderStatus(cfg),
           usage: getGeminiUsageReport(cfg),
           cliTools: getCachedCliTools(Boolean(p.refreshCli)),
@@ -471,14 +477,27 @@ export function createCrossmemHostBridge(opts = {}) {
         const q = String(p.query || '').trim();
         if (!q) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
         const active = resolveActive(p.sessionUid || '', host);
+        const searchScopeMode = String(p.searchArea || p.scope || 'all').toLowerCase();
+        const isCurrentChat = searchScopeMode === 'chat' || searchScopeMode === 'current';
+        const isCurrentProject = searchScopeMode === 'project';
+        const multiSources = Array.isArray(p.sources) && p.sources.length
+          ? p.sources.filter((s) => ['agy', 'codex', 'claude'].includes(String(s).toLowerCase()))
+          : (p.source && p.source !== 'all' ? [p.source] : undefined);
+        const roleArg = ['user', 'assistant', 'checkpoint', 'error'].includes(String(p.role || '').toLowerCase())
+          ? String(p.role).toLowerCase()
+          : (p.role === 'agent' ? 'assistant' : 'all');
         return searchMemoryEnhanced(db, cfg, {
           query: q,
-          sources: p.source ? [p.source] : undefined,
-          scope: 'all',
+          sources: isCurrentChat ? [active?.source || host] : (multiSources && multiSources.length ? multiSources : undefined),
+          scope: isCurrentProject ? 'project' : 'all',
+          workspace: isCurrentProject ? (p.workspace || p.projectKey || active?.projectKey || '') : undefined,
+          sessionUid: isCurrentChat ? (p.sessionUid || active?.sessionUid || '') : undefined,
+          role: roleArg,
+          includeSubagents: Boolean(p.includeSubagents),
           limit: p.limit || 18,
           activeSessionUid: active?.sessionUid || '',
-          includeChronicle: true,
-          includeMedia: true,
+          includeChronicle: p.includeChronicle !== false,
+          includeMedia: p.includeMedia !== false,
         });
       }
 
@@ -586,7 +605,13 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.graphEnabled === 'boolean') searchPatch.graphEnabled = p.graphEnabled;
         if (typeof p.vectorEnabled === 'boolean') searchPatch.vectorEnabled = p.vectorEnabled;
         if (typeof p.vectorModel === 'string' && p.vectorModel.trim()) searchPatch.vectorModel = normalizeVectorProfile(p.vectorModel);
+        if (typeof p.embeddingProvider === 'string' && p.embeddingProvider.trim()) searchPatch.embeddingProvider = normalizeEmbeddingProvider(p.embeddingProvider);
+        if (typeof p.ollamaEmbedModel === 'string' && p.ollamaEmbedModel.trim()) searchPatch.ollamaEmbedModel = p.ollamaEmbedModel.trim().slice(0, 80);
+        if (typeof p.geminiEmbedModel === 'string' && p.geminiEmbedModel.trim()) searchPatch.geminiEmbedModel = p.geminiEmbedModel.trim().slice(0, 80);
         if (typeof p.rerankEnabled === 'boolean') searchPatch.rerankEnabled = p.rerankEnabled;
+        if (typeof p.rerankEngine === 'string' && ['decision', 'ollama', 'llm'].includes(p.rerankEngine.trim().toLowerCase())) {
+          searchPatch.rerankEngine = p.rerankEngine.trim().toLowerCase();
+        }
         const modPatch = {};
         if (p.modules && typeof p.modules === 'object') {
           for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
@@ -721,26 +746,37 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'getVectorStatus': {
-        return getVectorStatus({ modelProfile: p.modelProfile || cfg?.search?.vectorModel });
+        return getVectorStatus({
+          embeddingProvider: p.embeddingProvider || cfg?.search?.embeddingProvider,
+          modelProfile: p.modelProfile || cfg?.search?.vectorModel,
+          ollamaEmbedModel: p.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel,
+          geminiEmbedModel: p.geminiEmbedModel || cfg?.search?.geminiEmbedModel,
+        });
       }
 
       case 'vectorInstall': {
+        const provider = normalizeEmbeddingProvider(p.embeddingProvider || cfg?.search?.embeddingProvider);
         const profile = normalizeVectorProfile(p.modelProfile || cfg?.search?.vectorModel);
-        patchConfig({ search: { vectorEnabled: true, vectorModel: profile } });
-        void startVectorInstallAndIndex(db, { modelProfile: profile }).catch(() => {});
-        return { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) };
+        const ollamaEmbedModel = String(p.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3').trim();
+        const geminiEmbedModel = String(p.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001').trim();
+        patchIdeProfile(host, { search: { vectorEnabled: true, embeddingProvider: provider, vectorModel: profile, ollamaEmbedModel, geminiEmbedModel } });
+        void startVectorInstallAndIndex(db, { embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
+        return { ok: true, started: true, status: getVectorStatus({ embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) };
       }
 
       case 'vectorSync': {
+        const provider = normalizeEmbeddingProvider(p.embeddingProvider || cfg?.search?.embeddingProvider);
         const profile = normalizeVectorProfile(p.modelProfile || cfg?.search?.vectorModel);
-        void syncVectorIndex(db, { modelProfile: profile }).catch(() => {});
-        return { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) };
+        const ollamaEmbedModel = String(p.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3').trim();
+        const geminiEmbedModel = String(p.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001').trim();
+        void syncVectorIndex(db, { embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
+        return { ok: true, started: true, status: getVectorStatus({ embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) };
       }
 
       case 'vectorUninstall': {
         const r = await uninstallVectorRuntime();
-        patchConfig({ search: { vectorEnabled: false } });
-        return { ...r, status: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }) };
+        patchIdeProfile(host, { search: { vectorEnabled: false } });
+        return { ...r, status: getVectorStatus({ embeddingProvider: cfg?.search?.embeddingProvider, modelProfile: cfg?.search?.vectorModel, ollamaEmbedModel: cfg?.search?.ollamaEmbedModel, geminiEmbedModel: cfg?.search?.geminiEmbedModel }) };
       }
 
       case 'exportChatMarkdown': {

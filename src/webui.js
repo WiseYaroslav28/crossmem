@@ -317,20 +317,34 @@ export function createWebUiServer(opts = {}) {
       if (method === 'GET' && pathname === '/api/vectors/status') {
         const cfg = getCfg();
         const prof = urlObj.searchParams.get('model') || cfg?.search?.vectorModel;
-        return sendJson(res, 200, getVectorStatus({ modelProfile: prof }));
+        const prov = urlObj.searchParams.get('provider') || cfg?.search?.embeddingProvider;
+        return sendJson(res, 200, getVectorStatus({
+          embeddingProvider: prov,
+          modelProfile: prof,
+          ollamaEmbedModel: urlObj.searchParams.get('ollamaModel') || cfg?.search?.ollamaEmbedModel,
+          geminiEmbedModel: urlObj.searchParams.get('geminiModel') || cfg?.search?.geminiEmbedModel,
+        }));
       }
       if (method === 'POST' && pathname === '/api/vectors/install') {
         const body = await readJsonBody(req);
-        const profile = normalizeVectorProfile(body?.modelProfile || getCfg()?.search?.vectorModel);
-        patchConfig({ search: { vectorEnabled: true, vectorModel: profile } });
-        void startVectorInstallAndIndex(db, { modelProfile: profile }).catch(() => {});
-        return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) });
+        const cfg = getCfg();
+        const profile = normalizeVectorProfile(body?.modelProfile || body?.vectorModel || cfg?.search?.vectorModel);
+        const embeddingProvider = String(body?.embeddingProvider || cfg?.search?.embeddingProvider || 'onnx');
+        const ollamaEmbedModel = String(body?.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3');
+        const geminiEmbedModel = String(body?.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001');
+        patchConfig({ search: { vectorEnabled: true, vectorModel: profile, embeddingProvider, ollamaEmbedModel, geminiEmbedModel } });
+        void startVectorInstallAndIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
+        return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) });
       }
       if (method === 'POST' && pathname === '/api/vectors/sync') {
         const body = await readJsonBody(req);
-        const profile = normalizeVectorProfile(body?.modelProfile || getCfg()?.search?.vectorModel);
-        void syncVectorIndex(db, { modelProfile: profile }).catch(() => {});
-        return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) });
+        const cfg = getCfg();
+        const profile = normalizeVectorProfile(body?.modelProfile || body?.vectorModel || cfg?.search?.vectorModel);
+        const embeddingProvider = String(body?.embeddingProvider || cfg?.search?.embeddingProvider || 'onnx');
+        const ollamaEmbedModel = String(body?.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3');
+        const geminiEmbedModel = String(body?.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001');
+        void syncVectorIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
+        return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) });
       }
       if (method === 'POST' && pathname === '/api/vectors/uninstall') {
         const r = await uninstallVectorRuntime();
@@ -473,26 +487,50 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, r.ok ? 200 : 404, r);
       }
 
-      // Search (with optional gemini-decision-1 0-output-token rerank!)
+      // Search (with Narrow-First filters, ONNX/Ollama/Gemini embeddings & Decision/Ollama/LLM rerank!)
       if (method === 'GET' && pathname === '/api/search') {
-        const cfg = getCfg();
+        const hostSource = String(urlObj.searchParams.get('hostSource') || '').trim().toLowerCase();
+        const cfg = (hostSource === 'agy' || hostSource === 'codex' || hostSource === 'claude')
+          ? resolveEffectiveConfig(loadConfig(), hostSource)
+          : getCfg();
         const query = String(urlObj.searchParams.get('q') || '').trim();
         if (!query) return sendJson(res, 200, { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 });
         const srcRaw = String(urlObj.searchParams.get('sources') || '').trim();
         const sources = srcRaw && srcRaw !== 'all' ? srcRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
-        const scope = String(urlObj.searchParams.get('scope') || 'all');
-        const workspace = String(urlObj.searchParams.get('workspace') || '').trim() || undefined;
+        const rawScope = String(urlObj.searchParams.get('scope') || 'all').toLowerCase();
+        const isChatScope = rawScope === 'chat' || rawScope === 'current';
+        const scope = rawScope === 'project' ? 'project' : 'all';
+        const sessionUid = String(urlObj.searchParams.get('sessionUid') || '').trim() || undefined;
+        let workspace = String(urlObj.searchParams.get('workspace') || urlObj.searchParams.get('projectKey') || '').trim() || undefined;
+        if (scope === 'project' && !workspace && sessionUid) {
+          try {
+            const row = db.prepare('SELECT project_key, cwd FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+            if (row && row.project_key && row.project_key !== 'global-unassigned') workspace = row.project_key;
+            else if (row && row.cwd) workspace = row.cwd;
+          } catch {}
+        }
+        const roleParam = String(urlObj.searchParams.get('role') || 'all').trim().toLowerCase();
+        const role = roleParam === 'agent' ? 'assistant' : roleParam;
         const since = String(urlObj.searchParams.get('since') || '').trim() || undefined;
         const includeSubagents = urlObj.searchParams.get('subagents') === '1';
         const limit = Math.max(1, Math.min(30, Number(urlObj.searchParams.get('limit') || 12)));
-        const doRerank = urlObj.searchParams.get('rerank') === '1' || Boolean(cfg?.search?.rerankEnabled);
+        const rerankParam = urlObj.searchParams.get('rerank');
+        const doRerank = rerankParam !== null ? rerankParam === '1' : Boolean(cfg?.search?.rerankEnabled);
         const resSearch = await searchMemoryEnhanced(db, cfg, {
-          query, sources, scope, workspace, since, includeSubagents,
+          query,
+          sources,
+          scope,
+          workspace: scope === 'project' ? workspace : undefined,
+          sessionUid: isChatScope ? sessionUid : undefined,
+          activeSessionUid: sessionUid || undefined,
+          role,
+          since,
+          includeSubagents,
           limit,
           rerankEnabled: doRerank,
           fetchImpl: opts.fetchImpl,
         });
-        return sendJson(res, 200, { ...resSearch, rerank: resSearch.layers?.rerank ? { applied: true } : null });
+        return sendJson(res, 200, { ...resSearch, rerank: resSearch.layers?.rerank ? { applied: true, engine: resSearch.layers?.rerankEngine || 'decision' } : null });
       }
 
       // Trigger index refresh
@@ -885,13 +923,21 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.graphEnabled === 'boolean') nextSearch.graphEnabled = body.graphEnabled;
         if (typeof body.vectorEnabled === 'boolean') nextSearch.vectorEnabled = body.vectorEnabled;
         if (typeof body.vectorModel === 'string' && body.vectorModel.trim()) nextSearch.vectorModel = normalizeVectorProfile(body.vectorModel);
+        if (typeof body.embeddingProvider === 'string' && body.embeddingProvider.trim()) nextSearch.embeddingProvider = body.embeddingProvider.trim().toLowerCase();
+        if (typeof body.ollamaEmbedModel === 'string' && body.ollamaEmbedModel.trim()) nextSearch.ollamaEmbedModel = body.ollamaEmbedModel.trim().slice(0, 80);
+        if (typeof body.geminiEmbedModel === 'string' && body.geminiEmbedModel.trim()) nextSearch.geminiEmbedModel = body.geminiEmbedModel.trim().slice(0, 80);
         if (typeof body.rerankEnabled === 'boolean') nextSearch.rerankEnabled = body.rerankEnabled;
+        if (typeof body.rerankEngine === 'string' && ['decision', 'ollama', 'llm'].includes(body.rerankEngine.trim().toLowerCase())) nextSearch.rerankEngine = body.rerankEngine.trim().toLowerCase();
         if (body.search && typeof body.search === 'object') {
           if (typeof body.search.smartSearch === 'boolean') nextSearch.smartSearch = body.search.smartSearch;
           if (typeof body.search.graphEnabled === 'boolean') nextSearch.graphEnabled = body.search.graphEnabled;
           if (typeof body.search.vectorEnabled === 'boolean') nextSearch.vectorEnabled = body.search.vectorEnabled;
           if (typeof body.search.vectorModel === 'string') nextSearch.vectorModel = normalizeVectorProfile(body.search.vectorModel);
+          if (typeof body.search.embeddingProvider === 'string') nextSearch.embeddingProvider = body.search.embeddingProvider.trim().toLowerCase();
+          if (typeof body.search.ollamaEmbedModel === 'string') nextSearch.ollamaEmbedModel = body.search.ollamaEmbedModel.trim().slice(0, 80);
+          if (typeof body.search.geminiEmbedModel === 'string') nextSearch.geminiEmbedModel = body.search.geminiEmbedModel.trim().slice(0, 80);
           if (typeof body.search.rerankEnabled === 'boolean') nextSearch.rerankEnabled = body.search.rerankEnabled;
+          if (typeof body.search.rerankEngine === 'string' && ['decision', 'ollama', 'llm'].includes(body.search.rerankEngine.trim().toLowerCase())) nextSearch.rerankEngine = body.search.rerankEngine.trim().toLowerCase();
         }
         const nextModules = { ...(current.modules || {}) };
         if (body.modules && typeof body.modules === 'object') {

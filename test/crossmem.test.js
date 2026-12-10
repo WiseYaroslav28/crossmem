@@ -93,6 +93,7 @@ import {
   scanProjectHistoryForSync,
   searchMedia,
   searchMemory,
+  searchMemoryEnhanced,
   setChronicleMemoryPolicy,
   syncNativeProjectsAndAutoLinks,
   unlinkProjectsManually,
@@ -105,6 +106,14 @@ import {
   testProviderConnection,
   upsertChronicleLink,
   upsertProject,
+  applyProfileToAllIdes,
+  patchIdeProfile,
+  resolveEffectiveConfig,
+  embedTextsWithOllama,
+  embedTextsWithGeminiApi,
+  syncVectorIndex,
+  searchVectorsLocal,
+  rerankSearchHits,
 } from '../src/index.js';
 import { callJsonLlm, resetMinuteLedgerForTests } from '../src/providers.js';
 import { createSidecarHandlers } from '../src/agy_sidecar.js';
@@ -6107,7 +6116,7 @@ test('v1.7.3: Per-IDE profiles isolate Codex vs AntiGravity vs Claude while pres
     patchIdeProfile('codex', {
       ui: { bookmarksEnabled: false, chatWidth: 'full', autoUpdate: false }, // autoUpdate is GLOBAL!
       modules: { quotaEnabled: false },
-      search: { rerankEnabled: true }, // search is GLOBAL!
+      search: { rerankEnabled: true, vectorModel: 'gemma-300m' }, // vectorModel is GLOBAL; rerankEnabled is PER-IDE (v1.8.0)!
     });
 
     // 3. Verify strict isolation between AGY and Codex!
@@ -6137,8 +6146,10 @@ test('v1.7.3: Per-IDE profiles isolate Codex vs AntiGravity vs Claude while pres
       assert.equal(c.chronicle.decisionCap, 8500, 'decisionCap must be global');
       assert.equal(c.chronicle.keyRotation, 'round-robin', 'keyRotation must be global');
       assert.equal(c.ui.autoUpdate, false, 'autoUpdate must be global');
-      assert.equal(c.search.rerankEnabled, true, 'search.rerankEnabled must be global');
+      assert.equal(c.search.vectorModel, 'gemma-300m', 'search.vectorModel must be global (shared PC index)');
     }
+    assert.equal(codexCfg.search.rerankEnabled, true, 'Codex search.rerankEnabled must stay true');
+    assert.equal(agyCfg.search.rerankEnabled, false, 'AGY search.rerankEnabled must stay isolated per IDE');
 
     // 5. Explicit "Apply to all IDEs" copies ONLY requested section (`chronicle`) without touching AGY's UI!
     const applied = applyProfileToAllIdes('codex', ['chronicle']);
@@ -6325,6 +6336,257 @@ test('v1.7.5: Cultural lucky version policy, dynamic MSIX alias parser, ONNX cro
     assert.ok(!uiSrc.includes("projectKey: state.projectKey || 'global-unassigned'"), 'loadChronicle must pass undefined when projectKey is not yet resolved');
   } finally {
     if (daemon) { try { await daemon.shutdown(); } catch {} }
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    if (prevNoSync === undefined) delete process.env.CROSSMEM_NO_AUTO_SYNC;
+    else process.env.CROSSMEM_NO_AUTO_SYNC = prevNoSync;
+    cleanupTmpDir(tmp);
+  }
+});
+
+test('v1.8.0 Flexible Multi-IDE Search, Per-IDE Search Profiles, Ollama/Gemini Embeddings & Offline Rerank', async () => {
+  const tmp = makeTmpDir('crossmem-v180-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  const prevNoSync = process.env.CROSSMEM_NO_AUTO_SYNC;
+  process.env.CROSSMEM_HOME = tmp;
+  process.env.CROSSMEM_NO_AUTO_SYNC = '1';
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    // 1. Per-IDE search toggle isolation + Global physical embedding model sync + applyProfileToAllIdes(['search'])
+    patchIdeProfile('codex', {
+      search: {
+        vectorEnabled: true,
+        rerankEnabled: true,
+        rerankEngine: 'ollama',
+        embeddingProvider: 'ollama',
+        ollamaEmbedModel: 'qwen3-embedding',
+      },
+    });
+    patchIdeProfile('agy', {
+      search: {
+        vectorEnabled: false,
+        rerankEnabled: false,
+        rerankEngine: 'decision',
+      },
+    });
+    const effCodex = resolveEffectiveConfig(undefined, 'codex');
+    const effAgy = resolveEffectiveConfig(undefined, 'agy');
+    assert.equal(effCodex.search.vectorEnabled, true, 'Codex profile keeps vectorEnabled=true');
+    assert.equal(effAgy.search.vectorEnabled, false, 'AGY profile keeps vectorEnabled=false independently');
+    assert.equal(effCodex.search.rerankEngine, 'ollama', 'Codex profile keeps rerankEngine=ollama');
+    assert.equal(effAgy.search.rerankEngine, 'decision', 'AGY profile keeps rerankEngine=decision independently');
+    assert.equal(effAgy.search.embeddingProvider, 'ollama', 'Global physical embeddingProvider syncs across PC');
+    assert.equal(effAgy.search.ollamaEmbedModel, 'qwen3-embedding', 'Global physical ollamaEmbedModel syncs across PC');
+
+    const applied = applyProfileToAllIdes('codex', ['search']);
+    assert.equal(applied.ok, true);
+    const effAgyAfter = resolveEffectiveConfig(undefined, 'agy');
+    assert.equal(effAgyAfter.search.vectorEnabled, true, 'applyProfileToAllIdes(search) copies vectorEnabled');
+    assert.equal(effAgyAfter.search.rerankEngine, 'ollama', 'applyProfileToAllIdes(search) copies rerankEngine');
+
+    // 2. Seed multi-IDE & multi-project chats and verify Narrow-First search (sessionUid, scope=project, multi-select sources, role)
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'proj-alpha', label: 'Alpha' });
+    upsertProject(db, { projectKey: 'proj-beta', label: 'Beta' });
+    const insSess = db.prepare(`
+      INSERT INTO sessions (session_uid, source, native_id, title, cwd, project_key, file_path, last_activity_at, turn_count, is_subagent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    `);
+    const insMsg = db.prepare(`
+      INSERT INTO messages (session_uid, turn_index, role, text, session_title, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    insSess.run('agy:chat-a1', 'agy', 'chat-a1', 'Alpha Auth Setup', 'Alpha', 'proj-alpha', path.join(tmp, 'a1.jsonl'), nowIso, 2);
+    insMsg.run('agy:chat-a1', 0, 'user', 'Configure quantumcache TTL to 900 seconds in Alpha AGY', 'Alpha Auth Setup', nowIso);
+    insMsg.run('agy:chat-a1', 1, 'assistant', 'Applied quantumcache TTL 900s in auth middleware', 'Alpha Auth Setup', nowIso);
+
+    insSess.run('codex:chat-a2', 'codex', 'chat-a2', 'Alpha Codex Worker', 'Alpha', 'proj-alpha', path.join(tmp, 'a2.jsonl'), nowIso, 1);
+    insMsg.run('codex:chat-a2', 0, 'user', 'Tune quantumcache eviction policy for Alpha Codex worker', 'Alpha Codex Worker', nowIso);
+
+    insSess.run('claude:chat-b1', 'claude', 'chat-b1', 'Beta Claude Notes', 'Beta', 'proj-beta', path.join(tmp, 'b1.jsonl'), nowIso, 1);
+    insMsg.run('claude:chat-b1', 0, 'assistant', 'Beta uses quantumcache with strict isolation', 'Beta Claude Notes', nowIso);
+
+    // Narrowest: single chat (sessionUid)
+    const cfgPlain = structuredClone(DEFAULT_CONFIG);
+    cfgPlain.search.vectorEnabled = false;
+    cfgPlain.search.rerankEnabled = false;
+    const singleChat = await searchMemoryEnhanced(db, cfgPlain, {
+      query: 'quantumcache',
+      sessionUid: 'agy:chat-a1',
+      role: 'user',
+    });
+    assert.equal(singleChat.ok, true);
+    assert.equal(singleChat.hits.length, 1);
+    assert.equal(singleChat.hits[0].sessionUid, 'agy:chat-a1');
+    assert.equal(singleChat.hits[0].role, 'user');
+
+    // Project scope + multi-IDE combination [agy, codex] excludes Beta Claude
+    const projCombo = await searchMemoryEnhanced(db, cfgPlain, {
+      query: 'quantumcache',
+      scope: 'project',
+      workspace: 'proj-alpha',
+      sources: ['agy', 'codex'],
+    });
+    assert.deepEqual(
+      [...new Set(projCombo.hits.map((h) => h.sessionUid))].sort(),
+      ['agy:chat-a1', 'codex:chat-a2']
+    );
+
+    // Multi-IDE [codex, claude] across all projects excludes AGY
+    const crossCombo = await searchMemoryEnhanced(db, cfgPlain, {
+      query: 'quantumcache',
+      scope: 'all',
+      sources: ['codex', 'claude'],
+    });
+    assert.deepEqual(
+      [...new Set(crossCombo.hits.map((h) => h.sessionUid))].sort(),
+      ['claude:chat-b1', 'codex:chat-a2']
+    );
+
+    // 3. Mocked Ollama embeddings (/api/embed + /api/embeddings fallback) + Narrow-First vector isolation
+    let ollamaCallCount = 0;
+    const mockOllamaFetch = async (url, init) => {
+      ollamaCallCount++;
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (String(url).includes('/api/embed')) {
+        const inputs = Array.isArray(body.input) ? body.input : [String(body.input || '')];
+        const vecs = inputs.map((txt) => {
+          const s = String(txt).toLowerCase();
+          if (s.includes('alpha') || s.includes('synonym-token')) return [0.98, 0.12, 0.05, 0.01];
+          if (s.includes('beta')) return [0.05, 0.98, 0.11, 0.02];
+          return [0.25, 0.25, 0.85, 0.1];
+        });
+        return { ok: true, status: 200, json: async () => ({ embeddings: vecs }), text: async () => JSON.stringify({ embeddings: vecs }) };
+      }
+      return { ok: false, status: 404, text: async () => 'not found' };
+    };
+    const embRes = await embedTextsWithOllama(['alpha doc', 'beta doc'], {
+      ollamaEmbedModel: 'bge-m3',
+      ollamaUrl: 'http://127.0.0.1:11434',
+      fetchImpl: mockOllamaFetch,
+    });
+    assert.equal(Array.isArray(embRes), true);
+    assert.equal(embRes.length, 2);
+    assert.equal(embRes[0].length, 4);
+
+    // Legacy Ollama fallback (/api/embed returns 404 -> /api/embeddings succeeds)
+    const legacyRes = await embedTextsWithOllama(['alpha fallback'], {
+      ollamaEmbedModel: 'nomic-embed-text',
+      ollamaUrl: 'http://127.0.0.1:11434',
+      fetchImpl: async (url) => {
+        if (String(url).includes('/api/embed') && !String(url).includes('/api/embeddings')) {
+          return { ok: false, status: 404, text: async () => '404' };
+        }
+        return { ok: true, status: 200, json: async () => ({ embedding: [0.9, 0.1, 0.0, 0.0] }) };
+      },
+    });
+    assert.equal(legacyRes.length, 1);
+    assert.equal(legacyRes[0].length, 4);
+
+    // Index all 3 chats with Ollama embeddings & verify Narrow-First sessionUid + projectKey vector filters!
+    const syncRes = await syncVectorIndex(db, {
+      embeddingProvider: 'ollama',
+      ollamaEmbedModel: 'bge-m3',
+      fetchImpl: mockOllamaFetch,
+    });
+    assert.equal(syncRes.ok, true);
+    assert.ok(syncRes.indexedDocs >= 3, `Expected >=3 indexed docs, got ${syncRes.indexedDocs}`);
+
+    const vecOnlyBeta = await searchVectorsLocal({
+      query: 'beta synonym',
+      embeddingProvider: 'ollama',
+      ollamaEmbedModel: 'bge-m3',
+      allowedProjectKeys: new Set(['proj-beta']),
+      fetchImpl: mockOllamaFetch,
+    });
+    assert.equal(vecOnlyBeta.ok, true);
+    assert.ok(vecOnlyBeta.results.length >= 1 && vecOnlyBeta.results.every((h) => h.sessionUid === 'claude:chat-b1'), 'Vector project filter must block Alpha hits');
+
+    const vecOnlyOneChat = await searchVectorsLocal({
+      query: 'synonym-token',
+      embeddingProvider: 'ollama',
+      ollamaEmbedModel: 'bge-m3',
+      sessionUid: 'codex:chat-a2',
+      fetchImpl: mockOllamaFetch,
+    });
+    assert.equal(vecOnlyOneChat.ok, true);
+    assert.ok(vecOnlyOneChat.results.length >= 1 && vecOnlyOneChat.results.every((h) => h.sessionUid === 'codex:chat-a2'), 'Vector sessionUid filter must isolate single chat');
+    assert.ok(ollamaCallCount > 0);
+
+    // 4. Mocked Gemini API embedding (gemini-embedding-001 batchEmbedContents)
+    const gemEmb = await embedTextsWithGeminiApi(['alpha gemini', 'beta gemini'], {
+      geminiEmbedModel: 'gemini-embedding-001',
+      providersOverride: { geminiKeys: [{ id: 'k1', label: 'Test', key: 'AIza' + 'SyFakeEmbedKeyTest12345678901234', disabled: false }] },
+      fetchImpl: async (url) => {
+        assert.ok(String(url).includes('gemini-embedding-001:batchEmbedContents'));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ embeddings: [{ values: [0.6, 0.8, 0.0, 0.0] }, { values: [0.0, 0.6, 0.8, 0.0] }] }),
+        };
+      },
+    });
+    assert.equal(gemEmb.length, 2);
+    assert.equal(gemEmb[0].length, 4);
+
+    // 5. Mocked Offline Ollama Rerank (reorders hits cleanly with zero cloud/CLI calls)
+    const cfgRerank = structuredClone(DEFAULT_CONFIG);
+    cfgRerank.search.rerankEnabled = true;
+    cfgRerank.search.rerankEngine = 'ollama';
+    cfgRerank.chronicle.model = 'qwen2.5:7b';
+    const rawHits = [
+      { sessionUid: 'agy:chat-a1', title: 'Alpha Auth', snippet: 'old auth note', score: 0.9 },
+      { sessionUid: 'codex:chat-a2', title: 'Alpha Codex Worker', snippet: 'exact eviction policy answer', score: 0.7 },
+    ];
+    const rrOut = await rerankSearchHits(cfgRerank, {
+      query: 'eviction policy',
+      hits: rawHits,
+      rerankEngine: 'ollama',
+      fetchImpl: async (url) => {
+        assert.ok(String(url).includes('/api/chat'), 'Offline Ollama rerank must call local /api/chat');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            message: { content: JSON.stringify({ scores: [1, 3] }) },
+          }),
+        };
+      },
+    });
+    assert.equal(rrOut.ok, true);
+    assert.equal(rrOut.engine, 'ollama');
+    assert.equal(rrOut.hits[0].sessionUid, 'codex:chat-a2', 'Ollama rerank should lift #2 above #1');
+    assert.equal(rrOut.hits[0].rerankScore, 3);
+
+    // 5b. API LLM Rerank works with saved Gemini key and refuses CLI-only configs (allowCli: false)
+    const cfgLlmRr = structuredClone(DEFAULT_CONFIG);
+    cfgLlmRr.chronicle.provider = 'byok-gemini';
+    cfgLlmRr.search.rerankEnabled = true;
+    cfgLlmRr.search.rerankEngine = 'llm';
+    const llmRrOut = await rerankSearchHits(cfgLlmRr, {
+      query: 'eviction policy',
+      hits: rawHits,
+      rerankEngine: 'llm',
+      providersOverride: {
+        rotation: 'failover',
+        geminiKeys: [{ id: 'k1', label: 'Test', key: 'AIza' + 'SyFakeRerankKeyTest12345678901234', disabled: false }],
+      },
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"scores":[0,3]}' }] } }] }),
+      }),
+    });
+    assert.equal(llmRrOut.ok, true);
+    assert.equal(llmRrOut.engine, 'llm');
+    assert.equal(llmRrOut.hits[0].sessionUid, 'codex:chat-a2');
+
+    // 6. SKILL.md files include Narrow-First Search Strategy instructions
+    const cmSkill = fs.readFileSync(path.resolve(__dirname, '..', 'skills', 'crossmem', 'SKILL.md'), 'utf8');
+    assert.ok(cmSkill.includes('Narrow-First'), 'CrossMem SKILL.md must document Narrow-First search strategy');
+    assert.ok(cmSkill.includes('sessionUid'), 'CrossMem SKILL.md must document single-chat sessionUid filter');
+  } finally {
+    try { db.close(); } catch {}
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
     else process.env.CROSSMEM_HOME = prevHome;
     if (prevNoSync === undefined) delete process.env.CROSSMEM_NO_AUTO_SYNC;

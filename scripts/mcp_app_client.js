@@ -106,10 +106,15 @@ const adapter = {
   savePolicy: (patch) => callTool('memory_app_settings', { action: 'policy', ...patch }),
   saveCard: (card) => callTool('memory_app_settings', { action: 'save_card', card }),
   extractChronicle: (d) => callTool('memory_app_settings', { action: 'extract_chronicle', ...d }),
-  search: ({ query, source, limit }) => callTool('memory_app_state', {
+  search: ({ query, source, sources, searchArea, sessionUid, projectKey, role, includeSubagents, limit }) => callTool('memory_app_state', {
     action: 'search',
     query,
-    ...(source ? { source } : {}),
+    ...(Array.isArray(sources) && sources.length ? { sources } : (source ? { source } : {})),
+    ...(searchArea ? { scope: searchArea } : {}),
+    ...(sessionUid ? { sessionUid } : {}),
+    ...(projectKey ? { projectKey } : {}),
+    ...(role && role !== 'all' ? { role } : {}),
+    ...(includeSubagents ? { includeSubagents: true } : {}),
     limit: limit || 18,
   }),
   getMedia: ({ query, kind, limit }) => callTool('memory_app_state', {

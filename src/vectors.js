@@ -4,8 +4,184 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { getPaths } from './config.js';
+import { getPaths, loadProvidersSafe } from './config.js';
 import { detectAntigravityFeaturesInstalled } from './setup.js';
+
+export const EMBEDDING_PROVIDERS = Object.freeze(['onnx', 'ollama', 'gemini']);
+export const DEFAULT_OLLAMA_EMBED_MODELS = Object.freeze([
+  'bge-m3',
+  'qwen3-embedding',
+  'nomic-embed-text',
+  'mxbai-embed-large',
+]);
+export const DEFAULT_GEMINI_EMBED_MODEL = 'gemini-embedding-001';
+
+export function normalizeEmbeddingProvider(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return EMBEDDING_PROVIDERS.includes(s) ? s : 'onnx';
+}
+
+export function resolveEmbeddingModelKey(opts = {}) {
+  const provider = normalizeEmbeddingProvider(opts.embeddingProvider);
+  if (provider === 'ollama') {
+    const m = String(opts.ollamaEmbedModel || 'bge-m3').trim() || 'bge-m3';
+    return { provider, modelKey: `ollama:${m}`, modelName: m, minCosine: 0.44, maxGapFromTop: 0.16 };
+  }
+  if (provider === 'gemini') {
+    const m = String(opts.geminiEmbedModel || DEFAULT_GEMINI_EMBED_MODEL).trim() || DEFAULT_GEMINI_EMBED_MODEL;
+    return { provider, modelKey: `gemini:${m}`, modelName: m, minCosine: 0.50, maxGapFromTop: 0.16 };
+  }
+  const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
+  const prof = VECTOR_PROFILES[pid];
+  return { provider: 'onnx', modelKey: pid, modelName: pid, minCosine: prof.minCosine, maxGapFromTop: prof.maxGapFromTop };
+}
+
+function l2NormalizeFloat32(arr) {
+  const out = new Float32Array(arr.length);
+  let sumSq = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const v = Number(arr[i]) || 0;
+    out[i] = v;
+    sumSq += v * v;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (norm > 1e-8) {
+    for (let i = 0; i < out.length; i++) out[i] /= norm;
+  }
+  return out;
+}
+
+function resolveOllamaBaseUrl(opts = {}) {
+  const prov = opts.providersOverride || loadProvidersSafe();
+  const raw = String(opts.ollamaUrl || prov?.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').trim();
+  return (raw || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+}
+
+function pickActiveGeminiKeyForEmbed(opts = {}) {
+  const prov = opts.providersOverride || loadProvidersSafe();
+  const keys = (Array.isArray(prov?.geminiKeys) ? prov.geminiKeys : []).filter(
+    (k) => k?.key && !k.disabled && !(k.cooldownUntil && Date.now() < k.cooldownUntil)
+  );
+  if (keys.length > 0) return String(keys[0].key).trim();
+  const envKey = String(process.env.GEMINI_API_KEY || '').trim();
+  return envKey;
+}
+
+/**
+ * Generates L2-normalized float32 embeddings via local Ollama (`/api/embed`, with fallback to `/api/embeddings`).
+ */
+export async function embedTextsWithOllama(texts, opts = {}) {
+  const list = Array.isArray(texts) ? texts : [String(texts || '')];
+  if (!list.length) return [];
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  const baseUrl = resolveOllamaBaseUrl(opts);
+  const model = String(opts.ollamaEmbedModel || 'bge-m3').trim() || 'bge-m3';
+  const timeoutMs = Math.max(2000, Number(opts.timeoutMs || 25_000));
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetchFn(`${baseUrl}/api/embed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, input: list }),
+      signal: ctrl.signal,
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const vecs = Array.isArray(j?.embeddings) ? j.embeddings : (Array.isArray(j?.embedding) ? [j.embedding] : []);
+      if (vecs.length === list.length) {
+        return vecs.map(l2NormalizeFloat32);
+      }
+    }
+    // Older Ollama fallback: single-text /api/embeddings
+    const out = [];
+    for (const txt of list) {
+      const r2 = await fetchFn(`${baseUrl}/api/embeddings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, prompt: txt }),
+        signal: ctrl.signal,
+      });
+      if (!r2.ok) {
+        const errBody = await r2.text().catch(() => '');
+        throw new Error(`Ollama embed HTTP ${r2.status}: ${errBody.slice(0, 140)}`);
+      }
+      const j2 = await r2.json();
+      if (!Array.isArray(j2?.embedding)) throw new Error(`Ollama returned no embedding for model "${model}"`);
+      out.push(l2NormalizeFloat32(j2.embedding));
+    }
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Generates L2-normalized 768-dim float32 embeddings via Google Gemini Embedding API (`gemini-embedding-001`).
+ */
+export async function embedTextsWithGeminiApi(texts, opts = {}) {
+  const list = Array.isArray(texts) ? texts : [String(texts || '')];
+  if (!list.length) return [];
+  const apiKey = pickActiveGeminiKeyForEmbed(opts);
+  if (!apiKey) throw new Error('Gemini API key is required for Gemini Embeddings.');
+  const fetchFn = opts.fetchImpl || globalThis.fetch;
+  const model = String(opts.geminiEmbedModel || DEFAULT_GEMINI_EMBED_MODEL).trim() || DEFAULT_GEMINI_EMBED_MODEL;
+  const taskType = opts.taskType === 'RETRIEVAL_QUERY' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT';
+  const outputDimensionality = Math.max(256, Math.min(3072, Number(opts.outputDimensionality || 768)));
+  const timeoutMs = Math.max(2000, Number(opts.timeoutMs || 25_000));
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    if (list.length === 1) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(apiKey)}`;
+      const r = await fetchFn(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: `models/${model}`,
+          content: { parts: [{ text: list[0] }] },
+          taskType,
+          outputDimensionality,
+        }),
+        signal: ctrl.signal,
+      });
+      if (!r.ok) {
+        const errTxt = await r.text().catch(() => '');
+        throw new Error(`Gemini Embed HTTP ${r.status}: ${errTxt.slice(0, 160)}`);
+      }
+      const j = await r.json();
+      const vals = j?.embedding?.values;
+      if (!Array.isArray(vals) || !vals.length) throw new Error('Gemini Embed returned empty vector');
+      return [l2NormalizeFloat32(vals)];
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`;
+    const requests = list.map((t) => ({
+      model: `models/${model}`,
+      content: { parts: [{ text: t }] },
+      taskType,
+      outputDimensionality,
+    }));
+    const r = await fetchFn(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests }),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) {
+      const errTxt = await r.text().catch(() => '');
+      throw new Error(`Gemini BatchEmbed HTTP ${r.status}: ${errTxt.slice(0, 160)}`);
+    }
+    const j = await r.json();
+    const embs = Array.isArray(j?.embeddings) ? j.embeddings : [];
+    if (embs.length !== list.length) throw new Error('Gemini BatchEmbed vector count mismatch');
+    return embs.map((e) => l2NormalizeFloat32(e?.values || []));
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const IDLE_DISPOSE_MS = 3 * 60 * 1000;
 const ONNX_LOCK_STALE_MS = 30 * 60 * 1000;
@@ -386,10 +562,13 @@ export function getVectorStatus(opts = {}) {
   const { vectorsDbPath } = getPaths();
   const vDbPath = opts.vectorsDbPath || vectorsDbPath;
   const { runtimeDir, sharedWithAgy } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const embSpec = resolveEmbeddingModelKey(opts);
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
   const rtInstalled = isVectorRuntimeInstalled(runtimeDir);
-  const modelCached = rtInstalled && isModelCachedLocally(runtimeDir, pid);
-  const indexedDocs = countIndexedDocs(vDbPath, pid);
+  const modelCached = embSpec.provider === 'onnx'
+    ? (rtInstalled && isModelCachedLocally(runtimeDir, pid))
+    : (embSpec.provider === 'gemini' ? Boolean(pickActiveGeminiKeyForEmbed(opts)) : true);
+  const indexedDocs = countIndexedDocs(vDbPath, embSpec.modelKey);
   const busy = Boolean(__installPromise || __indexPromise);
   let phase = runtimeState.phase;
   if (!busy) {
@@ -408,6 +587,11 @@ export function getVectorStatus(opts = {}) {
     phase,
     busy,
     externalLock: getOnnxIndexLockStatus(),
+    embeddingProvider: embSpec.provider,
+    activeModelKey: embSpec.modelKey,
+    ollamaEmbedModel: String(opts.ollamaEmbedModel || 'bge-m3'),
+    geminiEmbedModel: String(opts.geminiEmbedModel || DEFAULT_GEMINI_EMBED_MODEL),
+    geminiKeyReady: Boolean(pickActiveGeminiKeyForEmbed(opts)),
     modelProfile: pid,
     runtimeInstalled: rtInstalled,
     modelCached,
@@ -434,8 +618,10 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
   const { vectorsDbPath } = getPaths();
   const vDbPath = opts.vectorsDbPath || vectorsDbPath;
   const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const embSpec = resolveEmbeddingModelKey(opts);
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
   const prof = VECTOR_PROFILES[pid];
+  const modelId = embSpec.modelKey;
   const maxSessions = Math.max(20, Math.min(2500, Number(opts.maxSessions || 900)));
 
   runtimeState.activeProfile = pid;
@@ -449,12 +635,12 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
     let onnxLock = null;
     try {
       onnxLock = await acquireOnnxIndexLock('crossmem', {
-        modelProfile: pid,
+        modelProfile: modelId,
         lockWaitMs: opts.lockWaitMs ?? 90_000,
         checkAbort: () => runtimeState.abortRequested,
       });
       if (!onnxLock.acquired) {
-        runtimeState.phase = countIndexedDocs(vDbPath, pid) > 0 ? 'ready' : 'idle';
+        runtimeState.phase = countIndexedDocs(vDbPath, modelId) > 0 ? 'ready' : 'idle';
         return {
           ok: false,
           deferred: Boolean(onnxLock.deferred),
@@ -464,7 +650,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
           elapsedMs: Date.now() - t0,
         };
       }
-      const extractor = await ensurePipelineLoaded(runtimeDir, pid);
+      const extractor = embSpec.provider === 'onnx' ? await ensurePipelineLoaded(runtimeDir, pid) : null;
       vDb = openVectorsDb(vDbPath, false);
 
       // Select newest meaningful sessions across AntiGravity, Codex, and Claude
@@ -477,7 +663,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
       `).all(maxSessions);
 
       const existingMap = new Map();
-      for (const r of vDb.prepare('SELECT doc_id, content_hash FROM vector_docs WHERE model_id = ?').all(pid)) {
+      for (const r of vDb.prepare('SELECT doc_id, content_hash FROM vector_docs WHERE model_id = ?').all(modelId)) {
         existingMap.set(r.doc_id, r.content_hash);
       }
 
@@ -538,26 +724,52 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
       `);
 
       let added = 0;
-      for (let i = 0; i < toEmbed.length; i++) {
-        if (runtimeState.abortRequested) break;
-        const doc = toEmbed[i];
-        const out = await extractor(prof.formatDoc(doc.title, doc.body), { pooling: 'mean', normalize: true, truncation: true });
-        const vecBuf = float32ToInt16Buf(out.data);
-        upsert.run(
-          doc.docId, pid, doc.sessionUid, doc.source, doc.projectKey, doc.turnIndex,
-          doc.role, doc.title, doc.updatedAt, doc.isSubagent, doc.snippet, doc.hash,
-          out.data.length, vecBuf
-        );
-        added++;
-        runtimeState.indexedDocs = alreadyCount + added;
-        runtimeState.indexPct = runtimeState.totalDocs > 0 ? Math.min(100, Math.round((runtimeState.indexedDocs / runtimeState.totalDocs) * 100)) : 100;
-        if (i % 4 === 3) await new Promise((r) => setTimeout(r, Number(opts.yieldMs ?? 15)));
+      if (embSpec.provider === 'onnx') {
+        for (let i = 0; i < toEmbed.length; i++) {
+          if (runtimeState.abortRequested) break;
+          const doc = toEmbed[i];
+          const out = await extractor(prof.formatDoc(doc.title, doc.body), { pooling: 'mean', normalize: true, truncation: true });
+          const vecBuf = float32ToInt16Buf(out.data);
+          upsert.run(
+            doc.docId, modelId, doc.sessionUid, doc.source, doc.projectKey, doc.turnIndex,
+            doc.role, doc.title, doc.updatedAt, doc.isSubagent, doc.snippet, doc.hash,
+            out.data.length, vecBuf
+          );
+          added++;
+          runtimeState.indexedDocs = alreadyCount + added;
+          runtimeState.indexPct = runtimeState.totalDocs > 0 ? Math.min(100, Math.round((runtimeState.indexedDocs / runtimeState.totalDocs) * 100)) : 100;
+          if (i % 4 === 3) await new Promise((r) => setTimeout(r, Number(opts.yieldMs ?? 15)));
+        }
+      } else {
+        const batchSize = embSpec.provider === 'gemini' ? 16 : 8;
+        for (let i = 0; i < toEmbed.length; i += batchSize) {
+          if (runtimeState.abortRequested) break;
+          const slice = toEmbed.slice(i, i + batchSize);
+          const inputs = slice.map((d) => `${d.title ? d.title + '. ' : ''}${d.body}`);
+          const vecs = embSpec.provider === 'ollama'
+            ? await embedTextsWithOllama(inputs, opts)
+            : await embedTextsWithGeminiApi(inputs, { ...opts, taskType: 'RETRIEVAL_DOCUMENT' });
+          for (let j = 0; j < slice.length; j++) {
+            const doc = slice[j];
+            const vFloat = vecs[j];
+            if (!vFloat || !vFloat.length) continue;
+            upsert.run(
+              doc.docId, modelId, doc.sessionUid, doc.source, doc.projectKey, doc.turnIndex,
+              doc.role, doc.title, doc.updatedAt, doc.isSubagent, doc.snippet, doc.hash,
+              vFloat.length, float32ToInt16Buf(vFloat)
+            );
+            added++;
+          }
+          runtimeState.indexedDocs = alreadyCount + added;
+          runtimeState.indexPct = runtimeState.totalDocs > 0 ? Math.min(100, Math.round((runtimeState.indexedDocs / runtimeState.totalDocs) * 100)) : 100;
+          if (i + batchSize < toEmbed.length) await new Promise((r) => setTimeout(r, Number(opts.yieldMs ?? 20)));
+        }
       }
 
       invalidateVectorCache();
       runtimeState.lastSyncAt = Date.now();
       runtimeState.phase = runtimeState.indexedDocs > 0 ? 'ready' : 'idle';
-      return { ok: true, modelProfile: pid, added, indexedDocs: runtimeState.indexedDocs, elapsedMs: Date.now() - t0 };
+      return { ok: true, embeddingProvider: embSpec.provider, modelProfile: pid, modelId, added, indexedDocs: runtimeState.indexedDocs, elapsedMs: Date.now() - t0 };
     } catch (err) {
       runtimeState.lastError = String(err?.message || err);
       runtimeState.phase = 'error';
@@ -573,6 +785,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
 }
 
 export function startVectorInstallAndIndex(crossmemDb, opts = {}) {
+  const embSpec = resolveEmbeddingModelKey(opts);
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
   const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
   runtimeState.lastError = null;
@@ -582,18 +795,20 @@ export function startVectorInstallAndIndex(crossmemDb, opts = {}) {
   __installPromise = (async () => {
     try {
       runtimeState.abortRequested = false;
-      if (!isVectorRuntimeInstalled(runtimeDir)) {
-        runtimeState.phase = 'installing_runtime';
-        runtimeState.downloadPct = 0;
-        runtimeState.downloadFile = '@huggingface/transformers';
-        await installRuntimePackage(runtimeDir);
+      if (embSpec.provider === 'onnx') {
+        if (!isVectorRuntimeInstalled(runtimeDir)) {
+          runtimeState.phase = 'installing_runtime';
+          runtimeState.downloadPct = 0;
+          runtimeState.downloadFile = '@huggingface/transformers';
+          await installRuntimePackage(runtimeDir);
+        }
+        runtimeState.phase = 'downloading_model';
+        runtimeState.downloadPct = isModelCachedLocally(runtimeDir, pid) ? 100 : 0;
+        await ensurePipelineLoaded(runtimeDir, pid);
+        runtimeState.downloadPct = 100;
       }
-      runtimeState.phase = 'downloading_model';
-      runtimeState.downloadPct = isModelCachedLocally(runtimeDir, pid) ? 100 : 0;
-      await ensurePipelineLoaded(runtimeDir, pid);
-      runtimeState.downloadPct = 100;
       const res = await syncVectorIndex(crossmemDb, { ...opts, modelProfile: pid, runtimeDir });
-      return { ok: Boolean(res?.ok), modelProfile: pid, indexedDocs: res?.indexedDocs || 0, error: res?.error || '' };
+      return { ok: Boolean(res?.ok), embeddingProvider: embSpec.provider, modelProfile: pid, modelId: embSpec.modelKey, indexedDocs: res?.indexedDocs || 0, error: res?.error || '' };
     } catch (err) {
       runtimeState.lastError = String(err?.message || err);
       runtimeState.phase = 'error';
@@ -651,22 +866,43 @@ export async function searchVectorsLocal(opts = {}) {
   const { vectorsDbPath } = getPaths();
   const vDbPath = opts.vectorsDbPath || vectorsDbPath;
   const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const embSpec = resolveEmbeddingModelKey(opts);
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
   const prof = VECTOR_PROFILES[pid];
   const limit = Math.max(1, Math.min(30, Number(opts.limit || 12)));
 
-  if (!query || !isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid) || !fs.existsSync(vDbPath)) {
+  if (!query || !fs.existsSync(vDbPath)) {
     return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
   }
-  const rows = loadVectorCache(vDbPath, pid);
+  if (embSpec.provider === 'onnx' && (!isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid))) {
+    return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
+  }
+  const rows = loadVectorCache(vDbPath, embSpec.modelKey);
   if (!rows.length) return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
 
   try {
-    const extractor = await ensurePipelineLoaded(runtimeDir, pid);
-    const out = await extractor(prof.formatQuery(query), { pooling: 'mean', normalize: true, truncation: true });
-    const qFloat = out.data;
+    let qFloat = null;
+    if (embSpec.provider === 'onnx') {
+      const extractor = await ensurePipelineLoaded(runtimeDir, pid);
+      const out = await extractor(prof.formatQuery(query), { pooling: 'mean', normalize: true, truncation: true });
+      qFloat = out.data;
+    } else if (embSpec.provider === 'ollama') {
+      const vecs = await embedTextsWithOllama([query], opts);
+      qFloat = vecs[0] || null;
+    } else if (embSpec.provider === 'gemini') {
+      const vecs = await embedTextsWithGeminiApi([query], { ...opts, taskType: 'RETRIEVAL_QUERY' });
+      qFloat = vecs[0] || null;
+    }
+    if (!qFloat || !qFloat.length) {
+      return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
+    }
     const dim = qFloat.length;
     const allowedSources = opts.allowedSources instanceof Set ? opts.allowedSources : null;
+    const allowedProjectKeys = opts.allowedProjectKeys instanceof Set && opts.allowedProjectKeys.size > 0
+      ? opts.allowedProjectKeys
+      : null;
+    const sessionUidFilter = String(opts.sessionUid || '').trim();
+    const roleFilter = opts.role && opts.role !== 'all' ? String(opts.role).trim() : '';
     const includeSubagents = Boolean(opts.includeSubagents);
     const invScale = 1 / 32767;
 
@@ -674,22 +910,25 @@ export async function searchVectorsLocal(opts = {}) {
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (r.dim !== dim) continue;
+      if (sessionUidFilter && r.sessionUid !== sessionUidFilter) continue;
       if (allowedSources && !allowedSources.has(r.source)) continue;
+      if (allowedProjectKeys && !allowedProjectKeys.has(r.projectKey)) continue;
+      if (roleFilter && r.role !== roleFilter) continue;
       if (!includeSubagents && r.isSubagent) continue;
       let dot = 0;
       const v = r.vec;
       for (let k = 0; k < dim; k++) dot += qFloat[k] * v[k];
       const cosine = dot * invScale;
-      if (cosine >= prof.minCosine) scored.push({ cosine, row: r });
+      if (cosine >= embSpec.minCosine) scored.push({ cosine, row: r });
     }
     scored.sort((a, b) => b.cosine - a.cosine);
     const topCos = scored[0]?.cosine || 0;
-    const floor = Math.max(prof.minCosine, topCos - prof.maxGapFromTop);
+    const floor = Math.max(embSpec.minCosine, topCos - embSpec.maxGapFromTop);
     const seen = new Set();
     const results = [];
     for (const s of scored) {
       if (s.cosine < floor) break;
-      if (seen.has(s.row.sessionUid)) continue;
+      if (!sessionUidFilter && seen.has(s.row.sessionUid)) continue;
       seen.add(s.row.sessionUid);
       results.push({
         sessionUid: s.row.sessionUid,
@@ -705,10 +944,11 @@ export async function searchVectorsLocal(opts = {}) {
         score: Number(s.cosine.toFixed(3)),
         cosine: Number(s.cosine.toFixed(4)),
         semanticBoost: true,
+        embeddingProvider: embSpec.provider,
       });
       if (results.length >= limit) break;
     }
-    return { ok: true, available: true, modelProfile: pid, indexedDocs: rows.length, results, elapsedMs: Date.now() - t0 };
+    return { ok: true, available: true, embeddingProvider: embSpec.provider, modelProfile: pid, modelId: embSpec.modelKey, indexedDocs: rows.length, results, elapsedMs: Date.now() - t0 };
   } catch (err) {
     return { ok: false, available: false, error: String(err?.message || err), results: [], elapsedMs: Date.now() - t0 };
   }

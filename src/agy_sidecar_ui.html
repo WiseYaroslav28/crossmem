@@ -68,9 +68,15 @@
     assignProject: (d) => api('/api/chronicle/assign-project', 'POST', withConv(d)),
     linkProject: (d) => api('/api/chronicle/project-link', 'POST', d),
     migrateProject: (d) => api('/api/chronicle/migrate-project', 'POST', withConv(d)),
-    search: ({ query, source, limit }) => {
+    search: ({ query, source, sources, searchArea, sessionUid, projectKey, role, includeSubagents, limit }) => {
       const p = new URLSearchParams({ q: query || '', limit: String(limit || 18) });
-      if (source) p.set('source', source);
+      if (Array.isArray(sources) && sources.length) p.set('sources', sources.join(','));
+      else if (source) p.set('source', source);
+      if (searchArea) p.set('scope', searchArea);
+      if (sessionUid) p.set('sessionUid', sessionUid);
+      if (projectKey) p.set('workspace', projectKey);
+      if (role && role !== 'all') p.set('role', role);
+      if (includeSubagents) p.set('subagents', '1');
       return api('/api/search?' + p.toString());
     },
     getMedia: ({ query, kind, limit }) => {

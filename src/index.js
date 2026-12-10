@@ -112,8 +112,10 @@ export {
   importKeysFromToolkit,
   listOllamaModels,
   maskApiKey,
+  normalizeRerankEngine,
   normalizeRoutingConfig,
   refinePreTurnRadarWithDecisions,
+  rerankSearchHits,
   rerankSearchHitsWithDecisions,
   resolveTaskEngineChain,
   runAsyncCrystallizer,
@@ -134,7 +136,7 @@ export {
   startProjectHistorySyncJob,
 } from './history_sync.js';
 export { countRedactions, redactText, sanitizeGitRemote } from './redactor.js';
-export { readSessionTurns, searchMemory } from './search.js';
+export { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
 export {
   configureAntigravityRadarHook,
   configureDesktopApps,
@@ -165,9 +167,18 @@ export {
 } from './codex_launcher.js';
 export {
   acquireOnnxIndexLock,
+  DEFAULT_GEMINI_EMBED_MODEL,
+  DEFAULT_OLLAMA_EMBED_MODELS,
   disposeLoadedPipeline,
+  embedTextsWithGeminiApi,
+  embedTextsWithOllama,
   getOnnxIndexLockStatus,
+  getVectorStatus,
+  normalizeEmbeddingProvider,
   releaseOnnxIndexLock,
+  resolveEmbeddingModelKey,
+  searchVectorsLocal,
+  syncVectorIndex,
 } from './vectors.js';
 export { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 export { readCodexLiveQuota } from './quota.js';

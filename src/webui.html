@@ -45,9 +45,15 @@
     assignProject: (d) => api('/api/chronicle/assign-project', 'POST', d),
     linkProject: (d) => api('/api/chronicle/project-link', 'POST', d),
     migrateProject: (d) => api('/api/chronicle/migrate-project', 'POST', d),
-    search: ({ query, source, limit }) => {
+    search: ({ query, source, sources, searchArea, sessionUid, projectKey, role, includeSubagents, limit }) => {
       const p = new URLSearchParams({ q: query || '', limit: String(limit || 18) });
-      if (source) p.set('sources', source);
+      if (Array.isArray(sources) && sources.length) p.set('sources', sources.join(','));
+      else if (source) p.set('sources', source);
+      if (searchArea) p.set('scope', searchArea);
+      if (sessionUid) p.set('sessionUid', sessionUid);
+      if (projectKey) p.set('workspace', projectKey);
+      if (role && role !== 'all') p.set('role', role);
+      if (includeSubagents) p.set('subagents', '1');
       return api('/api/search?' + p.toString());
     },
     getMedia: ({ query, kind, limit }) => {
@@ -61,7 +67,7 @@
       const body = {};
       if (patch.enabledSources) body.enabledSources = patch.enabledSources;
       if (typeof patch.strictWorkspace === 'boolean') body.strictWorkspace = patch.strictWorkspace;
-      for (const sk of ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled']) {
+      for (const sk of ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'embeddingProvider', 'ollamaEmbedModel', 'geminiEmbedModel', 'rerankEnabled', 'rerankEngine']) {
         if (patch[sk] !== undefined) body[sk] = patch[sk];
       }
       if (patch.modules && typeof patch.modules === 'object') body.modules = patch.modules;
@@ -72,7 +78,15 @@
       if (Object.keys(ch).length) body.chronicle = ch;
       return api('/api/config', 'POST', body);
     },
-    getVectorStatus: (d) => api('/api/vectors/status' + (d?.modelProfile ? ('?model=' + encodeURIComponent(d.modelProfile)) : '')),
+    getVectorStatus: (d) => {
+      const p = new URLSearchParams();
+      if (d?.embeddingProvider) p.set('provider', d.embeddingProvider);
+      if (d?.modelProfile) p.set('model', d.modelProfile);
+      if (d?.ollamaEmbedModel) p.set('ollamaModel', d.ollamaEmbedModel);
+      if (d?.geminiEmbedModel) p.set('geminiModel', d.geminiEmbedModel);
+      const qs = p.toString();
+      return api('/api/vectors/status' + (qs ? '?' + qs : ''));
+    },
     vectorInstall: (d) => api('/api/vectors/install', 'POST', d || {}),
     vectorSync: (d) => api('/api/vectors/sync', 'POST', d || {}),
     vectorUninstall: () => api('/api/vectors/uninstall', 'POST', {}),

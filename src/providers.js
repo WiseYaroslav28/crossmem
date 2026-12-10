@@ -2043,10 +2043,118 @@ export async function rerankSearchHitsWithDecisions(cfg, opts = {}) {
 
   return {
     ok: true,
+    engine: 'decision',
     hits: scored.map((s) => s.item).concat(tail).slice(0, limit),
     elapsedMs: dec.elapsedMs,
     tokensUsed: Number(dec.usage?.total_input_tokens || 0),
     keyUsed: dec.keyUsed,
+  };
+}
+
+export function normalizeRerankEngine(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return ['decision', 'ollama', 'llm'].includes(s) ? s : 'decision';
+}
+
+/**
+ * Pluggable top-12 search reranker supporting:
+ * - `'decision'` : 0-output-token `gemini-decision-1` (~300ms, default)
+ * - `'ollama'`   : 100% offline local Ollama `/api/chat` JSON relevance scorer
+ * - `'llm'`      : fast configured API LLM (never CLI runners, so search stays fast & never burns 5h/1w CLI quotas)
+ */
+export async function rerankSearchHits(cfg, opts = {}) {
+  const engine = normalizeRerankEngine(opts.rerankEngine || cfg?.search?.rerankEngine);
+  if (engine === 'decision') {
+    return rerankSearchHitsWithDecisions(cfg, opts);
+  }
+  const query = String(opts.query || '').trim();
+  const hits = Array.isArray(opts.hits) ? opts.hits : [];
+  const maxCandidates = Math.max(2, Math.min(12, Number(opts.maxCandidates || 12)));
+  const limit = Math.max(1, Math.min(50, Number(opts.limit || hits.length)));
+  if (!query || hits.length < 2) {
+    return { ok: false, engine, skipped: 'too_few_candidates', hits };
+  }
+
+  const head = hits.slice(0, maxCandidates);
+  const tail = hits.slice(maxCandidates);
+  const t0 = Date.now();
+  const candidateLines = head.map((h, i) => {
+    const snip = String(h.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    return `[${i}] (${h.source || 'mem'}) ${String(h.title || '').slice(0, 72)} — ${snip}`;
+  }).join('\n');
+
+  const sysPrompt = 'You are a precise search relevance reranker. Score each numbered candidate from 0 (irrelevant) to 3 (direct answer) for the query. Return ONLY strict JSON: {"scores":[...]} with exactly one number per candidate in index order.';
+  const userPrompt = `Query: ${query}\n\nCandidates (${head.length}):\n${candidateLines}\n\nReturn JSON {"scores":[${head.map(() => '0').join(',')}]} with scores 0..3:`;
+
+  let scores = null;
+  if (engine === 'ollama') {
+    const prov = opts.providersOverride || loadProvidersSafe();
+    const baseUrl = String(opts.ollamaUrl || prov?.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+    const model = String(opts.ollamaModel || cfg?.chronicle?.liveModel || cfg?.chronicle?.model || '').trim();
+    const chosenModel = (model && model !== 'auto') ? model : 'qwen2.5:7b';
+    const fetchFn = opts.fetchImpl || globalThis.fetch;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs || 7000));
+    try {
+      const r = await fetchFn(`${baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: chosenModel,
+          stream: false,
+          format: 'json',
+          options: { temperature: 0 },
+          messages: [
+            { role: 'system', content: sysPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      if (!r.ok) return { ok: false, engine, skipped: `ollama_http_${r.status}`, hits };
+      const j = await r.json();
+      const rawTxt = String(j?.message?.content || '').trim();
+      const parsed = JSON.parse(rawTxt.replace(/^```json\s*|\s*```$/g, ''));
+      if (Array.isArray(parsed?.scores)) scores = parsed.scores;
+    } catch (err) {
+      return { ok: false, engine, skipped: 'ollama_error', error: String(err?.message || err), hits };
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    // 'llm': fast API LLM only (never slow CLI runners)
+    try {
+      const r = await callJsonLlm(cfg, sysPrompt, userPrompt, Number(opts.timeoutMs || 7000), {
+        task: 'search:rerank',
+        cascadeKind: 'text',
+        allowCli: false,
+        fetchImpl: opts.fetchImpl,
+        providersOverride: opts.providersOverride,
+      });
+      if (r?.ok && Array.isArray(r.json?.scores)) scores = r.json.scores;
+      else return { ok: false, engine, skipped: r?.code || 'llm_error', error: r?.error, hits };
+    } catch (err) {
+      return { ok: false, engine, skipped: 'llm_error', error: String(err?.message || err), hits };
+    }
+  }
+
+  if (!Array.isArray(scores) || scores.length === 0) {
+    return { ok: false, engine, skipped: 'invalid_scores', hits };
+  }
+  const scored = head.map((item, idx) => {
+    const rawScore = Math.max(0, Math.min(3, Number(scores[idx] ?? 0) || 0));
+    const tiebreak = (1 - idx / (head.length + 5)) * 0.14;
+    return {
+      item: { ...item, rerankScore: Number(rawScore.toFixed(2)), rerankEngine: engine },
+      blended: rawScore + tiebreak,
+    };
+  });
+  scored.sort((a, b) => b.blended - a.blended);
+  return {
+    ok: true,
+    engine,
+    hits: scored.map((s) => s.item).concat(tail).slice(0, limit),
+    elapsedMs: Date.now() - t0,
   };
 }
 
