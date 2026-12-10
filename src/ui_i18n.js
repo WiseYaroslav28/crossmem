@@ -3,7 +3,7 @@
 
 export const CROSSMEM_WHATS_NEW_VERSION = '1.7.0';
 export const CROSSMEM_SPOTLIGHT_ID = '2026-12-crossmem-v17';
-export const CROSSMEM_SPOTLIGHT_AUTO_POPUP = false; // Enable ONLY on curated Stable major spotlights; manual ✨ button always works!
+export const CROSSMEM_SPOTLIGHT_AUTO_POPUP = true; // Curated Stable v1.7.0 major spotlight (suppressed <24h & on betas)
 export const CROSSMEM_SPOTLIGHT_MIN_AGE_MS = 24 * 60 * 60 * 1000; // Never auto-pop on Day-0 fresh installs (< 24h)
 export const CROSSMEM_STAR_MIN_AGE_MS = 72 * 60 * 60 * 1000; // 3 days (72 hours)
 
