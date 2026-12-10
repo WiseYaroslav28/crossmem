@@ -7,6 +7,7 @@ import { discoverSourceLocations, loadConfig } from './config.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLED_SKILL_DIR = path.resolve(__dirname, '..', 'skills', 'crossmem');
 const BUNDLED_SKILL_PATH = path.join(BUNDLED_SKILL_DIR, 'SKILL.md');
+const BUNDLED_REFS_DIR = path.join(BUNDLED_SKILL_DIR, 'references');
 const BUNDLED_PROMPT_PATH = path.join(BUNDLED_SKILL_DIR, 'prompts', 'crossmem.md');
 
 function syncExactFile(srcPath, destPath, dryRun = false) {
@@ -21,13 +22,34 @@ function syncExactFile(srcPath, destPath, dryRun = false) {
   return { installed: true, changed: true, path: destPath };
 }
 
+function syncReferencesDir(destRefsDir, dryRun = false) {
+  if (!fs.existsSync(BUNDLED_REFS_DIR)) return { installed: false, changed: false, files: [] };
+  const entries = fs.readdirSync(BUNDLED_REFS_DIR, { withFileTypes: true })
+    .filter((d) => d.isFile() && /\.(md|txt|json)$/i.test(d.name));
+  const files = [];
+  let changed = false;
+  for (const ent of entries) {
+    const res = syncExactFile(path.join(BUNDLED_REFS_DIR, ent.name), path.join(destRefsDir, ent.name), dryRun);
+    if (res.changed) changed = true;
+    files.push(res);
+  }
+  return { installed: files.length > 0, changed, count: files.length, files };
+}
+
 function syncSkillFile(destSkillPath, dryRun = false) {
-  return syncExactFile(BUNDLED_SKILL_PATH, destSkillPath, dryRun);
+  const main = syncExactFile(BUNDLED_SKILL_PATH, destSkillPath, dryRun);
+  const refs = syncReferencesDir(path.join(path.dirname(destSkillPath), 'references'), dryRun);
+  return {
+    ...main,
+    changed: Boolean(main.changed || refs.changed),
+    referencesCount: refs.count || 0,
+  };
 }
 
 function syncCodexSkillBundle(codexHome, dryRun = false) {
   const destDir = path.join(codexHome, 'skills', 'crossmem');
   const main = syncExactFile(BUNDLED_SKILL_PATH, path.join(destDir, 'SKILL.md'), dryRun);
+  const refs = syncReferencesDir(path.join(destDir, 'references'), dryRun);
   const agentYaml = syncExactFile(
     path.join(BUNDLED_SKILL_DIR, 'agents', 'openai.yaml'),
     path.join(destDir, 'agents', 'openai.yaml'),
@@ -50,10 +72,39 @@ function syncCodexSkillBundle(codexHome, dryRun = false) {
   );
   return {
     ...main,
-    changed: Boolean(main.changed || agentYaml.changed || iconSm.changed || iconLg.changed || slashPrompt.changed),
+    changed: Boolean(main.changed || refs.changed || agentYaml.changed || iconSm.changed || iconLg.changed || slashPrompt.changed),
+    referencesCount: refs.count || 0,
     codexAgentCard: agentYaml,
     slashPrompt,
   };
+}
+
+/**
+ * Lightweight idempotent skill refresher (SKILL.md + lazy references/*.md + slash prompts)
+ * for all already-installed IDEs (AntiGravity, Codex, Claude). Never modifies MCP configs.
+ */
+export function syncBundledCrossmemSkills(opts = {}) {
+  const cfg = opts.cfg || loadConfig();
+  const dryRun = Boolean(opts.dryRun);
+  const loc = discoverSourceLocations(cfg);
+  const home = opts.homeDir || os.homedir();
+  const out = { ok: true, dryRun, synced: {} };
+
+  const agySkillsRoot = path.join(home, '.gemini', 'config', 'skills');
+  if (opts.forceAll || loc.agy.exists || fs.existsSync(path.join(home, '.gemini', 'config'))) {
+    out.synced.antigravity = syncSkillFile(path.join(agySkillsRoot, 'crossmem', 'SKILL.md'), dryRun);
+  }
+  const codexHome = opts.codexHome || loc.codex.home;
+  if (codexHome && (opts.forceAll || loc.codex.exists || fs.existsSync(codexHome))) {
+    out.synced.codex = syncCodexSkillBundle(codexHome, dryRun);
+  }
+  const claudeDir = opts.claudeConfigDir || loc.claude.configDir;
+  if (claudeDir && (opts.forceAll || fs.existsSync(claudeDir))) {
+    const sk = syncSkillFile(path.join(claudeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+    const cmd = syncExactFile(BUNDLED_PROMPT_PATH, path.join(claudeDir, 'commands', 'crossmem.md'), dryRun);
+    out.synced.claude = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
+  }
+  return out;
 }
 
 function backupFile(filePath) {

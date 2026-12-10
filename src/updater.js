@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildActiveWindowSkeleton } from './compact.js';
-import { loadConfig, saveConfig } from './config.js';
+import { loadConfig } from './config.js';
 import { readLiveCodexThreads, readRolloutLastTokenUsage } from './hud.js';
+import { syncBundledCrossmemSkills } from './setup.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -166,6 +167,7 @@ export async function applyCrossmemUpdate(cfg = null, opts = {}) {
       }
       await execFileAsync('git', ['-C', REPO_ROOT, 'fetch', 'origin', branch, '--tags'], { windowsHide: true, timeout: 20_000 });
       await execFileAsync('git', ['-C', REPO_ROOT, 'pull', '--ff-only', 'origin', branch], { windowsHide: true, timeout: 20_000 });
+      try { syncBundledCrossmemSkills({ cfg: c }); } catch {}
       const nextVer = getCurrentCrossmemVersion();
       cachedUpdateState.currentVersion = nextVer;
       cachedUpdateState.updateAvailable = compareSemver(targetVer, nextVer) > 0;
@@ -205,6 +207,7 @@ export async function applyCrossmemUpdate(cfg = null, opts = {}) {
     }
     fs.writeFileSync(tmpFile, buf);
     await execFileAsync('tar', ['-xzf', tmpFile, '-C', REPO_ROOT], { windowsHide: true, timeout: 25_000 });
+    try { syncBundledCrossmemSkills({ cfg: c }); } catch {}
     const nextVer = getCurrentCrossmemVersion();
     cachedUpdateState.currentVersion = nextVer;
     cachedUpdateState.updateAvailable = compareSemver(targetVer, nextVer) > 0;

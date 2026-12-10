@@ -2,35 +2,41 @@
 name: crossmem
 description: >-
   Fast (<50ms) cross-IDE local memory across AntiGravity, Codex, and Claude plus a
-  3-plane Chronicle (active focus, medium summaries, open-topic radar, handoffs, and
-  lazy media L0/L1 index). Use before re-deriving past decisions, debugging recurring
-  bugs, searching chats from another IDE, finding screenshots/PDFs, or handing work
-  off across apps.
+  3-plane Chronicle (native multi-folder projects, isolated chats, Branch Merge,
+  handoffs, Smart /compact, and lazy media L0/L1 index). Use before re-deriving past
+  decisions, debugging recurring bugs, searching chats across IDEs, finding
+  screenshots/PDFs, opening the CrossMem UI ($crossmem / /crossmem), or handing work
+  off between apps.
 ---
 
 # CrossMem — Agent Usage Rules
 
 1. **Read progressively (never dump everything upfront):**
    - **Plane 1** cards in `memory_showcase` already include full Layer 3 depth — do not re-fetch them.
-   - **Plane 2** and **Plane 3** rows are a compact radar/index. Drill into full depth via `memory_showcase(focusItemId="...")` **only** when the current task actually touches that topic or module.
-2. **Respect trust & option tags (`epistemicStatus`):**
-   - `user_canon` and `verified` are hard constraints.
-   - `unverified` claims should be verified in code before acting.
-   - `rejected_verified` / `refuted_myth` option branches must **not** be re-proposed unless new evidence changes the premise.
-3. **Scope & IDE filtering:**
-   - Default to the active workspace (`scope: "project"`). Expand to `scope: "all"` only when explicitly looking across projects.
-   - When the user mentions a specific app (*"how we fixed this in Codex"*), pass `sources: ["codex"]` (`agy | codex | claude`).
-4. **Use `memory_pipeline` for multi-step lookups:**
-   - Chain `search -> related -> read_turns -> filter -> project_fields` in **one** tool call so large intermediate excerpts stay server-side out of context.
-5. **Use `memory_media` for files, screenshots, PDFs, and audio:**
-   - Check compact `L0` summary first (`action: "search"`).
-   - Pull `L1` outline/timestamps + original `file://` path (`action: "get_l1"`) only when detail is needed, then open the original file only if necessary.
-   - Discover new IDE screenshots/files with zero API calls via `action: "scan"`. Run `action: "enrich"` only when the user explicitly wants AI descriptions generated for pending images/PDFs/audio (prefer small `limit` or `onlySince`).
-6. **Before compacting a long chat or switching IDEs:**
-   - Call `memory_showcase(scope="compact-prep", sessionUid="...")` to separate must-keep decisions, 1-line anchors, and safe-to-drop small talk before running `/compact` or saving a handoff.
-7. **Keep memory crisp with `memory_save`:**
-   - Enrich an existing open card (`topicId`) instead of creating duplicates on short confirmations.
-   - Use `supersedesTopicId` when a new decision replaces an older one (preserves history cleanly).
-   - Update a `kind: "handoff"` card at major milestones or when switching between AntiGravity, Codex, and Claude.
-8. **Open the native interactive dashboard (`memory_app_open`):**
-   - Whenever the user asks to open CrossMem, invokes `$crossmem`, `/prompts:crossmem`, `/crossmem`, or asks to view/edit memory cards visually, build a Smart `/compact` prompt, connect another IDE, switch UI language (12 languages), or configure API keys / Subscription CLI (*«открой CrossMem»*, *"open CrossMem"*, *"configure CrossMem keys"*), call `memory_app_open({ tab })` (`chronicle | search | compact | media | settings`). It renders a native 12-language MCP App UI (`ui://crossmem/dashboard.html`) right inside Codex Desktop, Claude Desktop, Cursor, and AntiGravity — no external browser needed.
+   - **Plane 2** and **Plane 3** rows are a compact radar/index. Drill into full depth via `memory_showcase(focusItemId="...")` **only** when the current task actually touches that topic.
+2. **Respect epistemic trust & rejected branches (`epistemicStatus`):**
+   - `user_canon` and `verified` are hard constraints; verify `unverified` claims in code before acting.
+   - Do **not** re-propose `rejected_verified` / `refuted_myth` option branches unless new evidence invalidates the old reason.
+3. **Honor native project & IDE isolation:**
+   - Default to the active project (`scope: "project"`). Expand to `scope: "all"` only when explicitly searching across projects.
+   - When the user names an IDE (*"how we fixed this in Codex"*), pass `sources: ["codex"]` (`agy | codex | claude`).
+   - Standalone projectless chats (`global-unassigned`) are strictly isolated per chat and never share memory with other chats.
+   - If the user uses **Record-only (`on_demand`)** mode, Chronicle is not auto-injected — call `memory_showcase` explicitly when project history is relevant.
+4. **Chain multi-step lookups in 1 call (`memory_pipeline`):**
+   - Use `memory_pipeline` (`search -> related -> read_turns -> filter -> project_fields`) so bulky intermediate excerpts stay server-side out of model context.
+5. **Read media lazily (`memory_media`):**
+   - Check compact `L0` cards first (`action: "search"`), pull `L1` outline + `file://` path (`action: "get_l1"`) only if needed, and open the original file last.
+   - Use `action: "scan"` (0 API calls) to discover new screenshots/PDFs; run `action: "enrich"` only when the user explicitly requests AI descriptions.
+6. **Smart `/compact` & cross-IDE handoffs:**
+   - Before compacting a long chat or switching IDEs, call `memory_showcase(scope="compact-prep", sessionUid="...")` or open `memory_app_open({ tab: "compact" })` to keep decisions/rules and drop noise cleanly.
+7. **Keep Chronicle crisp (`memory_save`):**
+   - Enrich an existing open card (`topicId`) instead of creating duplicates; use `supersedesTopicId` when replacing a prior decision; update `kind: "handoff"` at milestones or IDE switches.
+8. **Open the native 12-language dashboard (`memory_app_open`):**
+   - On `$crossmem`, `/prompts:crossmem`, `/crossmem`, or requests to view/edit memory, run Smart `/compact`, manage projects/Branch Merge, or configure BYOK / Subscription CLI keys, call `memory_app_open({ tab, cwd, workspace })` (`tab`: `chronicle | search | compact | media | settings`). Always pass your active `cwd` if known so multi-folder projects bind instantly.
+
+## On-Demand References (Load ONLY When Needed)
+
+Read a reference file below **only** when the current task specifically requires its details:
+- [references/chronicle-and-projects.md](references/chronicle-and-projects.md) — Native multi-folder projects (`agy:*` / `codex:*` / `manual:*`), isolated chat branches & Branch Merge, Record-only vs Auto-inject modes, and 3-plane lifecycle.
+- [references/pipeline-and-media.md](references/pipeline-and-media.md) — Declarative `memory_pipeline` JSON recipes, `gemini-decision-1` zero-output-token reranking (`filter.question`), and Media L0/L1 scan/enrich parameters.
+- [references/ui-compact-and-models.md](references/ui-compact-and-models.md) — Native MCP App UI tabs, Smart `/compact` & Handoff workflow, and BYOK + Subscription CLI Hot Pool / task tandem routing.

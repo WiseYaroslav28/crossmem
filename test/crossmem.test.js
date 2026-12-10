@@ -5239,3 +5239,59 @@ test('v1.7.0-beta.10: ui_prefs / patchConfig / partial saveConfig NEVER wipe chr
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.11: syncBundledCrossmemSkills syncs slim SKILL.md + lazy references/*.md across AntiGravity, Codex & Claude', async () => {
+  const { syncBundledCrossmemSkills } = await import('../src/setup.js');
+  const tmp = makeTmpDir('crossmem-v17b11-skills-');
+  const fakeHome = path.join(tmp, 'home');
+  const fakeCodex = path.join(tmp, 'codex');
+  const fakeClaude = path.join(tmp, 'claude');
+  fs.mkdirSync(path.join(fakeHome, '.gemini', 'config'), { recursive: true });
+  fs.mkdirSync(fakeCodex, { recursive: true });
+  fs.mkdirSync(fakeClaude, { recursive: true });
+  try {
+    const res = syncBundledCrossmemSkills({
+      homeDir: fakeHome,
+      codexHome: fakeCodex,
+      claudeConfigDir: fakeClaude,
+      forceAll: true,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.synced.antigravity?.installed, true);
+    assert.equal(res.synced.antigravity?.referencesCount, 3);
+    assert.equal(res.synced.codex?.installed, true);
+    assert.equal(res.synced.codex?.referencesCount, 3);
+    assert.equal(res.synced.claude?.installed, true);
+    assert.equal(res.synced.claude?.referencesCount, 3);
+
+    for (const root of [
+      path.join(fakeHome, '.gemini', 'config', 'skills', 'crossmem'),
+      path.join(fakeCodex, 'skills', 'crossmem'),
+      path.join(fakeClaude, 'skills', 'crossmem'),
+    ]) {
+      const skillTxt = fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8');
+      assert.ok(skillTxt.includes('references/chronicle-and-projects.md'));
+      assert.ok(skillTxt.includes('references/pipeline-and-media.md'));
+      assert.ok(skillTxt.includes('references/ui-compact-and-models.md'));
+      assert.ok(fs.existsSync(path.join(root, 'references', 'chronicle-and-projects.md')));
+      assert.ok(fs.existsSync(path.join(root, 'references', 'pipeline-and-media.md')));
+      assert.ok(fs.existsSync(path.join(root, 'references', 'ui-compact-and-models.md')));
+    }
+    assert.ok(fs.existsSync(path.join(fakeCodex, 'prompts', 'crossmem.md')));
+    assert.ok(fs.existsSync(path.join(fakeClaude, 'commands', 'crossmem.md')));
+    assert.ok(!fs.existsSync(path.join(fakeCodex, 'config.toml')), 'syncBundledCrossmemSkills must NEVER touch MCP configs');
+
+    // Second call is idempotent (`changed: false`)
+    const res2 = syncBundledCrossmemSkills({
+      homeDir: fakeHome,
+      codexHome: fakeCodex,
+      claudeConfigDir: fakeClaude,
+      forceAll: true,
+    });
+    assert.equal(res2.synced.antigravity?.changed, false);
+    assert.equal(res2.synced.codex?.changed, false);
+    assert.equal(res2.synced.claude?.changed, false);
+  } finally {
+    cleanupTmpDir(tmp);
+  }
+});

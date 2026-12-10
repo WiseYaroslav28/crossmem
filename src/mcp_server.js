@@ -82,6 +82,7 @@ import {
   getAntigravitySidecarPluginDir,
   getLastHookContextSnapshot,
   getLastHookInjectionState,
+  syncBundledCrossmemSkills,
 } from './setup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1636,6 +1637,10 @@ export async function startStdioMcpServer(opts = {}) {
   await server.connect(transport);
   if (opts.disableCliBroker !== true) {
     startHotCliBroker().catch(() => {});
+  }
+  // Keep bundled SKILL.md + lazy references/*.md fresh across detected IDEs on real user runtime (never in isolated temp-dir tests)
+  if (!process.env.CROSSMEM_HOME && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && opts.skipSkillSync !== true) {
+    try { syncBundledCrossmemSkills(); } catch {}
   }
   const cleanup = () => {
     try { stopHotCliBroker(); } catch {}
