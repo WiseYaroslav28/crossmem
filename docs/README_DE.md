@@ -4,9 +4,9 @@
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-schnellinstallation)
-[![Languages](https://img.shields.io/badge/UI--Sprachen-12-8b5cf6.svg)](#-hauptfunktionen-in-v18)
-[![Zero Binary Patching](https://img.shields.io/badge/IDE--Dateien-Nur%20Lesen%20(Kein%20Patching)-8b5cf6.svg)](#-datenschutz-und-sicherheit)
+[![Platform](https://img.shields.io/badge/Plattform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-plattformen-und-ide-unterstützung-ehrlicher-status)
+[![Languages](https://img.shields.io/badge/UI--Sprachen-12-8b5cf6.svg)](#-4-chat-lesezeichen-zero-patch-codex-topbar-5h1w-kontingente-und-12-sprachen)
+[![Zero Binary Patching](https://img.shields.io/badge/IDE--Binaries-Nur%20Lesen%20(Kein%20Patching)-8b5cf6.svg)](#-datenschutz-und-sicherheit)
 [![Donate Tribute](https://img.shields.io/badge/💜_Unterstützen-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
@@ -26,40 +26,37 @@
   <a href="../INSTALL.md">🤖 1-Prompt-Agent-Installer (ohne Terminal)</a>
 </p>
 
-> **IDE-übergreifende Offline-Suche in `<50 ms`, 3-Ebenen-KI-Projektspeicher („Chronicle“), native Projekt-Entitäten, Chat-Branches mit Konflikt-Merge, Smart `/compact` und Lazy-Medienindizierung — gemeinsam genutzt von AntiGravity 2.0, OpenAI Codex Desktop und Claude Desktop / Code.**
->
-> - **100 % lokal & reiner Lesezugriff auf IDE-Logs** — kein Cloud-Sync, keine Telemetrie, kein Patchen von IDE-Binaries.
-> - **Einheitliche 1:1-Oberfläche in jeder IDE** — exakt dieselbe fixierte Kopfzeile wie in [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2), nativ eingebettet in **Codex Desktop**, **Claude Desktop**, **Cursor** (SEP-1865 MCP App `ui://`), **AntiGravity Sidecar** und die lokale WebUI (`127.0.0.1:39229`), in **12 Sprachen**.
-> - **Strikte Bindung an den aktiven Chat** — beim Öffnen von CrossMem in Codex oder Claude bindet es sich strikt an den aktiven Chat und das Projekt dieser IDE (keine Leaks aus AntiGravity-Sessions).
->
-> **🚀 Du nutzt Google AntiGravity 2.0 und möchtest zusätzlich 12-Sprachen-IDE-Übersetzung + `5h/1w`-Kontingentbalken?** CrossMem v1.8 ist bereits in [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2) enthalten.
+> **Gib AntiGravity 2.0, OpenAI Codex und Claude Code ein schnelles lokales Gedächtnis (`~/.crossmem/memory.db`) — Cross-IDE-Suche in `<50 ms`, strukturiertes Projektgedächtnis («Chronicle»), interaktives Smart `/compact` und lokale Chat-Lesezeichen in einer Oberfläche mit 12 Sprachen. Kein Cloud-Sync, keine Telemetrie, kein Patchen von IDE-Binaries.**
 
 ---
 
-## 🖼️ Vorschau der einheitlichen 1:1-Oberfläche (v1.8)
+## 🧭 AntiGravity Features vs. CrossMem — Was solltest du installieren?
 
-*(Live gerendert auf sauberen synthetischen Demo-Workspaces — null persönliche Daten.)*
+- **Du arbeitest hauptsächlich in Google AntiGravity 2.0?** Installiere [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.8 ist dort bereits vollständig integriert**, inklusive 12-sprachiger Übersetzung der AntiGravity-Oberfläche, dualer `5h/1w`-Kontingentanzeige, Chat-Breiten-Presets, Wrapped 2026 und Hot Backend Handoff ohne Neustart.
+- **Du arbeitest in OpenAI Codex Desktop / CLI, Claude Code / Desktop oder Cursor** *(oder möchtest dein Gedächtnis zwischen ihnen und AntiGravity teilen)*? Installiere **CrossMem v1.8** weiter unten. Beide Tools lesen und schreiben exakt dieselbe lokale Datenbank (`~/.crossmem/memory.db`) und bieten dieselbe 1-zu-1-Oberfläche.
 
-### Fixierte Kopfzeile + Projektspeicher, native Projekte & Chat-Branches (in Codex)
-![CrossMem v1.7 Einheitliche Oberfläche](../assets/previews/de/unified.webp)
+## 🖥️ Plattformen und IDE-Unterstützung (Ehrlicher Status)
 
-### Flexible Multi-IDE-Suche (`Alle / Projekt / Aktueller Chat` + `AGY · Codex · Claude`)
-![CrossMem v1.8 Search (de)](../assets/previews/de/search.webp)
-
-### Modell-Hub, Live-CLI-Erkennung, Gemini-API-Pool & ausführliche `?`-Tooltips
-<table><tr><td width="50%"><img src="../assets/previews/de/search-settings.webp" alt="CrossMem v1.8 Search Settings (de)" /></td><td width="50%"><img src="../assets/previews/de/models.webp" alt="CrossMem v1.7 Modelle & CLI-Tooltips" /></td></tr></table>
+| Ziel | Status | Details |
+| :--- | :---: | :--- |
+| **Windows 10 / 11** | ✅ **Verifiziert** | Täglich im Live-Einsatz getestet: Core Daemon, MCP, WebUI sowie die `Codex (CrossMem)` Zero-Patch-Topbar und das `5h/1w`-Kontingent-HUD. |
+| **macOS** | 🧪 **CI-getestet** | Automatisierte Test-Suite besteht auf `macos-latest` (Node 22/24). Die Codex-Desktop-Topbar startet per CLI-Befehl `crossmem launch codex` *(UI-Feedback von echten Macs ist willkommen!)*. |
+| **Linux** | 🧪 **CI-getestet** | Automatisierte Test-Suite besteht auf `ubuntu-latest` (Node 22/24). MCP, CLI und WebUI laufen nativ *(die OpenAI Codex Desktop-App gibt es nur für Windows/macOS)*. |
+| **Google AntiGravity 2.0** | ✅ **Verifiziert** | Native Projekt-IDs, Sidecar-UI, Hooks und Suche live verifiziert (auch in AntiGravity Features enthalten). |
+| **OpenAI Codex Desktop & CLI** | ✅ **Verifiziert** | Native Projekt-IDs, `$crossmem`-Skill, Zero-Patch-Sticky-Topbar + `5h/1w`-Kontingent-HUD live verifiziert. |
+| **Claude Desktop / Claude Code** | 🧪 **Beta — Tester willkommen!** | JSONL-Session-Parser, MCP-Server (`memory_*`) und `/crossmem`-Skill sind implementiert und per Unit-Tests geprüft, **aber noch nicht live mit einem kostenpflichtigen Claude-Abo getestet**. Wenn du Claude Code / Desktop nutzt, öffne gern ein [Issue](https://github.com/WiseYaroslav28/crossmem/issues) mit deinem Feedback! |
 
 ---
 
 ## ⚡ Schnellinstallation
 
 ### Option 1 — Ohne Terminal (1 Nachricht in einem beliebigen KI-Chat)
-Füge dies in **Codex**, **Claude Code**, **Cursor** oder **AntiGravity** ein:
+Füge das in **Codex**, **Claude Code**, **Cursor** oder **AntiGravity** ein:
 ```text
 Installiere und konfiguriere CrossMem gemäß https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/INSTALL.md
 ```
 
-### Option 2 — 1-Zeilen-Terminal-Installation
+### Option 2 — 1-Zeilen-Installation im Terminal
 **Windows (PowerShell):**
 ```powershell
 irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex
@@ -68,99 +65,136 @@ irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 |
 ```bash
 curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.sh | bash
 ```
-**Voraussetzung:** Node.js **`>= 22.5.0`** (nutzt das integrierte `node:sqlite`, null native C++-Addons, nur 2 Laufzeitabhängigkeiten: `@modelcontextprotocol/sdk` und `zod`). Starte deine IDE nach der Installation einmal neu.
+**Voraussetzung:** Node.js **`>= 22.5.0`** (nutzt integriertes `node:sqlite`, null native C++-Addons, nur 2 Runtime-Abhängigkeiten: `@modelcontextprotocol/sdk` und `zod`). Starte deine IDE nach der Installation einmal neu.
 
-### ⚡ 1-Klick-Start direkt in der IDE
-- **Codex Desktop / CLI:** Klicke auf die Skill-Karte **`$crossmem`**, gib `/prompts:crossmem` ein oder schreibe *„öffne CrossMem“*.
-- **Claude Code / Desktop:** Gib **`/crossmem`** ein oder wähle den MCP-Prompt `crossmem`.
-- **Browser-Fallback (jeder Client):** `node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`.
+<details>
+<summary>⚡ 1-Klick-Startverknüpfungen (Codex Desktop, CLI, Claude & WebUI)</summary>
 
----
+- **Codex Desktop (Windows Zero-Patch-Topbar):** `install.ps1` legt eine **separate** **`Codex (CrossMem)`**-Verknüpfung auf dem Desktop und im Startmenü an — deine originale Codex-Verknüpfung und Dateien in `WindowsApps` werden **niemals verändert**. Beim Start öffnet sich dein offizielles Codex mit der 1-zu-1-Kopfzeile (`[🔍][📝][🔖][██%][i]`) und dem `5h/1w`-Kontingent-HUD unten (`100%` Chat-Breite bleibt erhalten). *(Manuell: `crossmem shortcut codex`, `crossmem launch codex` oder `crossmem setup --codexpp` für Codex++-Nutzer.)*
+- **Codex CLI / Chat-Panel:** Klicke auf die **`$crossmem`**-Skill-Karte, führe `/prompts:crossmem` aus oder schreibe *„öffne CrossMem“*.
+- **Claude Code / Desktop *(Beta)*:** Gib **`/crossmem`** ein oder wähle den `crossmem`-MCP-Prompt.
+- **Gemeinsamer Core Daemon & WebUI:** `node ~/.crossmem/app/bin/crossmem.js daemon start` (oder `ui`) → `http://127.0.0.1:39229`.
 
-## 🧩 Was drin steckt (0 API-Keys vs. optionale KI-Engine)
-
-Alles liegt in einer einzigen lokalen SQLite-Datenbank (`~/.crossmem/memory.db`, WAL-Modus):
-
-| Funktion | Läuft mit **0 API-Keys**? | Standard | Einsatzort |
-| :--- | :---: | :---: | :--- |
-| **Flexible Cross-IDE-Suche (`<50 ms`)** — `Alle / Projekt / Aktueller Chat` + Mehrfachauswahl `AGY · Codex · Claude` + `Du / KI` + Subagenten + **Narrow-First** `SKILL.md` | ✅ **Ja (100 % offline)** | Ein | MCP (`memory_search`) · UI (`🔍`) · CLI |
-| **Semantische Vektoren & Präzisions-Rerank** — gemeinsamer PC-Index (**ONNX CPU / Ollama GPU / Gemini API**) + Rerank pro IDE (**Gemini Decision / Ollama offline / API LLM**) | ✅ **ONNX / Ollama 100 % offline** | Opt-in | Einstellungen (`🔍 Suche`) · MCP · UI |
-| **IDE-übergreifender Beziehungsgraph** — verknüpft Sessions über gemeinsam bearbeitete Dateien, Code-Symbole & Zitate | ✅ **Ja (100 % offline)** | Ein | MCP (`memory_related`) |
-| **Exakter Turn-Reader & Secret-Redactor** — maskiert Schlüssel, Passwörter, URL-Zugangsdaten & Base64-Blobs | ✅ **Ja (100 % offline)** | Ein | MCP (`memory_read_turns`) |
-| **Lazy-Index für Medien & Dokumente (`L0/L1/L2`)** — per SHA-256 deduplizierte Screenshots, PDFs & Audios | ✅ Metadaten offline · Vision optional | Ein | MCP (`memory_media`) · UI (`🖼️`) |
-| **Einheitliche 1:1-UI (12 Sprachen)** — fixierte Kopfzeile, strikte IDE-Chat-Bindung, ausführliche `?`-Tooltips | ✅ **Ja (100 % lokal)** | Ein | MCP App (`memory_app_open`) · Sidecar · WebUI |
-| **KI-Projektspeicher „Chronicle“ (BETA)** — native AGY/Codex-Projekte, eigenständige Isolation, **Chat-Branches & „↗ Branch einfügen“**, Delta-Hooks | 🤖 Kostenlose Gemini API (`0%` IDE-Kontingent), CLI oder Ollama | **Aus** *(Opt-in)* | UI (`📝`) · MCP (`memory_showcase`/`memory_save`) · Hooks |
-| **Smart `/compact` (BETA)** — extrahiert atomare Thesen + Medien `L0` zur Auswahl von `Voll / 1 Zeile / Weglassen` | 🤖 Kostenlose Gemini API, CLI, Ollama, OpenAI oder Claude | Bereit | UI (`✂️`) · CLI (`compact-prep`) |
+</details>
 
 ---
 
-## 🎯 Hauptfunktionen in `v1.8`
+## 🔍 1. Flexible Cross-IDE-Suche (`<50 ms`) — Frühere Entscheidungen finden, ohne Kontingent zu verbrennen
 
-### 1. Flexible Multi-IDE-Suche, Profile pro IDE & austauschbare Embeddings / Rerank
-- **Exakter Suchbereich & Multi-IDE-Kombinationen direkt in der Such-UI:** Filter sofort nach **`Alle Chats | Projekt | Aktueller Chat`**, kombiniere beliebig viele IDEs (**`AGY · Codex · Claude`**) und grenze nach Sprecher (**`Alle | Du | KI`**) oder **`☑ Subagenten`** ein.
-- **Narrow-First-Agent-Skill (`SKILL.md`):** Agenten suchen automatisch von eng nach breit (`sessionUid` → `scope: "project"` + gezielte `sources` → `scope: "all"`), um Rauschen aus unzusammenhängenden Chats zu vermeiden.
-- **Suchprofile pro IDE + gemeinsamer PC-Vektorindex:** Schalte `BM25+`, `Graph`, `KI-Vektoren` und `Rerank` für jede IDE unabhängig um (`profiles.agy | codex | claude`) inklusive 1-Klick-Button **`Auf alle IDEs anwenden`** — bei nur einem gemeinsamen physischen Embedding-Index für den gesamten Rechner (keine doppelten Modelle oder RAM-Spitzen dank prozessübergreifender Sperre).
-- **3 Embedding-Provider & 3 Rerank-Engines:** Wähle **`ONNX · CPU`** (`e5-small` / `EmbeddingGemma 300M`), **`Ollama · GPU`** (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`) oder **`Gemini API`** (`gemini-embedding-001`, 768d); sortiere die Top-12-Treffer neu per **`Gemini Decision (~0.3s)`**, **100 % Offline-`Ollama`** oder schnellem **`API LLM`** (verbraucht niemals `5h/1w`-CLI-Kontingente).
+**Warum das besser ist als die eingebaute Suche:** Die integrierte IDE-Suche sieht immer nur eine einzige App, und wenn ein KI-Agent manuell durch rohe Transkriptdateien grept, verbrennt er Abo-Kontingent und flutet dein Kontextfenster mit Rauschen. CrossMem indiziert deine lokalen Logs einmalig in SQLite und liefert saubere Treffer mit maskierten Secrets in **`<50 ms`**. Noch besser: Der mitgelieferte **Narrow-First-`SKILL.md`** bringt Agenten bei, **zuerst diesen Chat → dann dieses Projekt → dann ausgewählte externe IDEs** zu durchsuchen — so bleiben Ergebnisse messerscharf.
 
-### 2. Native Projekt-Entitäten & automatische Cross-IDE-Verknüpfung
-- Liest echte Projekt-Entitäten per nativer ID aus **AntiGravity** (`agy:<uuid>` über `~/.gemini/config/projects/*.json`) und **Codex** (`codex:<uuid>` über `.codex-global-state.json`).
-- Unterstützt **Projekte mit 0 Ordnern**, **Multi-Ordner-Projekte** sowie **getrennte Projekte im selben Ordner** (führt niemals zwei separate Projekte innerhalb derselben IDE zusammen).
-- Blendet flüchtige Codex-Scratch-Ordner (`new-chat-*`, reine UUIDs) aus und faltet alte Pfad-Duplikate zu sauberen nativen Projekteinträgen zusammen.
-- Verknüpft zusammengehörige Projekte strikt **zwischen verschiedenen IDEs** (`AGY ↔ Codex ↔ Claude`) anhand überlappender Pfade oder Git-Remotes — plus manuelle **Verknüpfen / Trennen**-Steuerung in der UI.
+![CrossMem v1.8 Suche (de)](../assets/previews/de/search.webp)
+*Sofortige `<50 ms`-Suche mit Bereichsfilter `Alle / Projekt / Nur dieser Chat`, Mehrfachauswahl `AGY · Codex · Claude`, Sprecherfilter (`Du / KI`) und Subagenten-Schalter.*
 
-### 3. Strikte Standalone-Isolation, Chat-Branches & „↗ Branch einfügen“
-- **Projektlose Chats (`🔒 Eigenständiger Chat`)** sind standardmäßig strikt pro Unterhaltung isoliert — null Cross-Chat-Leaks. Verknüpfe jeden eigenständigen Chat mit einem echten oder benutzerdefinierten 0-Ordner-Projekt (`manual_project_lock = 1`) oder migriere ihn verlustfrei per Handoff-Brief.
-- **Chat-Branch** ermöglicht private Experimente innerhalb eines beliebigen realen Projekts, ohne den gemeinsamen Projektspeicher zu verschmutzen; wenn du bereit bist, klicke auf **„↗ Branch einfügen (N)“**, prüfe Konflikte und wähle pro Karte (`Projektkarte ersetzen`, `Beide behalten`, `Projektkarte behalten`, `Überspringen`) inklusive Revisionshistorie und `supersedes`-Links.
+### So erweiterst und kombinierst du die Suchebenen
+- **Sofort einsatzbereit (`0` Keys, `100%` offline):** **SQLite `FTS5 BM25+`** (morphologisches Stemming) + **Beziehungsgraph (`~3 ms`)**, der Chats verbindet, die dieselben Dateien bearbeitet, dieselben Symbole berührt oder einander zitiert haben.
+- **Bedeutungs- & Synonymerkennung ergänzen (Semantische Vektoren):** Aktiviere einen **gemeinsamen PC-Vektorindex** für alle IDEs (keine doppelten Modelle oder RAM-Spitzen dank prozessübergreifender Sperre):
+  - **100% offline auf CPU:** `ONNX` (`e5-small` `130 MB` schnell oder `EmbeddingGemma 300M` `210 MB` präzise)
+  - **100% offline auf GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
+  - **Cloud-API:** `Gemini API` (`gemini-embedding-001`, 768d)
+- **Top-12-Präzisionsschub ergänzen (Präzisions-Rerank):** Sortiert die besten Treffer neu — über das **kostenlose `Gemini Decision` (`~0,3 s`, `0` Output-Tokens)**, **100% lokales `Ollama`** oder ein schnelles **`API-LLM`**. Rerank verbraucht **niemals** deine `5h/1w`-CLI-Abokontingente.
+- **Privatsphäre & Grenzen pro IDE steuern:** Schalte jede Ebene unabhängig pro App ein oder aus (`profiles.agy | codex | claude`) oder klicke auf **`Auf alle IDEs anwenden`**. Strikte Isolation gewünscht? Deaktiviere externe IDEs in den Sucheinstellungen und halte jede App in ihrer eigenen Sandbox.
 
-### 4. Einheitliche 1:1-Oberfläche mit fixierter Kopfzeile & 12 Sprachen
-- Eine gemeinsame UI-Engine (`src/unified_ui.js`) betreibt **MCP App (Codex/Claude/Cursor)**, **AntiGravity Sidecar** und **Localhost WebUI** — 1:1 identisch zu AntiGravity Features.
-- Die fixierte Kopfzeile scrollt nie weg (`🔍 Suche · 📝 Speicher · ✂️ /compact · 🖼️ Medien · ⚙️ Menü (Suche / Modelle / IDEs / Info) · ✨ · 12 Sprachen`).
-- Jede Chronicle- und CLI-Einstellung besitzt einen ausführlichen Hover-/Fokus-**`?`-Tooltip**, der Zweck, Kontingent-Auswirkungen und Voraussetzungen erklärt.
-
-### 5. Flexible KI-Engines, Live-CLI-Erkennung & SSE-Heartbeat
-- **Kostenlose Google Gemini API (`0%` IDE-Kontingent):** Multi-Key-Pool, RPD/RPM-Tracking nach Pacific Time, Live-Heartbeat-Streaming via `:streamGenerateContent?alt=sse`, automatischer Modell-Cooldown bei `408/503` und `gemini-decision-1`-Radar mit 0 Ausgabetokens.
-- **OpenAI-kompatibel / Ollama / Anthropic:** OpenRouter, NVIDIA NIM, DeepSeek, lokales Ollama / LM Studio, Claude API.
-- **Abo-CLIs (`agy`, `codex`, `claude`, `gemini`):** dynamische Live-Modellerkennung + warmer Broker-Pool + **Kombo-Tandem** (kostenloser Gemini-Decision-Radar + starke CLI/API nur bei wichtigen Zügen).
+![CrossMem v1.8 Sucheinstellungen (de)](../assets/previews/de/search-settings.webp)
+*IDE-spezifische Suchschalter (`BM25+`, `Graph`, `KI-Vektoren`, `Rerank`), steckbarer gemeinsamer `ONNX / Ollama / Gemini`-Vektorindex und strikte Projektisolation.*
 
 ---
 
-## 🏗️ Architektur & 9 MCP-Tools
+## 🧠 2. Projektgedächtnis «Chronicle» — Kontext nie wieder über Chats & IDEs hinweg wiederholen
+
+**Warum das besser ist, als jeden Chat bei Null zu starten:** Neue Chats vergessen die Rahmenbedingungen von gestern, während riesige Chats wichtige Regeln unter tausenden Tool-Logs begraben. **Chronicle** organisiert aktive Ziele, Entscheidungen, Bugs und verworfene Ansätze deines Projekts auf **3 kompakten Ebenen**:
+- **`Fokus`** — vollständige L3-Fakten, Randbedingungen und Dateipfade, klar strukturiert für den Agenten.
+- **`Hintergrund`** — 1–2 Zeilen Kurzfassung für angrenzenden Kontext.
+- **`Später` & `Archiv`** — nur der Titel (`~0` Tokens) oder `0` Tokens; **wird direkt vor deinem Prompt automatisch wieder nach oben geholt**, sobald du ein älteres Thema erneut erwähnst.
+
+Ein Delta-Hook (`PreInvocation` + `Stop`) injiziert bei unveränderten Zügen **0 zusätzliche Tokens** und aktualisiert Karten im Hintergrund nach der finalen Antwort (automatische Kristallisierer können temporäre Aufgaben niemals selbst anpinnen).
+
+![CrossMem v1.8 Einheitliche Projektgedächtnis-UI (de)](../assets/previews/de/unified.webp)
+*1-zu-1-Sticky-Topbar-Projektgedächtnis in Codex Desktop — native Projekte, Fokus/Hintergrund/Später-Ebenen, isolierte Chat-Branches und verständliche `?`-Tooltips.*
+
+### Gemacht für echte Multi-Projekt- & Multi-IDE-Workflows
+- **Native IDE-Projektentitäten (per Projekt-ID):** Liest echte Projekte direkt aus AntiGravity (`agy:<uuid>`) und Codex (`codex:<uuid>`). Unterstützt **0-Ordner-Projekte**, **Multi-Ordner-Projekte** und **mehrere getrennte Projekte im selben Verzeichnis**, ohne jemals fremde Arbeit zusammenzuwerfen.
+- **Strikte Isolation eigenständiger Chats (`🔒 Eigenständiger Chat`):** Projektlose Chats sind pro Unterhaltung streng isoliert — null Cross-Chat-Leaks. Verknüpfe jeden eigenständigen Chat jederzeit mit einem echten oder 0-Ordner-Projekt (`manual_project_lock = 1`).
+- **Chat-Branches & `↗ Branch einfügen (N)`:** Schalte jeden Chat innerhalb eines Projekts in einen privaten **Chat-Branch**, um riskante Ideen zu testen, ohne das gemeinsame Gedächtnis zu verunreinigen. Bereit zur Übernahme? Klicke auf **`↗ Branch einfügen`**, prüfe Konflikte und entscheide pro Karte (`Projektkarte ersetzen`, `Beide behalten`, `Projektkarte behalten`, `Überspringen`) mit vollständiger Revisionshistorie und `supersedes`-Verknüpfungen.
+- **Cross-IDE-Freigabe oder strikte Isolation:** Verknüpft passende Repos automatisch zwischen `AntiGravity ↔ Codex ↔ Claude` (plus manuelles Verknüpfen/Trennen) — oder deaktiviere Cross-IDE-Links, wann immer ein Projekt streng in einer IDE bleiben soll.
+
+### So betreibst du Chronicle (deine Balance aus Kosten, Datenschutz & Qualität)
+- **Kostenlos & `0%` IDE-Kontingent:** Verbinde einen kostenlosen Google-Gemini-API-Key-Pool (`gemini-decision-1` Schnellradar + SSE-Live-Heartbeat-Streaming + automatischer `408/503`-Modell-Cooldown).
+- **100% privat / Air-Gapped:** Richte Chronicle auf lokales **`Ollama` / `LM Studio`** aus — kein einziger Prompt verlässt deinen Rechner.
+- **Ohne API-Keys (höchste Reasoning-Qualität):** Nutze deine bestehende **Abo-CLI (`agy`, `codex`, `claude`, `gemini`)** mit dynamischer Live-Modellerkennung (keine veralteten, fest einprogrammierten Modelllisten).
+- **Kombo-Tandem *(Beste Balance)*:** Lass kostenloses `gemini-decision-1` Routinezüge in `~0,4 s` filtern (`0%` IDE-Kontingent) und wecke dein starkes CLI- oder Cloud-API-Modell nur bei echten Entscheidungen auf.
+
+---
+
+## ✂️ 3. Smart `/compact` & Kontext-Röntgen — Lange Chats komprimieren ohne blinde Amnesie
+
+**Warum das besser ist als das Standard-`/compact`:** Die eingebaute IDE-Komprimierung ist eine Blackbox — du drückst darauf und hoffst, dass nicht genau der API-Sonderfall, Dateipfad oder verworfene Ansatz verloren ging, den du fünf Minuten später brauchst.
+- **Live-Kontext-Röntgen:** Eine dauerhaft sichtbare Füllstandsanzeige (`██%`) in der Sticky-Topbar zeigt den exakten Verbrauch an, bevor die IDE automatisch komprimiert.
+- **Interaktive Thesen-Triage:** Smart `/compact` extrahiert atomare Thesen **plus Lazy-Media-`L0`-Beschreibungen** (Screenshots, PDFs, Audio mit SHA-256-Deduplizierung), sodass **du pro Thema zwischen `Voll / 1 Zeile / Weglassen` wählst** — mit Live-Vorschau der Token-Ersparnis (**`75–89%`** Reduktion).
+- **Verlustfreie Übergabe (Handoff):** Lieber eine frische Sitzung starten? Kopiere per 1 Klick ein strukturiertes Handoff-Briefing mit genau deinen ausgewählten Thesen.
+- **Funktioniert mit jeder verbundenen KI-Engine:** Kostenlose Gemini API (`0%` IDE-Kontingent), 100% Offline-Ollama, OpenAI-/Anthropic-API oder Abo-CLI.
+
+---
+
+## 🔖 4. Chat-Lesezeichen, Zero-Patch-Codex-Topbar, `5h/1w`-Kontingente und 12 Sprachen
+
+- **Lokale Chat-Lesezeichen (`🔖`):** Markiere jeden wichtigen Prompt oder jede Agenten-Antwort direkt im Dialog mit einer Inline-Beschriftung neben deinem Cursor — springe ohne endloses Scrollen sofort zu kritischem Code oder Entscheidungen zurück. Lesezeichen bleiben strikt lokal im jeweiligen Chat.
+- **1-zu-1-Sticky-Topbar überall (`12` Sprachen):** Eine gemeinsame UI-Engine (`src/unified_ui.js`) betreibt die **Codex Desktop Zero-Patch-Topbar**, die **MCP App (SEP-1865)**, das **AntiGravity Sidecar** und die **Localhost-WebUI** (`127.0.0.1:39229`) mit strikter Bindung an den aktiven Chat und ausführlichen `?`-Tooltips an jeder Einstellung — mit sofortigem Wechsel zwischen **12 Sprachen** (`EN`, `RU`, `UK`, `DE`, `ES`, `FR`, `PT-BR`, `TR`, `ZH-CN`, `ZH-TW`, `JA`, `KO`).
+- **Dauerhaft sichtbares `5h / 1w`-Kontingent-HUD (Codex Desktop):** Sieh die echte 5-Stunden- und Wochen-Auslastung von Codex direkt neben dem Eingabefeld, ohne in Einstellungen suchen zu müssen.
+
+![CrossMem v1.8 Models Hub & Live-CLI-Erkennung (de)](../assets/previews/de/models.webp)
+*Models Hub mit kostenlosem Gemini-API-Pool, 100% Offline-Ollama, dynamischer Abo-CLI-Erkennung, SSE-Heartbeat-Streaming und verständlichen `?`-Tooltips.*
+
+---
+
+## ⚡ 4 sofort einsatzbereite Engine-Presets (Schnellauswahl)
+
+| Preset | Was du verbindest | Verbrauchtes IDE-Kontingent | Was du bekommst |
+| :--- | :--- | :---: | :--- |
+| **1. Zero-Key Offline** *(Standard)* | Nichts | `0%` | `<50 ms` FTS5- + Graph-Suche, semantische ONNX-Vektoren (Opt-in), Kontext-Röntgen, Lesezeichen, Medien-Metadaten, 12-Sprachen-UI. |
+| **2. Kostenlose Cloud (`0%` IDE-Kontingent)** | Kostenlose(r) Google-Gemini-API-Key(s) | **`0%`** | Alles oben + Chronicle-Projektgedächtnis, Smart `/compact`, `~0,3 s` Decision-Rerank, SSE-Live-Heartbeat & Multi-Key-Pool. |
+| **3. 100% Privater lokaler PC** | Lokales `Ollama` / `LM Studio` | `0%` | Vollständiges KI-Gedächtnis, GPU-Semantikvektoren (`bge-m3`/`qwen3-embedding`), Offline-Rerank & Smart `/compact` — **0 Bytes verlassen deinen Rechner**. |
+| **4. Kombo-Tandem *(Empfohlen)*** | Kostenloses `Gemini Decision` + Abo-CLI oder API | Minimal | Kostenloses `0,4 s`-Radar übernimmt Rauschen & Reranking; dein stärkstes CLI-/API-Modell läuft nur bei wichtigen Architekturentscheidungen. |
+
+---
+
+## 🏗️ Architektur, 9 MCP-Tools & CLI-Referenz
 
 ```mermaid
 flowchart LR
-  AGY["AntiGravity 2.0 Logs & Projekte\n(nur Lesen)"] --> IDX["Inkrementeller Parser\n(Native IDs + Secret-Redactor)"]
-  CDX["Codex Desktop SQLite & State\n(nur Lesen)"] --> IDX
-  CLD["Claude Desktop / Code\n(nur Lesen)"] --> IDX
-  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · Graph · Chronicle · Medien")]
-  DB --> MCP["9 explizite MCP-Tools + SEP-1865 UI\n(strikte Host-IDE-Isolation)"]
-  DB --> WEB["Einheitliche 1:1-UI\nMCP App · Sidecar · 127.0.0.1:39229"]
-  DB --> HOOK["Delta-Only PreInvocation- & Stop-Hooks\n(0 Tokens bei unveränderten Zügen)"]
+  AGY["AntiGravity 2.0 Logs & Projekte\n(nur lesend)"] --> IDX["Inkrementeller Parser\n(Native IDs + Secret-Redaktor)"]
+  CDX["Codex Desktop SQLite & State\n(nur lesend)"] --> IDX
+  CLD["Claude Desktop / Code (Beta)\n(nur lesend)"] --> IDX
+  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · Graph · Chronicle · Media")]
+  DB --> MCP["9 explizite MCP-Tools + SEP-1865 UI\n(strikte IDE-Host-Isolation)"]
+  DB --> WEB["Einheitliche 1-zu-1-UI\nCodex-Topbar · MCP App · Sidecar · 127.0.0.1:39229"]
+  DB --> HOOK["Delta-only PreInvocation- & Stop-Hooks\n(0 Tokens bei unveränderten Zügen)"]
   LLM["Optionale KI\nGemini SSE · CLI-Pool · Ollama · OpenAI · Claude"] -. Opt-in .-> DB
 ```
 
 | MCP-Tool | Zweck |
 | :--- | :--- |
-| `memory_app_open` | Öffnet die native 1:1 CrossMem MCP App UI (`ui://crossmem/dashboard.html`), strikt an aktuelle IDE & Chat gebunden |
-| `memory_search` | IDE-übergreifende Suche `<50 ms` (`sources`, `excludeSources`, `scope: project\|linked\|all`, `since`, `minScore`) |
-| `memory_read_turns` | Liest exakte Gesprächsbeiträge aus jeder indizierten Session (`agy:*`, `codex:*`, `claude:*`) |
-| `memory_related` | IDE-übergreifender IDF-Beziehungsgraph (gemeinsame Dateien/Symbole/Zitate) + parallele aktive Chats |
+| `memory_app_open` | Öffnet die native 1-zu-1 CrossMem MCP App UI (`ui://crossmem/dashboard.html`), streng gebunden an deine aktuelle IDE & deinen Chat |
+| `memory_search` | Cross-IDE-Suche in `<50 ms` (`sources`, `excludeSources`, `scope: project\|linked\|all`, `sessionUid`, `since`, `minScore`) |
+| `memory_read_turns` | Liest exakte Gesprächszüge mit strengem `maxChars`-Gesamtbudget (Standard `12.000` Zeichen, verhindert MCP-Output-Overflows) |
+| `memory_related` | Cross-IDE-IDF-Beziehungsgraph (gemeinsame Dateien/Symbole/Verweise) + parallel aktive Chats |
 | `memory_showcase` | 3-Ebenen-Chronicle-Übersicht (`compact \| balanced \| deep`) oder verlustfreie L3-Einzelkarte per `focusItemId` |
-| `memory_save` | Erstellt, erweitert, ändert Status, `supersedesTopicId`, `pin` oder `undo` einer versionierten Chronicle-Karte |
-| `memory_media` | Lazy-Multimodal-Index (`search`, `get_l1`, `register`) für Screenshots, PDFs, Audios und Dokumente |
-| `memory_pipeline` | Strikt deklarative JSON-Pipeline (`search → related → read_turns → filter → project_fields`, **0 `eval`**) |
-| `memory_status` | Index-Statistiken je IDE, erkannte Desktop-Apps, Provider-Status (ohne Secrets) und `reindex` |
+| `memory_save` | Erstellen, Anreichern, Status ändern, `supersedesTopicId`, `pin` oder `undo` für versionierte Chronicle-Karten |
+| `memory_media` | Lazy-Multimodal-Index (`search`, `get_l1`, `register`) für Screenshots, PDFs, Audio und Dokumente |
+| `memory_pipeline` | Strikt deklarativer JSON-Batch (`search → related → read_turns → filter → project_fields`, **0 `eval`**) |
+| `memory_status` | Index-Statistiken pro IDE, erkannte Desktop-Apps, Provider-Status (ohne Secrets) und `reindex` |
 
 <details>
 <summary>💻 CLI-Referenz & manuelle MCP-Konfiguration</summary>
 
 ```bash
-node ~/.crossmem/app/bin/crossmem.js                 # stdio MCP-Server starten
-node ~/.crossmem/app/bin/crossmem.js ui              # Lokale Web UI auf http://127.0.0.1:39229 öffnen
+node ~/.crossmem/app/bin/crossmem.js                 # Stdio-MCP-Server starten
+node ~/.crossmem/app/bin/crossmem.js ui              # Lokale Web-UI auf http://127.0.0.1:39229 öffnen
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # Vorschau der MCP- & SKILL.md-Änderungen
 node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity, Codex & Claude automatisch einrichten (mit Backup)
-node ~/.crossmem/app/bin/crossmem.js index           # Inkrementelle lokale Indizierung über alle IDEs
+node ~/.crossmem/app/bin/crossmem.js index           # Inkrementelle lokale Indizierung aller IDEs
 node ~/.crossmem/app/bin/crossmem.js status          # DB-Statistiken, erkannte IDEs, Provider-Übersicht
-node ~/.crossmem/app/bin/crossmem.js search "suchbegriff" --scope all
+node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
 node ~/.crossmem/app/bin/crossmem.js showcase --preset compact
 node ~/.crossmem/app/bin/crossmem.js compact-prep --offline
 node ~/.crossmem/app/bin/crossmem.js media stats
@@ -183,19 +217,19 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 
 ## 🔒 Datenschutz und Sicherheit
 
-- **Nur Localhost:** Die WebUI bindet strikt an `127.0.0.1` mit Content-Security-Policy und Cross-Origin-CSRF-Schutz.
-- **Keine Telemetrie, keine Cloud-Datenbank:** Alles bleibt lokal in `~/.crossmem/` (API-Keys in `providers.json` mit `0600`, werden nie wieder ausgegeben).
-- **Integrierter Secret-Redactor:** Maskiert `AIza...`, `sk-...`, `ghp_...`, URL-Zugangsdaten, private Schlüssel und große `base64`-Payloads.
-- **Null Code-Ausführungsprimitive:** Kein `eval`, `new Function`, `node:vm` oder `shell: true`.
-- **Plattformübergreifend verifiziert:** `55+` automatisierte Unit-Tests + Headless-Chromium-UI-E2E + Ressourcenleck-Audit auf **Linux, Windows und macOS** (Node 22 & 24).
+- **Nur Localhost:** WebUI & Core Daemon binden strikt an `127.0.0.1` mit Content-Security-Policy und Cross-Origin-CSRF-Prüfungen.
+- **Keine Telemetrie, keine Cloud-Datenbank:** Alles bleibt lokal in `~/.crossmem/` (API-Keys in `0600` `providers.json`, werden niemals zurückgegeben).
+- **Integrierter Secret-Redaktor:** Maskiert `AIza...`, `sk-...`, `ghp_...`, URL-Zugangsdaten, private Schlüssel und große `base64`-Payloads.
+- **Keine Code-Execution-Primitive:** Kein `eval`, kein `new Function`, kein `node:vm` und kein `shell: true`.
+- **Verifizierte CI:** `55+` automatisierte Unit-Tests + Headless-Chromium-UI-E2E + Ressourcenleck-Audit auf **Linux, Windows und macOS** (Node 22 & 24).
 
 ---
 
 ## 💜 Unterstützen & Spenden
 
-Wenn dir **CrossMem** täglich Zeit in AntiGravity, Codex und Claude spart, gib dem Repo gerne einen ⭐ **GitHub Star** oder unterstütze die Entwicklung:
+Wenn **CrossMem** dir täglich Zeit in AntiGravity, Codex und Claude spart, gib dem Repo gern einen ⭐ **GitHub Star** oder unterstütze die Entwicklung:
 
-[![Spenden über Tribute Web](https://img.shields.io/badge/💳_Bankkarten_(Weltweit)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
+[![Spenden über Tribute Web](https://img.shields.io/badge/💳_Bankkarten_(Global_%26_GUS)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
 [![Spenden über Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_%26_Karten-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
 
 - **💳 Bankkarten (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
