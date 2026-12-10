@@ -15,7 +15,9 @@
     :host {
       display: inline-flex !important;
       align-items: center !important;
+      pointer-events: auto !important;
       -webkit-app-region: no-drag !important;
+      app-region: no-drag !important;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       --cm-emerald: #34d399;
       --cm-emerald-bg: rgba(16, 185, 129, 0.16);
@@ -49,8 +51,15 @@
       align-items: center;
       gap: 5px;
       flex-wrap: nowrap;
-      -webkit-app-region: no-drag;
+      pointer-events: auto !important;
+      -webkit-app-region: no-drag !important;
+      app-region: no-drag !important;
       margin-right: 2px;
+    }
+    .cm-strip * {
+      pointer-events: auto !important;
+      -webkit-app-region: no-drag !important;
+      app-region: no-drag !important;
     }
     .cm-sep {
       width: 1px;
@@ -345,6 +354,9 @@
       align-items: center;
       flex-shrink: 0;
       margin-right: 4px;
+      pointer-events: auto !important;
+      -webkit-app-region: no-drag !important;
+      app-region: no-drag !important;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       --cm-fg: #e8eaed;
       --cm-muted: #9aa0a6;
@@ -447,6 +459,126 @@
     }
   `;
 
+  // Floating per-message inline Bookmark stage (1-in-1 AntiGravity Features: zero mutation of Codex React DOM!)
+  const INLINE_BM_STAGE_STYLES = `
+    :host {
+      position: fixed !important;
+      pointer-events: none !important;
+      overflow: hidden !important;
+      z-index: 2147483580 !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    .cm-ibm-flag {
+      position: absolute;
+      pointer-events: auto !important;
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      max-width: 170px;
+      padding: 0 7px;
+      border-radius: 9999px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(18, 20, 27, 0.86);
+      color: #cbd5e1;
+      cursor: pointer;
+      font: 600 10.5px/1 inherit;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+      backdrop-filter: blur(8px);
+      opacity: 0.9;
+      transition: opacity .13s ease, border-color .13s ease, background .13s ease, transform .13s ease;
+    }
+    :host([data-theme="light"]) .cm-ibm-flag {
+      background: rgba(255, 255, 255, 0.94);
+      border-color: rgba(15, 23, 42, 0.18);
+      color: #334155;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+    }
+    .cm-ibm-flag:hover {
+      opacity: 1;
+      border-color: rgba(251, 191, 36, 0.65);
+      color: #fde68a;
+      transform: translateY(-1px);
+    }
+    :host([data-theme="light"]) .cm-ibm-flag:hover { color: #b45309; }
+    .cm-ibm-flag.saved {
+      opacity: 1;
+      border-color: rgba(251, 191, 36, 0.56);
+      background: rgba(251, 191, 36, 0.14);
+      color: #fbbf24;
+    }
+    :host([data-theme="light"]) .cm-ibm-flag.saved {
+      background: rgba(251, 191, 36, 0.18);
+      color: #b45309;
+    }
+    .cm-ibm-flag.saved svg { fill: rgba(251, 191, 36, 0.28); stroke: currentColor; }
+    .cm-ibm-note-txt {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 120px;
+    }
+    .cm-ibm-editor {
+      position: fixed;
+      pointer-events: auto !important;
+      z-index: 2147483610;
+      width: 268px;
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(160, 174, 192, 0.24);
+      background: rgba(17, 19, 25, 0.97);
+      color: #e4e4e7;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+    }
+    :host([data-theme="light"]) .cm-ibm-editor {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(15, 23, 42, 0.16);
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
+    }
+    .cm-ibm-editor.open { display: flex; }
+    .cm-ibm-ed-inp {
+      width: 100%;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(255, 255, 255, 0.05);
+      color: inherit;
+      font: 500 11.5px/1 inherit;
+      outline: none;
+    }
+    .cm-ibm-ed-inp:focus { border-color: rgba(52, 211, 153, 0.6); }
+    .cm-ibm-ed-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .cm-ibm-ed-btn {
+      appearance: none;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+      font: 600 11px/1 inherit;
+      cursor: pointer;
+    }
+    .cm-ibm-ed-del {
+      appearance: none;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      background: rgba(248, 113, 113, 0.1);
+      color: #f87171;
+      font: 600 11px/1 inherit;
+      cursor: pointer;
+    }
+  `;
+
   function createSvg(kind) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
@@ -493,6 +625,24 @@
   }
 
   /**
+   * Computes exact remaining time % for a 5h (300m) or 1w (10080m) quota window
+   * directly from `resetsAtMs` & `windowMinutes` (always accurate even if daemon cached older shape!).
+   */
+  function computeWindowTimePct(w) {
+    const nowMs = Date.now();
+    const resetsAtMs = Number(w?.resetsAtMs || 0);
+    const windowMs = Number(w?.windowMinutes || 0) * 60_000;
+    if (resetsAtMs > 0 && windowMs > 0) {
+      if (resetsAtMs <= nowMs) return 0;
+      return Math.max(2, Math.min(100, Math.round(((resetsAtMs - nowMs) / windowMs) * 100)));
+    }
+    if (Number.isFinite(Number(w?.timeRemainingPercent))) {
+      return Math.max(0, Math.min(100, Number(w.timeRemainingPercent)));
+    }
+    return 100;
+  }
+
+  /**
    * Locates Codex Desktop's bottom composer toolbar right next to the model selector
    * (`button[data-composer-navigation-target="reasoning"]`) so the 5h/1w Quota HUD sits
    * in the exact same spot as in AntiGravity Features — never cluttering the top header!
@@ -513,7 +663,7 @@
     // until we reach the horizontal composer footer row that contains sibling controls (+ / Approve / Model / Mic / Send).
     let child = modelBtn;
     let parent = child.parentElement;
-    for (let depth = 0; depth < 7 && parent && parent !== document.body; depth++) {
+    for (let depth = 0; depth < 14 && parent && parent !== document.body; depth++) {
       const cs = getComputedStyle(parent);
       const isContents = cs.display === 'contents';
       const isSingleChild = parent.children.length <= 1;
@@ -527,55 +677,84 @@
     return null;
   }
 
-  function findVisibleCodexMessages() {
-    const selectors = [
-      '.thread-scroll-container [data-message-author-role]',
-      '.thread-scroll-container article',
-      '.thread-scroll-container [data-local-conversation-item-target-ids]',
-    ];
-    for (const sel of selectors) {
-      const list = [...document.querySelectorAll(sel)].filter((el) => {
-        const r = el.getBoundingClientRect();
-        return r.height > 16 && (el.textContent || '').trim().length > 4;
-      });
-      if (list.length) return list;
+  function cleanCodexMsgText(raw) {
+    return String(raw || '')
+      .replace(/^(?:Вы сказали:\s*Вы|You said:\s*You|ChatGPT сказал:\s*ChatGPT|ChatGPT said:\s*ChatGPT|Codex сказал:\s*Codex|Codex said:\s*Codex)\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Collects every real visible user prompt and final assistant reply inside Codex Desktop's
+   * `.thread-scroll-container` using Codex's semantic `data-transcript-key` attributes.
+   */
+  function collectCodexChatMessages() {
+    const scroller = document.querySelector('.thread-scroll-container');
+    const root = scroller || document;
+    const primarySel = '[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]';
+    let nodes = [...root.querySelectorAll(primarySel)];
+    if (!nodes.length) {
+      const fallbackSels = [
+        '[data-final-response="true"]',
+        '[data-message-author-role]',
+        'article',
+      ];
+      for (const sel of fallbackSels) {
+        nodes = [...root.querySelectorAll(sel)];
+        if (nodes.length) break;
+      }
     }
-    return [];
+    const items = [];
+    let idx = 0;
+    for (const el of nodes) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 80 || r.height < 16) continue;
+      const text = cleanCodexMsgText(el.innerText || el.textContent || '');
+      if (text.length < 2) continue;
+      const tKey = String(el.getAttribute('data-transcript-key') || '');
+      const roleAttr = String(el.getAttribute('data-message-author-role') || '').toLowerCase();
+      const role = tKey.startsWith('user-item') || roleAttr === 'user' ? 'user' : 'assistant';
+      const anchorText = text.slice(0, 260);
+      items.push({ el, turnIndex: idx++, role, anchorText });
+    }
+    return { scroller, items };
+  }
+
+  function findVisibleCodexMessages() {
+    return collectCodexChatMessages().items.map((x) => x.el);
   }
 
   function captureActiveViewportMessage() {
-    const msgs = findVisibleCodexMessages();
-    if (!msgs.length) return null;
+    const { items } = collectCodexChatMessages();
+    if (!items.length) return null;
     const midY = (window.innerHeight || 800) * 0.45;
-    let best = msgs[msgs.length - 1];
-    let bestIdx = msgs.length - 1;
+    let best = items[items.length - 1];
     let bestDist = Infinity;
-    msgs.forEach((el, idx) => {
-      const r = el.getBoundingClientRect();
-      if (r.bottom < 40 || r.top > (window.innerHeight || 800)) return;
+    for (const it of items) {
+      const r = it.el.getBoundingClientRect();
+      if (r.bottom < 40 || r.top > (window.innerHeight || 800)) continue;
       const d = Math.abs((r.top + r.bottom) / 2 - midY);
-      if (d < bestDist) { bestDist = d; best = el; bestIdx = idx; }
-    });
-    const text = (best.innerText || best.textContent || '').replace(/\s+/g, ' ').trim();
-    const roleAttr = String(best.getAttribute?.('data-message-author-role') || '').toLowerCase();
+      if (d < bestDist) { bestDist = d; best = it; }
+    }
     return {
-      turnIndex: bestIdx,
-      role: roleAttr === 'user' ? 'user' : 'assistant',
-      anchorText: text.slice(0, 260),
+      turnIndex: best.turnIndex,
+      role: best.role,
+      anchorText: best.anchorText,
     };
   }
 
   function scrollToCodexBookmark(item) {
-    const msgs = findVisibleCodexMessages();
-    if (!msgs.length) return false;
-    const needle = String(item?.anchorText || '').replace(/\s+/g, ' ').trim().slice(0, 72).toLowerCase();
-    let target = null;
+    const { items } = collectCodexChatMessages();
+    if (!items.length) return false;
+    const needle = cleanCodexMsgText(item?.anchorText || '').slice(0, 64).toLowerCase();
+    let hit = null;
     if (needle) {
-      target = msgs.find((el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').toLowerCase().includes(needle));
+      hit = items.find((m) => m.anchorText.toLowerCase().includes(needle));
     }
-    if (!target && Number.isInteger(item?.turnIndex) && item.turnIndex >= 0 && item.turnIndex < msgs.length) {
-      target = msgs[item.turnIndex];
+    if (!hit && Number.isInteger(item?.turnIndex) && item.turnIndex >= 0 && item.turnIndex < items.length) {
+      hit = items[item.turnIndex];
     }
+    const target = hit?.el || null;
     if (!target) return false;
     try {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -721,10 +900,13 @@
       },
     };
 
-    // 1. Build Topbar Shadow Host
+    // 1. Build Topbar Shadow Host (MUST explicitly override Codex toolbar's `pointer-events: none` + `drag`!)
     const barHost = document.createElement('div');
     barHost.id = 'crossmem-codex-topbar-host';
+    barHost.className = 'no-drag pointer-events-auto';
     barHost.setAttribute('data-crossmem-topbar', '1');
+    const BAR_INLINE_STYLE = 'pointer-events:auto !important;-webkit-app-region:no-drag !important;app-region:no-drag !important;';
+    barHost.style.cssText = BAR_INLINE_STYLE;
     const barShadow = barHost.attachShadow({ mode: 'open' });
     const barStyle = document.createElement('style');
     barStyle.textContent = BAR_STYLES;
@@ -809,7 +991,9 @@
     // 1b. Build 1-in-1 AntiGravity Composer Quota HUD (mounts in bottom composer next to model selector!)
     const composerQuotaHost = document.createElement('span');
     composerQuotaHost.id = 'crossmem-codex-composer-quota-host';
+    composerQuotaHost.className = 'no-drag pointer-events-auto';
     composerQuotaHost.setAttribute('data-crossmem-composer-quota', '1');
+    composerQuotaHost.style.cssText = 'pointer-events:auto !important;-webkit-app-region:no-drag !important;';
     const composerQuotaShadow = composerQuotaHost.attachShadow({ mode: 'open' });
     const composerQuotaStyle = document.createElement('style');
     composerQuotaStyle.textContent = COMPOSER_QUOTA_STYLES;
@@ -821,6 +1005,32 @@
     quotaDualWrap.className = 'cm-cq-dual';
     btnQuota.appendChild(quotaDualWrap);
     composerQuotaShadow.append(composerQuotaStyle, btnQuota);
+
+    // 1c. Build Floating Per-Message Inline Bookmark Stage (1-in-1 AntiGravity Features: hover any chat message!)
+    const bmStageHost = document.createElement('div');
+    bmStageHost.id = 'crossmem-codex-bm-stage-host';
+    bmStageHost.setAttribute('data-crossmem-bm-stage', '1');
+    const bmStageShadow = bmStageHost.attachShadow({ mode: 'open' });
+    const bmStageStyle = document.createElement('style');
+    bmStageStyle.textContent = INLINE_BM_STAGE_STYLES;
+    const bmBadgesLayer = document.createElement('div');
+    bmBadgesLayer.style.cssText = 'position:relative;width:100%;height:100%;pointer-events:none;';
+    const bmInlineEditor = document.createElement('div');
+    bmInlineEditor.className = 'cm-ibm-editor';
+    const bmEdInput = document.createElement('input');
+    bmEdInput.type = 'text';
+    bmEdInput.className = 'cm-ibm-ed-inp';
+    const bmEdRow = document.createElement('div');
+    bmEdRow.className = 'cm-ibm-ed-row';
+    const bmEdSave = document.createElement('button');
+    bmEdSave.type = 'button';
+    bmEdSave.className = 'cm-ibm-ed-btn';
+    const bmEdDel = document.createElement('button');
+    bmEdDel.type = 'button';
+    bmEdDel.className = 'cm-ibm-ed-del';
+    bmEdRow.append(bmEdSave, bmEdDel);
+    bmInlineEditor.append(bmEdInput, bmEdRow);
+    bmStageShadow.append(bmStageStyle, bmBadgesLayer, bmInlineEditor);
 
     // 2. Build Overlay Shadow Host (Floating Popover + Bookmarks/Quota Sub-popovers + 12-Lang Dropdown)
     const popHost = document.createElement('div');
@@ -852,6 +1062,7 @@
       const th = detectCodexTheme();
       barHost.setAttribute('data-theme', th);
       composerQuotaHost.setAttribute('data-theme', th);
+      bmStageHost.setAttribute('data-theme', th);
       popHost.setAttribute('data-theme', th);
       popInner.setAttribute('data-theme', th);
     }
@@ -976,7 +1187,7 @@
           timeTrack.className = 'cm-cq-time';
           const timeFill = document.createElement('span');
           timeFill.className = 'cm-cq-time-fill';
-          const tPct = Number.isFinite(Number(w.timeRemainingPercent)) ? Number(w.timeRemainingPercent) : 100;
+          const tPct = computeWindowTimePct(w);
           timeFill.style.width = `${Math.max(2, Math.min(100, tPct))}%`;
           timeFill.style.opacity = w.resetsAtMs ? '0.92' : '0.32';
           timeTrack.appendChild(timeFill);
@@ -1037,6 +1248,7 @@
       }
       updateHeaderButtons();
       if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
+      renderInlineBmStageNow();
     }
 
     async function refreshQuota(force = false) {
@@ -1195,15 +1407,16 @@
         tBar.className = 'cm-q-time';
         const tFill = document.createElement('div');
         tFill.className = 'cm-q-time-fill';
-        const tPct = Number.isFinite(Number(w.timeRemainingPercent)) ? Number(w.timeRemainingPercent) : 100;
+        const tPct = computeWindowTimePct(w);
         tFill.style.width = `${Math.max(2, Math.min(100, tPct))}%`;
         tBar.appendChild(tFill);
         cap.append(bar, tBar);
 
         const meta = document.createElement('div');
         meta.className = 'cm-sp-muted';
+        const winSpan = w.kind === '5h' ? '5h' : (w.kind === '1w' ? '7d' : w.shortLabel);
         meta.textContent = (isRu ? `Использовано ${w.usedPercent}%` : `Used ${w.usedPercent}%`)
-          + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn}` : ` · resets in ${w.resetsIn}`) : '');
+          + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn} (${tPct}% от ${winSpan})` : ` · resets in ${w.resetsIn} (${tPct}% of ${winSpan})`) : '');
         card.append(top, cap, meta);
         subPop.appendChild(card);
       }
@@ -1297,11 +1510,202 @@
       updateHeaderButtons();
     });
 
+    // 3b. Floating per-message Bookmark Flags inside Codex chat (hover ANY message to bookmark 1-in-1!)
+    let hoveredMsgEl = null;
+    let inlineEdState = null; // { msg, bm }
+    let bmSyncRaf = 0;
+    let boundScroller = null;
+
+    function closeInlineBmEditor() {
+      inlineEdState = null;
+      bmInlineEditor.classList.remove('open');
+    }
+
+    function matchBookmarkForMessage(msg) {
+      if (!liveBookmarks.length || !msg) return null;
+      const needle = msg.anchorText.slice(0, 48).toLowerCase();
+      for (const bm of liveBookmarks) {
+        if (Number.isInteger(bm.turnIndex) && bm.turnIndex >= 0 && bm.turnIndex === msg.turnIndex && bm.role === msg.role) {
+          return bm;
+        }
+        const bmNorm = cleanCodexMsgText(bm.anchorText || '').slice(0, 48).toLowerCase();
+        if (bmNorm && needle && (needle.startsWith(bmNorm.slice(0, 32)) || bmNorm.startsWith(needle.slice(0, 32)))) {
+          return bm;
+        }
+      }
+      return null;
+    }
+
+    function openInlineBmEditor(msg, bm, anchorBtn) {
+      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      inlineEdState = { msg, bm };
+      bmEdInput.placeholder = isRu ? 'Заметка к закладке (необяз.)…' : 'Bookmark note (optional)…';
+      bmEdInput.value = String(bm?.note || '');
+      bmEdSave.textContent = isRu ? 'Сохранить' : 'Save';
+      bmEdDel.textContent = isRu ? 'Удалить' : 'Remove';
+      const r = anchorBtn.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const left = Math.max(12, Math.min(vw - 280, Math.round(r.right - 268)));
+      const top = Math.max(46, Math.min(vh - 96, Math.round(r.bottom + 6)));
+      bmInlineEditor.style.left = `${left}px`;
+      bmInlineEditor.style.top = `${top}px`;
+      bmInlineEditor.classList.add('open');
+      setTimeout(() => { try { bmEdInput.focus(); bmEdInput.select(); } catch {} }, 10);
+    }
+
+    function getActiveBookmarkSessionUid() {
+      const s = String(controller.state?.sessionUid || '').trim();
+      if (s) return s;
+      const p = parseLiveCodexPathname(location.pathname);
+      return p.threadId ? `${hostSource}:${p.threadId}` : '';
+    }
+
+    async function saveInlineBmNote() {
+      if (!inlineEdState) return;
+      const sid = getActiveBookmarkSessionUid();
+      if (!sid) { closeInlineBmEditor(); return; }
+      const { msg, bm } = inlineEdState;
+      const note = bmEdInput.value.trim();
+      closeInlineBmEditor();
+      await adapter.saveBookmark({
+        id: bm?.id || '',
+        sessionUid: sid,
+        source: hostSource,
+        projectKey: controller.state?.projectKey || '',
+        turnIndex: msg.turnIndex,
+        role: msg.role,
+        anchorText: msg.anchorText,
+        note,
+      });
+      await refreshBookmarks();
+    }
+
+    bmEdSave.addEventListener('click', (e) => { e.stopPropagation(); void saveInlineBmNote(); });
+    bmEdInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); void saveInlineBmNote(); }
+      else if (e.key === 'Escape') { e.stopPropagation(); closeInlineBmEditor(); }
+    });
+    bmEdDel.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = inlineEdState?.bm?.id || '';
+      closeInlineBmEditor();
+      if (id) {
+        await adapter.deleteBookmark({ id });
+        await refreshBookmarks();
+      }
+    });
+
+    function renderInlineBmStageNow() {
+      bmSyncRaf = 0;
+      const sid = getActiveBookmarkSessionUid();
+      const { scroller, items } = collectCodexChatMessages();
+      if (scroller && scroller !== boundScroller) {
+        if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }
+        boundScroller = scroller;
+        boundScroller.addEventListener('scroll', scheduleInlineBmSync, { passive: true });
+      }
+      if (!sid || !scroller || !items.length) {
+        bmStageHost.style.display = 'none';
+        return;
+      }
+      if (document.body && bmStageHost.parentElement !== document.body) {
+        document.body.appendChild(bmStageHost);
+      }
+      const vp = scroller.getBoundingClientRect();
+      if (vp.width < 120 || vp.height < 80) {
+        bmStageHost.style.display = 'none';
+        return;
+      }
+      bmStageHost.style.display = 'block';
+      bmStageHost.style.top = `${Math.round(vp.top)}px`;
+      bmStageHost.style.left = `${Math.round(vp.left)}px`;
+      bmStageHost.style.width = `${Math.round(vp.width)}px`;
+      bmStageHost.style.height = `${Math.round(vp.height)}px`;
+
+      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      bmBadgesLayer.innerHTML = '';
+
+      for (const msg of items) {
+        const bm = matchBookmarkForMessage(msg);
+        const isHovered = Boolean(hoveredMsgEl && (hoveredMsgEl === msg.el || msg.el.contains(hoveredMsgEl)));
+        if (!bm && !isHovered) continue;
+        const r = msg.el.getBoundingClientRect();
+        if (r.bottom < vp.top + 8 || r.top > vp.bottom - 8) continue;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cm-ibm-flag' + (bm ? ' saved' : '');
+        btn.setAttribute('data-cm-ibm-turn', String(msg.turnIndex));
+        btn.setAttribute('data-cm-ibm-saved', bm ? '1' : '0');
+        btn.title = bm
+          ? (isRu ? 'Редактировать / удалить закладку' : 'Edit / remove bookmark')
+          : (isRu ? 'Добавить сообщение в закладки' : 'Bookmark message');
+        btn.appendChild(createSvg('bookmark'));
+        if (bm && bm.note) {
+          const nt = document.createElement('span');
+          nt.className = 'cm-ibm-note-txt';
+          nt.textContent = bm.note;
+          btn.appendChild(nt);
+        }
+
+        // Position cleanly at the top-right edge of the message inside the clipped scroller viewport
+        const relTop = Math.max(6, Math.min(vp.height - 30, Math.round(r.top - vp.top + 6)));
+        const relRight = Math.max(10, Math.round(vp.right - r.right + 6));
+        btn.style.top = `${relTop}px`;
+        btn.style.right = `${relRight}px`;
+
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          if (bm) {
+            openInlineBmEditor(msg, bm, btn);
+            return;
+          }
+          const saved = await adapter.saveBookmark({
+            sessionUid: sid,
+            source: hostSource,
+            projectKey: controller.state?.projectKey || '',
+            turnIndex: msg.turnIndex,
+            role: msg.role,
+            anchorText: msg.anchorText,
+            note: '',
+          });
+          await refreshBookmarks();
+          if (saved?.ok && saved.item) {
+            openInlineBmEditor(msg, saved.item, btn);
+          }
+        });
+        bmBadgesLayer.appendChild(btn);
+      }
+    }
+
+    function scheduleInlineBmSync() {
+      if (bmSyncRaf) return;
+      bmSyncRaf = requestAnimationFrame(renderInlineBmStageNow);
+    }
+
+    const onChatMouseMove = (e) => {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      if (path.includes(bmStageHost)) return; // keep hover active while moving cursor onto the [🔖] badge!
+      const tgt = e.target;
+      const msgEl = tgt && typeof tgt.closest === 'function'
+        ? (tgt.closest('[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]')
+          || tgt.closest('[data-final-response="true"]'))
+        : null;
+      if (msgEl !== hoveredMsgEl) {
+        hoveredMsgEl = msgEl || null;
+        scheduleInlineBmSync();
+      }
+    };
+    document.addEventListener('mousemove', onChatMouseMove, { passive: true });
+
     // Close on outside click or Escape
     const onDocClick = (e) => {
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
       const insideBar = path.includes(barHost) || path.includes(composerQuotaHost);
       const insidePop = path.includes(popHost);
+      const insideBmStage = path.includes(bmStageHost);
+      if (!insideBmStage && inlineEdState) closeInlineBmEditor();
       if (!insideBar && !insidePop) {
         if (popoverOpen || activeSubPop) closePopover();
         if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
@@ -1313,7 +1717,8 @@
     };
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
+        if (inlineEdState) closeInlineBmEditor();
+        else if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
         else if (activeSubPop) closeSubPop();
         else if (popoverOpen) closePopover();
       }
@@ -1322,6 +1727,7 @@
       if (popoverOpen) positionCard(activeAnchorEl || strip, popCard, 560);
       if (activeSubPop) positionCard(activeAnchorEl || strip, subPop, 390);
       if (langMenuOpen) positionCard(langBox, langPop, 224);
+      scheduleInlineBmSync();
     };
     document.addEventListener('click', onDocClick, true);
     document.addEventListener('keydown', onKeyDown, true);
@@ -1333,10 +1739,10 @@
       const target = findCodexHeaderMountTarget();
       if (!target?.parent) return;
       if (target.mode === 'fixed') {
-        barHost.style.cssText = 'position:fixed;top:6px;right:152px;z-index:2147483590;';
+        barHost.style.cssText = `position:fixed;top:6px;right:152px;z-index:2147483590;${BAR_INLINE_STYLE}`;
         if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
       } else {
-        barHost.style.cssText = '';
+        barHost.style.cssText = BAR_INLINE_STYLE;
         if (barHost.parentElement !== target.parent || (target.before && barHost.nextSibling !== target.before)) {
           if (target.before && target.before.parentElement === target.parent) {
             target.parent.insertBefore(barHost, target.before);
@@ -1374,6 +1780,7 @@
         if (!composerQuotaHost.isConnected) {
           ensureComposerQuotaMounted();
         }
+        scheduleInlineBmSync();
         syncTheme();
       });
       if (document.body) mutObs.observe(document.body, { childList: true, subtree: true });
@@ -1434,12 +1841,16 @@
       clearTimeout(initTimer);
       clearInterval(routeTimer);
       clearInterval(quotaPollTimer);
+      if (bmSyncRaf) cancelAnimationFrame(bmSyncRaf);
+      if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }
       try { mutObs?.disconnect(); } catch {}
+      document.removeEventListener('mousemove', onChatMouseMove);
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onResize);
       try { barHost.remove(); } catch {}
       try { composerQuotaHost.remove(); } catch {}
+      try { bmStageHost.remove(); } catch {}
       try { popHost.remove(); } catch {}
       if (globalScope.__crossmemCodexTopbarCleanup === cleanup) {
         delete globalScope.__crossmemCodexTopbarCleanup;
@@ -1450,11 +1861,12 @@
     return {
       barHost,
       composerQuotaHost,
+      bmStageHost,
       popHost,
       controller,
       mountTitlebarInto(container) {
         if (!container) return () => {};
-        barHost.style.cssText = '';
+        barHost.style.cssText = BAR_INLINE_STYLE;
         container.appendChild(barHost);
         syncTheme();
         return () => { try { barHost.remove(); } catch {} };

@@ -5553,11 +5553,14 @@ test('v1.7.0-beta.14: Unified CrossMem Core Daemon, cross-IDE Bookmarks CRUD & l
       await daemon.shutdown();
     }
 
-    // 4. Injected Topbar bundle contains 5-button header + bottom-composer Quota HUD and compiles cleanly
+    // 4. Injected Topbar bundle contains 5-button header + bottom-composer Quota HUD + inline chat bookmarks and compiles cleanly
     const bundle = buildInjectedTopbarBundle('codex');
     assert.ok(bundle.includes("setAttribute('data-cm-btn', 'bookmarks')"));
     assert.ok(bundle.includes("setAttribute('data-cm-btn', 'quota')"));
     assert.ok(bundle.includes('crossmem-codex-composer-quota-host'));
+    assert.ok(bundle.includes('crossmem-codex-bm-stage-host'));
+    assert.ok(bundle.includes('pointer-events: auto !important'));
+    assert.ok(bundle.includes('computeWindowTimePct'));
     assert.ok(bundle.includes('findCodexComposerQuotaTarget'));
     assert.ok(bundle.includes('getBookmarks'));
     assert.ok(bundle.includes('getQuota'));
