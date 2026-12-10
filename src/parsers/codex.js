@@ -220,8 +220,14 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
         AND item_type IN ('userMessage', 'agentMessage', 'fileChange', 'imageView', 'contextCompaction')
       ORDER BY rollout_ordinal ASC
     `);
+    const getMaxOrdStmt = hDb.prepare(`
+      SELECT MAX(rollout_ordinal) AS maxOrd
+      FROM thread_items
+      WHERE thread_id = ?
+    `);
 
-    for (const th of threads) {
+    for (let thIdx = 0; thIdx < threads.length; thIdx++) {
+      const th = threads[thIdx];
       const nativeId = String(th.id || '').trim();
       if (!nativeId) continue;
       const cwd = String(th.cwd || '').trim();
@@ -232,10 +238,28 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
       const sessionUid = `codex:${nativeId}`;
       seenSqliteUpdatedMs.set(nativeId, updatedMs);
 
+      // Modern Codex Desktop writes resumed/continued chats to a continuation rollout file
+      // named `rollout-...-<nativeId>_<subThreadUuid>.jsonl` and projects the full active
+      // conversation inside `thread_history_*.sqlite` under `thread_id = <subThreadUuid>`!
+      const subMatch = String(th.rollout_path || '').match(/_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i);
+      let activeHistId = subMatch ? subMatch[1].toLowerCase() : nativeId;
+      let expectedFilePath = `sqlite:${path.basename(histPath)}#${activeHistId}`;
+
       const prev = stmts.getByUid.get(sessionUid);
-      if (!opts.force && prev && prev.file_path.startsWith('sqlite:') && prev.mtime_ms === updatedMs) {
-        stats.skipped++;
-        continue;
+      if (!opts.force && prev && prev.file_path === expectedFilePath && prev.mtime_ms === updatedMs) {
+        // For the 5 freshest active threads, also check live MAX(rollout_ordinal) in case
+        // Codex wrote new turns to thread_history before bumping state_*.sqlite updated_at.
+        let hasLiveNewOrd = false;
+        if (thIdx < 5) {
+          try {
+            const liveMax = Number(getMaxOrdStmt.get(activeHistId)?.maxOrd ?? -1);
+            if (liveMax > Number(prev.byte_offset || -1)) hasLiveNewOrd = true;
+          } catch {}
+        }
+        if (!hasLiveNewOrd) {
+          stats.skipped++;
+          continue;
+        }
       }
 
       const isSubagent = (
@@ -245,15 +269,24 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
         isInternalCliThread(th.name || th.title, th.first_user_message, cwd)
       ) ? 1 : 0;
 
-      const prevMaxOrdinal = (!opts.force && prev && prev.file_path.startsWith('sqlite:'))
+      const sameHistSource = Boolean(prev && prev.file_path === expectedFilePath);
+      const prevMaxOrdinal = (!opts.force && sameHistSource)
         ? Number(prev.byte_offset || -1)
         : -1;
-      const needReset = Boolean(opts.force || !prev || !prev.file_path.startsWith('sqlite:'));
+      const needReset = Boolean(opts.force || !sameHistSource);
       let turnIdx = needReset ? 0 : Number(prev?.turn_count || 0);
 
       let items;
       try {
-        items = getItemsStmt.all(nativeId, needReset ? -1 : prevMaxOrdinal);
+        items = getItemsStmt.all(activeHistId, needReset ? -1 : prevMaxOrdinal);
+        if (needReset && items.length === 0 && activeHistId !== nativeId) {
+          const fallbackItems = getItemsStmt.all(nativeId, -1);
+          if (fallbackItems.length > 0) {
+            items = fallbackItems;
+            activeHistId = nativeId;
+            expectedFilePath = `sqlite:${path.basename(histPath)}#${nativeId}`;
+          }
+        }
       } catch {
         stats.errors++;
         continue;
@@ -349,7 +382,7 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
 
       stmts.upsertSess.run(
         sessionUid, nativeId, projectKey, title, cwd, String(th.git_branch || projInfo.branch || ''),
-        originator, String(th.model || ''), `sqlite:${path.basename(histPath)}#${nativeId}`,
+        originator, String(th.model || ''), expectedFilePath,
         items.length, updatedMs, maxOrd, turnIdx, isSubagent, startedAt, lastActivityAt
       );
 

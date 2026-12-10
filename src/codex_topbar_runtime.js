@@ -223,14 +223,27 @@
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
     .cm-pop-inner .cm-body {
-      padding: 8px 10px 14px !important;
+      padding: 0 10px 14px !important;
       max-width: none !important;
     }
     .cm-pop-inner .cm-panel {
       border: 0 !important;
       box-shadow: none !important;
       background: transparent !important;
-      padding: 6px 4px !important;
+      padding: 0 4px 6px !important;
+    }
+    .cm-pop-inner .cm-panel:not(:has(> .cm-sticky-hdr)) {
+      padding-top: 10px !important;
+    }
+    .cm-pop-inner .cm-sticky-hdr {
+      top: 0 !important;
+      margin: 0 -14px 4px !important;
+      padding: 11px 14px 9px !important;
+      background: #14161c !important;
+      border-radius: 0 !important;
+    }
+    :host([data-theme="light"]) .cm-pop-inner .cm-sticky-hdr {
+      background: #f8fafc !important;
     }
     .cm-lang-pop {
       position: fixed;
@@ -345,6 +358,46 @@
     .cm-q-fill.crit { background: #f87171; }
     .cm-q-time { width: 100%; height: 2px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
     .cm-q-time-fill { height: 100%; border-radius: 999px; background: #818cf8; transition: width .25s ease; }
+    .cm-ibm-editor {
+      position: fixed;
+      pointer-events: auto !important;
+      z-index: 2147483635;
+      width: 276px;
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(160, 174, 192, 0.24);
+      background: rgba(17, 19, 25, 0.97);
+      color: #e4e4e7;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    :host([data-theme="light"]) .cm-ibm-editor {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(15, 23, 42, 0.16);
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
+    }
+    .cm-ibm-editor.open { display: flex; }
+    .cm-ibm-ed-inp {
+      width: 100%; height: 28px; padding: 0 8px; border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(255, 255, 255, 0.05);
+      color: inherit; font: 500 11.5px/1 inherit; outline: none; box-sizing: border-box;
+    }
+    .cm-ibm-ed-inp:focus { border-color: rgba(52, 211, 153, 0.6); }
+    .cm-ibm-ed-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .cm-ibm-ed-btn {
+      appearance: none; height: 24px; padding: 0 9px; border-radius: 6px;
+      border: 1px solid rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.16);
+      color: #34d399; font: 600 11px/1 inherit; cursor: pointer;
+    }
+    .cm-ibm-ed-del {
+      appearance: none; height: 24px; padding: 0 8px; border-radius: 6px;
+      border: 1px solid rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.1);
+      color: #f87171; font: 600 11px/1 inherit; cursor: pointer;
+    }
   `;
 
   // 1-in-1 AntiGravity Features bottom-composer 5h/1w Quota HUD (mounts next to Codex's model selector!)
@@ -679,9 +732,46 @@
 
   function cleanCodexMsgText(raw) {
     return String(raw || '')
-      .replace(/^(?:Вы сказали:\s*Вы|You said:\s*You|ChatGPT сказал:\s*ChatGPT|ChatGPT said:\s*ChatGPT|Codex сказал:\s*Codex|Codex said:\s*Codex)\s*/i, '')
+      .replace(/^(?:(?:Вы сказали|You said|ChatGPT сказал|ChatGPT said|Codex сказал|Codex said)\s*:?\s*(?:Вы|You|ChatGPT|Codex)?\s*)+/i, '')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  /**
+   * Inserts text cleanly into Codex Desktop's ProseMirror composer (`Работайте с Codex`),
+   * focusing the editor and triggering native input events so Enter/Send works immediately.
+   */
+  function insertTextIntoCodexComposer(text) {
+    const str = String(text || '');
+    if (!str) return false;
+    const ed = document.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea');
+    if (!ed) return false;
+    try {
+      ed.focus();
+      if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(ed, str);
+        else ed.value = str;
+        ed.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      }
+      // ProseMirror / contenteditable: select existing text & run native insertText command
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(ed);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      let ok = false;
+      try { ok = document.execCommand('insertText', false, str); } catch {}
+      if (!ok || !(ed.textContent || '').trim()) {
+        ed.textContent = str;
+        ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: str }));
+      }
+      ed.focus();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -861,8 +951,18 @@
    * Supports both standalone CDP auto-mounting AND explicit slot containers (for Codex++ extension).
    */
   function mountCrossmemCodexTopbar(adapter, opts = {}) {
+    const mountEpoch = (globalScope.__crossmemCodexMountEpoch = (Number(globalScope.__crossmemCodexMountEpoch) || 0) + 1);
     if (typeof globalScope.__crossmemCodexTopbarCleanup === 'function') {
       try { globalScope.__crossmemCodexTopbarCleanup(); } catch {}
+    }
+    // Always purge any stale CrossMem host elements left over from an earlier daemon/version reload
+    for (const sel of [
+      '#crossmem-codex-topbar-host', '[data-crossmem-topbar]',
+      '#crossmem-codex-composer-quota-host', '[data-crossmem-composer-quota]',
+      '#crossmem-codex-bm-stage-host', '[data-crossmem-bm-stage]',
+      '#crossmem-codex-popover-host', '[data-crossmem-popover]',
+    ]) {
+      try { document.querySelectorAll(sel).forEach((el) => el.remove()); } catch {}
     }
 
     const hostSource = opts.hostSource || 'codex';
@@ -1030,7 +1130,7 @@
     bmEdDel.className = 'cm-ibm-ed-del';
     bmEdRow.append(bmEdSave, bmEdDel);
     bmInlineEditor.append(bmEdInput, bmEdRow);
-    bmStageShadow.append(bmStageStyle, bmBadgesLayer, bmInlineEditor);
+    bmStageShadow.append(bmStageStyle, bmBadgesLayer);
 
     // 2. Build Overlay Shadow Host (Floating Popover + Bookmarks/Quota Sub-popovers + 12-Lang Dropdown)
     const popHost = document.createElement('div');
@@ -1056,7 +1156,7 @@
     langPop.className = 'cm-lang-pop';
     langPop.setAttribute('role', 'menu');
 
-    popShadow.append(popShellStyle, popCard, subPop, langPop);
+    popShadow.append(popShellStyle, popCard, subPop, langPop, bmInlineEditor);
 
     function syncTheme() {
       const th = detectCodexTheme();
@@ -1291,7 +1391,7 @@
       const inp = document.createElement('input');
       inp.type = 'text';
       inp.className = 'cm-bm-inp';
-      inp.placeholder = isRu ? 'Заметка к текущему сообщению (необяз.)...' : 'Optional label for current message...';
+      inp.placeholder = isRu ? 'Заметка (необяз.)…' : 'Note (optional)…';
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'cm-bm-btn';
@@ -1341,7 +1441,8 @@
         }
         const sn = document.createElement('div');
         sn.className = 'cm-bm-snip';
-        sn.textContent = bm.anchorText || `#${bm.turnIndex + 1}`;
+        const cleanSnip = cleanCodexMsgText(bm.anchorText || '');
+        sn.textContent = (bm.role === 'user' ? '👤 ' : '🤖 ') + (cleanSnip || `#${bm.turnIndex + 1}`);
         body.appendChild(sn);
         row.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1469,14 +1570,63 @@
       updateHeaderButtons();
     }
 
-    // 3. Mount Unified CrossMem UI inside the floating Shadow-DOM popover!
-    const controller = globalScope.mountCrossmemUnifiedUi(adapter, {
+    // 3. Mount Unified CrossMem UI inside the floating Shadow-DOM popover
+    //    with native Codex composer integration for Smart /compact & New-Chat Handoff!
+    const wrappedAdapter = {
+      ...adapter,
+      async sendToChat(promptText) {
+        const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+        const txt = String(promptText || '').trim();
+        if (!txt) return { ok: false, message: isRu ? 'Пустая инструкция сжатия.' : 'Empty compact prompt.' };
+        try { await navigator.clipboard?.writeText?.(txt); } catch {}
+        closePopover();
+        await new Promise((r) => setTimeout(r, 80));
+        const inserted = insertTextIntoCodexComposer(txt);
+        return {
+          ok: true,
+          inserted,
+          message: inserted
+            ? (isRu ? '✓ Инструкция /compact вставлена в поле ввода — нажмите Enter (↑)' : '✓ /compact inserted into composer — press Enter (↑)')
+            : (isRu ? '✓ Инструкция /compact скопирована — вставьте (Ctrl+V) в поле ввода' : '✓ /compact copied — paste (Ctrl+V) into composer'),
+        };
+      },
+      async moveToNewChat(handoffText) {
+        const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+        const txt = String(handoffText || '').trim();
+        if (!txt) return { ok: false, message: isRu ? 'Пустой конспект.' : 'Empty handoff brief.' };
+        try { await navigator.clipboard?.writeText?.(txt); } catch {}
+        closePopover();
+        const newChatBtn = [...document.querySelectorAll('button, a')].find((b) =>
+          /^(?:Новый чат|New chat|New thread)$/i.test((b.textContent || '').trim())
+        );
+        if (newChatBtn) {
+          try { newChatBtn.click(); } catch {}
+          await new Promise((r) => setTimeout(r, 480));
+          const inserted = insertTextIntoCodexComposer(txt);
+          if (inserted) {
+            return {
+              ok: true,
+              inserted: true,
+              message: isRu ? '✓ Открыт новый чат — конспект вставлен в поле ввода' : '✓ New chat opened — handoff brief inserted',
+            };
+          }
+        }
+        return {
+          ok: true,
+          inserted: false,
+          message: isRu ? '✓ Конспект скопирован — откройте «Новый чат» и нажмите Ctrl+V' : '✓ Handoff copied — open New chat and press Ctrl+V',
+        };
+      },
+    };
+
+    const controller = globalScope.mountCrossmemUnifiedUi(wrappedAdapter, {
       root: popInner,
       styleRoot: popShadow,
       hideTopbar: true,
       hostSource,
       allowSessionPicker: false,
       initialTab: 'chronicle',
+      onClose: closePopover,
       onStateSync: (snap) => {
         lastSnap = snap;
         updateHeaderButtons();
@@ -1536,18 +1686,23 @@
       return null;
     }
 
-    function openInlineBmEditor(msg, bm, anchorBtn) {
+    function openInlineBmEditor(msg, bm, anchorRectOrEl) {
       const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
       inlineEdState = { msg, bm };
       bmEdInput.placeholder = isRu ? 'Заметка к закладке (необяз.)…' : 'Bookmark note (optional)…';
       bmEdInput.value = String(bm?.note || '');
       bmEdSave.textContent = isRu ? 'Сохранить' : 'Save';
       bmEdDel.textContent = isRu ? 'Удалить' : 'Remove';
-      const r = anchorBtn.getBoundingClientRect();
+      const r = (anchorRectOrEl && typeof anchorRectOrEl.getBoundingClientRect === 'function')
+        ? anchorRectOrEl.getBoundingClientRect()
+        : (anchorRectOrEl || { left: 400, right: 440, top: 140, bottom: 164 });
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
-      const left = Math.max(12, Math.min(vw - 280, Math.round(r.right - 268)));
-      const top = Math.max(46, Math.min(vh - 96, Math.round(r.bottom + 6)));
+      // Place directly BESIDE the clicked [🔖] flag (to its left so it sits right next to the mouse cursor!)
+      const edW = 276;
+      const preferLeft = Math.round(r.left - edW - 8);
+      const left = preferLeft >= 12 ? preferLeft : Math.max(12, Math.min(vw - edW - 12, Math.round(r.right - edW)));
+      const top = Math.max(46, Math.min(vh - 104, Math.round(r.top - 4)));
       bmInlineEditor.style.left = `${left}px`;
       bmInlineEditor.style.top = `${top}px`;
       bmInlineEditor.classList.add('open');
@@ -1657,8 +1812,11 @@
 
         btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
+          // Capture anchor rect BEFORE await refreshBookmarks() destroys & recreates `btn`!
+          const br = btn.getBoundingClientRect();
+          const snapRect = { left: br.left, right: br.right, top: br.top, bottom: br.bottom };
           if (bm) {
-            openInlineBmEditor(msg, bm, btn);
+            openInlineBmEditor(msg, bm, snapRect);
             return;
           }
           const saved = await adapter.saveBookmark({
@@ -1672,7 +1830,7 @@
           });
           await refreshBookmarks();
           if (saved?.ok && saved.item) {
-            openInlineBmEditor(msg, saved.item, btn);
+            openInlineBmEditor(msg, saved.item, snapRect);
           }
         });
         bmBadgesLayer.appendChild(btn);
@@ -1705,7 +1863,8 @@
       const insideBar = path.includes(barHost) || path.includes(composerQuotaHost);
       const insidePop = path.includes(popHost);
       const insideBmStage = path.includes(bmStageHost);
-      if (!insideBmStage && inlineEdState) closeInlineBmEditor();
+      const insideBmEd = path.includes(bmInlineEditor);
+      if (!insideBmStage && !insideBmEd && inlineEdState) closeInlineBmEditor();
       if (!insideBar && !insidePop) {
         if (popoverOpen || activeSubPop) closePopover();
         if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
@@ -1736,6 +1895,13 @@
     // 4. Mount into Codex DOM (either standalone auto-anchor OR managed Codex++ slots)
     function ensureMountedInHeader() {
       if (managedSlots) return;
+      if (globalScope.__crossmemCodexMountEpoch !== mountEpoch) {
+        cleanup();
+        return;
+      }
+      for (const el of document.querySelectorAll('#crossmem-codex-topbar-host, [data-crossmem-topbar]')) {
+        if (el !== barHost) { try { el.remove(); } catch {} }
+      }
       const target = findCodexHeaderMountTarget();
       if (!target?.parent) return;
       if (target.mode === 'fixed') {
@@ -1757,6 +1923,13 @@
     }
 
     function ensureComposerQuotaMounted() {
+      if (globalScope.__crossmemCodexMountEpoch !== mountEpoch) {
+        cleanup();
+        return;
+      }
+      for (const el of document.querySelectorAll('#crossmem-codex-composer-quota-host, [data-crossmem-composer-quota]')) {
+        if (el !== composerQuotaHost) { try { el.remove(); } catch {} }
+      }
       if (btnQuota.classList.contains('hidden')) return;
       const target = findCodexComposerQuotaTarget();
       if (!target?.parent) return;
@@ -1777,7 +1950,7 @@
         if (!barHost.isConnected || barHost.style.position === 'fixed') {
           ensureMountedInHeader();
         }
-        if (!composerQuotaHost.isConnected) {
+        if (!composerQuotaHost.isConnected || document.querySelectorAll('#crossmem-codex-composer-quota-host, [data-crossmem-composer-quota]').length > 1) {
           ensureComposerQuotaMounted();
         }
         scheduleInlineBmSync();

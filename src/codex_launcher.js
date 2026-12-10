@@ -443,6 +443,9 @@ export function createCrossmemHostBridge(opts = {}) {
 
       case 'compactAnalyze': {
         const lang = p.lang === 'ru' ? 'ru' : 'en';
+        // Always incrementally sync the active host IDE's rollout logs right before Smart Compact
+        // so fresh messages sent seconds ago are included instead of a stale cached plan!
+        try { indexAllSources(db, cfg, { sources: [host], skipGit: true }); } catch {}
         const resolved = resolveActive(p.sessionUid || '', host);
         const sessUid = String(resolved?.sessionUid || '').trim();
         if (!sessUid || resolved?.isNewEmptyChat) {
@@ -456,6 +459,7 @@ export function createCrossmemHostBridge(opts = {}) {
           const plan = await extractSmartCompactPlan(db, cfg, {
             sessionUid: sessUid,
             lang,
+            forceRefresh: Boolean(p.forceRefresh || p.force),
             autoDescribeMedia: false,
             useDecisionTriage: false,
           });
@@ -782,7 +786,7 @@ function isCodexGuiRunningWindows() {
   }
 }
 
-export function buildInjectedTopbarBundle(hostSource = 'codex') {
+export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '') {
   const i18nSrc = renderBrowserI18nScript();
   const uiSrc = fs.readFileSync(path.join(__dirname, 'unified_ui.js'), 'utf8');
   const runtimeSrc = fs.readFileSync(path.join(__dirname, 'codex_topbar_runtime.js'), 'utf8');
@@ -791,6 +795,7 @@ export function buildInjectedTopbarBundle(hostSource = 'codex') {
   'use strict';
   const PENDING = new Map();
   let SEQ = 1;
+  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider']);
   window.__crossmemCdpResolve = function(id, ok, payload) {
     const h = PENDING.get(id);
     if (!h) return;
@@ -801,9 +806,10 @@ export function buildInjectedTopbarBundle(hostSource = 'codex') {
   function callBridge(method, params) {
     return new Promise((resolve, reject) => {
       const id = 'cm_' + (SEQ++);
+      const timeoutMs = LONG_METHODS.has(method) ? 180000 : 30000;
       const timer = setTimeout(() => {
         if (PENDING.has(id)) { PENDING.delete(id); reject(new Error('CrossMem bridge timeout: ' + method)); }
-      }, 30000);
+      }, timeoutMs);
       PENDING.set(id, {
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); },
@@ -845,6 +851,7 @@ export function buildInjectedTopbarBundle(hostSource = 'codex') {
   };
   window.__crossmemCodexInstance = window.mountCrossmemCodexTopbar(adapter, { hostSource: ${JSON.stringify(hostSource)} });
   window.__crossmemCodexTopbarAlive = true;
+  window.__crossmemCodexBundleSig = ${JSON.stringify(String(bundleSig || ''))};
 })();
 `;
   return `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}\n;\n${adapterSrc}`;
@@ -867,8 +874,8 @@ export async function attachCodexCdpTopbar(opts = {}) {
     try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
   }).join('|');
 
-  let bundleCode = buildInjectedTopbarBundle(hostSource);
   let lastBundleSig = readBundleSig();
+  let bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleSig);
   let ws = null;
   let stopped = false;
   let reqId = 1;
@@ -891,7 +898,7 @@ export async function attachCodexCdpTopbar(opts = {}) {
     if (!force) {
       const check = await sendCdp('Runtime.evaluate', {
         returnByValue: true,
-        expression: 'Boolean(window.__crossmemCodexTopbarAlive && document.getElementById("crossmem-codex-topbar-host"))',
+        expression: `Boolean(window.__crossmemCodexTopbarAlive && window.__crossmemCodexBundleSig === ${JSON.stringify(lastBundleSig)} && document.getElementById("crossmem-codex-topbar-host"))`,
       });
       if (check?.result?.result?.value === true) return { alreadyMounted: true };
     }
@@ -911,7 +918,7 @@ export async function attachCodexCdpTopbar(opts = {}) {
     const curSig = readBundleSig();
     if (!forceReload && curSig === lastBundleSig) return;
     lastBundleSig = curSig;
-    bundleCode = buildInjectedTopbarBundle(hostSource);
+    bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleSig);
     try {
       await injectIntoCurrentPage({ force: true });
     } catch {}

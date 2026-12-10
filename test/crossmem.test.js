@@ -5571,3 +5571,98 @@ test('v1.7.0-beta.14: Unified CrossMem Core Daemon, cross-IDE Bookmarks CRUD & l
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.17: Codex continuation-rollout thread_history parser, 180s AI bridge timeout & duplicate-proof bundle', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crossmem-v17b17-'));
+  const codexHome = path.join(tmp, 'codex-home');
+  fs.mkdirSync(codexHome, { recursive: true });
+  const mainId = '01a25c3a-90e9-7251-b220-42001403dcc3';
+  const subId = '01a25dbd-4263-7420-8609-dd824c702fa0';
+
+  const sDb = new DatabaseSync(path.join(codexHome, 'state_5.sqlite'));
+  sDb.exec(`
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER,
+      created_at_ms INTEGER, updated_at_ms INTEGER, source TEXT, thread_source TEXT,
+      originator TEXT, model TEXT, cwd TEXT, title TEXT, name TEXT, first_user_message TEXT,
+      git_branch TEXT, git_origin_url TEXT, attached_thread_parent_id TEXT, archived INTEGER
+    );
+  `);
+  sDb.prepare(`
+    INSERT INTO threads(id, rollout_path, created_at, updated_at, created_at_ms, updated_at_ms, source, originator, model, cwd, title, first_user_message)
+    VALUES (?, ?, ?, ?, ?, ?, 'vscode', 'Codex Desktop', 'gpt-6.2-astra', ?, 'Inspect crossmem skill', '$crossmem')
+  `).run(
+    mainId,
+    `C:\\Users\\Public\\CodexHome\\sessions\\2026\\12\\10\\rollout-2026-12-10T05-16-54-${mainId}_${subId}.jsonl`,
+    1796843671, 1796872188, 1796843671000, 1796872188000,
+    path.join(tmp, 'repo')
+  );
+  sDb.close();
+
+  const hDb = new DatabaseSync(path.join(codexHome, 'thread_history_1.sqlite'));
+  hDb.exec(`
+    CREATE TABLE thread_items (
+      thread_id TEXT, rollout_ordinal INTEGER, created_at_ms INTEGER, item_type TEXT, item_json TEXT
+    );
+  `);
+  // Stale original 2 turns under mainId
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)').run(
+    mainId, 14, 1796843671000, 'userMessage', JSON.stringify({ content: [{ type: 'text', text: '$crossmem' }] })
+  );
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)').run(
+    mainId, 18, 1796843672000, 'agentMessage', JSON.stringify({ text: 'Old reply' })
+  );
+  // Active resumed full conversation under subId (from continuation rollout filename!)
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)').run(
+    subId, 17, 1796870000000, 'userMessage', JSON.stringify({ content: [{ type: 'text', text: '$crossmem' }] })
+  );
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)').run(
+    subId, 40, 1796871000000, 'userMessage', JSON.stringify({ content: [{ type: 'text', text: 'Can Codex Desktop render native header buttons without modifying app.asar?' }] })
+  );
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)').run(
+    subId, 93, 1796872000000, 'agentMessage', JSON.stringify({ text: 'Yes, zero-patch CDP injection mounts buttons in the header and bottom composer cleanly.' })
+  );
+  hDb.close();
+
+  const dbPath = path.join(tmp, 'crossmem.db');
+  const db = openDatabase(dbPath);
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.strictWorkspace = false;
+  const locations = { codex: { home: codexHome, sessionsDir: path.join(codexHome, 'sessions'), sessionIndex: '', exists: true } };
+
+  try {
+    indexAllSources(db, cfg, { locations, sources: ['codex'], skipGit: true });
+    const sess = db.prepare('SELECT session_uid, file_path, turn_count FROM sessions WHERE session_uid = ?').get(`codex:${mainId}`);
+    assert.ok(sess, 'Resumed Codex thread must be indexed under original session_uid');
+    assert.equal(sess.file_path, `sqlite:thread_history_1.sqlite#${subId}`);
+    assert.equal(sess.turn_count, 3);
+    const msgs = db.prepare('SELECT role, text FROM messages WHERE session_uid = ? ORDER BY turn_index ASC').all(`codex:${mainId}`);
+    assert.equal(msgs.length, 3);
+    assert.ok(msgs.some((m) => m.text.includes('native header buttons')));
+    assert.ok(msgs.some((m) => m.text.includes('zero-patch CDP injection')));
+
+    // Verify incremental live ordinal detection even if state_5.sqlite updated_at did not change!
+    const hDb2 = new DatabaseSync(path.join(codexHome, 'thread_history_1.sqlite'));
+    hDb2.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)').run(
+      subId, 120, 1796872189000, 'userMessage', JSON.stringify({ content: [{ type: 'text', text: 'Fresh live turn before Smart Compact!' }] })
+    );
+    hDb2.close();
+    indexAllSources(db, cfg, { locations, sources: ['codex'], skipGit: true });
+    const msgs2 = db.prepare('SELECT role, text FROM messages WHERE session_uid = ? ORDER BY turn_index ASC').all(`codex:${mainId}`);
+    assert.equal(msgs2.length, 4);
+    assert.ok(msgs2[3].text.includes('Fresh live turn before Smart Compact!'));
+
+    // Verify Topbar bundle has 180s AI bridge timeout, bundle signature, sticky header & native ProseMirror composer insert
+    const { buildInjectedTopbarBundle } = await import('../src/codex_launcher.js');
+    const bundle = buildInjectedTopbarBundle('codex', 'sig-v17b17');
+    assert.ok(bundle.includes('LONG_METHODS'));
+    assert.ok(bundle.includes('180000'));
+    assert.ok(bundle.includes('__crossmemCodexBundleSig'));
+    assert.ok(bundle.includes('insertTextIntoCodexComposer'));
+    assert.ok(bundle.includes('cm-sticky-hdr'));
+    assert.ok(bundle.includes('data-crossmem-composer-quota'));
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});

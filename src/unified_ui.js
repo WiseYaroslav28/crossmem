@@ -67,6 +67,15 @@
       container-type: scroll-state;
       container-name: cm-topbar;
     }
+    .cm-sticky-hdr {
+      position: sticky; top: var(--cm-sub-sticky-top, 0px); z-index: 45;
+      background: var(--cm-surface, #13151b);
+      padding: 10px 12px 8px;
+      margin: -10px -12px 4px;
+      border-bottom: 1px solid var(--cm-border);
+      display: flex; flex-direction: column; gap: 8px;
+      backdrop-filter: blur(12px);
+    }
     .cm-topbar {
       display: flex; align-items: center; justify-content: space-between;
       gap: 8px; flex-wrap: nowrap;
@@ -1041,6 +1050,9 @@
     const LINKS = i18nBundle.links || i18nBundle.CROSSMEM_LINKS || {};
     const resolveLang = opts.resolveLang || globalScope.resolveCrossmemLang || ((p) => (UI_STRINGS[p] ? p : 'en'));
     const root = opts.root || document.getElementById('app');
+    if (root && root.style) {
+      root.style.setProperty('--cm-sub-sticky-top', opts.hideTopbar ? '0px' : 'var(--cm-topbar-h, 42px)');
+    }
 
     const initialLang = resolveLang('', typeof navigator !== 'undefined' ? navigator.language : 'en');
     const rawInitialView = opts.initialTab || 'chronicle';
@@ -1130,14 +1142,17 @@
 
     function showToast(msg, isErr = false) {
       if (state.toastTimer) clearTimeout(state.toastTimer);
-      let bar = document.getElementById('cm-toast');
+      const toastHost = (opts.styleRoot && typeof opts.styleRoot.appendChild === 'function')
+        ? opts.styleRoot
+        : document.body;
+      let bar = toastHost.querySelector ? toastHost.querySelector('#cm-toast') : document.getElementById('cm-toast');
       if (!bar) {
         bar = el('div', { id: 'cm-toast', class: 'cm-toast', role: 'status' });
-        document.body.appendChild(bar);
+        toastHost.appendChild(bar);
       }
       bar.textContent = String(msg || '');
       bar.className = 'cm-toast show' + (isErr ? ' err' : '');
-      state.toastTimer = setTimeout(() => { bar.className = 'cm-toast'; }, 3200);
+      state.toastTimer = setTimeout(() => { bar.className = 'cm-toast'; }, 3800);
     }
 
     function openExternal(url) {
@@ -1348,7 +1363,7 @@
       } catch {}
     }
 
-    async function runCompactAnalyze(forceSessionUid = '') {
+    async function runCompactAnalyze(forceSessionUid = '', forceRefresh = false) {
       const ov = state.overview || {};
       const isLiveEmpty = Boolean(ov.activeSession?.isNewEmptyChat);
       const sessUid = forceSessionUid
@@ -1374,6 +1389,7 @@
           sessionUid: sessUid,
           hostSource: state.hostSource || undefined,
           useAi: true,
+          forceRefresh: Boolean(forceRefresh),
           lang: (state.lang === 'ru' || state.lang === 'uk') ? 'ru' : 'en',
         });
         if (!d?.ok) {
@@ -2446,30 +2462,35 @@
 
       const panel = el('div', { class: 'cm-panel', 'data-view': 'compact' });
 
-      // 1) Header row: ← Умное сжатие чата [BETA]   40k → 4.4k [-89%]  ✕
+      // 1) Sticky Header row: ← Умное сжатие чата [BETA]   40k → 4.4k [-89%]  ✕
       panel.append(
-        el('div', { class: 'cm-panel-head' },
-          el('div', { class: 'cm-panel-title-wrap' },
-            el('button', {
-              type: 'button', class: 'cm-icon-btn ghost', title: t('back'), text: '←',
-              onclick: () => { state.view = 'chronicle'; render(); },
-            }),
-            el('span', { class: 'cm-panel-title', text: t('scHeaderTitle') }),
-            el('span', { class: 'cm-beta-pill', text: 'BETA' }),
-          ),
-          el('div', { class: 'cm-row' },
-            (cd?.ok && beforeTok > 0)
-              ? el('div', { class: 'cm-sc-delta' },
-                  el('span', { text: fmtCompactCount(beforeTok) }),
-                  el('span', { text: '→' }),
-                  el('strong', { text: fmtCompactCount(afterTok) }),
-                  el('span', { class: 'cm-sc-saved-pill', text: `−${savedPct}%` }),
-                )
-              : null,
-            el('button', {
-              type: 'button', class: 'cm-icon-btn ghost', text: '✕',
-              onclick: () => { state.view = 'chronicle'; render(); },
-            }),
+        el('div', { class: 'cm-sticky-hdr' },
+          el('div', { class: 'cm-panel-head' },
+            el('div', { class: 'cm-panel-title-wrap' },
+              el('button', {
+                type: 'button', class: 'cm-icon-btn ghost', title: t('back'), text: '←',
+                onclick: () => { state.view = 'chronicle'; render(); },
+              }),
+              el('span', { class: 'cm-panel-title', text: t('scHeaderTitle') }),
+              el('span', { class: 'cm-beta-pill', text: 'BETA' }),
+            ),
+            el('div', { class: 'cm-row' },
+              (cd?.ok && beforeTok > 0)
+                ? el('div', { class: 'cm-sc-delta' },
+                    el('span', { text: fmtCompactCount(beforeTok) }),
+                    el('span', { text: '→' }),
+                    el('strong', { text: fmtCompactCount(afterTok) }),
+                    el('span', { class: 'cm-sc-saved-pill', text: `−${savedPct}%` }),
+                  )
+                : null,
+              el('button', {
+                type: 'button', class: 'cm-icon-btn ghost', text: '✕',
+                onclick: () => {
+                  if (typeof opts.onClose === 'function') opts.onClose();
+                  else { state.view = 'chronicle'; render(); }
+                },
+              }),
+            ),
           ),
         ),
       );
@@ -2508,7 +2529,7 @@
             }),
             el('button', {
               type: 'button', class: 'cm-icon-btn', disabled: state.compactLoading, title: t('analyze'),
-              onclick: () => void runCompactAnalyze(),
+              onclick: () => void runCompactAnalyze('', true),
             }, svgIcon('refresh')),
           ),
         ),
@@ -2745,10 +2766,19 @@
             el('button', {
               type: 'button', class: 'cm-btn', 'data-action': 'move-new-chat',
               text: t('scMoveNewChat'),
-              onclick: () => {
+              onclick: async () => {
+                if (!state.compactHandoff && !state.compactCompiled) await recompileCompact();
                 const payload = state.compactShortRelay
                   ? (state.compactRelay || state.compactHandoff || state.compactCompiled)
                   : (state.compactHandoff || state.compactCompiled);
+                if (!payload) return;
+                if (typeof adapter.moveToNewChat === 'function') {
+                  try {
+                    const r = await adapter.moveToNewChat(payload);
+                    showToast(r?.message || t('copied'), r?.ok === false);
+                    return;
+                  } catch {}
+                }
                 copyText(payload, t('copied'));
               },
             }),
@@ -2756,10 +2786,15 @@
               type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'compact-this-chat',
               text: t('scCompactChat'),
               onclick: async () => {
+                if (!state.compactCompiled) await recompileCompact();
                 const promptText = state.compactCompiled;
                 if (!promptText) return;
                 if (typeof adapter.sendToChat === 'function') {
-                  try { await adapter.sendToChat(promptText); showToast(t('sent')); return; } catch {}
+                  try {
+                    const r = await adapter.sendToChat(promptText);
+                    showToast(r?.message || t('sent'), r?.ok === false);
+                    return;
+                  } catch {}
                 }
                 copyText(promptText, t('copied'));
               },
@@ -2806,32 +2841,37 @@
 
       const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
 
-      // Brand header matching AntiGravity Features popup 1-in-1!
+      // Sticky Brand header + 4-tab bar matching AntiGravity Features popup 1-in-1!
       panel.append(
-        el('div', { class: 'cm-brand-hdr' },
-          el('div', { class: 'cm-brand-hdr-left' },
-            el('div', { class: 'cm-brand-logo' }, svgIcon('layers')),
-            el('div', {},
-              el('div', { style: 'font-size:13.5px;font-weight:700;line-height:1.2;', text: 'CrossMem' }),
-              el('div', { class: 'cm-muted', style: 'font-size:11px;', text: `${verStr} · ${curTabLbl}` }),
+        el('div', { class: 'cm-sticky-hdr' },
+          el('div', { class: 'cm-brand-hdr' },
+            el('div', { class: 'cm-brand-hdr-left' },
+              el('div', { class: 'cm-brand-logo' }, svgIcon('layers')),
+              el('div', {},
+                el('div', { style: 'font-size:13.5px;font-weight:700;line-height:1.2;', text: 'CrossMem' }),
+                el('div', { class: 'cm-muted', style: 'font-size:11px;', text: `${verStr} · ${curTabLbl}` }),
+              ),
             ),
+            el('button', {
+              type: 'button', class: 'cm-icon-btn ghost', text: '✕',
+              onclick: () => {
+                if (typeof opts.onClose === 'function') opts.onClose();
+                else { state.view = 'chronicle'; render(); }
+              },
+            }),
           ),
-          el('button', {
-            type: 'button', class: 'cm-icon-btn ghost', text: '✕',
-            onclick: () => { state.view = 'chronicle'; render(); },
-          }),
+          el('div', { class: 'cm-set-tabs' }, ...sTabs.map(([k, ic, lbl]) => el('button', {
+            type: 'button',
+            class: 'cm-set-tab' + (state.settingsTab === k ? ' active' : ''),
+            'data-settings-tab': k,
+            onclick: () => { state.settingsTab = k; render(); },
+          },
+            svgIcon(ic),
+            el('span', { text: lbl }),
+            (k === 'models' && hasAi) ? el('span', { class: 'cm-tab-dot' }) : null,
+            (k === 'info' && upd.updateAvailable) ? el('span', { class: 'cm-tab-dot amber' }) : null,
+          ))),
         ),
-        el('div', { class: 'cm-set-tabs' }, ...sTabs.map(([k, ic, lbl]) => el('button', {
-          type: 'button',
-          class: 'cm-set-tab' + (state.settingsTab === k ? ' active' : ''),
-          'data-settings-tab': k,
-          onclick: () => { state.settingsTab = k; render(); },
-        },
-          svgIcon(ic),
-          el('span', { text: lbl }),
-          (k === 'models' && hasAi) ? el('span', { class: 'cm-tab-dot' }) : null,
-          (k === 'info' && upd.updateAvailable) ? el('span', { class: 'cm-tab-dot amber' }) : null,
-        ))),
       );
 
       if (state.settingsTab === 'search') {
@@ -3299,7 +3339,19 @@
             class: 'cm-muted',
             text: `${verStr}${checkedHhMm ? ` · ${checkedHhMm}` : ''} · ${tot.sessions || 0} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}`,
           }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: upd.changelog || t('whatsNewSub') }),
+          el('div', {
+            class: 'cm-muted',
+            style: 'line-height:1.42;',
+            text: (() => {
+              const cleaned = String(upd.changelog || '')
+                .replace(/\*\*Full Changelog\*\*:\s*https?:\/\/\S+/gi, '')
+                .replace(/\*\*/g, '')
+                .replace(/^#+\s*/gm, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+              return cleaned || t('whatsNewSub');
+            })(),
+          }),
           el('div', { style: 'display:flex;justify-content:flex-end;' },
             el('button', {
               type: 'button', class: 'cm-link-btn', style: 'color:#60a5fa;', text: t('allReleases'),
