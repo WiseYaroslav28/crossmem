@@ -1143,6 +1143,7 @@
       vecPollTimer: null,
       overview: null,
       chronicle: null,
+      chronicleLoading: false,
       showWhatsNew: false,
       whatsNewChecked: false,
       // Active context
@@ -1429,12 +1430,16 @@
 
     async function loadChronicle(silent = false) {
       const myChrSeq = ++chronicleReqSeq;
-      if (!silent) { state.busy = true; render(); }
+      state.chronicleLoading = true;
+      if (!silent) { state.busy = true; }
+      render();
       try {
         const hostSrc = state.hostSource || state.overview?.activeSession?.source || 'agy';
         const d = await adapter.getChronicle({
-          projectKey: state.projectKey || 'global-unassigned',
+          // Pass undefined when projectKey isn't resolved yet so backend resolves from sessionUid instead of poisoning with 'global-unassigned'!
+          projectKey: state.projectKey || undefined,
           sessionUid: state.sessionUid || undefined,
+          isNewEmptyChat: state.pinnedLiveRoute ? Boolean(state.liveIsNewEmptyChat) : undefined,
           hostSource: ['agy', 'codex', 'claude'].includes(hostSrc) ? hostSrc : 'agy',
         });
         if (myChrSeq !== chronicleReqSeq) return;
@@ -1447,10 +1452,13 @@
           else if (d.filterProjectKey) state.projectKey = d.filterProjectKey;
         }
       } catch (err) {
-        showToast(t('errPrefix') + (err?.message || err), true);
+        if (myChrSeq === chronicleReqSeq) showToast(t('errPrefix') + (err?.message || err), true);
       } finally {
-        state.busy = false;
-        render();
+        if (myChrSeq === chronicleReqSeq) {
+          state.chronicleLoading = false;
+          state.busy = false;
+          render();
+        }
       }
     }
 
@@ -1482,7 +1490,7 @@
       render();
       try {
         state.previewData = await adapter.getContextPreview({
-          projectKey: state.projectKey || 'global-unassigned',
+          projectKey: state.projectKey || undefined,
           sessionUid: state.sessionUid || undefined,
           hostSource: state.hostSource || 'agy',
         });
@@ -1930,6 +1938,7 @@
       const panel = el('div', { class: 'cm-panel', 'data-view': 'chronicle' });
 
       // Header row (1-in-1 with AntiGravity Features popover header)
+      const isChrLoading = Boolean(state.chronicleLoading || state.switchingChat || (!state.chronicle && state.busy));
       panel.append(
         el('div', { class: 'cm-panel-head' },
           el('div', { class: 'cm-panel-title-wrap' },
@@ -1940,7 +1949,10 @@
           ),
           el('div', { class: 'cm-row' },
             el('button', {
-              type: 'button', class: 'cm-icon-btn', title: t('extractChat'),
+              type: 'button',
+              class: 'cm-icon-btn' + (isChrLoading ? ' is-loading' : ''),
+              title: isChrLoading ? t('loading') : t('extractChat'),
+              style: isChrLoading ? 'opacity:0.65;' : '',
               onclick: async () => {
                 if (!state.sessionUid) { await loadChronicle(false); return; }
                 const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
@@ -1959,6 +1971,17 @@
           ),
         ),
       );
+
+      // Never fabricate a fake 'Автономный чат · Без папки · 0' panel while Chronicle is still loading!
+      if (!state.chronicle && isChrLoading) {
+        panel.append(
+          el('div', { class: 'cm-empty', 'data-chronicle-loading': '1', style: 'padding:22px 14px;display:flex;align-items:center;justify-content:center;gap:8px;' },
+            el('span', { text: '⏳' }),
+            el('span', { text: t('loading') || 'Loading…' }),
+          ),
+        );
+        return panel;
+      }
 
       // Drawer: Mode settings with rich ? toggletips
       if (state.chrDrawer === 'settings') {
@@ -4245,6 +4268,8 @@
           activeTitle: ov.activeSession?.title || '',
           isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
           switchingChat: Boolean(state.switchingChat),
+          chronicleLoading: Boolean(state.chronicleLoading || !state.chronicle),
+          hasChronicle: Boolean(state.chronicle),
           uiPrefs: {
             ctxEnabled: uiPrefs.ctxEnabled !== false,
             ctxTopbarIndicator: uiPrefs.ctxTopbarIndicator !== false,

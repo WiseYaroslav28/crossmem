@@ -1388,11 +1388,20 @@
         ctxPctEl.textContent = '…';
         bmStageHost.style.display = 'none';
       } else {
-        btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '');
-        btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}`;
-        btnChr.setAttribute('aria-label', btnChr.title);
-        btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
-        chrCountEl.textContent = String(s.focusCount || 0);
+        const chrPending = Boolean(s.chronicleLoading && !s.hasChronicle);
+        if (chrPending) {
+          btnChr.className = 'cm-chr is-loading';
+          btnChr.title = isRu ? 'Загрузка памяти проекта…' : 'Loading project memory…';
+          btnChr.setAttribute('aria-label', btnChr.title);
+          btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
+          chrCountEl.textContent = '…';
+        } else {
+          btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '');
+          btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}`;
+          btnChr.setAttribute('aria-label', btnChr.title);
+          btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
+          chrCountEl.textContent = String(s.focusCount || 0);
+        }
 
         const bmCnt = liveBookmarksLoaded ? liveBookmarks.length : Number(controller.state?.overview?.bookmarksCount || 0);
         btnBm.className = 'cm-bm' + (bmCnt > 0 ? ' has-items' : '');

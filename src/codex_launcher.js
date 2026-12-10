@@ -344,9 +344,14 @@ export function createCrossmemHostBridge(opts = {}) {
         ensureNativeSynced(cfg);
         const rawUid = String(p.sessionUid || '').trim();
         const crossBlocked = Boolean(rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
-        const active = resolveActive(rawUid, host);
+        const active = resolveActive(rawUid, host, { isNewEmptyChat: Boolean(p.isNewEmptyChat) });
         const sessUid = String(active?.sessionUid || '').trim();
-        const pk = (!crossBlocked && p.projectKey) ? p.projectKey : (active?.projectKey || 'global-unassigned');
+        const activePk = String(active?.projectKey || '').trim();
+        const reqPk = (!crossBlocked && p.projectKey) ? String(p.projectKey).trim() : '';
+        // Never allow an accidental fallback 'global-unassigned' to downgrade a session that belongs to a real project!
+        const pk = (reqPk && !(reqPk === 'global-unassigned' && activePk && activePk !== 'global-unassigned' && p.explicitProjectFilter !== true))
+          ? reqPk
+          : (activePk || 'global-unassigned');
         const data = listChronicleCardsByPlanes(db, {
           projectKey: pk,
           sessionUid: sessUid,
@@ -1679,28 +1684,47 @@ export function createCodexDesktopShortcut(opts = {}) {
 
   const appInfo = discoverCodexDesktopApp();
   const iconLoc = appInfo?.exePath && fs.existsSync(appInfo.exePath) ? `${appInfo.exePath},0` : '';
-  const desktopLnk = path.join(os.homedir(), 'Desktop', 'Codex (CrossMem).lnk');
-  const startMenuLnk = path.join(
-    process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-    'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Codex (CrossMem).lnk'
-  );
-  const targets = opts.dryRun ? [] : [desktopLnk, startMenuLnk];
   const created = [];
-  for (const lnk of targets) {
+  if (!opts.dryRun) {
+    // Resolve the REAL Windows Desktop (`[Environment]::GetFolderPath('Desktop')`) and Start Menu inside PowerShell
+    // so OneDrive-redirected & localized Desktops (e.g. `OneDrive\Рабочий стол`, `OneDrive\桌面`) ALWAYS get the shortcut!
+    const psLines = [
+      '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+      '$ws = New-Object -ComObject WScript.Shell',
+      '$desk = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)',
+      '$sm = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)) "Codex (CrossMem).lnk"',
+      '$targets = @()',
+      'if ($desk) { $targets += (Join-Path $desk "Codex (CrossMem).lnk") }',
+      'if ($sm) { $targets += $sm }',
+      '$out = @()',
+      'foreach ($lnk in $targets) {',
+      '  try {',
+      '    $dir = Split-Path -Parent $lnk',
+      '    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }',
+      '    $s = $ws.CreateShortcut($lnk)',
+      "    $s.TargetPath = 'wscript.exe'",
+      `    $s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
+      `    $s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
+      "    $s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
+      ...(iconLoc ? [`    $s.IconLocation = '${iconLoc.replace(/'/g, "''")}'`] : []),
+      '    $s.Save()',
+      '    $out += $lnk',
+      '  } catch {}',
+      '}',
+      '$out | ConvertTo-Json -Compress',
+    ];
     try {
-      fs.mkdirSync(path.dirname(lnk), { recursive: true });
-      const ps = [
-        '$ws = New-Object -ComObject WScript.Shell',
-        `$s = $ws.CreateShortcut('${lnk.replace(/'/g, "''")}')`,
-        "$s.TargetPath = 'wscript.exe'",
-        `$s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
-        `$s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
-        "$s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
-        ...(iconLoc ? [`$s.IconLocation = '${iconLoc.replace(/'/g, "''")}'`] : []),
-        '$s.Save()',
-      ].join('; ');
-      execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 6000 });
-      created.push(lnk);
+      const encoded = Buffer.from(psLines.join('\n'), 'utf16le').toString('base64');
+      const rawOut = execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 8000,
+      }).trim();
+      if (rawOut) {
+        const parsed = JSON.parse(rawOut);
+        if (Array.isArray(parsed)) created.push(...parsed);
+        else if (typeof parsed === 'string') created.push(parsed);
+      }
     } catch {}
   }
   return { ok: true, vbsPath, shortcuts: created, dryRun: Boolean(opts.dryRun) };

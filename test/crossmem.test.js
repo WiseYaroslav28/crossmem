@@ -6316,6 +6316,13 @@ test('v1.7.5: Cultural lucky version policy, dynamic MSIX alias parser, ONNX cro
     assert.ok(body.health && typeof body.health.rssMB === 'number' && body.health.rssMB > 0);
     assert.equal(body.health.rssThresholdMB, 380);
     assert.ok(fs.existsSync(path.join(tmp, 'locks', 'health-telemetry.json')));
+
+    // 6. OneDrive / localized Desktop shortcut uses SpecialFolder.Desktop & getChronicle never poisons real project with 'global-unassigned'
+    const launcherSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'codex_launcher.js'), 'utf8');
+    assert.ok(launcherSrc.includes('SpecialFolder]::Desktop'), 'Windows shortcut creator must use SpecialFolder.Desktop for OneDrive/localized Desktops');
+    const uiSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'unified_ui.js'), 'utf8');
+    assert.ok(uiSrc.includes('data-chronicle-loading'), 'Chronicle UI must show explicit loading state instead of fake empty standalone chat');
+    assert.ok(!uiSrc.includes("projectKey: state.projectKey || 'global-unassigned'"), 'loadChronicle must pass undefined when projectKey is not yet resolved');
   } finally {
     if (daemon) { try { await daemon.shutdown(); } catch {} }
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
