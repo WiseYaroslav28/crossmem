@@ -28,6 +28,7 @@ import {
   getPaths,
   loadConfig,
   loadProvidersSafe,
+  patchConfig,
   saveConfig,
   saveProviders,
   setChronicleMemoryPolicy,
@@ -156,7 +157,7 @@ export function createSidecarHandlers(opts = {}) {
       if (typeof data.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = data.lastSeenWhatsNewVersion.trim().slice(0, 24);
       if (typeof data.autoUpdate === 'boolean') uiPatch.autoUpdate = data.autoUpdate;
       if (data.updateChannel === 'stable' || data.updateChannel === 'beta') uiPatch.updateChannel = data.updateChannel;
-      const saved = saveConfig({ ui: uiPatch });
+      const saved = patchConfig({ ui: uiPatch });
       return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
     },
 
@@ -174,7 +175,7 @@ export function createSidecarHandlers(opts = {}) {
       const uiPrefs = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
       if (!Number(uiPrefs.firstSeenAt)) {
         uiPrefs.firstSeenAt = Date.now();
-        try { saveConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
+        try { patchConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
       }
       return withDb((db, dbPath) => {
         try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}

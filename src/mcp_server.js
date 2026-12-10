@@ -29,6 +29,7 @@ import {
   getPaths,
   loadConfig,
   loadProvidersSafe,
+  patchConfig,
   saveConfig,
   saveProviders,
   setChronicleMemoryPolicy,
@@ -751,7 +752,7 @@ export function createCrossmemServer(opts = {}) {
     const ui = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
     if (!Number(ui.firstSeenAt)) {
       ui.firstSeenAt = Date.now();
-      try { saveConfig({ ui }); } catch {}
+      try { patchConfig({ ui: { firstSeenAt: ui.firstSeenAt } }); } catch {}
     }
     return ui;
   };
@@ -1201,7 +1202,7 @@ export function createCrossmemServer(opts = {}) {
         if (typeof args.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = args.lastSeenWhatsNewVersion.trim().slice(0, 24);
         if (typeof args.autoUpdate === 'boolean') uiPatch.autoUpdate = args.autoUpdate;
         if (args.updateChannel === 'stable' || args.updateChannel === 'beta') uiPatch.updateChannel = args.updateChannel;
-        const saved = saveConfig({ ui: uiPatch });
+        const saved = patchConfig({ ui: uiPatch });
         return asAppResult({ ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
       }
       if (args.action === 'check_update') {

@@ -8,6 +8,7 @@ export {
   isSourceDisabledForProject,
   KNOWN_CHRONICLE_SOURCES,
   loadConfig,
+  patchConfig,
   resolveChronicleMemoryPolicy,
   saveConfig,
   setChronicleMemoryPolicy,

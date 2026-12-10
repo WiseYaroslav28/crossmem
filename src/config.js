@@ -139,12 +139,37 @@ export function loadConfig() {
   }
 }
 
+function writeConfigAtomic(configPath, obj) {
+  const uniq = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmp = `${configPath}.tmp-${uniq}`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, configPath);
+}
+
+/**
+ * Safely merges a partial patch (e.g. `{ ui: { lang: 'ru' } }`) onto the existing
+ * on-disk `config.json` without EVER resetting `chronicle.provider`, `routing`,
+ * `projectPolicies`, or any other saved user preferences!
+ */
+export function patchConfig(patch) {
+  const { configPath } = ensureCrossmemDirs();
+  const base = loadConfig();
+  const merged = deepMerge(base, patch);
+  writeConfigAtomic(configPath, merged);
+  return merged;
+}
+
 export function saveConfig(cfg) {
   const { configPath } = ensureCrossmemDirs();
-  const merged = deepMerge(DEFAULT_CONFIG, cfg);
-  const tmp = `${configPath}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, configPath);
+  const isPartialPatch = Boolean(
+    cfg && typeof cfg === 'object' && !Array.isArray(cfg)
+    && (!Object.prototype.hasOwnProperty.call(cfg, 'chronicle') || !Object.prototype.hasOwnProperty.call(cfg, 'schemaVersion'))
+  );
+  // Self-defense: if ANY caller accidentally passes a partial object (like `{ ui }` without `chronicle`),
+  // merge onto existing on-disk config instead of wiping user settings back to DEFAULT_CONFIG!
+  const base = (isPartialPatch && fs.existsSync(configPath)) ? loadConfig() : DEFAULT_CONFIG;
+  const merged = deepMerge(base, cfg);
+  writeConfigAtomic(configPath, merged);
   return merged;
 }
 

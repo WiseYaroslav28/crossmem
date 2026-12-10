@@ -18,7 +18,7 @@ import {
   unlinkProjectsManually,
 } from './projects.js';
 import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
-import { getPaths, loadConfig, loadProvidersSafe, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
+import { getPaths, loadConfig, loadProvidersSafe, patchConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
@@ -282,7 +282,7 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = body.lastSeenWhatsNewVersion.trim().slice(0, 24);
         if (typeof body.autoUpdate === 'boolean') uiPatch.autoUpdate = body.autoUpdate;
         if (body.updateChannel === 'stable' || body.updateChannel === 'beta') uiPatch.updateChannel = body.updateChannel;
-        const saved = saveConfig({ ui: uiPatch });
+        const saved = patchConfig({ ui: uiPatch });
         return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
       }
 
@@ -315,7 +315,7 @@ export function createWebUiServer(opts = {}) {
         const uiPrefs = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
         if (!Number(uiPrefs.firstSeenAt)) {
           uiPrefs.firstSeenAt = Date.now();
-          try { saveConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
+          try { patchConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
         }
         try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
         const recentSessions = db.prepare(`

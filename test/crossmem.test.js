@@ -5146,3 +5146,96 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.10: ui_prefs / patchConfig / partial saveConfig NEVER wipe chronicle.provider or user settings', async () => {
+  const { loadConfig, patchConfig, saveConfig } = await import('../src/config.js');
+  const tmp = makeTmpDir('crossmem-v17b10-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  try {
+    const initial = loadConfig();
+    initial.chronicle.provider = 'byok-gemini';
+    initial.chronicle.injectMode = 'every_turn';
+    initial.chronicle.routing.enabled = true;
+    initial.chronicle.routing.cliEnabled = ['agy'];
+    initial.chronicle.projectPolicies = { 'codex:p1': { defaultScope: 'chat' } };
+    initial.chronicle.manualProjectLinks = { 'codex:p1': ['agy:a1'] };
+    saveConfig(initial);
+
+    // 1. patchConfig({ ui }) preserves all chronicle settings
+    patchConfig({ ui: { lang: 'ru', lastSeenWhatsNewVersion: 'v1.7', firstSeenAt: 12345 } });
+    let cur = loadConfig();
+    assert.equal(cur.chronicle.provider, 'byok-gemini');
+    assert.equal(cur.chronicle.injectMode, 'every_turn');
+    assert.deepEqual(cur.chronicle.routing.cliEnabled, ['agy']);
+    assert.equal(cur.chronicle.projectPolicies['codex:p1']?.defaultScope, 'chat');
+    assert.equal(cur.ui.lang, 'ru');
+    assert.equal(cur.ui.lastSeenWhatsNewVersion, 'v1.7');
+
+    // 2. Self-defense: even accidental partial saveConfig({ ui }) MUST preserve chronicle.provider!
+    saveConfig({ ui: { updateChannel: 'beta' } });
+    cur = loadConfig();
+    assert.equal(cur.chronicle.provider, 'byok-gemini', 'Partial saveConfig({ ui }) must NEVER reset provider to off!');
+    assert.equal(cur.chronicle.injectMode, 'every_turn');
+    assert.equal(cur.ui.updateChannel, 'beta');
+    assert.equal(cur.ui.lang, 'ru');
+
+    // 3. Explicit deletion via full saveConfig still works cleanly
+    delete cur.chronicle.manualProjectLinks['codex:p1'];
+    saveConfig(cur);
+    cur = loadConfig();
+    assert.equal(cur.chronicle.manualProjectLinks['codex:p1'], undefined);
+    assert.equal(cur.chronicle.provider, 'byok-gemini');
+
+    // 4. Real stdio MCP memory_app_settings(action="ui_prefs") preserves chronicle.provider on disk
+    const child = spawn(process.execPath, [BIN_PATH], {
+      env: { ...process.env, CROSSMEM_HOME: tmp, CROSSMEM_NO_AUTO_SYNC: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    try {
+      const pending = new Map();
+      let buf = '';
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          try {
+            const msg = JSON.parse(line);
+            if (msg.id && pending.has(msg.id)) {
+              const fn = pending.get(msg.id);
+              pending.delete(msg.id);
+              fn(msg);
+            }
+          } catch {}
+        }
+      });
+      const rpc = (id, method, params = {}) => new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(`timeout rpc ${method}#${id}`)), 8000);
+        pending.set(id, (msg) => { clearTimeout(t); resolve(msg); });
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+      await rpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'codex-desktop', version: '1.0' } });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+      const r = await rpc(2, 'tools/call', {
+        name: 'memory_app_settings',
+        arguments: { action: 'ui_prefs', uiLang: 'de', lastSeenWhatsNewVersion: 'v1.7-beta10', updateChannel: 'beta' },
+      });
+      assert.equal(r.result?.structuredContent?.ok, true);
+      const afterMcp = loadConfig();
+      assert.equal(afterMcp.chronicle.provider, 'byok-gemini', 'MCP ui_prefs must NEVER wipe chronicle.provider');
+      assert.equal(afterMcp.chronicle.injectMode, 'every_turn');
+      assert.deepEqual(afterMcp.chronicle.routing.cliEnabled, ['agy']);
+      assert.equal(afterMcp.ui.lang, 'de');
+      assert.equal(afterMcp.ui.updateChannel, 'beta');
+    } finally {
+      try { child.stdin?.end(); child.kill('SIGKILL'); } catch {}
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});
