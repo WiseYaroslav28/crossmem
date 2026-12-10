@@ -404,9 +404,14 @@ export function discoverSourceLocations(cfg = loadConfig()) {
     ? agyModernMcp
     : agyLegacyMcp;
 
+  const defaultDotCodex = path.join(home, '.codex');
+  const publicCodexHome = process.platform === 'win32'
+    ? path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CodexHome')
+    : '';
+  const hasCodexData = (dir) => Boolean(dir && (fs.existsSync(path.join(dir, 'config.toml')) || fs.existsSync(path.join(dir, 'sessions'))));
   const codexHome = cp.codexHome
     || (process.env.CODEX_HOME || '').trim()
-    || path.join(home, '.codex');
+    || (hasCodexData(defaultDotCodex) ? defaultDotCodex : (hasCodexData(publicCodexHome) ? publicCodexHome : defaultDotCodex));
   const codexSessionsDir = path.join(codexHome, 'sessions');
   const codexSessionIndex = path.join(codexHome, 'session_index.jsonl');
   const codexConfigToml = path.join(codexHome, 'config.toml');
@@ -418,20 +423,23 @@ export function discoverSourceLocations(cfg = loadConfig()) {
 
   const claudeDesktopConfigCandidates = [];
   if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-    const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-    claudeDesktopConfigCandidates.push(path.join(appData, 'Claude', 'claude_desktop_config.json'));
-    const pkgDir = path.join(localAppData, 'Packages');
-    if (fs.existsSync(pkgDir)) {
-      try {
-        for (const ent of fs.readdirSync(pkgDir, { withFileTypes: true })) {
-          if (ent.isDirectory() && ent.name.startsWith('Claude_')) {
-            claudeDesktopConfigCandidates.push(
-              path.join(pkgDir, ent.name, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json')
-            );
+    const appDataDirs = [...new Set([process.env.APPDATA, path.join(home, 'AppData', 'Roaming')].filter(Boolean))];
+    const localAppDirs = [...new Set([process.env.LOCALAPPDATA, path.join(home, 'AppData', 'Local')].filter(Boolean))];
+    for (const ad of appDataDirs) {
+      claudeDesktopConfigCandidates.push(path.join(ad, 'Claude', 'claude_desktop_config.json'));
+    }
+    for (const la of localAppDirs) {
+      const pkgDir = path.join(la, 'Packages');
+      if (fs.existsSync(pkgDir)) {
+        try {
+          for (const ent of fs.readdirSync(pkgDir, { withFileTypes: true })) {
+            if (ent.isDirectory() && ent.name.startsWith('Claude_')) {
+              const cand = path.join(pkgDir, ent.name, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json');
+              if (!claudeDesktopConfigCandidates.includes(cand)) claudeDesktopConfigCandidates.push(cand);
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
   } else if (process.platform === 'darwin') {
     claudeDesktopConfigCandidates.push(

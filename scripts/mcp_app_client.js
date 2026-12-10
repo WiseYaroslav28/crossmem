@@ -33,8 +33,13 @@ function parseToolPayload(res) {
   }
 }
 
-const app = new App({ name: 'CrossMem', version: CROSSMEM_WHATS_NEW_VERSION }, {});
+const app = new App(
+  { name: 'CrossMem', version: CROSSMEM_WHATS_NEW_VERSION },
+  { availableDisplayModes: ['inline', 'fullscreen', 'pip'] }
+);
 let canSendMessage = false;
+let currentDisplayMode = 'inline';
+let availableDisplayModes = ['inline'];
 
 async function callTool(name, args = {}) {
   const res = await app.callServerTool({ name, arguments: args });
@@ -49,6 +54,10 @@ function applyThemeContext(ctx) {
   }
   if (ctx.styles && ctx.styles.variables) {
     try { applyHostStyleVariables(ctx.styles.variables); } catch {}
+  }
+  if (ctx.displayMode) currentDisplayMode = String(ctx.displayMode);
+  if (Array.isArray(ctx.availableDisplayModes) && ctx.availableDisplayModes.length) {
+    availableDisplayModes = ctx.availableDisplayModes.map(String);
   }
 }
 
@@ -137,6 +146,17 @@ const adapter = {
       await app.sendMessage({ role: 'user', content: [{ type: 'text', text }] });
     }
   },
+  getDisplayModeState: () => ({ current: currentDisplayMode, available: availableDisplayModes.slice() }),
+  requestDisplayMode: async (mode) => {
+    if (typeof app.requestDisplayMode !== 'function') return { mode: currentDisplayMode };
+    try {
+      const res = await app.requestDisplayMode({ mode });
+      if (res?.mode) currentDisplayMode = String(res.mode);
+      return res || { mode: currentDisplayMode };
+    } catch {
+      return { mode: currentDisplayMode };
+    }
+  },
 };
 
 const i18nBundle = {
@@ -153,15 +173,15 @@ const i18nBundle = {
 const ui = window.mountCrossmemUnifiedUi(adapter, {
   i18n: i18nBundle,
   resolveLang: resolveUiLang,
-  allowSessionPicker: true,
+  allowSessionPicker: false,
 });
 
 app.onhostcontextchanged = (ctx) => {
   applyThemeContext(ctx);
   if (ctx && ctx.locale && !ui.state.langManual) {
     ui.state.lang = resolveUiLang(ctx.locale, '');
-    ui.render();
   }
+  ui.render();
 };
 
 let initialReceived = false;

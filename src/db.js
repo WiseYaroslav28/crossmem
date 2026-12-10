@@ -307,6 +307,34 @@ export function openDatabase(customDbPath) {
     }
   } catch {}
 
+  // Idempotent hygiene: hide internal CrossMem/VITC CLI worker threads & internal system folders (`sessions`, `.codex`, etc.)
+  try {
+    db.exec(`
+      UPDATE sessions
+      SET is_subagent = 1
+      WHERE source = 'codex'
+        AND coalesce(is_subagent, 0) = 0
+        AND (
+          title LIKE '{REQUIRED JSON OUTPUT SCHEMA:%'
+          OR title LIKE 'Do NOT call any tools.%'
+          OR title LIKE 'Return ONLY valid JSON%'
+          OR title LIKE '%CROSSMEM_INTERNAL%'
+          OR title LIKE '%VITC_INTERNAL%'
+          OR lower(replace(coalesce(cwd, ''), '\\', '/')) LIKE '%/crossmem-cli-sandbox%'
+        )
+    `);
+    const sysProjRows = db.prepare("SELECT project_key, canonical_paths_json FROM projects WHERE coalesce(native_source, '') = '' AND coalesce(is_ephemeral, 0) = 0 AND project_key != 'global-unassigned'").all();
+    const markSysEph = db.prepare('UPDATE projects SET is_ephemeral = 1 WHERE project_key = ?');
+    const sysEphRe = /\/(?:\.codex|codexhome)(?:\/sessions(?:\/.*)?)?$|\/(?:\.claude|\.gemini|\.crossmem)(?:\/.*)?$|\/crossmem-cli-sandbox(?:\/.*)?$/i;
+    for (const pr of sysProjRows) {
+      let ps = [];
+      try { ps = JSON.parse(pr.canonical_paths_json || '[]'); } catch {}
+      if (ps.length > 0 && ps.every((p) => sysEphRe.test(String(p || '').replace(/^(\\\\\?\\|\/\/\?\/)/, '').replace(/\\/g, '/').replace(/\/+$/, '')))) {
+        markSysEph.run(pr.project_key);
+      }
+    }
+  } catch {}
+
   return db;
 }
 

@@ -78,6 +78,16 @@
     setupIde: (target) => api('/api/setup', 'POST', { targets: [target] }),
     reindex: () => api('/api/index', 'POST', {}),
     saveUiPrefs: (patch) => api('/api/ui-prefs', 'POST', patch),
+    mediaThumbUrl: (sha) => '/api/media/file/' + encodeURIComponent(String(sha || '')),
+    subscribeEvents: (onEvent) => {
+      if (typeof EventSource !== 'function') return () => {};
+      let es = null;
+      try {
+        es = new EventSource('/api/events');
+        es.addEventListener('db_change', () => onEvent('db_change'));
+      } catch {}
+      return () => { try { if (es) es.close(); } catch {} };
+    },
   };
 
   const ui = window.mountCrossmemUnifiedUi(adapter, { allowSessionPicker: true });

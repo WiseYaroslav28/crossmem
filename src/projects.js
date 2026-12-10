@@ -51,6 +51,9 @@ export function isEphemeralCodexScratchPath(rawPath) {
   }
   if (/\/documents\/codex$/i.test(p)) return true;
   if (/\/appdata\/local\/temp\/crossmem-/i.test(p) || /^\/tmp\/crossmem-/i.test(p)) return true;
+  if (/\/(?:\.codex|codexhome)(?:\/sessions(?:\/.*)?)?$/i.test(p)) return true;
+  if (/\/(?:\.claude|\.gemini|\.crossmem)(?:\/.*)?$/i.test(p)) return true;
+  if (/\/crossmem-cli-sandbox(?:\/.*)?$/i.test(p)) return true;
   return false;
 }
 

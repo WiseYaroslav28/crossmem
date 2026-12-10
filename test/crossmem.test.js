@@ -1387,6 +1387,18 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
     assert.equal(okImg.headers.get('content-type'), 'image/png');
     const badImg = await fetch(`${started.url}/api/media/file/deadbeef00000000`);
     assert.equal(badImg.status, 404);
+
+    // 5. Event-driven SSE /api/events live push streams connected frame cleanly
+    const ac = new AbortController();
+    const sseRes = await fetch(`${started.url}/api/events`, { signal: ac.signal });
+    assert.equal(sseRes.status, 200);
+    assert.ok((sseRes.headers.get('content-type') || '').includes('text/event-stream'));
+    const reader = sseRes.body.getReader();
+    const firstChunk = await reader.read();
+    const firstTxt = new TextDecoder().decode(firstChunk.value || new Uint8Array());
+    assert.ok(firstTxt.includes('event: connected'), `Expected SSE connected event, got: ${firstTxt}`);
+    ac.abort();
+    try { await reader.cancel(); } catch {}
   } finally {
     if (started?.server) await new Promise((r) => started.server.close(r));
     db.close();
@@ -4600,6 +4612,8 @@ test('v1.7.0-beta.5 Stage 1 & Stage 2: Native Project Registry (AGY+Codex), cros
     assert.equal(cxData.threadToProject.get('th-voice-1'), 'cx-voice');
     assert.ok(cxData.projectlessThreads.has('th-free-1'));
     assert.equal(isEphemeralCodexScratchPath('C:\\Users\\Me\\Documents\\Codex\\2026-12-04\\new-chat-2'), true);
+    assert.equal(isEphemeralCodexScratchPath('C:\\Users\\Public\\CodexHome\\sessions'), true);
+    assert.equal(isEphemeralCodexScratchPath('C:\\Users\\Me\\.codex\\sessions'), true);
     assert.equal(isEphemeralCodexScratchPath('C:\\dev\\voice-server'), false);
 
     const db = openDatabase(path.join(tmp, 'memory.db'));
@@ -4883,6 +4897,21 @@ test('v1.7.0-beta.6: strict Codex/Claude host isolation in MCP server & Stage 1/
     assert.equal(migRes?.ok, true);
     assert.equal(migRes?.projectKey, 'agy:p-target');
     assert.ok(typeof migRes?.briefPrompt === 'string' && migRes.briefPrompt.includes('TargetAgyProj'), `Expected non-empty migration briefPrompt, got: ${JSON.stringify(migRes)}`);
+
+    // 6. Verify DB hygiene auto-hides internal Codex CLI prompt threads (`{REQUIRED JSON OUTPUT SCHEMA:...`)
+    const hDb = openDatabase(dbPath);
+    try {
+      hDb.prepare("INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, turn_count, is_subagent, started_at, last_activity_at) VALUES ('codex:junk-cli','codex','junk-cli','{REQUIRED JSON OUTPUT SCHEMA: You MAY read the','codex:cx-shop','C:/tmp','j://1',2,0,?,?)").run(nowIso, nowIso);
+    } finally {
+      hDb.close();
+    }
+    const hDb2 = openDatabase(dbPath);
+    try {
+      const row = hDb2.prepare("SELECT is_subagent FROM sessions WHERE session_uid = 'codex:junk-cli'").get();
+      assert.equal(row?.is_subagent, 1, 'Internal Codex CLI worker prompt threads must be auto-hidden as is_subagent=1');
+    } finally {
+      hDb2.close();
+    }
 
     child.stdin.end();
     await new Promise((r) => child.once('exit', r));

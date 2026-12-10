@@ -167,6 +167,43 @@ export function createWebUiServer(opts = {}) {
   const getCfg = () => (opts.config ? opts.config : loadConfig());
   const version = opts.version || CROSSMEM_VERSION;
 
+  // Event-driven SSE push (zero polling, 0% idle CPU): pushes live DB updates from SQLite WAL writes
+  const sseClients = new Set();
+  const broadcastEvent = (evName, payload = {}) => {
+    if (!sseClients.size) return;
+    const frame = `event: ${evName}\ndata: ${JSON.stringify({ ts: Date.now(), ...payload })}\n\n`;
+    for (const c of sseClients) {
+      try { c.write(frame); } catch { sseClients.delete(c); }
+    }
+  };
+  let dbWatchTimer = null;
+  let dbWatcher = null;
+  try {
+    const dbDir = path.dirname(dbPath);
+    const dbBase = path.basename(dbPath);
+    if (fs.existsSync(dbDir)) {
+      dbWatcher = fs.watch(dbDir, { persistent: false }, (_evType, fname) => {
+        const name = String(fname || '');
+        if (!name || name === dbBase || name === `${dbBase}-wal` || name === 'config.json' || name === 'providers.json') {
+          if (dbWatchTimer) clearTimeout(dbWatchTimer);
+          dbWatchTimer = setTimeout(() => {
+            dbWatchTimer = null;
+            broadcastEvent('db_change', { file: name || dbBase });
+          }, 350);
+          dbWatchTimer.unref?.();
+        }
+      });
+      dbWatcher.on('error', () => {});
+    }
+  } catch {}
+  const sseKeepAlive = setInterval(() => {
+    if (!sseClients.size) return;
+    for (const c of sseClients) {
+      try { c.write(': keepalive\n\n'); } catch { sseClients.delete(c); }
+    }
+  }, 25_000);
+  sseKeepAlive.unref?.();
+
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
     const origin = req.headers.origin || '';
@@ -212,6 +249,20 @@ export function createWebUiServer(opts = {}) {
           'X-Content-Type-Options': 'nosniff',
         });
         res.end(fs.readFileSync(UNIFIED_UI_JS_PATH, 'utf8'));
+        return;
+      }
+
+      // Live event-driven SSE stream for instant UI updates without polling
+      if (method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now(), version })}\n\n`);
+        sseClients.add(res);
+        req.on('close', () => { sseClients.delete(res); });
         return;
       }
 
@@ -908,6 +959,11 @@ export function createWebUiServer(opts = {}) {
   });
 
   server.on('close', () => {
+    clearInterval(sseKeepAlive);
+    if (dbWatchTimer) { clearTimeout(dbWatchTimer); dbWatchTimer = null; }
+    if (dbWatcher) { try { dbWatcher.close(); } catch {} dbWatcher = null; }
+    for (const c of sseClients) { try { c.end(); } catch {} }
+    sseClients.clear();
     if (ownDb) {
       try { db.close(); } catch {}
     }

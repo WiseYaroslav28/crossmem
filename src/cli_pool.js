@@ -70,40 +70,61 @@ function resolveExecutable(cmd) {
   // On Windows, prefer direct Node entrypoint for npm global packages (`codex`, `gemini`, `claude`)
   // so `spawn(..., { shell: false })` NEVER breaks on spaces in `C:\Users\Demo User\...`!
   if (isWin) {
-    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    // Check BOTH env APPDATA/LOCALAPPDATA AND real os.homedir() AppData paths!
+    // Sandboxed MCP hosts (e.g. Codex Desktop) often override APPDATA/LOCALAPPDATA to a temp dir.
+    const realHome = os.homedir();
+    const appDataDirs = [...new Set([
+      process.env.APPDATA,
+      path.join(realHome, 'AppData', 'Roaming'),
+    ].filter(Boolean))];
+    const localAppDirs = [...new Set([
+      process.env.LOCALAPPDATA,
+      path.join(realHome, 'AppData', 'Local'),
+    ].filter(Boolean))];
     if (cmd === 'agy') {
-      const cands = [
-        path.join(localApp, 'agy', 'bin', 'agy.exe'),
-        path.join(localApp, 'agy', 'bin', 'agy.EXE'),
-      ];
-      for (const p of cands) {
-        if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
+      for (const la of localAppDirs) {
+        for (const name of ['agy.exe', 'agy.EXE']) {
+          const p = path.join(la, 'agy', 'bin', name);
+          if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
+        }
       }
     }
     if (cmd === 'codex') {
-      const jsPath = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-      if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, resolvedPath: jsPath };
+      for (const ad of appDataDirs) {
+        const jsPath = path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+        if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, resolvedPath: jsPath };
+        const cmdPath = path.join(ad, 'npm', 'codex.cmd');
+        if (fs.existsSync(cmdPath)) return { bin: cmdPath, prefixArgs: [], found: true, resolvedPath: cmdPath };
+      }
+      for (const la of localAppDirs) {
+        for (const p of [
+          path.join(la, 'Programs', 'Codex', 'resources', 'app.asar.unpacked', 'codex.exe'),
+          path.join(la, 'Programs', 'Codex', 'codex.exe'),
+        ]) {
+          if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true, resolvedPath: p };
+        }
+      }
     }
     if (cmd === 'gemini') {
-      const jsCands = [
-        path.join(appData, 'npm', 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js'),
-        path.join(appData, 'npm', 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js'),
-      ];
-      for (const p of jsCands) {
-        if (fs.existsSync(p)) return { bin: process.execPath, prefixArgs: [p], found: true, resolvedPath: p };
+      for (const ad of appDataDirs) {
+        for (const p of [
+          path.join(ad, 'npm', 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js'),
+          path.join(ad, 'npm', 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js'),
+        ]) {
+          if (fs.existsSync(p)) return { bin: process.execPath, prefixArgs: [p], found: true, resolvedPath: p };
+        }
       }
     }
     if (cmd === 'claude') {
-      const cands = [
-        path.join(localApp, 'Programs', 'claude', 'claude.exe'),
-        path.join(os.homedir(), '.local', 'bin', 'claude.exe'),
-      ];
+      const cands = [path.join(realHome, '.local', 'bin', 'claude.exe')];
+      for (const la of localAppDirs) cands.push(path.join(la, 'Programs', 'claude', 'claude.exe'));
       for (const p of cands) {
         if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
       }
-      const jsPath = path.join(appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
-      if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, resolvedPath: jsPath };
+      for (const ad of appDataDirs) {
+        const jsPath = path.join(ad, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
+        if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, resolvedPath: jsPath };
+      }
     }
   }
 

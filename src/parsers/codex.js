@@ -137,6 +137,16 @@ function toIsoFromMsOrSec(ms, sec) {
   return '';
 }
 
+const INTERNAL_CLI_PROMPT_RE = /^(?:\{REQUIRED JSON OUTPUT SCHEMA:|Do NOT call any tools\.|Return ONLY valid JSON|CROSSMEM_INTERNAL|VITC_INTERNAL)/i;
+
+function isInternalCliThread(title = '', firstUserMsg = '', cwd = '') {
+  const normCwd = String(cwd || '').replace(/\\/g, '/').toLowerCase();
+  if (normCwd.includes('/crossmem-cli-sandbox')) return true;
+  const t = String(title || '').trim();
+  const f = String(firstUserMsg || '').trim();
+  return INTERNAL_CLI_PROMPT_RE.test(t) || INTERNAL_CLI_PROMPT_RE.test(f) || t.includes('CROSSMEM_INTERNAL') || f.includes('CROSSMEM_INTERNAL');
+}
+
 function resolveCodexProjectInfo(cwd, gitOriginUrl, skipGit, nativeId = '', codexNative = null) {
   if (nativeId && codexNative) {
     const assignedId = codexNative.threadToProject?.get(String(nativeId));
@@ -231,7 +241,8 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
       const isSubagent = (
         String(th.source || '').includes('subagent') ||
         String(th.thread_source || '').includes('subagent') ||
-        Boolean(th.attached_thread_parent_id)
+        Boolean(th.attached_thread_parent_id) ||
+        isInternalCliThread(th.name || th.title, th.first_user_message, cwd)
       ) ? 1 : 0;
 
       const prevMaxOrdinal = (!opts.force && prev && prev.file_path.startsWith('sqlite:'))
@@ -561,6 +572,9 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
       if (!title) {
         const firstUser = newMessages.find((m) => m.role === 'user');
         if (firstUser) title = firstUser.text.replace(/\s+/g, ' ').slice(0, 88);
+      }
+      if (isInternalCliThread(title, newMessages.find((m) => m.role === 'user')?.text || '', cwd)) {
+        isSubagent = 1;
       }
       title = redactText(title || `Codex ${nativeId.slice(0, 8)}`, { maxLen: 140 });
       if (idxEntry?.updatedAt && idxEntry.updatedAt > lastActivityAt) lastActivityAt = idxEntry.updatedAt;

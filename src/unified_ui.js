@@ -463,7 +463,151 @@
     }
     .cm-toast.show { opacity: 1; transform: translateY(0); }
     .cm-toast.err { border-color: rgba(248, 113, 113, 0.6); color: var(--cm-danger); }
+
+    /* Compact responsive topbar for 460px Codex / AntiGravity side panels */
+    .cm-svg { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .cm-tb-btn .cm-tb-lbl { display: inline; }
+    @media (max-width: 660px) {
+      .cm-topbar { padding: 5px 8px; gap: 6px; }
+      .cm-tb-btn { padding: 0 7px; min-inline-size: 28px; min-block-size: 28px; }
+      .cm-tb-btn[data-nav="search"] .cm-tb-lbl,
+      .cm-tb-btn[data-nav="media"] .cm-tb-lbl,
+      .cm-tb-btn[data-nav="settings"] .cm-tb-lbl { display: none; }
+      .cm-ctx-chip { max-width: 170px; }
+      .cm-lang-select { max-width: 104px; padding: 0 6px; }
+    }
+    @media (max-width: 470px) {
+      .cm-ver-tag { display: none; }
+      .cm-tb-btn[data-nav="compact"] .cm-tb-lbl { display: none; }
+    }
+
+    /* Floating Modal Spotlight (1-in-1 with #agy-wn-toast) */
+    .cm-modal-backdrop {
+      position: fixed; inset: 0; z-index: 9500;
+      background: rgba(5, 7, 11, 0.62);
+      backdrop-filter: blur(5px);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .cm-modal-card {
+      width: 100%; max-width: 440px; max-height: calc(100vh - 32px); overflow-y: auto;
+      background: var(--cm-surface); border: 1px solid var(--cm-emerald-bd);
+      border-radius: 14px; padding: 15px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.58);
+    }
+
+    /* 1-in-1 AntiGravity Features Models & Info Cards */
+    .cm-conn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .cm-prov-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 9px;
+      border: 1px solid var(--cm-border); background: var(--cm-surface);
+    }
+    .cm-prov-row.active { border-color: var(--cm-emerald-bd); background: rgba(16, 185, 129, 0.06); }
+    .cm-dot-sm {
+      width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0;
+      background: rgba(148, 163, 184, 0.45); display: inline-block;
+    }
+    .cm-dot-sm.ok { background: var(--cm-emerald); box-shadow: 0 0 6px rgba(52, 211, 153, 0.55); }
+    .cm-dot-sm.warn { background: var(--cm-amber); }
+    .cm-cli-box {
+      padding: 10px; border-radius: 10px;
+      border: 1px solid var(--cm-border); background: rgba(255, 255, 255, 0.018);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .cm-cli-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 6px 8px; border-radius: 8px;
+      border: 1px solid rgba(160, 174, 192, 0.12); background: var(--cm-surface);
+    }
+    .cm-tandem-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .cm-tandem-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .cm-tandem-lbl { font-size: 10.5px; color: var(--cm-muted); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+    .cm-gtable {
+      display: flex; flex-direction: column; gap: 5px;
+      padding: 9px 10px; border-radius: 9px;
+      border: 1px solid var(--cm-border); background: var(--cm-surface);
+    }
+    .cm-gtable-head, .cm-gtable-row {
+      display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(78px, 0.85fr) minmax(64px, 0.7fr);
+      gap: 8px; align-items: center;
+    }
+    .cm-gtable-head { font-size: 9.8px; text-transform: uppercase; letter-spacing: .04em; color: var(--cm-muted); font-weight: 700; padding-bottom: 3px; border-bottom: 1px solid var(--cm-border); }
+    .cm-gtable-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .cm-gtable-name { font-size: 11.5px; font-weight: 600; color: var(--cm-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cm-gtable-role { font-size: 10px; color: var(--cm-muted); font-weight: 500; }
+    .cm-gtable-num { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; color: var(--cm-emerald); }
+    .cm-gtable-num.rpm { color: #93c5fd; }
+    .cm-gtable-num.muted { color: var(--cm-muted); font-weight: 500; }
+    .cm-gtable-num.warn { color: var(--cm-amber); }
+    .cm-gtable-num.err { color: var(--cm-danger); }
+    .cm-tip-callout {
+      padding: 8px 10px; border-radius: 8px;
+      border: 1px solid rgba(52, 211, 153, 0.25); background: rgba(16, 185, 129, 0.06);
+      font-size: 11px; color: var(--cm-muted); line-height: 1.4;
+    }
+    .cm-info-cta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .cm-info-link-row {
+      appearance: none; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 11px; border-radius: 9px;
+      border: 1px solid var(--cm-border); background: var(--cm-card);
+      color: var(--cm-fg); font: 600 12px/1.2 var(--cm-font); cursor: pointer;
+      transition: border-color .13s, background .13s;
+    }
+    .cm-info-link-row:hover { border-color: var(--cm-border-strong); background: var(--cm-hover); }
+    .cm-new-pill {
+      font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 5px;
+      background: var(--cm-emerald-bg); border: 1px solid var(--cm-emerald-bd); color: var(--cm-emerald);
+    }
+    .cm-media-card {
+      display: flex; align-items: flex-start; gap: 10px;
+      background: var(--cm-card); border: 1px solid var(--cm-border);
+      border-radius: 10px; padding: 9px 10px;
+    }
+    .cm-media-thumb {
+      width: 64px; height: 48px; border-radius: 6px; object-fit: cover; flex-shrink: 0;
+      border: 1px solid var(--cm-border); background: var(--cm-surface);
+    }
+    .cm-kind-badge {
+      font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+      padding: 1px 5px; border-radius: 4px;
+      background: rgba(148, 163, 184, 0.14); color: var(--cm-muted); flex-shrink: 0;
+    }
   `;
+
+  const SVG_ICONS = {
+    search: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.4" y2="16.4"/></svg>',
+    dossier: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6.5"/><line x1="8" y1="9" x2="11" y2="9"/><line x1="8" y1="13" x2="10" y2="13"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12.5 14.5l-4 1 1-4Z"/></svg>',
+    scissors: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>',
+    image: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+    sliders: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+    sparkle: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
+    layers: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+    refresh: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
+    star: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    heart: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+    folder: '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+    zap: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    info: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    pip: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>',
+    expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+  };
+
+  function svgIcon(name) {
+    const sp = document.createElement('span');
+    sp.className = 'cm-svg';
+    sp.setAttribute('aria-hidden', 'true');
+    sp.innerHTML = SVG_ICONS[name] || '';
+    return sp;
+  }
+
+  function fmtCompactCount(n) {
+    const v = Number(n || 0);
+    if (v >= 10000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return String(v);
+  }
 
   function injectStylesOnce() {
     if (document.getElementById('cm-unified-ui-styles')) return;
@@ -680,7 +824,11 @@
       mediaL1: {},
       // Settings
       connFormProto: '',
+      showAddGeminiKey: false,
+      showSupportBox: false,
       cliRefreshing: false,
+      liveConnected: false,
+      lastFocusSyncAt: 0,
       toastTimer: null,
     };
 
@@ -940,7 +1088,7 @@
       const isProjectless = Boolean(ch.memoryPolicy?.isProjectless || activePk === 'global-unassigned');
       const projLabel = isProjectless
         ? t('standaloneChat')
-        : ('📁 ' + String(ch.filterProjectLabel || ch.activeProjectLabel || ov.activeSession?.projectLabel || activePk));
+        : String(ch.filterProjectLabel || ch.activeProjectLabel || ov.activeSession?.projectLabel || activePk);
       const hostTag = srcBadgeText(state.hostSource || ov.hostSource || ov.activeSession?.source || '');
 
       const ctxChip = el('button', {
@@ -953,11 +1101,12 @@
           render();
         },
       },
+        isProjectless ? null : svgIcon('folder'),
         el('span', { text: projLabel }),
         hostTag ? el('span', { class: 'cm-host-badge', text: hostTag }) : null,
       );
 
-      const navBtn = (viewKey, icon, label, extraBadge = null) => el('button', {
+      const navBtn = (viewKey, iconName, label, extraBadge = null) => el('button', {
         type: 'button',
         class: 'cm-tb-btn',
         'data-nav': viewKey,
@@ -971,10 +1120,30 @@
           if (viewKey === 'media' && state.mediaItems === null) void loadMedia();
         },
       },
-        el('span', { text: icon }),
-        el('span', { text: label }),
+        svgIcon(iconName),
+        el('span', { class: 'cm-tb-lbl', text: label }),
         extraBadge,
       );
+
+      const dmState = typeof adapter.getDisplayModeState === 'function' ? adapter.getDisplayModeState() : null;
+      const canPip = Boolean(dmState && Array.isArray(dmState.available) && dmState.available.includes('pip'));
+      const canFs = Boolean(dmState && Array.isArray(dmState.available) && dmState.available.includes('fullscreen'));
+      const targetDm = dmState?.current && dmState.current !== 'inline'
+        ? 'inline'
+        : (canPip ? 'pip' : (canFs ? 'fullscreen' : ''));
+      const dmBtn = targetDm
+        ? el('button', {
+            type: 'button',
+            class: 'cm-tb-btn icon-only',
+            'data-action': 'display-mode',
+            'aria-label': targetDm === 'inline' ? t('modeInline') : (targetDm === 'pip' ? t('modePip') : t('modeFullscreen')),
+            title: targetDm === 'inline' ? t('modeInline') : (targetDm === 'pip' ? t('modePip') : t('modeFullscreen')),
+            onclick: async () => {
+              await adapter.requestDisplayMode(targetDm);
+              render();
+            },
+          }, svgIcon(targetDm === 'pip' ? 'pip' : 'expand'))
+        : null;
 
       const langSel = el('select', {
         class: 'cm-lang-select',
@@ -994,7 +1163,7 @@
         'aria-label': 'CrossMem toolbar',
       },
         el('div', { class: 'cm-tb-left' },
-          el('div', { class: 'cm-brand-pill' },
+          el('div', { class: 'cm-brand-pill', title: state.liveConnected ? t('liveSyncTitle') : 'CrossMem' },
             el('span', { class: 'cm-dot' }),
             el('span', { text: 'CrossMem' }),
             el('span', { class: 'cm-ver-tag', text: 'v' + (ov.version || i18nBundle.version || '1.7.0') }),
@@ -1003,33 +1172,32 @@
         ),
         el('div', { class: 'cm-tb-actions' },
           el('div', { class: 'cm-tb-group', role: 'group', 'aria-label': 'Views' },
-            navBtn('search', '🔍', t('navSearch')),
-            navBtn('chronicle', '📝', t('navMemory'), activeCount > 0 ? el('span', { class: 'cm-tb-count', text: String(activeCount) }) : null),
-            navBtn('compact', '✂️', t('navCompact')),
-            navBtn('media', '🖼️', t('navMedia')),
-            navBtn('settings', '⚙️', t('navSettings')),
+            navBtn('search', 'search', t('navSearch')),
+            navBtn('chronicle', 'dossier', t('navMemory'), activeCount > 0 ? el('span', { class: 'cm-tb-count', text: String(activeCount) }) : null),
+            navBtn('compact', 'scissors', t('navCompact')),
+            navBtn('media', 'image', t('navMedia')),
+            navBtn('settings', 'sliders', t('navSettings')),
           ),
           el('span', { class: 'cm-tb-sep', role: 'separator', 'aria-orientation': 'vertical' }),
+          dmBtn,
           el('button', {
             type: 'button',
             class: 'cm-tb-btn icon-only wn-btn',
             'data-action': 'whats-new',
             'aria-label': t('whatsNewBtn'),
             title: t('whatsNewBtn'),
-            text: '✨',
             onclick: () => { state.showWhatsNew = !state.showWhatsNew; render(); },
-          }),
+          }, svgIcon('sparkle')),
           el('button', {
             type: 'button',
             class: 'cm-tb-btn icon-only',
             'aria-label': t('refresh'),
             title: t('refresh'),
-            text: '↻',
             onclick: async () => {
               await loadOverview(false);
               if (state.view === 'chronicle') await loadChronicle(false);
             },
-          }),
+          }, svgIcon('refresh')),
           langSel,
         ),
       );
@@ -1037,53 +1205,57 @@
       return el('div', { class: 'cm-sticky-shell' }, tb);
     }
 
+    function closeWhatsNew(markSeen = true) {
+      state.showWhatsNew = false;
+      if (markSeen) {
+        void adapter.saveUiPrefs({ lastSeenWhatsNewVersion: i18nBundle.spotlightId || i18nBundle.version || '1.7.0' });
+      }
+      render();
+    }
+
     function renderWhatsNewCard() {
       if (!state.showWhatsNew) return null;
-      return el('div', { class: 'cm-card wn-card', 'data-panel': 'whats-new' },
-        el('div', { class: 'cm-panel-head' },
-          el('div', { class: 'cm-panel-title-wrap' },
-            el('strong', { text: '✨ ' + t('whatsNewTitle') }),
-            el('span', { class: 'cm-muted', text: t('whatsNewSub') }),
+      return el('div', {
+        class: 'cm-modal-backdrop',
+        onclick: (e) => { if (e.target === e.currentTarget) closeWhatsNew(true); },
+      },
+        el('div', { class: 'cm-modal-card', 'data-panel': 'whats-new', role: 'dialog', 'aria-modal': 'true' },
+          el('div', { class: 'cm-panel-head' },
+            el('div', { class: 'cm-panel-title-wrap' },
+              svgIcon('sparkle'),
+              el('strong', { style: 'font-size:13.5px;', text: t('whatsNewTitle') }),
+            ),
+            el('button', {
+              type: 'button', class: 'cm-icon-btn', text: '✕',
+              onclick: () => closeWhatsNew(true),
+            }),
           ),
-          el('button', {
-            type: 'button', class: 'cm-icon-btn', text: '✕',
-            onclick: () => {
-              state.showWhatsNew = false;
-              void adapter.saveUiPrefs({ lastSeenWhatsNewVersion: i18nBundle.spotlightId || i18nBundle.version || '1.7.0' });
-              render();
-            },
-          }),
-        ),
-        el('div', { class: 'cm-drawer-box' },
-          el('strong', { text: t('wnDefaultTitle') }),
-          el('div', { class: 'cm-muted', text: '✅ ' + t('wnDefaultOn') }),
-          el('div', { class: 'cm-muted', text: '🔧 ' + t('wnDefaultOff') }),
-        ),
-        el('ul', { class: 'cm-list' },
-          el('li', { text: t('wnNew1') }),
-          el('li', { text: t('wnNew2') }),
-          el('li', { text: t('wnNew3') }),
-          el('li', { text: t('wnNew4') }),
-        ),
-        el('div', { class: 'cm-row' },
-          el('button', {
-            type: 'button', class: 'cm-btn primary sm', text: '⚙️ ' + t('wnCtaSettings'),
-            onclick: () => {
-              state.showWhatsNew = false;
-              state.view = 'settings';
-              state.settingsTab = 'models';
-              void adapter.saveUiPrefs({ lastSeenWhatsNewVersion: i18nBundle.spotlightId || i18nBundle.version || '1.7.0' });
-              render();
-            },
-          }),
-          el('button', {
-            type: 'button', class: 'cm-btn sm', text: t('wnCtaGotIt'),
-            onclick: () => {
-              state.showWhatsNew = false;
-              void adapter.saveUiPrefs({ lastSeenWhatsNewVersion: i18nBundle.spotlightId || i18nBundle.version || '1.7.0' });
-              render();
-            },
-          }),
+          el('div', { class: 'cm-muted', text: t('whatsNewSub') }),
+          el('div', { class: 'cm-drawer-box' },
+            el('strong', { style: 'font-size:11.8px;', text: t('wnDefaultTitle') }),
+            el('div', { class: 'cm-muted', text: '✓ ' + t('wnDefaultOn') }),
+            el('div', { class: 'cm-muted', text: '• ' + t('wnDefaultOff') }),
+          ),
+          el('ul', { class: 'cm-list' },
+            el('li', { text: t('wnNew1') }),
+            el('li', { text: t('wnNew2') }),
+            el('li', { text: t('wnNew3') }),
+            el('li', { text: t('wnNew4') }),
+          ),
+          el('div', { class: 'cm-row' },
+            el('button', {
+              type: 'button', class: 'cm-btn primary sm',
+              onclick: () => {
+                state.view = 'settings';
+                state.settingsTab = 'models';
+                closeWhatsNew(true);
+              },
+            }, svgIcon('sliders'), el('span', { text: t('wnCtaSettings') })),
+            el('button', {
+              type: 'button', class: 'cm-btn sm', text: t('wnCtaGotIt'),
+              onclick: () => closeWhatsNew(true),
+            }),
+          ),
         ),
       );
     }
@@ -1122,7 +1294,8 @@
       panel.append(
         el('div', { class: 'cm-panel-head' },
           el('div', { class: 'cm-panel-title-wrap' },
-            el('span', { class: 'cm-panel-title', text: '📝 ' + t('navMemory') }),
+            svgIcon('dossier'),
+            el('span', { class: 'cm-panel-title', text: t('navMemory') }),
             el('span', { class: 'cm-beta-pill', text: 'BETA' }),
             el('span', { class: 'cm-status-pill' + (provMode === 'off' || !recEnabled ? ' muted' : ''), text: statusBadgeLabel }),
           ),
@@ -1823,9 +1996,24 @@
       const panel = el('div', { class: 'cm-panel', 'data-view': 'compact' },
         el('div', { class: 'cm-panel-head' },
           el('div', { class: 'cm-panel-title-wrap' },
-            el('span', { class: 'cm-panel-title', text: '✂️ ' + t('tabCompact') }),
+            svgIcon('scissors'),
+            el('span', { class: 'cm-panel-title', text: t('compactTitle') }),
             el('span', { class: 'cm-beta-pill', text: 'BETA' }),
           ),
+          hasAi
+            ? el('div', { class: 'cm-pills' },
+                el('button', {
+                  type: 'button', class: 'cm-pill' + (state.compactUseAi ? ' on' : ''),
+                  text: t('compactAi'),
+                  onclick: () => { state.compactUseAi = true; render(); },
+                }),
+                el('button', {
+                  type: 'button', class: 'cm-pill' + (!state.compactUseAi ? ' on' : ''),
+                  text: t('compactOffline'),
+                  onclick: () => { state.compactUseAi = false; render(); },
+                }),
+              )
+            : null,
         ),
         el('div', { class: 'cm-muted', text: t('compactHint') }),
       );
@@ -1903,16 +2091,49 @@
           }),
           el('button', { type: 'button', class: 'cm-btn primary', text: t('find'), onclick: () => void loadMedia() }),
         ),
+        el('div', { class: 'cm-pills' }, ...[
+          ['all', t('mediaAll')],
+          ['image', t('mediaImages')],
+          ['pdf', t('mediaPdf')],
+          ['doc', t('mediaDocs')],
+        ].map(([k, lbl]) => el('button', {
+          type: 'button', class: 'cm-pill' + (state.mediaKind === k ? ' on' : ''), text: lbl,
+          onclick: () => { state.mediaKind = k; void loadMedia(); },
+        }))),
       );
       const items = state.mediaItems || [];
       if (!items.length) {
         panel.append(el('div', { class: 'cm-empty', text: t('noMedia') }));
       } else {
         for (const it of items) {
-          panel.append(el('div', { class: 'cm-card' },
-            el('strong', { text: `[${it.kind || 'file'}] ${it.file_name || it.fileName || ''}` }),
-            el('div', { class: 'cm-muted', text: it.l0_summary || it.l0Summary || it.file_path || it.filePath || '' }),
-          ));
+          const sha = it.sha256 || '';
+          const kind = String(it.kind || 'file');
+          const fname = it.file_name || it.fileName || '';
+          const fpath = it.file_path || it.filePath || '';
+          const summary = it.l0_summary || it.l0Summary || fpath;
+          const thumbSrc = (kind === 'image' && sha && typeof adapter.mediaThumbUrl === 'function')
+            ? adapter.mediaThumbUrl(sha)
+            : '';
+          panel.append(
+            el('div', { class: 'cm-media-card' },
+              thumbSrc ? el('img', { class: 'cm-media-thumb', src: thumbSrc, alt: fname, loading: 'lazy' }) : null,
+              el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;min-width:0;' },
+                el('div', { class: 'cm-panel-head' },
+                  el('div', { class: 'cm-row', style: 'min-width:0;flex:1;' },
+                    el('span', { class: 'cm-kind-badge', text: kind }),
+                    el('strong', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', text: fname }),
+                  ),
+                  fpath
+                    ? el('button', {
+                        type: 'button', class: 'cm-btn sm', text: t('copyPath'),
+                        onclick: () => copyText(fpath, t('pathCopied')),
+                      })
+                    : null,
+                ),
+                el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: summary }),
+              ),
+            ),
+          );
         }
       }
       return panel;
@@ -1927,13 +2148,14 @@
       const routing = cfgCh.routing || { enabled: false, cliEnabled: [], cliModels: {}, byTask: {}, keepWarm: true };
       const usage = ov.usage || {};
       const keys = ov.keys || [];
+      const curProv = String(cfgCh.provider || ov.provider?.mode || 'off');
 
       const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
       const sTabs = [
-        ['search', '🔍', t('setTabSearch')],
-        ['models', '✨', t('setTabModels')],
-        ['apps', '📦', t('setTabApps')],
-        ['info', 'ℹ️', t('setTabInfo')],
+        ['search', 'search', t('setTabSearch')],
+        ['models', 'sparkle', t('setTabModels')],
+        ['apps', 'layers', t('setTabApps')],
+        ['info', 'info', t('setTabInfo')],
       ];
       panel.append(
         el('div', { class: 'cm-set-tabs' }, ...sTabs.map(([k, ic, lbl]) => el('button', {
@@ -1941,7 +2163,7 @@
           class: 'cm-set-tab' + (state.settingsTab === k ? ' active' : ''),
           'data-settings-tab': k,
           onclick: () => { state.settingsTab = k; render(); },
-        }, el('span', { text: ic }), el('span', { text: lbl })))),
+        }, svgIcon(ic), el('span', { text: lbl })))),
       );
 
       if (state.settingsTab === 'search') {
@@ -1989,101 +2211,187 @@
       }
 
       if (state.settingsTab === 'models') {
-        // 1. Add connections row (1-in-1 with AntiGravity Features Models tab!)
-        const provSel = el('select', {
-          class: 'cm-select',
-          onchange: async (e) => {
-            await adapter.saveConfig({ provider: e.target.value });
-            showToast(t('saved'));
-            await loadOverview(true);
-          },
-        }, ...[
-          ['byok-gemini', 'Google Gemini API (free tier · 0% IDE quota)'],
-          ['openai-compat', 'OpenAI-compatible / Ollama / OpenRouter'],
-          ['anthropic', 'Anthropic Claude API'],
-          ['ollama', 'Local Ollama'],
-          ['cli:agy', 'AntiGravity CLI (agy)'],
-          ['cli:codex', 'Codex CLI'],
-          ['cli:claude', 'Claude CLI'],
-          ['cli:gemini', 'Gemini CLI'],
-          ['off', 'Off (Offline <50ms search only)'],
-        ].map(([v, lbl]) => el('option', { value: v, selected: String(cfgCh.provider || 'off') === v, text: lbl })));
-
-        panel.append(
-          el('div', { class: 'cm-card' },
-            el('div', { class: 'cm-subhdr', text: t('provTitle') }),
-            provSel,
-            el('div', { class: 'cm-row' },
-              el('button', { type: 'button', class: 'cm-btn sm', text: '+ OpenAI / Local', onclick: () => { state.connFormProto = state.connFormProto === 'openai-compat' ? '' : 'openai-compat'; render(); } }),
-              el('button', { type: 'button', class: 'cm-btn sm', text: '+ Anthropic', onclick: () => { state.connFormProto = state.connFormProto === 'anthropic' ? '' : 'anthropic'; render(); } }),
-            ),
-            state.connFormProto
-              ? (() => {
-                  const lb = el('input', { class: 'cm-input', placeholder: 'Label (e.g. Ollama / OpenRouter)' });
-                  const bu = el('input', { class: 'cm-input', placeholder: state.connFormProto === 'anthropic' ? 'https://api.anthropic.com' : 'http://127.0.0.1:11434/v1' });
-                  const ak = el('input', { class: 'cm-input', type: 'password', placeholder: t('apiKeyPh') });
-                  const mo = el('input', { class: 'cm-input', placeholder: t('modelLbl') });
-                  return el('div', { class: 'cm-drawer-box' }, lb, bu, ak, mo,
-                    el('div', { class: 'cm-row' },
-                      el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.connFormProto = ''; render(); } }),
-                      el('button', {
-                        type: 'button', class: 'cm-btn sm primary', text: t('save'),
-                        onclick: async () => {
-                          const r = await adapter.saveConnection({
-                            protocol: state.connFormProto, label: lb.value.trim(),
-                            baseUrl: bu.value.trim(), apiKey: ak.value.trim(), model: mo.value.trim(),
-                          });
-                          if (r?.ok) { state.connFormProto = ''; showToast(t('saved')); await loadOverview(true); }
-                          else showToast(t('errPrefix') + (r?.error || 'Error'), true);
-                        },
-                      }),
-                    ),
-                  );
-                })()
-              : null,
+        // 1. Connect Models card — 1-in-1 with AntiGravity Features ("+ Gemini API | + OpenAI / ПК | + Anthropic")
+        const addKeyLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
+        const addKeyVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
+        const connectCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-row' },
+            el('span', { class: 'cm-subhdr', text: t('connectModelsTitle') }),
+            makeHelpTip(t('connectModelsTitle'), t('connectModelsSub')),
+          ),
+          el('div', { class: 'cm-muted', text: t('connectModelsSub') }),
+          el('div', { class: 'cm-conn-grid' },
+            el('button', {
+              type: 'button', class: 'cm-btn sm' + (state.showAddGeminiKey ? ' primary' : ''),
+              text: '+ Gemini API',
+              onclick: () => { state.showAddGeminiKey = !state.showAddGeminiKey; state.connFormProto = ''; render(); },
+            }),
+            el('button', {
+              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'openai-compat' ? ' primary' : ''),
+              text: '+ OpenAI / Local',
+              onclick: () => { state.connFormProto = state.connFormProto === 'openai-compat' ? '' : 'openai-compat'; state.showAddGeminiKey = false; render(); },
+            }),
+            el('button', {
+              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'anthropic' ? ' primary' : ''),
+              text: '+ Anthropic',
+              onclick: () => { state.connFormProto = state.connFormProto === 'anthropic' ? '' : 'anthropic'; state.showAddGeminiKey = false; render(); },
+            }),
           ),
         );
+        if (state.showAddGeminiKey) {
+          connectCard.append(
+            el('div', { class: 'cm-drawer-box' },
+              el('div', { class: 'cm-row nowrap' },
+                addKeyLbl, addKeyVal,
+                el('button', {
+                  type: 'button', class: 'cm-btn sm primary', text: t('addKey'),
+                  onclick: async () => {
+                    if (!addKeyVal.value.trim()) return;
+                    const r = await adapter.manageKey({ action: 'add', label: addKeyLbl.value.trim() || 'Primary', keyValue: addKeyVal.value.trim() });
+                    showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
+                    if (r?.ok) { state.showAddGeminiKey = false; await loadOverview(true); }
+                  },
+                }),
+              ),
+            ),
+          );
+        }
+        if (state.connFormProto) {
+          const lb = el('input', { class: 'cm-input', placeholder: 'Label (Ollama / OpenRouter / Claude)' });
+          const bu = el('input', { class: 'cm-input', placeholder: state.connFormProto === 'anthropic' ? 'https://api.anthropic.com' : 'http://127.0.0.1:11434/v1' });
+          const ak = el('input', { class: 'cm-input', type: 'password', placeholder: t('apiKeyPh') });
+          const mo = el('input', { class: 'cm-input', placeholder: t('modelLbl') });
+          connectCard.append(
+            el('div', { class: 'cm-drawer-box' }, lb, bu, ak, mo,
+              el('div', { class: 'cm-row' },
+                el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.connFormProto = ''; render(); } }),
+                el('button', {
+                  type: 'button', class: 'cm-btn sm primary', text: t('save'),
+                  onclick: async () => {
+                    const r = await adapter.saveConnection({
+                      protocol: state.connFormProto, label: lb.value.trim(),
+                      baseUrl: bu.value.trim(), apiKey: ak.value.trim(), model: mo.value.trim(),
+                    });
+                    if (r?.ok) { state.connFormProto = ''; showToast(t('saved')); await loadOverview(true); }
+                    else showToast(t('errPrefix') + (r?.error || 'Error'), true);
+                  },
+                }),
+              ),
+            ),
+          );
+        }
+        panel.append(connectCard);
 
-        // 2. Live CLI Subscriptions & Tandem (with dynamic <select>, zero hardcoded gpt-5.4-mini!)
-        const cliCard = el('div', { class: 'cm-card' },
+        // 2. Connected Models + CLI Subscriptions & Task Tandem (1-in-1 with AntiGravity Features!)
+        const namedConns = Array.isArray(cp.connections) ? cp.connections : [];
+        const activeCount = (keys.length > 0 ? 1 : 0) + namedConns.length;
+        const modelsCard = el('div', { class: 'cm-card' },
           el('div', { class: 'cm-panel-head' },
+            el('span', { class: 'cm-subhdr', text: t('connectedModelsTitle') }),
+            el('span', { class: 'cm-host-badge', text: String(activeCount) }),
+          ),
+          el('div', { class: 'cm-muted', text: t('connectedModelsSub') }),
+        );
+
+        // Active provider row: Google Gemini API
+        const isGemActive = curProv === 'byok-gemini';
+        modelsCard.append(
+          el('div', { class: 'cm-prov-row' + (isGemActive ? ' active' : '') },
             el('div', { class: 'cm-row' },
-              el('strong', { text: '⚡ ' + t('engCliTitle') }),
-              makeHelpTip(t('engCliTitle'), t('tipCliModels')),
+              el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
+              el('strong', { style: 'font-size:12px;', text: 'Google Gemini API' }),
+              el('span', { class: 'cm-host-badge', text: 'Gemini' }),
             ),
             el('button', {
-              type: 'button', class: 'cm-btn sm', text: '↻', title: t('refresh'),
+              type: 'button', class: 'cm-btn sm' + (isGemActive ? ' primary' : ''),
+              text: isGemActive ? t('activeBtn') : t('selectBtn'),
               onclick: async () => {
-                state.cliRefreshing = true; render();
-                const r = await adapter.refreshCliStatus();
-                if (r?.ok && state.overview) state.overview.cliTools = r.cliTools;
-                state.cliRefreshing = false; render();
+                await adapter.saveConfig({ provider: 'byok-gemini' });
+                showToast(t('saved'));
+                await loadOverview(true);
               },
             }),
           ),
         );
+        for (const cn of namedConns) {
+          const isCnAct = curProv === cn.protocol && String(cp.activeConnectionId || '') === String(cn.id || '');
+          modelsCard.append(
+            el('div', { class: 'cm-prov-row' + (isCnAct ? ' active' : '') },
+              el('div', { class: 'cm-row' },
+                el('span', { class: 'cm-dot-sm ok' }),
+                el('strong', { style: 'font-size:12px;', text: cn.label || cn.protocol }),
+                el('span', { class: 'cm-host-badge', text: cn.protocol || 'API' }),
+              ),
+              el('button', {
+                type: 'button', class: 'cm-btn sm' + (isCnAct ? ' primary' : ''),
+                text: isCnAct ? t('activeBtn') : t('selectBtn'),
+                onclick: async () => {
+                  await adapter.saveConfig({ provider: cn.protocol, activeConnectionId: cn.id });
+                  showToast(t('saved'));
+                  await loadOverview(true);
+                },
+              }),
+            ),
+          );
+        }
+
+        // CLI Subscriptions & Task Tandem box
+        const cliBox = el('div', { class: 'cm-cli-box' },
+          el('div', { class: 'cm-panel-head' },
+            el('div', { class: 'cm-row' },
+              svgIcon('zap'),
+              el('strong', { style: 'font-size:12px;', text: t('tandemTitle') }),
+              makeHelpTip(t('tandemTitle'), t('tipCliModels')),
+            ),
+            el('div', { class: 'cm-row' },
+              el('span', { class: 'cm-host-badge', text: t('hotPoolBadge') }),
+              el('button', {
+                type: 'button', class: 'cm-icon-btn', title: t('refresh'),
+                onclick: async () => {
+                  state.cliRefreshing = true; render();
+                  const r = await adapter.refreshCliStatus();
+                  if (r?.ok && state.overview) state.overview.cliTools = r.cliTools;
+                  state.cliRefreshing = false; render();
+                },
+              }, svgIcon('refresh')),
+            ),
+          ),
+          el('div', { class: 'cm-muted', text: t('tandemSub') }),
+        );
+
+        const cliLabels = {
+          agy: 'AntiGravity CLI (agy)',
+          codex: 'Codex CLI',
+          gemini: 'Gemini CLI',
+          claude: 'Claude CLI',
+        };
         const cliChecks = {};
         const cliModelSels = {};
         for (const cid of ['agy', 'codex', 'gemini', 'claude']) {
           const info = cliTools[cid] || { id: cid, installed: false, models: [] };
+          const installed = Boolean(info.installed);
           const curEnabled = Array.isArray(routing.cliEnabled) && routing.cliEnabled.includes(cid);
           const curModel = String(routing.cliModels?.[cid] || info.defaultModel || '');
           const models = Array.isArray(info.models) && info.models.length
             ? info.models
             : [{ id: info.defaultModel || '', label: info.defaultModel || `Default ${cid}` }];
-          const chk = el('input', { type: 'checkbox', checked: curEnabled, disabled: !info.installed });
-          const sel = el('select', { class: 'cm-select', id: `cm-cli-model-${cid}`, style: 'max-width:210px;' },
+          const chk = el('input', { type: 'checkbox', checked: curEnabled, disabled: !installed });
+          const sel = el('select', { class: 'cm-select', id: `cm-cli-model-${cid}`, style: 'max-width:195px;' },
             ...models.map((m) => el('option', { value: m.id, selected: m.id === curModel, text: m.label || m.id || `Default ${cid}` })),
           );
           cliChecks[cid] = chk;
           cliModelSels[cid] = sel;
-          cliCard.append(
-            el('div', { class: 'cm-panel-head' },
-              el('label', { class: 'cm-chk' }, chk, el('span', { text: `${cid.toUpperCase()} CLI · ${info.installed ? '✓' : '—'}` })),
+          cliBox.append(
+            el('div', { class: 'cm-cli-row' },
+              el('label', { class: 'cm-chk', title: installed ? (info.path || t('cliFound')) : t('cliMissing') },
+                chk,
+                el('span', { class: 'cm-dot-sm' + (installed ? ' ok' : '') }),
+                el('span', { style: installed ? 'font-weight:600;' : 'color:var(--cm-muted);', text: cliLabels[cid] }),
+              ),
               el('div', { class: 'cm-row nowrap' },
                 sel,
                 el('button', {
-                  type: 'button', class: 'cm-btn sm', disabled: !info.installed, text: 'Test',
+                  type: 'button', class: 'cm-btn sm', disabled: !installed, text: t('testBtn'),
                   onclick: async () => {
                     const r = await adapter.testProvider({ provider: `cli:${cid}`, model: sel.value });
                     showToast(r?.ok ? `✓ ${cid} OK (${r.elapsedMs || 0}ms)` : (r?.error || 'Failed'), !r?.ok);
@@ -2093,40 +2401,106 @@
             ),
           );
         }
-        cliCard.append(
-          el('button', {
-            type: 'button', class: 'cm-btn sm primary', style: 'align-self:flex-start;', text: t('save'),
-            onclick: async () => {
-              const nextEnabled = Object.entries(cliChecks).filter(([, c]) => c.checked).map(([k]) => k);
-              const nextModels = Object.fromEntries(Object.entries(cliModelSels).map(([k, s]) => [k, s.value]));
-              await adapter.saveConfig({ routing: { ...routing, enabled: nextEnabled.length > 0, cliEnabled: nextEnabled, cliModels: nextModels } });
-              showToast(t('saved'));
-              await loadOverview(true);
-            },
-          }),
-        );
-        panel.append(cliCard);
 
-        // 3. Google Gemini API Keys & Limits (0600)
-        const rpdUsed = Number(usage.rpdUsed || 0);
-        const rpdMax = Number(usage.rpdLimit || 9500);
-        const kLbl = el('input', { class: 'cm-input', style: 'max-width:130px;', placeholder: t('keyLabelPh') });
+        // 3-role Tandem Task Routing (Radar / Chronicle / Compact) + Warm Daemon checkbox
+        const taskOpts = [
+          ['auto', t('roleAuto')],
+          ['byok-gemini', 'Gemini API'],
+          ...(['agy', 'codex', 'claude', 'gemini'].filter((c) => cliTools[c]?.installed).map((c) => [`cli:${c}`, `${c} CLI`])),
+        ];
+        const byTask = routing.byTask || {};
+        const mkRoleSel = (roleKey) => {
+          const curVal = String(byTask[roleKey] || 'auto');
+          const optsList = taskOpts.some(([v]) => v === curVal) ? taskOpts : [...taskOpts, [curVal, curVal]];
+          return el('select', { class: 'cm-select' }, ...optsList.map(([v, lbl]) => el('option', { value: v, selected: v === curVal, text: lbl })));
+        };
+        const selRadar = mkRoleSel('radar');
+        const selChr = mkRoleSel('chronicle');
+        const selCmp = mkRoleSel('compact');
+        const warmChk = el('input', { type: 'checkbox', checked: routing.keepWarm !== false });
+
+        cliBox.append(
+          el('div', { class: 'cm-tandem-grid' },
+            el('div', { class: 'cm-tandem-col' }, el('span', { class: 'cm-tandem-lbl', text: t('roleRadar') }), selRadar),
+            el('div', { class: 'cm-tandem-col' }, el('span', { class: 'cm-tandem-lbl', text: t('roleChronicle') }), selChr),
+            el('div', { class: 'cm-tandem-col' }, el('span', { class: 'cm-tandem-lbl', text: t('roleCompact') }), selCmp),
+          ),
+          el('div', { class: 'cm-panel-head' },
+            el('label', { class: 'cm-chk' }, warmChk, el('span', { text: t('hotDaemonChk') })),
+            el('button', {
+              type: 'button', class: 'cm-btn sm primary', text: t('saveCliTandem'),
+              onclick: async () => {
+                const nextEnabled = Object.entries(cliChecks).filter(([, c]) => c.checked).map(([k]) => k);
+                const nextModels = Object.fromEntries(Object.entries(cliModelSels).map(([k, s]) => [k, s.value]));
+                const nextByTask = {};
+                if (selRadar.value !== 'auto') nextByTask.radar = selRadar.value;
+                if (selChr.value !== 'auto') nextByTask.chronicle = selChr.value;
+                if (selCmp.value !== 'auto') nextByTask.compact = selCmp.value;
+                await adapter.saveConfig({
+                  routing: {
+                    ...routing,
+                    enabled: nextEnabled.length > 0 || Object.keys(nextByTask).length > 0,
+                    cliEnabled: nextEnabled,
+                    cliModels: nextModels,
+                    byTask: nextByTask,
+                    keepWarm: Boolean(warmChk.checked),
+                  },
+                });
+                showToast(t('saved'));
+                await loadOverview(true);
+              },
+            }),
+          ),
+        );
+        modelsCard.append(cliBox);
+        panel.append(modelsCard);
+
+        // 3. Google Gemini API · Limits & Keys (1-in-1 6-model RPD/RPM quota table!)
+        const usageModels = Array.isArray(usage.models) ? usage.models : [];
+        const totalToday = Number(
+          usage.totalRequestsToday !== undefined
+            ? usage.totalRequestsToday
+            : (usage.rpdUsed !== undefined ? usage.rpdUsed : keys.reduce((s, k) => s + Number(k.usedToday || k.rpdUsed || 0), 0)),
+        );
+        const totalCap = Math.max(
+          1,
+          usageModels.reduce((s, m) => s + Number(m.rpdLimit || 0), 0) || Number(usage.rpdLimit || 9500),
+        );
+        const pctTot = Math.min(100, Math.round((totalToday / totalCap) * 100));
+        const resetTxt = usage.resetInLabel ? ` · ${t('resetIn', { t: usage.resetInLabel })}` : '';
+
+        const kLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
         const kVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
         const keyCard = el('div', { class: 'cm-card' },
           el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-subhdr', text: t('keysTitle') }),
-            el('span', { class: 'cm-muted', text: `${rpdUsed} / ${rpdMax} RPD` }),
+            el('span', { class: 'cm-subhdr', text: t('geminiLimitsTitle') }),
+            el('span', { class: 'cm-host-badge', text: `${totalToday} ${t('perDayShort')}` }),
           ),
-          el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.min(100, Math.round((rpdUsed / Math.max(1, rpdMax)) * 100))}%` })),
+          el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
+            el('div', { class: 'cm-row' },
+              el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
+              el('span', { style: 'font-size:11.5px;font-weight:600;', text: t('totalReqs', { n: totalToday }) }),
+              resetTxt ? el('span', { class: 'cm-muted', text: resetTxt }) : null,
+            ),
+          ),
+          el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(totalToday > 0 ? 3 : 0, pctTot)}%` })),
         );
-        if (!keys.length) {
+
+        const usageKeys = (Array.isArray(usage.keys) && usage.keys.length) ? usage.keys : keys;
+        if (!usageKeys.length) {
           keyCard.append(el('div', { class: 'cm-muted', text: t('noKeys') }));
         } else {
-          for (const k of keys) {
+          for (const k of usageKeys) {
+            const kUsed = Number(k.usedToday || k.rpdUsed || 0);
             keyCard.append(
-              el('div', { class: 'cm-panel-head' },
-                el('span', { text: `${k.label} · ${k.masked} (${k.usedToday || k.rpdUsed || 0} req)` }),
+              el('div', { class: 'cm-prov-row' },
                 el('div', { class: 'cm-row' },
+                  el('span', { class: 'cm-dot-sm' + (!k.disabled ? ' ok' : '') }),
+                  el('strong', { style: 'font-size:11.8px;', text: k.label || 'Primary' }),
+                  el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:11px;', text: k.masked || '' }),
+                ),
+                el('div', { class: 'cm-row' },
+                  el('span', { class: 'cm-muted', style: 'font-variant-numeric:tabular-nums;', text: `${kUsed} req` }),
                   el('button', {
                     type: 'button', class: 'cm-btn sm', text: k.disabled ? t('enable') : t('disable'),
                     onclick: async () => { await adapter.manageKey({ action: 'toggle', id: k.id }); await loadOverview(true); },
@@ -2140,6 +2514,45 @@
             );
           }
         }
+
+        // Full 6-model RPD/RPM quota table (exact match to AntiGravity Features!)
+        if (usageModels.length > 0) {
+          const tbl = el('div', { class: 'cm-gtable' },
+            el('div', { class: 'cm-gtable-head' },
+              el('span', { text: t('colKeyModels') }),
+              el('span', { style: 'text-align:right;', text: t('colRpd') }),
+              el('span', { style: 'text-align:right;', text: t('colRpm') }),
+            ),
+          );
+          for (const m of usageModels.slice(0, 8)) {
+            const uDay = Number(m.usedToday || 0);
+            const lDay = Number(m.rpdLimit || 0);
+            const uMin = Number(m.rpmUsed || 0);
+            const lMin = Number(m.rpmLimit || m.rpm || 0);
+            const dPct = lDay > 0 ? Math.min(100, Math.round((uDay / lDay) * 100)) : 0;
+            const mPct = lMin > 0 ? Math.min(100, Math.round((uMin / lMin) * 100)) : 0;
+            const dayCls = m.exhausted ? 'err' : (dPct >= 80 ? 'warn' : (uDay > 0 ? '' : 'muted'));
+            const minCls = uMin > 0 ? 'rpm' : 'muted';
+            tbl.append(
+              el('div', { class: 'cm-gtable-row' },
+                el('div', { class: 'cm-gtable-cell' },
+                  el('span', { class: 'cm-gtable-name', text: m.label || m.id }),
+                  m.category ? el('span', { class: 'cm-gtable-role', text: String(m.category) }) : null,
+                ),
+                el('div', { class: 'cm-gtable-cell' },
+                  el('span', { class: `cm-gtable-num ${dayCls}`, text: lDay > 0 ? `${uDay}/${fmtCompactCount(lDay)}` : String(uDay) }),
+                  el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${dPct}%;${m.exhausted ? 'background:var(--cm-danger);' : ''}` })),
+                ),
+                el('div', { class: 'cm-gtable-cell' },
+                  el('span', { class: `cm-gtable-num ${minCls}`, text: lMin > 0 ? `${uMin}/${lMin}` : String(uMin) }),
+                  el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${mPct}%;background:#60a5fa;` })),
+                ),
+              ),
+            );
+          }
+          keyCard.append(tbl);
+        }
+
         keyCard.append(
           el('div', { class: 'cm-row nowrap' },
             kLbl, kVal,
@@ -2153,6 +2566,7 @@
               },
             }),
           ),
+          el('div', { class: 'cm-tip-callout', text: t('multiKeyTip') }),
         );
         panel.append(keyCard);
       }
@@ -2161,12 +2575,18 @@
         const apps = ov.desktopApps || {};
         const appCard = el('div', { class: 'cm-card' }, el('div', { class: 'cm-subhdr', text: t('appsTitle') }));
         for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code']]) {
-          const info = apps[aid] || {};
+          const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
+          const isConfigured = Boolean(info.mcpConfigured || info.configured);
+          const isDetected = Boolean(info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
           appCard.append(
-            el('div', { class: 'cm-panel-head' },
-              el('span', { text: `${lbl} — ${info.configured ? t('connected') : (info.detected ? t('detected') : t('notFound'))}` }),
+            el('div', { class: 'cm-prov-row' + (isConfigured ? ' active' : '') },
+              el('div', { class: 'cm-row' },
+                el('span', { class: 'cm-dot-sm' + (isConfigured ? ' ok' : (isDetected ? ' warn' : '')) }),
+                el('strong', { style: 'font-size:12px;', text: lbl }),
+                el('span', { class: 'cm-muted', text: isConfigured ? t('connected') : (isDetected ? t('detected') : t('notFound')) }),
+              ),
               el('button', {
-                type: 'button', class: 'cm-btn sm primary', text: info.configured ? t('resync') : t('connect'),
+                type: 'button', class: 'cm-btn sm' + (isConfigured ? '' : ' primary'), text: isConfigured ? t('resync') : t('connect'),
                 onclick: async () => {
                   const r = await adapter.setupIde(aid);
                   showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
@@ -2192,26 +2612,44 @@
 
       if (state.settingsTab === 'info') {
         const tot = ov.database?.totals || {};
+        const verStr = 'v' + (ov.version || i18nBundle.version || '1.7.0');
         panel.append(
           el('div', { class: 'cm-card' },
             el('div', { class: 'cm-panel-head' },
-              el('strong', { text: `CrossMem v${ov.version || i18nBundle.version || '1.7.0'}` }),
-              el('span', { class: 'cm-muted', text: `${tot.sessions || 0} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}` }),
+              el('div', { class: 'cm-row' },
+                el('span', { class: 'cm-dot-sm ok' }),
+                el('strong', { style: 'font-size:13px;', text: t('installedLatest') }),
+              ),
+              el('span', { class: 'cm-ver-tag', text: verStr }),
             ),
-            el('div', { class: 'cm-row' },
-              el('button', { type: 'button', class: 'cm-btn sm', text: '✨ ' + t('whatsNewBtn'), onclick: () => { state.showWhatsNew = true; render(); } }),
-              el('button', { type: 'button', class: 'cm-btn sm star', text: '⭐ ' + t('starBtn'), onclick: () => openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem') }),
-            ),
+            el('div', { class: 'cm-muted', text: `CrossMem ${verStr} · ${tot.sessions || 0} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}` }),
+          ),
+          el('div', { class: 'cm-info-cta-grid' },
+            el('button', {
+              type: 'button', class: 'cm-btn star',
+              onclick: () => openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'),
+            }, svgIcon('star'), el('span', { text: t('starBtn') })),
+            el('button', {
+              type: 'button', class: 'cm-btn donate',
+              onclick: () => { state.showSupportBox = !state.showSupportBox; render(); },
+            }, svgIcon('heart'), el('span', { text: t('donateBtn') })),
+          ),
+          el('button', {
+            type: 'button', class: 'cm-info-link-row',
+            onclick: () => { state.showWhatsNew = true; render(); },
+          },
+            el('span', { class: 'cm-row' }, svgIcon('sparkle'), el('span', { text: t('whatsNewTitle') })),
+            el('span', { class: 'cm-new-pill', text: 'NEW' }),
           ),
           el('div', { class: 'cm-card support-card' },
-            el('strong', { text: '💜 ' + t('supportTitle') }),
+            el('div', { class: 'cm-row' }, svgIcon('heart'), el('strong', { text: t('supportTitle') })),
             el('div', { class: 'cm-row' },
               el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeWeb'), onclick: () => openExternal(LINKS.tributeWeb || 'https://web.tribute.tg/d/SGR') }),
               el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeTg'), onclick: () => openExternal(LINKS.tributeTg || 'https://t.me/tribute/app?startapp=dSGR') }),
             ),
             LINKS.cryptoEth
               ? el('div', { class: 'cm-row' },
-                  el('span', { class: 'cm-muted', text: `${t('cryptoLbl')}: ${LINKS.cryptoEth}` }),
+                  el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:10.8px;', text: `${t('cryptoLbl')}: ${LINKS.cryptoEth}` }),
                   el('button', { type: 'button', class: 'cm-btn sm', text: t('copyAddr'), onclick: () => copyText(LINKS.cryptoEth, t('addrCopied')) }),
                 )
               : null,
@@ -2227,8 +2665,6 @@
       root.innerHTML = '';
       root.append(renderStickyTopbar());
       const body = el('div', { class: 'cm-body' });
-      const wn = renderWhatsNewCard();
-      if (wn) body.append(wn);
 
       if (state.view === 'chronicle') body.append(renderChronicleView());
       else if (state.view === 'search') body.append(renderSearchView());
@@ -2237,6 +2673,50 @@
       else body.append(renderSettingsView());
 
       root.append(body);
+      const wn = renderWhatsNewCard();
+      if (wn) root.append(wn);
+    }
+
+    // Close floating Spotlight modal on Escape
+    if (typeof document !== 'undefined') {
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && state.showWhatsNew) closeWhatsNew(true);
+      });
+    }
+
+    // Reactive live sync (SSE push when available + debounced focus/visibility sync, 0 polling!)
+    let unsubEvents = null;
+    let liveRefreshTimer = null;
+    function scheduleSilentRefresh() {
+      // Never clobber an actively edited text field
+      const ae = typeof document !== 'undefined' ? document.activeElement : null;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
+      if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+      liveRefreshTimer = setTimeout(async () => {
+        liveRefreshTimer = null;
+        await loadOverview(true);
+        if (state.view === 'chronicle') await loadChronicle(true);
+      }, 250);
+    }
+    if (typeof adapter.subscribeEvents === 'function') {
+      try {
+        unsubEvents = adapter.subscribeEvents(() => {
+          state.liveConnected = true;
+          scheduleSilentRefresh();
+        });
+        state.liveConnected = true;
+      } catch {}
+    }
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const onRegainFocus = () => {
+        if (document.hidden) return;
+        const now = Date.now();
+        if (now - state.lastFocusSyncAt < 1500) return;
+        state.lastFocusSyncAt = now;
+        scheduleSilentRefresh();
+      };
+      window.addEventListener('focus', onRegainFocus);
+      document.addEventListener('visibilitychange', onRegainFocus);
     }
 
     const controller = {

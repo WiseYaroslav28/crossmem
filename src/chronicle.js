@@ -2572,9 +2572,22 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     if (countKeys.length > 1) {
       const otherKeys = countKeys.filter((k) => k !== resolvedProj);
       const lkClause = projectKeysInClause('project_key', otherKeys);
-      activeProjectLinked = db.prepare(`SELECT project_key AS projectKey, label, native_source AS nativeSource FROM projects WHERE ${lkClause.sql}`)
+      const rawLinked = db.prepare(`SELECT project_key AS projectKey, label, native_source AS nativeSource, is_ephemeral AS isEphemeral FROM projects WHERE ${lkClause.sql} AND coalesce(is_ephemeral, 0) = 0`)
         .all(...lkClause.params)
-        .map((x) => ({ ...x, label: decodeLabelSafe(x.label) }));
+        .map((x) => ({ projectKey: x.projectKey, label: decodeLabelSafe(x.label), nativeSource: String(x.nativeSource || '') }));
+      const nativeLabels = new Set(
+        rawLinked.filter((x) => x.nativeSource).map((x) => x.label.toLowerCase())
+      );
+      if (filterProjectLabel) nativeLabels.add(filterProjectLabel.toLowerCase());
+      const seenDisplay = new Set();
+      activeProjectLinked = rawLinked.filter((x) => {
+        // Suppress legacy path-hash duplicates (nativeSource === '') when a native project with same label already exists
+        if (!x.nativeSource && nativeLabels.has(x.label.toLowerCase())) return false;
+        const sig = `${x.nativeSource}:${x.label.toLowerCase()}`;
+        if (seenDisplay.has(sig)) return false;
+        seenDisplay.add(sig);
+        return true;
+      });
     }
     const sessPk = projectKeysInClause('project_key', countKeys);
     const bySrcSess = db.prepare(
