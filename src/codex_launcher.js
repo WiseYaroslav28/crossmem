@@ -115,6 +115,16 @@ export function createCrossmemHostBridge(opts = {}) {
   const db = opts.db || openDatabase(dbPath);
   let lastNativeSyncMs = 0;
   let lastQuickIndexMs = 0;
+  let cachedCliTools = null;
+  let cachedCliToolsAt = 0;
+
+  const getCachedCliTools = (force = false) => {
+    const now = Date.now();
+    if (!force && cachedCliTools && (now - cachedCliToolsAt) < 60_000) return cachedCliTools;
+    cachedCliTools = detectInstalledClis({ fetchModels: false });
+    cachedCliToolsAt = now;
+    return cachedCliTools;
+  };
 
   const getCfg = () => loadConfig();
 
@@ -144,10 +154,27 @@ export function createCrossmemHostBridge(opts = {}) {
     `).get(uid) || null;
   };
 
-  const resolveActive = (preferredUid = '', hostOverride = '') => {
+  const resolveActive = (preferredUid = '', hostOverride = '', optsResolve = {}) => {
     const host = (hostOverride === 'codex' || hostOverride === 'claude' || hostOverride === 'agy')
       ? hostOverride : defaultHost;
     const cfg = getCfg();
+    if (optsResolve.isNewEmptyChat === true) {
+      const liveRoute = host === 'codex' ? readLiveCodexActiveRoute(cfg) : null;
+      const livePk = liveRoute?.projectId
+        ? `codex:${liveRoute.projectId}`
+        : (liveRoute?.projectKey || 'global-unassigned');
+      return {
+        sessionUid: '',
+        source: host,
+        isNewEmptyChat: true,
+        title: '',
+        cwd: liveRoute?.projectRoot || '',
+        projectKey: livePk,
+        projectLabel: liveRoute?.projectName || '',
+        turnCount: 0,
+        lastActivityAt: '',
+      };
+    }
     const rawUid = String(preferredUid || '').trim();
     // Strict cross-IDE firewall: reject any foreign IDE sessionUid (e.g. `agy:*` inside Codex!)
     const safeUid = (rawUid.includes(':') && !rawUid.startsWith(`${host}:`)) ? '' : rawUid;
@@ -262,7 +289,7 @@ export function createCrossmemHostBridge(opts = {}) {
           try { patchConfig({ ui: { firstSeenAt: ui.firstSeenAt } }); } catch {}
         }
         maybeAutoUpdateInBackground(cfg);
-        const activeSession = resolveActive(p.sessionUid || '', host);
+        const activeSession = resolveActive(p.sessionUid || '', host, { isNewEmptyChat: Boolean(p.isNewEmptyChat) });
         const contextUsage = readSessionContextUsage(db, cfg, activeSession);
         const codexQuota = host === 'codex' ? readCodexLiveQuota(cfg) : null;
         const activeBookmarks = activeSession?.sessionUid
@@ -294,7 +321,7 @@ export function createCrossmemHostBridge(opts = {}) {
           vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
           provider: getProviderStatus(cfg),
           usage: getGeminiUsageReport(cfg),
-          cliTools: detectInstalledClis({ fetchModels: false }),
+          cliTools: getCachedCliTools(Boolean(p.refreshCli)),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,

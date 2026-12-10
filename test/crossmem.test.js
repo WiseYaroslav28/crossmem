@@ -5986,3 +5986,82 @@ test('Core Daemon concurrent multi-IDE boot lock, self-healing respawn & clean a
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.2: Codex live quota prefers unexpired freshest event timestamp over reopened stale rollouts & per-chat switching', async () => {
+  const {
+    buildInjectedTopbarBundle,
+    createCrossmemHostBridge,
+    readCodexLiveQuota,
+  } = await import('../src/index.js');
+
+  const tmp = makeTmpDir('crossmem-quota-switch-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const fakeCodexHome = path.join(tmp, 'codex-home');
+  const sessDir = path.join(fakeCodexHome, 'sessions', '2026', '12', '10');
+  fs.mkdirSync(sessDir, { recursive: true });
+
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 1. Fresh rollout written slightly earlier (real current quota: 23% used = 77% left, resets in +29h)
+    const freshFile = path.join(sessDir, 'rollout-2026-12-10-fresh.jsonl');
+    fs.writeFileSync(freshFile, JSON.stringify({
+      timestamp: new Date(Date.now() - 60_000).toISOString(),
+      payload: {
+        type: 'token_count',
+        rate_limits: {
+          limit_id: 'codex',
+          plan_type: 'prolite',
+          primary: { used_percent: 23, window_minutes: 10080, resets_at: nowSec + 29 * 3600 },
+        },
+      },
+    }) + '\n', 'utf8');
+
+    // 2. Old 30-day-old rollout whose filesystem mtime is NEWER (user clicked an old chat in sidebar!)
+    const staleFile = path.join(sessDir, 'rollout-2026-11-07-stale.jsonl');
+    fs.writeFileSync(staleFile, JSON.stringify({
+      timestamp: new Date(Date.now() - 30 * 86400_000).toISOString(),
+      payload: {
+        type: 'token_count',
+        rate_limits: {
+          limit_id: 'codex',
+          plan_type: 'prolite',
+          primary: { used_percent: 50, window_minutes: 10080, resets_at: nowSec - 25 * 86400 },
+        },
+      },
+    }) + '\n', 'utf8');
+    // Force staleFile mtime to be NEWER than freshFile (reproducing the exact Codex UI bug!)
+    const futureTouch = new Date(Date.now() + 5000);
+    fs.utimesSync(staleFile, futureTouch, futureTouch);
+
+    const q = readCodexLiveQuota(null, { codexHome: fakeCodexHome, force: true });
+    assert.equal(q.ok, true);
+    assert.equal(q.weekly?.remainingPercent, 77, 'Must select active unexpired 77% left over reopened stale 50% rollout');
+    assert.ok(q.weekly?.timeRemainingPercent > 0 && q.weekly?.timeRemainingPercent < 30);
+    assert.ok(q.weekly?.resetsIn.startsWith('1d'));
+
+    // 3. Bridge honors isNewEmptyChat=true and returns 0% instead of leaking previous chat
+    const dbPath = path.join(tmp, 'memory.db');
+    const db = openDatabase(dbPath);
+    try {
+      const bridge = createCrossmemHostBridge({ hostSource: 'codex', db, dbPath });
+      const emptyOv = await bridge.handle('getOverview', { sessionUid: '', isNewEmptyChat: true, hostSource: 'codex' });
+      assert.equal(emptyOv.ok, true);
+      assert.equal(emptyOv.activeSession?.isNewEmptyChat, true);
+      assert.equal(emptyOv.contextUsage?.percent, 0);
+      bridge.close();
+    } finally {
+      db.close();
+    }
+
+    // 4. Injected Topbar bundle uses DOM active-thread detection & pinnedLiveRoute
+    const bundle = buildInjectedTopbarBundle('codex', 'sig-v172');
+    assert.ok(bundle.includes('detectLiveCodexRoute'));
+    assert.ok(bundle.includes('data-app-action-sidebar-thread-active'));
+    assert.ok(bundle.includes('pinnedLiveRoute'));
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});

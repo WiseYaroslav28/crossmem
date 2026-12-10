@@ -94,7 +94,13 @@ function readTailRateLimitsFromRollout(filePath, fileSize) {
         const obj = JSON.parse(line);
         const rl = obj?.payload?.rate_limits || obj?.rate_limits;
         if (rl && typeof rl === 'object' && (rl.primary || rl.secondary)) {
-          return rl;
+          const evTsRaw = obj?.timestamp || obj?.payload?.timestamp || '';
+          const parsedTs = evTsRaw ? Date.parse(String(evTsRaw)) : NaN;
+          return {
+            rl,
+            evTsMs: Number.isFinite(parsedTs) ? parsedTs : 0,
+            evTsIso: Number.isFinite(parsedTs) ? new Date(parsedTs).toISOString() : '',
+          };
         }
       } catch {}
     }
@@ -139,8 +145,8 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
     return _codexQuotaCache.val;
   }
 
-  const recent = collectRecentRollouts(sessionsDir, 18);
-  const sig = recent.slice(0, 5).map((r) => `${path.basename(r.fp)}:${r.size}:${Math.trunc(r.mtimeMs)}`).join('|');
+  const recent = collectRecentRollouts(sessionsDir, 40);
+  const sig = recent.slice(0, 12).map((r) => `${path.basename(r.fp)}:${r.size}:${Math.trunc(r.mtimeMs)}`).join('|');
   if (!opts.force && _codexQuotaCache.home === codexHome && _codexQuotaCache.sig === sig && _codexQuotaCache.val) {
     _codexQuotaCache.ts = nowMs;
     // Refresh countdown strings against current clock without re-reading disk
@@ -168,33 +174,53 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
     return refreshed;
   }
 
+  // Pick the TRUE freshest rate_limits event across recent rollouts by its OWN event timestamp
+  // (preferring active non-expired windows over stale historical rollouts that were merely reopened in the UI!).
+  let best = null;
   for (const r of recent) {
-    const rl = readTailRateLimitsFromRollout(r.fp, r.size);
-    if (!rl) continue;
+    const found = readTailRateLimitsFromRollout(r.fp, r.size);
+    if (!found?.rl) continue;
+    const rl = found.rl;
     const primary = normalizeRateWindow(rl.primary, nowMs);
     const secondary = normalizeRateWindow(rl.secondary, nowMs);
     const windows = [primary, secondary].filter(Boolean);
-    const fiveHour = windows.find((w) => w.kind === '5h') || null;
-    const weekly = windows.find((w) => w.kind === '1w') || null;
+    if (!windows.length) continue;
+    const maxResetsAtMs = Math.max(...windows.map((w) => Number(w.resetsAtMs || 0)), 0);
+    const hasLiveWindow = maxResetsAtMs > nowMs;
+    const evTsMs = found.evTsMs || r.mtimeMs;
+    const maxUsed = Math.max(...windows.map((w) => Number(w.usedPercent || 0)), 0);
+
+    const isBetter = !best
+      || (hasLiveWindow !== best.hasLiveWindow ? hasLiveWindow : false)
+      || (hasLiveWindow === best.hasLiveWindow && evTsMs > best.evTsMs)
+      || (hasLiveWindow === best.hasLiveWindow && evTsMs === best.evTsMs && maxUsed > best.maxUsed);
+    if (isBetter) {
+      best = { rl, primary, secondary, windows, hasLiveWindow, maxResetsAtMs, evTsMs, maxUsed, updatedIso: found.evTsIso || new Date(r.mtimeMs).toISOString() };
+    }
+  }
+
+  if (best) {
+    const fiveHour = best.windows.find((w) => w.kind === '5h') || null;
+    const weekly = best.windows.find((w) => w.kind === '1w') || null;
     const val = {
       ok: true,
-      available: windows.length > 0,
+      available: best.windows.length > 0,
       source: 'codex',
-      limitId: String(rl.limit_id || 'codex'),
-      planType: String(rl.plan_type || ''),
-      windows,
-      primary,
-      secondary,
+      limitId: String(best.rl.limit_id || 'codex'),
+      planType: String(best.rl.plan_type || ''),
+      windows: best.windows,
+      primary: best.primary,
+      secondary: best.secondary,
       fiveHour,
       weekly,
-      credits: rl.credits && typeof rl.credits === 'object'
+      credits: best.rl.credits && typeof best.rl.credits === 'object'
         ? {
-            hasCredits: Boolean(rl.credits.has_credits),
-            unlimited: Boolean(rl.credits.unlimited),
-            balance: String(rl.credits.balance ?? '0'),
+            hasCredits: Boolean(best.rl.credits.has_credits),
+            unlimited: Boolean(best.rl.credits.unlimited),
+            balance: String(best.rl.credits.balance ?? '0'),
           }
         : null,
-      updatedAt: new Date(r.mtimeMs).toISOString(),
+      updatedAt: best.updatedIso,
     };
     _codexQuotaCache = { home: codexHome, sig, ts: nowMs, val };
     return val;

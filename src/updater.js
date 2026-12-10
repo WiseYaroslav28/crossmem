@@ -302,8 +302,8 @@ export function readSessionContextUsage(db, cfg, activeSession) {
   // 1. Codex: exact live token_count + model_context_window from rollout JSONL!
   if (src === 'codex') {
     try {
-      const liveThreads = readLiveCodexThreads(cfg, 8, { includeThreadId: nativeId });
-      const hit = liveThreads.find((t) => t.sessionUid === uid || t.id === nativeId);
+      const liveThreads = readLiveCodexThreads(cfg, 1, { onlyThreadId: nativeId });
+      const hit = liveThreads.find((t) => t.sessionUid === uid || t.rawId === nativeId || t.id === nativeId);
       if (hit && hit.contextLimit > 0) {
         return {
           available: true,

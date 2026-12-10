@@ -100,7 +100,7 @@ function readPackageVersion() {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
     if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '1.7.1';
+  return '1.7.2';
 }
 
 export const CROSSMEM_VERSION = readPackageVersion();

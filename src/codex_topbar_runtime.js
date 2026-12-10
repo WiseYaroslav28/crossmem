@@ -702,10 +702,11 @@
    */
   function findCodexComposerQuotaTarget() {
     const vh = window.innerHeight || 800;
-    let modelBtn = document.querySelector('button[data-composer-navigation-target="reasoning"]');
+    let modelBtn = [...document.querySelectorAll('button[data-composer-navigation-target="reasoning"]')].find(isVisibleElement) || null;
     if (!modelBtn) {
       const btns = [...document.querySelectorAll('button')];
       modelBtn = btns.find((b) => {
+        if (!isVisibleElement(b)) return false;
         const r = b.getBoundingClientRect();
         return r.width > 40 && r.height > 18 && r.top > vh * 0.52 && /GPT-|o3|o4|Astra|Spark|Codex/i.test(b.textContent || '');
       }) || null;
@@ -744,7 +745,8 @@
   function insertTextIntoCodexComposer(text) {
     const str = String(text || '');
     if (!str) return false;
-    const ed = document.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea');
+    const ed = [...document.querySelectorAll('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea')].find(isVisibleElement)
+      || document.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea');
     if (!ed) return false;
     try {
       ed.focus();
@@ -779,7 +781,9 @@
    * `.thread-scroll-container` using Codex's semantic `data-transcript-key` attributes.
    */
   function collectCodexChatMessages() {
-    const scroller = document.querySelector('.thread-scroll-container');
+    const scroller = [...document.querySelectorAll('.thread-scroll-container')].find(isVisibleElement)
+      || [...document.querySelectorAll('main')].find((m) => isVisibleElement(m) && m.getBoundingClientRect().width > 200)
+      || document.querySelector('.thread-scroll-container');
     const root = scroller || document;
     const primarySel = '[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]';
     let nodes = [...root.querySelectorAll(primarySel)];
@@ -880,6 +884,8 @@
     return 'dark';
   }
 
+  const CODEX_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+
   function parseLiveCodexPathname(pathname) {
     const p = String(pathname || '').trim();
     const mUuid = p.match(/\/(?:local|thread|threads|codex|c)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i);
@@ -889,9 +895,75 @@
   }
 
   function isVisibleElement(el) {
-    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    if (!el || !el.isConnected || typeof el.getBoundingClientRect !== 'function') return false;
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    if (r.width <= 0 || r.height <= 0) return false;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+    } catch {}
+    return true;
+  }
+
+  /**
+   * Detects the TRUE currently visible chat inside Codex Desktop even though Codex uses
+   * `app://-/index.html` with React MemoryRouter (`location.pathname` never changes!).
+   * Priority:
+   *   1. Real URL pathname (web/non-MemoryRouter builds)
+   *   2. Active sidebar thread attribute (`[data-app-action-sidebar-thread-active="true"]`)
+   *   3. React fiber `conversationId` inside the currently visible `<main>` (works even when sidebar is collapsed)
+   *   4. Visible `<main>` with 0 transcript turns -> honest New Empty Chat (`0%`)
+   */
+  function detectLiveCodexRoute() {
+    const pathRoute = parseLiveCodexPathname(location.pathname);
+    if (pathRoute.threadId) {
+      return { key: `thread:${pathRoute.threadId}`, threadId: pathRoute.threadId, isNewEmptyChat: false, source: 'pathname' };
+    }
+    try {
+      const activeRow = document.querySelector('[data-app-action-sidebar-thread-active="true"]')
+        || document.querySelector('[data-app-action-sidebar-thread-selected="true"]');
+      if (activeRow) {
+        const rawId = String(activeRow.getAttribute('data-app-action-sidebar-thread-id') || '');
+        const m = rawId.match(CODEX_UUID_RE);
+        if (m) {
+          const tid = m[1].toLowerCase();
+          return {
+            key: `thread:${tid}`,
+            threadId: tid,
+            isNewEmptyChat: false,
+            title: String(activeRow.getAttribute('data-app-action-sidebar-thread-title') || document.title || ''),
+            source: 'sidebar-dom',
+          };
+        }
+      }
+      const visMain = [...document.querySelectorAll('main')].find((m) => isVisibleElement(m) && m.getBoundingClientRect().width > 200);
+      if (visMain) {
+        const turnEl = visMain.querySelector('[data-transcript-key]');
+        if (turnEl) {
+          const fk = Object.keys(turnEl).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+          if (fk) {
+            let f = turnEl[fk];
+            for (let d = 0; d < 20 && f; d++, f = f.return) {
+              const pr = f.memoizedProps;
+              const cand = pr && (pr.conversationId || pr.threadId);
+              if (typeof cand === 'string') {
+                const m = cand.match(CODEX_UUID_RE);
+                if (m) {
+                  const tid = m[1].toLowerCase();
+                  return { key: `thread:${tid}`, threadId: tid, isNewEmptyChat: false, source: 'react-fiber' };
+                }
+              }
+            }
+          }
+        } else if (visMain.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea')) {
+          return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'empty-main' };
+        }
+      }
+    } catch {}
+    if (pathRoute.isNewEmptyChat) {
+      return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'pathname-new' };
+    }
+    return { key: `title:${document.title || ''}`, threadId: '', isNewEmptyChat: false, source: 'unknown' };
   }
 
   function detectCodexNativeLocale() {
@@ -1747,10 +1819,11 @@
     }
 
     function getActiveBookmarkSessionUid() {
+      const live = detectLiveCodexRoute();
+      if (live.isNewEmptyChat) return '';
+      if (live.threadId) return `${hostSource}:${live.threadId}`;
       const s = String(controller.state?.sessionUid || '').trim();
-      if (s) return s;
-      const p = parseLiveCodexPathname(location.pathname);
-      return p.threadId ? `${hostSource}:${p.threadId}` : '';
+      return s;
     }
 
     async function saveInlineBmNote() {
@@ -1987,23 +2060,6 @@
       }
     }
 
-    let mutObs = null;
-    if (!managedSlots) {
-      ensureMountedInHeader();
-      ensureComposerQuotaMounted();
-      mutObs = new MutationObserver(() => {
-        if (!barHost.isConnected || barHost.style.position === 'fixed') {
-          ensureMountedInHeader();
-        }
-        if (!composerQuotaHost.isConnected || document.querySelectorAll('#crossmem-codex-composer-quota-host, [data-crossmem-composer-quota]').length > 1) {
-          ensureComposerQuotaMounted();
-        }
-        scheduleInlineBmSync();
-        syncTheme();
-      });
-      if (document.body) mutObs.observe(document.body, { childList: true, subtree: true });
-    }
-
     // 5. Live Codex route & native-locale watcher (instant sync on chat switch, /new, or Codex UI language change!)
     const syncNativeLocale = () => {
       const loc = detectCodexNativeLocale();
@@ -2015,43 +2071,84 @@
         controller.setLang(loc, { persist: false });
       }
     };
-    let lastPathname = location.pathname;
+    let lastRouteKey = '';
     const syncLiveRoute = (force = false) => {
-      const curPath = location.pathname;
-      if (!force && curPath === lastPathname) return;
-      lastPathname = curPath;
-      const parsed = parseLiveCodexPathname(curPath);
+      const parsed = detectLiveCodexRoute();
+      if (!force && parsed.key === lastRouteKey) return;
+      lastRouteKey = parsed.key;
+      if (!managedSlots) {
+        ensureMountedInHeader();
+        ensureComposerQuotaMounted();
+      }
       if (parsed.isNewEmptyChat) {
-        controller.setContext({ sessionUid: '', hostSource });
+        controller.setContext({ sessionUid: '', isNewEmptyChat: true, hostSource });
         liveBookmarks = [];
         liveBookmarksLoaded = true;
+        updateHeaderButtons();
+        scheduleInlineBmSync();
       } else if (parsed.threadId) {
-        controller.setContext({ sessionUid: `${hostSource}:${parsed.threadId}`, hostSource });
+        controller.setContext({ sessionUid: `${hostSource}:${parsed.threadId}`, isNewEmptyChat: false, hostSource });
         liveBookmarksLoaded = false;
         void refreshBookmarks();
+        scheduleInlineBmSync();
       } else {
         void controller.loadOverview(true);
       }
       void refreshQuota(false);
     };
+
+    let mutObs = null;
+    if (!managedSlots) {
+      ensureMountedInHeader();
+      ensureComposerQuotaMounted();
+      mutObs = new MutationObserver(() => {
+        if (!barHost.isConnected || !isVisibleElement(barHost) || barHost.style.position === 'fixed') {
+          ensureMountedInHeader();
+        }
+        if (!composerQuotaHost.isConnected || !isVisibleElement(composerQuotaHost) || document.querySelectorAll('#crossmem-codex-composer-quota-host, [data-crossmem-composer-quota]').length > 1) {
+          ensureComposerQuotaMounted();
+        }
+        syncLiveRoute(false);
+        scheduleInlineBmSync();
+        syncTheme();
+      });
+      if (document.body) {
+        mutObs.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-app-action-sidebar-thread-active', 'data-app-action-sidebar-thread-selected', 'aria-current'],
+        });
+      }
+    }
     const routeTimer = setInterval(() => {
-      if (!managedSlots && !barHost.isConnected) ensureMountedInHeader();
-      if (!composerQuotaHost.isConnected) ensureComposerQuotaMounted();
+      if (!managedSlots && (!barHost.isConnected || !isVisibleElement(barHost))) ensureMountedInHeader();
+      if (!composerQuotaHost.isConnected || !isVisibleElement(composerQuotaHost)) ensureComposerQuotaMounted();
       syncTheme();
       syncNativeLocale();
       syncLiveRoute(false);
-    }, 650);
+    }, 550);
     const quotaPollTimer = setInterval(() => { void refreshQuota(false); }, 30_000);
     window.addEventListener('popstate', () => syncLiveRoute(true));
 
-    // Initial data load (deferred 1 tick so synchronous mount returns immediately!)
-    const initRoute = parseLiveCodexPathname(location.pathname);
+    // Initial data load (detect active Codex chat FIRST so initial render matches the open chat immediately!)
     const initTimer = setTimeout(() => {
+      const initRoute = detectLiveCodexRoute();
+      lastRouteKey = initRoute.key;
+      if (initRoute.isNewEmptyChat) {
+        controller.state.pinnedLiveRoute = true;
+        controller.state.liveIsNewEmptyChat = true;
+        controller.state.sessionUid = '';
+      } else if (initRoute.threadId) {
+        controller.state.pinnedLiveRoute = true;
+        controller.state.liveIsNewEmptyChat = false;
+        controller.state.sessionUid = `${hostSource}:${initRoute.threadId}`;
+      }
       void controller.init(null).then(() => {
         syncNativeLocale();
         void refreshQuota(false);
         void refreshBookmarks();
-        if (initRoute.threadId || initRoute.isNewEmptyChat) syncLiveRoute(true);
+        scheduleInlineBmSync();
       });
     }, 60);
 

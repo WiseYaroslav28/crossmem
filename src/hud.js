@@ -277,36 +277,49 @@ export function readLiveCodexThreads(cfg, limit = 10, opts = {}) {
     if (!files.length) return [];
     const dbPath = path.join(codexHome, files[0]);
     const projectNameByKey = (opts && opts.projectNameByKey) || {};
+    const onlyThreadId = String(opts?.onlyThreadId || '').trim().toLowerCase();
     const includeThreadId = String(opts?.includeThreadId || '').trim().toLowerCase();
     const cdb = new DatabaseSync(dbPath, { open: true, readOnly: true });
     try {
-      const rows = cdb.prepare(`
-        SELECT id, title, name, preview, first_user_message, model, tokens_used, cwd, git_branch,
-               rollout_path, updated_at_ms, recency_at_ms, created_at_ms, archived
-        FROM threads
-        WHERE coalesce(archived, 0) = 0
-          AND coalesce(model, '') NOT LIKE '%auto-review%'
-          AND coalesce(title, '') != 'Guardian review'
-          AND coalesce(title, '') NOT LIKE '%CROSSMEM_INTERNAL%'
-          AND coalesce(title, '') NOT LIKE '{REQUIRED JSON OUTPUT SCHEMA%'
-          AND coalesce(title, '') NOT LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
-          AND coalesce(title, '') NOT LIKE 'Do NOT call any tools.%'
-          AND coalesce(first_user_message, '') NOT LIKE '%CROSSMEM_INTERNAL%'
-          AND coalesce(first_user_message, '') NOT LIKE '{REQUIRED JSON OUTPUT SCHEMA%'
-          AND coalesce(first_user_message, '') NOT LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
-        ORDER BY coalesce(updated_at_ms, recency_at_ms, created_at_ms, 0) DESC
-        LIMIT ?
-      `).all(Math.max(1, Math.min(30, Number(limit) || 10)));
-
-      if (includeThreadId && !rows.some((r) => String(r.id || '').toLowerCase() === includeThreadId)) {
-        const extra = cdb.prepare(`
+      let rows = [];
+      if (onlyThreadId) {
+        const single = cdb.prepare(`
           SELECT id, title, name, preview, first_user_message, model, tokens_used, cwd, git_branch,
                  rollout_path, updated_at_ms, recency_at_ms, created_at_ms, archived
           FROM threads
           WHERE lower(id) = ?
           LIMIT 1
-        `).get(includeThreadId);
-        if (extra) rows.unshift(extra);
+        `).get(onlyThreadId);
+        if (single) rows = [single];
+      } else {
+        rows = cdb.prepare(`
+          SELECT id, title, name, preview, first_user_message, model, tokens_used, cwd, git_branch,
+                 rollout_path, updated_at_ms, recency_at_ms, created_at_ms, archived
+          FROM threads
+          WHERE coalesce(archived, 0) = 0
+            AND coalesce(model, '') NOT LIKE '%auto-review%'
+            AND coalesce(title, '') != 'Guardian review'
+            AND coalesce(title, '') NOT LIKE '%CROSSMEM_INTERNAL%'
+            AND coalesce(title, '') NOT LIKE '{REQUIRED JSON OUTPUT SCHEMA%'
+            AND coalesce(title, '') NOT LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
+            AND coalesce(title, '') NOT LIKE 'Do NOT call any tools.%'
+            AND coalesce(first_user_message, '') NOT LIKE '%CROSSMEM_INTERNAL%'
+            AND coalesce(first_user_message, '') NOT LIKE '{REQUIRED JSON OUTPUT SCHEMA%'
+            AND coalesce(first_user_message, '') NOT LIKE '[REQUIRED JSON OUTPUT SCHEMA%'
+          ORDER BY coalesce(updated_at_ms, recency_at_ms, created_at_ms, 0) DESC
+          LIMIT ?
+        `).all(Math.max(1, Math.min(30, Number(limit) || 10)));
+
+        if (includeThreadId && !rows.some((r) => String(r.id || '').toLowerCase() === includeThreadId)) {
+          const extra = cdb.prepare(`
+            SELECT id, title, name, preview, first_user_message, model, tokens_used, cwd, git_branch,
+                   rollout_path, updated_at_ms, recency_at_ms, created_at_ms, archived
+            FROM threads
+            WHERE lower(id) = ?
+            LIMIT 1
+          `).get(includeThreadId);
+          if (extra) rows.unshift(extra);
+        }
       }
 
       return rows.map((r) => {

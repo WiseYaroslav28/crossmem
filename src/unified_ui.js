@@ -1140,6 +1140,8 @@
       // Active context
       hostSource: opts.hostSource || '',
       sessionUid: opts.initialSessionUid || '',
+      pinnedLiveRoute: false,
+      liveIsNewEmptyChat: false,
       projectKey: opts.initialProjectKey || '',
       // Chronicle UI
       plane: 'plane1',
@@ -1369,10 +1371,16 @@
       const mySeq = ++overviewReqSeq;
       if (!silent) { state.busy = true; render(); }
       try {
-        // In IDE-embedded panes (Codex/AGY/Claude), never pin a stale sessionUid so live chat switching & empty chats always track!
+        // In IDE-embedded panes (Codex/AGY/Claude), honor explicit live DOM context pushed via setContext()
+        // (e.g. Codex Desktop's React MemoryRouter active thread!) while still allowing backend auto-discovery
+        // when no DOM route has been pinned (e.g. SEP-1865 MCP App iframe).
         const followLive = opts.allowSessionPicker === false;
+        const usePinnedLive = followLive && state.pinnedLiveRoute;
         const d = await adapter.getOverview({
-          sessionUid: followLive ? undefined : (state.sessionUid || undefined),
+          sessionUid: usePinnedLive
+            ? (state.liveIsNewEmptyChat ? '' : (state.sessionUid || ''))
+            : (followLive ? undefined : (state.sessionUid || undefined)),
+          isNewEmptyChat: usePinnedLive ? Boolean(state.liveIsNewEmptyChat) : undefined,
           projectKey: followLive ? undefined : (state.projectKey || undefined),
           hostSource: state.hostSource || undefined,
         });
@@ -4344,15 +4352,20 @@
           if (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off')) await runCompactAnalyze();
         }
       },
-      setContext({ sessionUid, projectKey, hostSource } = {}) {
+      setContext({ sessionUid, projectKey, hostSource, isNewEmptyChat } = {}) {
         if (hostSource) state.hostSource = hostSource;
-        if (sessionUid !== undefined) {
-          state.sessionUid = String(sessionUid || '');
+        state.pinnedLiveRoute = true;
+        state.liveIsNewEmptyChat = Boolean(isNewEmptyChat);
+        if (sessionUid !== undefined || isNewEmptyChat !== undefined) {
+          state.sessionUid = state.liveIsNewEmptyChat ? '' : String(sessionUid || '');
           state.compactSessionUid = state.sessionUid;
           state.compactData = null;
+          state.compactPlan = null;
+          state.compactStats = null;
+          state.chronicle = null;
         }
-        if (projectKey !== undefined) state.projectKey = String(projectKey || '');
-        void loadOverview(true).then(() => { if (state.view === 'chronicle') void loadChronicle(true); });
+        state.projectKey = projectKey !== undefined ? String(projectKey || '') : '';
+        void loadOverview(true).then(() => loadChronicle(true));
       },
     };
 
