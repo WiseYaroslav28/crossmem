@@ -68,7 +68,7 @@ let agyBgFetchRunning = false;
 function resolveExecutable(cmd) {
   const isWin = process.platform === 'win32';
   // On Windows, prefer direct Node entrypoint for npm global packages (`codex`, `gemini`, `claude`)
-  // so `spawn(..., { shell: false })` NEVER breaks on spaces in `C:\Users\Demo User\...`!
+  // so `spawn(..., { shell: false })` NEVER breaks on spaces in home directory paths!
   if (isWin) {
     // Check BOTH env APPDATA/LOCALAPPDATA AND real os.homedir() AppData paths!
     // Sandboxed MCP hosts (e.g. Codex Desktop) often override APPDATA/LOCALAPPDATA to a temp dir.

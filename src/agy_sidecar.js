@@ -61,6 +61,14 @@ import {
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
+import {
+  applyCrossmemUpdate,
+  checkCrossmemUpdate,
+  getCachedUpdateState,
+  getCurrentCrossmemVersion,
+  maybeAutoUpdateInBackground,
+  readSessionContextUsage,
+} from './updater.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,8 +154,19 @@ export function createSidecarHandlers(opts = {}) {
       if (typeof data.lang === 'string' && data.lang.trim()) uiPatch.lang = data.lang.trim().slice(0, 12);
       if (typeof data.starPromptDone === 'boolean') uiPatch.starPromptDone = data.starPromptDone;
       if (typeof data.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = data.lastSeenWhatsNewVersion.trim().slice(0, 24);
+      if (typeof data.autoUpdate === 'boolean') uiPatch.autoUpdate = data.autoUpdate;
+      if (data.updateChannel === 'stable' || data.updateChannel === 'beta') uiPatch.updateChannel = data.updateChannel;
       const saved = saveConfig({ ui: uiPatch });
-      return { ok: true, uiPrefs: saved.ui };
+      return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
+    },
+
+    async checkUpdate(data = {}) {
+      return checkCrossmemUpdate(getCfg(), { channel: data?.channel });
+    },
+
+    async applyUpdate(data = {}) {
+      const r = await applyCrossmemUpdate(getCfg(), { channel: data?.channel });
+      return { ...r, updateState: getCachedUpdateState(getCfg()) };
     },
 
     getState(data = {}) {
@@ -185,10 +204,13 @@ export function createSidecarHandlers(opts = {}) {
           || ((ps.mode === 'openai-compat' || ps.mode === 'openrouter') && Boolean(ps.hasOpenAiCompat || cp.openaiBaseUrl || cp.hasOpenaiKey || cp.hasApiKey))
           || (ps.mode !== 'off' && ps.mode !== 'byok-gemini')
         );
+        maybeAutoUpdateInBackground(cfg);
         return {
           ok: true,
-          version: CROSSMEM_VERSION,
+          version: getCurrentCrossmemVersion() || CROSSMEM_VERSION,
           noActiveChat: ctx.noActiveChat,
+          contextUsage: readSessionContextUsage(db, cfg, ctx.session ? { sessionUid: ctx.sessionUid, source: 'agy' } : null),
+          updateState: getCachedUpdateState(cfg),
           conversationId: String(data.conversationId || '').trim(),
           sessionUid: ctx.sessionUid,
           activeSession: ctx.session,
@@ -507,6 +529,8 @@ async function runAsSidecar() {
   app.page('/i18n.js', () => new Response(h.getI18nScript(), { contentType: 'application/javascript; charset=utf-8' }));
   app.page('/unified_ui.js', () => new Response(h.getUnifiedUiScript(), { contentType: 'application/javascript; charset=utf-8' }));
   app.api('/api/ui-prefs', (d) => h.saveUiPrefs(d), 'POST');
+  app.api('/api/update/check', (d) => h.checkUpdate(d), 'GET');
+  app.api('/api/update/apply', (d) => h.applyUpdate(d), 'POST');
   app.api('/api/state', (d) => h.getState({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/context-preview', (d) => h.getContextPreview({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/chronicle/policy', (d) => h.savePolicy({ ...d, conversationId: convFrom(d) }), 'POST');

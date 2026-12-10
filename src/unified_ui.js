@@ -10,24 +10,30 @@
   const STYLES = `
     :root {
       --cm-bg: var(--color-background-primary, #111318);
-      --cm-surface: var(--color-background-secondary, #161921);
-      --cm-card: var(--color-background-tertiary, #1b1f29);
+      --cm-surface: var(--color-background-secondary, #16181e);
+      --cm-card: var(--color-background-tertiary, #1b1e26);
       --cm-hover: rgba(255, 255, 255, 0.05);
       --cm-fg: var(--color-text-primary, #eef2f6);
       --cm-muted: var(--color-text-secondary, #94a3b8);
-      --cm-border: var(--color-border-primary, rgba(160, 174, 192, 0.18));
-      --cm-border-strong: rgba(160, 174, 192, 0.30);
+      --cm-border: var(--color-border-primary, rgba(160, 174, 192, 0.16));
+      --cm-border-strong: rgba(160, 174, 192, 0.28);
       --cm-emerald: #34d399;
+      --cm-emerald-solid: #10b981;
       --cm-emerald-bg: rgba(16, 185, 129, 0.14);
       --cm-emerald-bd: rgba(52, 211, 153, 0.48);
       --cm-indigo: #818cf8;
       --cm-indigo-bg: rgba(129, 140, 248, 0.16);
       --cm-indigo-bd: rgba(129, 140, 248, 0.52);
       --cm-amber: #fbbf24;
+      --cm-amber-bg: rgba(251, 191, 36, 0.15);
+      --cm-amber-bd: rgba(251, 191, 36, 0.44);
       --cm-danger: #f87171;
+      --cm-danger-bg: rgba(248, 113, 113, 0.14);
+      --cm-danger-bd: rgba(248, 113, 113, 0.46);
+      --cm-blue: #38bdf8;
       --cm-purple: #a78bfa;
       --cm-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-      --cm-topbar-h: 46px;
+      --cm-topbar-h: 44px;
     }
     [data-theme="light"] {
       --cm-bg: var(--color-background-primary, #f8fafc);
@@ -53,15 +59,17 @@
       overflow-anchor: none;
     }
 
-    /* Sticky Topbar mimicking AntiGravity Features topbar 1-in-1 */
+    /* ========================================================================
+     * 1-in-1 AntiGravity Features Topbar: [🔍] [📝 9] [▓▓▓ 84%] i [EN|RU ▾]
+     * ======================================================================== */
     .cm-sticky-shell {
-      position: sticky; top: 0; z-index: 40;
+      position: sticky; top: 0; z-index: 60;
       container-type: scroll-state;
       container-name: cm-topbar;
     }
     .cm-topbar {
       display: flex; align-items: center; justify-content: space-between;
-      gap: 8px; flex-wrap: wrap;
+      gap: 8px; flex-wrap: nowrap;
       min-height: var(--cm-topbar-h);
       padding: 6px 12px;
       background: var(--cm-surface);
@@ -69,40 +77,19 @@
       transition: box-shadow .18s ease, background-color .18s ease;
     }
     @container cm-topbar scroll-state(stuck: top) {
-      .cm-topbar {
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
-      }
+      .cm-topbar { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34); }
     }
     .cm-tb-left {
-      display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;
-    }
-    .cm-brand-pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-weight: 700; font-size: 12.5px; color: var(--cm-fg);
-      white-space: nowrap; flex-shrink: 0;
-    }
-    .cm-dot {
-      width: 7px; height: 7px; border-radius: 999px;
-      background: var(--cm-emerald);
-      box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
-      display: inline-block; flex-shrink: 0;
-    }
-    .cm-ver-tag {
-      font-size: 10px; font-weight: 700;
-      padding: 1px 6px; border-radius: 999px;
-      background: var(--cm-emerald-bg);
-      border: 1px solid var(--cm-emerald-bd);
-      color: var(--cm-emerald);
-      font-variant-numeric: tabular-nums;
+      display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden;
     }
     .cm-ctx-chip {
       display: inline-flex; align-items: center; gap: 5px;
-      max-width: 260px; min-width: 0;
-      padding: 3px 8px; border-radius: 999px;
+      max-width: 240px; min-width: 0;
+      height: 28px; padding: 0 9px; border-radius: 9999px;
       border: 1px solid var(--cm-border);
-      background: rgba(255, 255, 255, 0.03);
-      color: var(--cm-muted); font-size: 11px; font-weight: 600;
-      cursor: pointer; appearance: none; font-family: inherit;
+      background: rgba(255, 255, 255, 0.025);
+      color: var(--cm-muted); font: 600 11px/1 var(--cm-font);
+      cursor: pointer; appearance: none;
       transition: border-color .14s, color .14s, background .14s;
     }
     .cm-ctx-chip:hover { border-color: var(--cm-emerald-bd); color: var(--cm-fg); background: var(--cm-hover); }
@@ -113,58 +100,193 @@
       padding: 1px 5px; border-radius: 5px;
       background: rgba(148, 163, 184, 0.16); color: var(--cm-fg); flex-shrink: 0;
     }
+    .cm-tb-agy-bar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex-shrink: 0;
+    }
 
-    /* AntiGravity-style topbar icon capsule */
-    .cm-tb-actions {
-      display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex-shrink: 0;
-    }
-    .cm-tb-group {
-      display: inline-flex; align-items: center; gap: 3px;
-    }
-    .cm-tb-sep {
-      width: 1px; height: 18px; background: var(--cm-border); margin: 0 3px; flex-shrink: 0;
-    }
-    .cm-tb-btn {
+    /* 1) Search circular button [🔍] */
+    .cm-agy-circle-btn {
       appearance: none;
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-      min-inline-size: 30px; min-block-size: 30px;
-      padding: 0 8px; border-radius: 999px;
-      border: 1px solid var(--cm-border);
-      background: rgba(255, 255, 255, 0.03);
-      color: var(--cm-muted);
-      font: 600 11.5px/1 var(--cm-font);
-      cursor: pointer; white-space: nowrap;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px; padding: 0; border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #d4d4d8; cursor: pointer; flex-shrink: 0;
       transition: background .14s, border-color .14s, color .14s;
     }
-    .cm-tb-btn:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
-    @media (hover: hover) {
-      .cm-tb-btn:hover { background: var(--cm-hover); border-color: var(--cm-border-strong); color: var(--cm-fg); }
+    [data-theme="light"] .cm-agy-circle-btn {
+      border-color: rgba(15, 23, 42, 0.16);
+      background: rgba(15, 23, 42, 0.04); color: #334155;
     }
-    .cm-tb-btn[aria-pressed="true"] {
-      background: var(--cm-emerald-bg);
-      border-color: var(--cm-emerald-bd);
-      color: var(--cm-fg);
+    .cm-agy-circle-btn:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.24); color: var(--cm-fg); }
+    .cm-agy-circle-btn[aria-pressed="true"] {
+      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
     }
-    .cm-tb-btn.icon-only { padding: 0; min-inline-size: 30px; }
-    .cm-tb-count {
-      font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
-      color: var(--cm-emerald);
+    .cm-agy-circle-btn:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
+
+    /* 2) Project Memory dossier capsule [📝 9] */
+    .cm-agy-chr-btn {
+      appearance: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 28px; padding: 0 10px 0 8px; border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #e4e4e7; cursor: pointer; flex-shrink: 0;
+      font: 700 11.5px/1 var(--cm-font); font-variant-numeric: tabular-nums;
+      transition: background .14s, border-color .14s, color .14s;
     }
-    .cm-tb-btn.wn-btn { border-color: rgba(251, 191, 36, 0.42); color: var(--cm-amber); background: rgba(251, 191, 36, 0.08); }
-    .cm-lang-select {
-      appearance: auto;
-      height: 30px; padding: 0 7px; border-radius: 999px;
-      border: 1px solid var(--cm-border);
-      background: rgba(255, 255, 255, 0.03);
-      color: var(--cm-fg); font: 600 11px/1 var(--cm-font);
-      cursor: pointer; max-width: 108px;
+    [data-theme="light"] .cm-agy-chr-btn {
+      border-color: rgba(15, 23, 42, 0.16);
+      background: rgba(15, 23, 42, 0.04); color: #0f172a;
     }
-    .cm-lang-select:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
+    .cm-agy-chr-btn:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.24); }
+    .cm-agy-chr-btn[aria-pressed="true"] {
+      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #ffffff;
+    }
+    [data-theme="light"] .cm-agy-chr-btn[aria-pressed="true"] { color: #065f46; }
+    .cm-agy-chr-btn:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
+    .cm-dossier-svg .cm-nib { stroke: var(--cm-emerald); transition: stroke .15s; }
+    .cm-agy-chr-btn.mode-rec .cm-dossier-svg .cm-nib { stroke: #e2e8f0; }
+    .cm-agy-chr-btn.mode-pause .cm-dossier-svg .cm-nib { stroke: var(--cm-muted); }
+
+    /* 3) Context window live capsule [▓▓▓ 84%] */
+    .cm-ctx-mini-bar {
+      appearance: none;
+      display: inline-flex; align-items: center; gap: 7px;
+      height: 28px; padding: 0 10px; border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(16, 17, 22, 0.85);
+      color: #a1a1aa; cursor: pointer; flex-shrink: 0;
+      font: 600 11.5px/1 var(--cm-font); font-variant-numeric: tabular-nums;
+      transition: background .15s, border-color .15s, box-shadow .15s, color .15s;
+    }
+    [data-theme="light"] .cm-ctx-mini-bar {
+      background: #f1f5f9; border-color: rgba(15, 23, 42, 0.16); color: #475569;
+    }
+    .cm-ctx-mini-bar:hover { border-color: rgba(255, 255, 255, 0.28); color: var(--cm-fg); }
+    .cm-ctx-mini-bar[aria-pressed="true"] { border-color: var(--cm-emerald-bd); background: var(--cm-emerald-bg); }
+    .cm-ctx-mini-bar:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
+    .cm-ctx-mini-track {
+      display: block;
+      width: 34px; height: 5px; border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.22); overflow: hidden; flex-shrink: 0;
+    }
+    .cm-ctx-mini-fill {
+      display: block;
+      height: 100%; border-radius: 9999px;
+      background: var(--cm-emerald);
+      transition: width .25s ease, background-color .2s ease;
+    }
+    .cm-ctx-mini-bar.lvl-warn { border-color: rgba(251, 191, 36, 0.45); color: var(--cm-amber); }
+    .cm-ctx-mini-bar.lvl-warn .cm-ctx-mini-fill { background: var(--cm-amber); }
+    .cm-ctx-mini-bar.lvl-crit {
+      border-color: rgba(248, 113, 113, 0.56);
+      color: var(--cm-danger);
+      box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.16);
+      animation: cm-crit-pulse 2.2s ease-in-out infinite;
+    }
+    .cm-ctx-mini-bar.lvl-crit .cm-ctx-mini-fill { background: var(--cm-danger); }
+    @keyframes cm-crit-pulse {
+      0%, 100% { box-shadow: 0 0 0 2.5px rgba(248, 113, 113, 0.14); }
+      50% { box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.28); }
+    }
+
+    /* 4) Minimalist AntiGravity 'i' Settings button */
+    .cm-ver-btn {
+      appearance: none;
+      display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5px;
+      width: 26px; height: 28px; padding: 0; border-radius: 9999px;
+      border: 1px solid transparent; background: transparent;
+      cursor: pointer; flex-shrink: 0;
+      transition: background .14s, border-color .14s;
+    }
+    .cm-ver-btn:hover { background: rgba(255, 255, 255, 0.08); }
+    .cm-ver-btn[aria-pressed="true"] { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); }
+    .cm-ver-btn:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
+    .cm-info-dot {
+      width: 2.5px; height: 2.5px; border-radius: 9999px; background: #cbd5e1;
+      transition: background .15s, box-shadow .15s;
+    }
+    .cm-info-stem {
+      width: 2px; height: 7.5px; border-radius: 9999px; background: #cbd5e1;
+    }
+    [data-theme="light"] .cm-info-dot, [data-theme="light"] .cm-info-stem { background: #475569; }
+    .cm-ver-btn[aria-pressed="true"] .cm-info-dot,
+    .cm-ver-btn[aria-pressed="true"] .cm-info-stem { background: var(--cm-emerald); }
+    .cm-ver-btn.has-update .cm-info-dot {
+      width: 5px; height: 5px; background: var(--cm-amber);
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.85);
+    }
+
+    /* 5) 1-in-1 AntiGravity Language Switcher [ EN | RU ▾ ] + Floating 12-lang popover */
+    .cm-lang-wrap { position: relative; flex-shrink: 0; }
+    .cm-lang-switcher {
+      display: inline-flex; align-items: center; gap: 1px;
+      height: 28px; padding: 2px; border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    [data-theme="light"] .cm-lang-switcher {
+      border-color: rgba(15, 23, 42, 0.16); background: #f1f5f9;
+    }
+    .cm-lang-seg {
+      appearance: none; border: 0; background: transparent;
+      height: 22px; padding: 0 7px; border-radius: 9999px;
+      color: var(--cm-muted); font: 600 10.5px/1 var(--cm-font);
+      cursor: pointer; white-space: nowrap;
+      transition: background .14s, color .14s;
+    }
+    .cm-lang-seg:hover { color: var(--cm-fg); }
+    .cm-lang-seg.active {
+      background: rgba(255, 255, 255, 0.15); color: #ffffff;
+    }
+    [data-theme="light"] .cm-lang-seg.active {
+      background: #ffffff; color: #0f172a; box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    }
+    .cm-lang-caret {
+      appearance: none; border: 0; background: transparent;
+      width: 20px; height: 22px; padding: 0; border-radius: 9999px;
+      color: var(--cm-muted); font: 600 9px/1 var(--cm-font);
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .cm-lang-caret:hover { color: var(--cm-fg); background: rgba(255, 255, 255, 0.08); }
+    .cm-lang-dropdown {
+      position: absolute; top: calc(100% + 6px); right: 0; z-index: 900;
+      width: 228px; max-height: 360px; overflow-y: auto;
+      padding: 5px; border-radius: 11px;
+      background: #1a1d25; border: 1px solid var(--cm-border-strong);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    [data-theme="light"] .cm-lang-dropdown {
+      background: #ffffff; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+    }
+    .cm-lang-opt {
+      appearance: none; width: 100%; border: 0; background: transparent;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 8px; border-radius: 7px;
+      color: var(--cm-fg); font: 500 11.8px/1.2 var(--cm-font);
+      cursor: pointer; text-align: left;
+    }
+    .cm-lang-opt:hover { background: var(--cm-hover); }
+    .cm-lang-opt.active { background: var(--cm-emerald-bg); color: var(--cm-emerald); font-weight: 700; }
+    .cm-lang-code-tag {
+      display: inline-block; min-width: 30px; text-align: center;
+      padding: 1px 4px; border-radius: 4px; font-size: 9.8px; font-weight: 700;
+      background: rgba(148, 163, 184, 0.14); color: var(--cm-muted);
+    }
+    .cm-lang-opt.active .cm-lang-code-tag { background: rgba(52, 211, 153, 0.22); color: var(--cm-emerald); }
+
+    @media (max-width: 440px) {
+      .cm-topbar { padding: 5px 8px; gap: 5px; }
+      .cm-tb-left { display: none; }
+      .cm-topbar { justify-content: flex-end; }
+    }
 
     /* Main content container */
     .cm-body {
       width: 100%; max-width: 920px; margin: 0 auto;
-      padding: 12px 14px 28px;
+      padding: 10px 12px 26px;
       display: flex; flex-direction: column; gap: 10px;
     }
 
@@ -187,8 +309,8 @@
     .cm-beta-pill {
       font-size: 9.5px; font-weight: 800; letter-spacing: .04em;
       padding: 2px 6px; border-radius: 5px;
-      background: rgba(251, 191, 36, 0.16);
-      border: 1px solid rgba(251, 191, 36, 0.42);
+      background: var(--cm-amber-bg);
+      border: 1px solid var(--cm-amber-bd);
       color: var(--cm-amber);
     }
     .cm-status-pill {
@@ -203,6 +325,14 @@
       border-color: var(--cm-border);
       color: var(--cm-muted);
     }
+    .cm-ver-tag {
+      font-size: 10.5px; font-weight: 700;
+      padding: 2px 8px; border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--cm-border);
+      color: var(--cm-fg);
+      font-variant-numeric: tabular-nums;
+    }
     .cm-icon-btn {
       appearance: none; display: inline-flex; align-items: center; justify-content: center;
       min-inline-size: 28px; min-block-size: 28px; padding: 0 7px;
@@ -212,8 +342,9 @@
     }
     .cm-icon-btn:hover { background: var(--cm-hover); color: var(--cm-fg); border-color: var(--cm-border-strong); }
     .cm-icon-btn.active { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald); }
+    .cm-icon-btn.ghost { border-color: transparent; }
 
-    /* Sub-drawer boxes inside Chronicle (Mode settings, Merge, Assign, Context preview) */
+    /* Sub-drawer boxes inside Chronicle */
     .cm-drawer-box {
       background: var(--cm-card);
       border: 1px solid var(--cm-border);
@@ -233,17 +364,9 @@
       border-color: var(--cm-emerald-bd);
       background: rgba(16, 185, 129, 0.08);
     }
-    .cm-mode-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    }
-    .cm-mode-title {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 12.5px; font-weight: 700; color: var(--cm-fg);
-    }
-    .cm-mode-sub {
-      font-size: 11.2px; color: var(--cm-muted); line-height: 1.38;
-      white-space: normal; overflow: visible;
-    }
+    .cm-mode-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .cm-mode-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--cm-fg); }
+    .cm-mode-sub { font-size: 11.2px; color: var(--cm-muted); line-height: 1.38; }
 
     /* Rich ? Toggletip button & WCAG 1.4.13 Popover */
     .cm-tip-btn {
@@ -255,15 +378,11 @@
       background: rgba(148, 163, 184, 0.12);
       color: var(--cm-muted);
       font: 700 10px/1 var(--cm-font);
-      cursor: help; padding: 0; flex-shrink: 0;
-      vertical-align: middle;
+      cursor: help; padding: 0; flex-shrink: 0; vertical-align: middle;
       transition: background .12s, color .12s, border-color .12s;
     }
     .cm-tip-btn:hover, .cm-tip-btn:focus-visible {
-      background: var(--cm-emerald-bg);
-      border-color: var(--cm-emerald-bd);
-      color: var(--cm-emerald);
-      outline: none;
+      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald); outline: none;
     }
     [popover].cm-tip-pop {
       max-width: 310px; width: max-content;
@@ -272,12 +391,9 @@
       border: 1px solid rgba(52, 211, 153, 0.42);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
       font: 400 11.5px/1.45 var(--cm-font);
-      white-space: normal; z-index: 9999;
-      inset: auto; margin: 0;
+      white-space: normal; z-index: 9999; inset: auto; margin: 0;
     }
-    [data-theme="light"] [popover].cm-tip-pop {
-      background: #0f172a; color: #f8fafc;
-    }
+    [data-theme="light"] [popover].cm-tip-pop { background: #0f172a; color: #f8fafc; }
     @supports (position-area: block-end) {
       [popover].cm-tip-pop:not(.cm-tip-js-pos) {
         margin: 6px 0 0 0;
@@ -287,7 +403,7 @@
     }
     .cm-tip-pop-title { font-weight: 700; color: #6ee7b7; margin-bottom: 3px; font-size: 11.5px; }
 
-    /* Scope toolbar (1-in-1 with AntiGravity Features) */
+    /* Scope toolbar */
     .cm-scope-bar {
       display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
       padding: 6px 8px; border-radius: 9px;
@@ -305,9 +421,7 @@
       cursor: pointer; transition: all .13s ease;
     }
     .cm-scope-btn:hover:not([aria-disabled="true"]) { color: var(--cm-fg); border-color: var(--cm-border-strong); background: var(--cm-hover); }
-    .cm-scope-btn[aria-pressed="true"] {
-      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #6ee7b7;
-    }
+    .cm-scope-btn[aria-pressed="true"] { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #6ee7b7; }
     .cm-scope-btn.is-chat[aria-pressed="true"], .cm-scope-btn.is-chat.static {
       background: var(--cm-indigo-bg); border-color: var(--cm-indigo-bd); color: #c7d2fe;
     }
@@ -318,9 +432,7 @@
     .cm-scope-badge { font-size: 10px; opacity: .8; font-variant-numeric: tabular-nums; }
 
     /* Plane tabs row + project chip */
-    .cm-nav-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-    }
+    .cm-nav-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
     .cm-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
     .cm-pill {
       appearance: none; padding: 4px 10px; border-radius: 999px;
@@ -329,9 +441,7 @@
       cursor: pointer; transition: all .13s;
     }
     .cm-pill:hover { color: var(--cm-fg); border-color: var(--cm-border-strong); }
-    .cm-pill.on {
-      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #6ee7b7;
-    }
+    .cm-pill.on { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #6ee7b7; }
     .cm-proj-chip {
       appearance: none; display: inline-flex; align-items: center; gap: 5px;
       max-width: 220px; padding: 4px 9px; border-radius: 8px;
@@ -342,7 +452,7 @@
     .cm-proj-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cm-plane-hint { font-size: 11px; color: var(--cm-muted); }
 
-    /* 2-line calm Chronicle cards (1-in-1 with AntiGravity Features) */
+    /* 2-line calm Chronicle cards */
     .cm-list-cards { display: flex; flex-direction: column; gap: 6px; }
     .cm-pm-wrap {
       display: flex; flex-direction: column;
@@ -361,7 +471,7 @@
     .cm-pm-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: var(--cm-emerald); }
     .cm-pm-dot.rule { background: var(--cm-amber); }
     .cm-pm-dot.bug { background: var(--cm-danger); }
-    .cm-pm-dot.decision { background: #38bdf8; }
+    .cm-pm-dot.decision { background: var(--cm-blue); }
     .cm-pm-dot.idea { background: var(--cm-purple); }
     .cm-pm-dot.done { background: #64748b; }
     .cm-pm-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -369,20 +479,118 @@
     .cm-pm-title { font-size: 12.5px; font-weight: 600; color: var(--cm-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cm-pm-sub { font-size: 11.2px; color: var(--cm-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cm-pm-meta { flex-shrink: 0; font-size: 10.5px; color: var(--cm-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .cm-pm-meta.has-warn { color: var(--cm-danger); font-weight: 600; }
     .cm-pm-chev { flex-shrink: 0; font-size: 14px; color: var(--cm-muted); }
     .cm-detail {
       padding: 8px 11px 10px; border-top: 1px solid var(--cm-border);
       display: flex; flex-direction: column; gap: 6px; font-size: 11.8px;
     }
 
-    /* Settings 4-tab menu matching AntiGravity Features popup 1-in-1 */
+    /* ========================================================================
+     * 1-in-1 AntiGravity Features Smart Chat Compact (frame_08_38s.jpg)
+     * ======================================================================== */
+    .cm-sc-delta {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 11.8px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--cm-muted);
+    }
+    .cm-sc-delta strong { color: var(--cm-fg); }
+    .cm-sc-saved-pill {
+      padding: 2px 7px; border-radius: 999px; font-size: 10.8px; font-weight: 700;
+      background: var(--cm-emerald-bg); border: 1px solid var(--cm-emerald-bd); color: var(--cm-emerald);
+    }
+    .cm-sc-modelbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px; border-radius: 9px;
+      background: var(--cm-card); border: 1px solid var(--cm-border);
+    }
+    .cm-sc-tribar {
+      display: flex; width: 100%; height: 5px; border-radius: 999px; overflow: hidden;
+      background: rgba(148, 163, 184, 0.16); gap: 1px;
+    }
+    .cm-sc-seg-keep { background: var(--cm-emerald); transition: width .2s ease; }
+    .cm-sc-seg-brief { background: var(--cm-amber); transition: width .2s ease; }
+    .cm-sc-seg-drop { background: var(--cm-danger); transition: width .2s ease; }
+    .cm-sc-legend {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      font-size: 11.2px; color: var(--cm-muted); font-variant-numeric: tabular-nums;
+    }
+    .cm-sc-leg-items { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .cm-sc-leg-item { display: inline-flex; align-items: center; gap: 4px; }
+    .cm-sc-leg-item strong { color: var(--cm-fg); }
+    .cm-sc-card {
+      background: var(--cm-card); border: 1px solid var(--cm-border);
+      border-radius: 10px; padding: 10px 11px;
+      display: flex; flex-direction: column; gap: 7px;
+      transition: border-color .14s, opacity .14s;
+    }
+    .cm-sc-card.mode-drop { opacity: .62; }
+    .cm-sc-tag {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
+      background: rgba(148, 163, 184, 0.15); color: var(--cm-muted); flex-shrink: 0;
+    }
+    .cm-sc-tag.active { background: var(--cm-emerald-bg); color: #6ee7b7; }
+    .cm-sc-tag.decision { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+    .cm-sc-tag.rule { background: var(--cm-amber-bg); color: var(--cm-amber); }
+    .cm-sc-tag.todo, .cm-sc-tag.bug { background: var(--cm-danger-bg); color: var(--cm-danger); }
+    .cm-sc-seg-group {
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: 2px; border-radius: 8px;
+      background: rgba(0, 0, 0, 0.24); border: 1px solid var(--cm-border);
+    }
+    [data-theme="light"] .cm-sc-seg-group { background: rgba(15, 23, 42, 0.06); }
+    .cm-sc-seg-btn {
+      appearance: none; border: 1px solid transparent; background: transparent;
+      padding: 4px 9px; border-radius: 6px;
+      color: var(--cm-muted); font: 600 11px/1.1 var(--cm-font); cursor: pointer;
+      transition: background .12s, color .12s, border-color .12s;
+    }
+    .cm-sc-seg-btn:hover { color: var(--cm-fg); }
+    .cm-sc-seg-btn.on-keep { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #6ee7b7; }
+    .cm-sc-seg-btn.on-brief { background: var(--cm-amber-bg); border-color: var(--cm-amber-bd); color: var(--cm-amber); }
+    .cm-sc-seg-btn.on-drop { background: var(--cm-danger-bg); border-color: var(--cm-danger-bd); color: var(--cm-danger); }
+    .cm-sc-add-row { display: flex; align-items: center; gap: 7px; }
+    .cm-sc-add-btn {
+      appearance: none; flex: 1 1 auto; height: 32px;
+      border-radius: 9px; border: 1px dashed var(--cm-border-strong);
+      background: rgba(255, 255, 255, 0.02); color: var(--cm-muted);
+      font: 600 11.5px/1 var(--cm-font); cursor: pointer;
+      transition: border-color .14s, color .14s, background .14s;
+    }
+    .cm-sc-add-btn:hover { border-color: var(--cm-emerald-bd); color: var(--cm-fg); background: var(--cm-hover); }
+    .cm-sc-footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding-top: 6px; border-top: 1px solid var(--cm-border);
+    }
+    .cm-btn-solid-emerald {
+      appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      background: var(--cm-emerald-solid); color: #052e16;
+      border: 1px solid var(--cm-emerald); border-radius: 8px;
+      padding: 7px 14px; font: 700 12px/1.1 var(--cm-font);
+      cursor: pointer; white-space: nowrap; transition: filter .13s;
+    }
+    .cm-btn-solid-emerald:hover:not(:disabled) { filter: brightness(1.08); }
+    .cm-btn-solid-emerald:disabled { opacity: .45; cursor: not-allowed; }
+
+    /* ========================================================================
+     * 1-in-1 AntiGravity Features Settings Menu (frame_02_9s.jpg & Info tab)
+     * ======================================================================== */
+    .cm-brand-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .cm-brand-hdr-left { display: flex; align-items: center; gap: 9px; }
+    .cm-brand-logo {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06); border: 1px solid var(--cm-border);
+      display: inline-flex; align-items: center; justify-content: center; color: var(--cm-fg);
+    }
     .cm-set-tabs {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
       padding: 4px; border-radius: 10px;
       background: var(--cm-card); border: 1px solid var(--cm-border);
     }
     .cm-set-tab {
-      appearance: none; display: flex; flex-direction: column; align-items: center; gap: 3px;
+      appearance: none; position: relative;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
       padding: 7px 6px; border-radius: 8px; border: 1px solid transparent;
       background: transparent; color: var(--cm-muted);
       font: 600 11px/1.1 var(--cm-font); cursor: pointer;
@@ -391,6 +599,39 @@
     .cm-set-tab.active {
       background: var(--cm-surface); border-color: var(--cm-border-strong); color: var(--cm-fg);
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+    }
+    .cm-tab-dot {
+      position: absolute; top: 5px; right: 14%;
+      width: 6px; height: 6px; border-radius: 999px;
+      background: var(--cm-emerald); box-shadow: 0 0 6px rgba(52, 211, 153, 0.65);
+    }
+    .cm-tab-dot.amber { background: var(--cm-amber); box-shadow: 0 0 6px rgba(251, 191, 36, 0.75); }
+
+    /* Sliding toggle switch (exact match to AGY Features Info tab) */
+    .cm-switch-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 0;
+    }
+    .cm-switch-row + .cm-switch-row { border-top: 1px solid var(--cm-border); padding-top: 10px; }
+    .cm-switch {
+      position: relative; display: inline-block; width: 38px; height: 22px; flex-shrink: 0; cursor: pointer;
+    }
+    .cm-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .cm-switch-slider {
+      position: absolute; inset: 0; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.28); transition: background .16s ease;
+    }
+    .cm-switch-slider::before {
+      content: ""; position: absolute; left: 3px; top: 3px;
+      width: 16px; height: 16px; border-radius: 999px;
+      background: #ffffff; transition: transform .16s ease;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+    }
+    .cm-switch input:checked + .cm-switch-slider { background: var(--cm-emerald-solid); }
+    .cm-switch input:checked + .cm-switch-slider::before { transform: translateX(16px); }
+    .cm-lang-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px;
+      padding: 8px; border-radius: 9px; background: var(--cm-surface); border: 1px solid var(--cm-border);
     }
 
     /* Controls & forms */
@@ -403,8 +644,6 @@
       border-radius: 10px; padding: 10px 11px;
       display: flex; flex-direction: column; gap: 7px;
     }
-    .cm-card.wn-card { border-color: var(--cm-emerald-bd); background: rgba(16, 185, 129, 0.07); }
-    .cm-card.star-card { border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.07); }
     .cm-card.support-card { border-color: rgba(167, 139, 250, 0.42); background: rgba(167, 139, 250, 0.06); }
     .cm-input, .cm-select, .cm-textarea {
       width: 100%; background: var(--cm-surface); color: var(--cm-fg);
@@ -433,10 +672,9 @@
       color: var(--cm-emerald); font: 600 11.5px/1.2 var(--cm-font); cursor: pointer;
     }
     .cm-link-btn:hover { text-decoration: underline; }
-    .cm-chk {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 11.5px; color: var(--cm-fg); cursor: pointer;
-    }
+    .cm-link-btn.muted { color: var(--cm-muted); font-weight: 500; }
+    .cm-link-btn.muted:hover { color: var(--cm-fg); }
+    .cm-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--cm-fg); cursor: pointer; }
     .cm-chk input { accent-color: var(--cm-emerald); margin: 0; }
     .cm-muted { color: var(--cm-muted); font-size: 11.2px; }
     .cm-empty {
@@ -463,31 +701,13 @@
     }
     .cm-toast.show { opacity: 1; transform: translateY(0); }
     .cm-toast.err { border-color: rgba(248, 113, 113, 0.6); color: var(--cm-danger); }
-
-    /* Compact responsive topbar for 460px Codex / AntiGravity side panels */
     .cm-svg { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .cm-tb-btn .cm-tb-lbl { display: inline; }
-    @media (max-width: 660px) {
-      .cm-topbar { padding: 5px 8px; gap: 6px; }
-      .cm-tb-btn { padding: 0 7px; min-inline-size: 28px; min-block-size: 28px; }
-      .cm-tb-btn[data-nav="search"] .cm-tb-lbl,
-      .cm-tb-btn[data-nav="media"] .cm-tb-lbl,
-      .cm-tb-btn[data-nav="settings"] .cm-tb-lbl { display: none; }
-      .cm-ctx-chip { max-width: 170px; }
-      .cm-lang-select { max-width: 104px; padding: 0 6px; }
-    }
-    @media (max-width: 470px) {
-      .cm-ver-tag { display: none; }
-      .cm-tb-btn[data-nav="compact"] .cm-tb-lbl { display: none; }
-    }
 
     /* Floating Modal Spotlight (1-in-1 with #agy-wn-toast) */
     .cm-modal-backdrop {
       position: fixed; inset: 0; z-index: 9500;
-      background: rgba(5, 7, 11, 0.62);
-      backdrop-filter: blur(5px);
-      display: flex; align-items: center; justify-content: center;
-      padding: 16px;
+      background: rgba(5, 7, 11, 0.62); backdrop-filter: blur(5px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
     }
     .cm-modal-card {
       width: 100%; max-width: 440px; max-height: calc(100vh - 32px); overflow-y: auto;
@@ -497,8 +717,14 @@
       box-shadow: 0 22px 60px rgba(0, 0, 0, 0.58);
     }
 
-    /* 1-in-1 AntiGravity Features Models & Info Cards */
+    /* Models & Info Cards */
     .cm-conn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .cm-prov-block {
+      display: flex; flex-direction: column; gap: 7px;
+      padding: 8px 10px; border-radius: 9px;
+      border: 1px solid var(--cm-border); background: var(--cm-surface);
+    }
+    .cm-prov-block.active { border-color: var(--cm-emerald-bd); background: rgba(16, 185, 129, 0.06); }
     .cm-prov-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 8px 10px; border-radius: 9px;
@@ -516,10 +742,14 @@
       border: 1px solid var(--cm-border); background: rgba(255, 255, 255, 0.018);
       display: flex; flex-direction: column; gap: 8px;
     }
-    .cm-cli-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-      padding: 6px 8px; border-radius: 8px;
-      border: 1px solid rgba(160, 174, 192, 0.12); background: var(--cm-surface);
+    /* Exact 2-row compact CLI item matching frame_02_9s.jpg */
+    .cm-cli-card {
+      display: flex; flex-direction: column; gap: 6px;
+      padding: 8px 9px; border-radius: 8px;
+      border: 1px solid rgba(160, 174, 192, 0.14); background: var(--cm-surface);
+    }
+    .cm-cli-card-bottom {
+      display: flex; align-items: center; justify-content: flex-end; gap: 6px;
     }
     .cm-tandem-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .cm-tandem-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -530,7 +760,7 @@
       border: 1px solid var(--cm-border); background: var(--cm-surface);
     }
     .cm-gtable-head, .cm-gtable-row {
-      display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(78px, 0.85fr) minmax(64px, 0.7fr);
+      display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(76px, 0.85fr) minmax(62px, 0.7fr);
       gap: 8px; align-items: center;
     }
     .cm-gtable-head { font-size: 9.8px; text-transform: uppercase; letter-spacing: .04em; color: var(--cm-muted); font-weight: 700; padding-bottom: 3px; border-bottom: 1px solid var(--cm-border); }
@@ -578,18 +808,19 @@
 
   const SVG_ICONS = {
     search: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.4" y2="16.4"/></svg>',
-    dossier: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6.5"/><line x1="8" y1="9" x2="11" y2="9"/><line x1="8" y1="13" x2="10" y2="13"/><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12.5 14.5l-4 1 1-4Z"/></svg>',
-    scissors: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>',
-    image: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
-    sliders: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+    dossierPen: '<svg class="cm-dossier-svg" width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6.5"/><line x1="8" y1="9" x2="11" y2="9"/><line x1="8" y1="13" x2="10" y2="13"/><path class="cm-nib" d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12.5 14.5l-4 1 1-4Z"/></svg>',
     sparkle: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
-    layers: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+    layers: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
     refresh: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
+    power: '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>',
+    download: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     star: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
     heart: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
     folder: '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
     zap: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
-    info: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    globe: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+    chat: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    clip: '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
     pip: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>',
     expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
   };
@@ -604,9 +835,18 @@
 
   function fmtCompactCount(n) {
     const v = Number(n || 0);
-    if (v >= 10000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    if (v >= 100000) return Math.round(v / 1000) + 'k';
     if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
-    return String(v);
+    return String(Math.round(v));
+  }
+
+  function fmtTimeHHMM(ts) {
+    if (!ts) return '';
+    try {
+      const d = new Date(Number(ts));
+      if (Number.isNaN(d.getTime())) return '';
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    } catch { return ''; }
   }
 
   function injectStylesOnce() {
@@ -643,7 +883,6 @@
   }
 
   function positionTipFallback(btn, pop) {
-    // Always position deterministically right next to the ? trigger button, clamped inside viewport!
     pop.classList.add('cm-tip-js-pos');
     const br = btn.getBoundingClientRect();
     const pr = pop.getBoundingClientRect();
@@ -696,7 +935,6 @@
     p.textContent = bodyText;
     pop.appendChild(p);
 
-    // Progressive hover/focus support when native interestfor is unavailable (WCAG 1.4.13 hoverable + Escape)
     const hasNativeInterest = typeof HTMLButtonElement !== 'undefined' && ('interestForElement' in HTMLButtonElement.prototype);
     let closeTimer = null;
     const showPop = () => {
@@ -770,28 +1008,48 @@
     return '';
   }
 
+  function tagLabelAndClass(tag, lang) {
+    const k = String(tag || 'note').toLowerCase();
+    const isRu = lang === 'ru' || lang === 'uk';
+    if (k === 'active') return [isRu ? 'Активно' : 'Active', 'active'];
+    if (k === 'decision') return [isRu ? 'Решение' : 'Decision', 'decision'];
+    if (k === 'rule') return [isRu ? 'Правило' : 'Rule', 'rule'];
+    if (k === 'todo' || k === 'bug') return [isRu ? 'Задача' : 'Todo', 'todo'];
+    if (k === 'done') return [isRu ? 'Готово' : 'Done', 'done'];
+    if (k === 'dead_end') return [isRu ? 'Устарело' : 'Obsolete', 'done'];
+    return [k, 'done'];
+  }
+
   function mountCrossmemUnifiedUi(adapter, opts = {}) {
     injectStylesOnce();
     installTooltipSupport();
 
     const i18nBundle = opts.i18n || globalScope.CROSSMEM_I18N || {};
-    const UI_LANGS = i18nBundle.langs || i18nBundle.UI_LANGS || [{ code: 'en', short: 'EN', native: 'English' }, { code: 'ru', short: 'RU', native: 'Русский' }];
+    const UI_LANGS = i18nBundle.langs || i18nBundle.UI_LANGS || [
+      { code: 'en', short: 'EN', native: 'English' },
+      { code: 'ru', short: 'RU', native: 'Русский' },
+    ];
     const UI_STRINGS = i18nBundle.strings || i18nBundle.UI_STRINGS || { en: {} };
     const LINKS = i18nBundle.links || i18nBundle.CROSSMEM_LINKS || {};
     const resolveLang = opts.resolveLang || globalScope.resolveCrossmemLang || ((p) => (UI_STRINGS[p] ? p : 'en'));
     const root = opts.root || document.getElementById('app');
 
+    const initialLang = resolveLang('', typeof navigator !== 'undefined' ? navigator.language : 'en');
+    const rawInitialView = opts.initialTab || 'chronicle';
+    const initView = rawInitialView === 'media' ? 'search' : rawInitialView;
+
     const state = {
-      lang: resolveLang('', typeof navigator !== 'undefined' ? navigator.language : 'en'),
+      lang: initialLang,
+      secondaryLang: initialLang !== 'en' ? initialLang : 'ru',
       langManual: false,
-      view: opts.initialTab || 'chronicle', // 'chronicle' | 'search' | 'compact' | 'media' | 'settings'
+      langMenuOpen: false,
+      view: initView, // 'chronicle' | 'search' | 'compact' | 'settings'
       settingsTab: 'models', // 'search' | 'models' | 'apps' | 'info'
       busy: false,
       overview: null,
       chronicle: null,
       showWhatsNew: false,
       whatsNewChecked: false,
-      starDismissedLocal: false,
       // Active context
       hostSource: opts.hostSource || '',
       sessionUid: opts.initialSessionUid || '',
@@ -806,26 +1064,38 @@
       mergeResolutions: {},
       archiveQuery: '',
       archiveShowAll: false,
-      // Search
+      // Unified Search (All | Chats | Memory | Media)
       searchQuery: opts.initialQuery || '',
+      searchScope: rawInitialView === 'media' ? 'media' : 'all',
       searchSource: 'all',
       searchRes: null,
-      turnView: null,
-      // Compact
-      compactSessionUid: '',
-      compactUseAi: true,
-      compactData: null,
-      compactModes: {},
-      compactCompiled: '',
-      // Media
-      mediaQuery: '',
       mediaKind: 'all',
       mediaItems: null,
-      mediaL1: {},
-      // Settings
+      // 1-in-1 Smart Chat Compact
+      compactSessionUid: '',
+      compactLoading: false,
+      compactData: null,
+      compactPlan: null,
+      compactStats: null,
+      compactModes: {},
+      compactEditedTitles: {},
+      compactEditedDetails: {},
+      compactDeletedIds: [],
+      compactCustomNotes: [],
+      compactEditingId: '',
+      compactShowAddNote: false,
+      compactShowMedia: false,
+      compactShowRaw: false,
+      compactShortRelay: false,
+      compactCompiled: '',
+      compactHandoff: '',
+      compactRelay: '',
+      // Settings & Updater
       connFormProto: '',
       showAddGeminiKey: false,
       showSupportBox: false,
+      showInfoLangGrid: false,
+      updateBusy: false,
       cliRefreshing: false,
       liveConnected: false,
       lastFocusSyncAt: 0,
@@ -837,6 +1107,16 @@
       return vars ? fmt(raw, vars) : raw;
     };
 
+    function setLang(code) {
+      const resolved = resolveLang(code, 'en');
+      state.lang = resolved;
+      if (resolved !== 'en') state.secondaryLang = resolved;
+      state.langManual = true;
+      state.langMenuOpen = false;
+      void adapter.saveUiPrefs({ lang: resolved });
+      render();
+    }
+
     function showToast(msg, isErr = false) {
       if (state.toastTimer) clearTimeout(state.toastTimer);
       let bar = document.getElementById('cm-toast');
@@ -846,16 +1126,11 @@
       }
       bar.textContent = String(msg || '');
       bar.className = 'cm-toast show' + (isErr ? ' err' : '');
-      state.toastTimer = setTimeout(() => {
-        bar.className = 'cm-toast';
-      }, 3200);
+      state.toastTimer = setTimeout(() => { bar.className = 'cm-toast'; }, 3200);
     }
 
     function openExternal(url) {
-      if (adapter.openExternal) {
-        adapter.openExternal(url);
-        return;
-      }
+      if (adapter.openExternal) { adapter.openExternal(url); return; }
       try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {}
     }
 
@@ -870,7 +1145,10 @@
 
     function applyUiPrefsFromOverview(ov) {
       const ui = ov?.uiPrefs || ov?.config?.ui || {};
-      if (ui.lang && !state.langManual) state.lang = resolveLang(ui.lang, '');
+      if (ui.lang && !state.langManual) {
+        state.lang = resolveLang(ui.lang, '');
+        if (state.lang !== 'en') state.secondaryLang = state.lang;
+      }
       if (!state.whatsNewChecked && ov?.ok) {
         state.whatsNewChecked = true;
         const isPre = String(ov.version || '').includes('-');
@@ -904,11 +1182,7 @@
           state.sessionUid = d.activeSession.sessionUid;
         }
         if (!state.projectKey) {
-          if (d.activeSession?.projectKey) {
-            state.projectKey = d.activeSession.projectKey;
-          } else {
-            state.projectKey = 'global-unassigned';
-          }
+          state.projectKey = d.activeSession?.projectKey || 'global-unassigned';
         }
         if (!state.compactSessionUid) {
           state.compactSessionUid = state.sessionUid || d.recentSessions?.[0]?.session_uid || '';
@@ -953,10 +1227,7 @@
       state.mergeResolutions = {};
       render();
       try {
-        const d = await adapter.previewBranchMerge({
-          projectKey: state.projectKey,
-          sessionUid: state.sessionUid,
-        });
+        const d = await adapter.previewBranchMerge({ projectKey: state.projectKey, sessionUid: state.sessionUid });
         state.mergePreview = d && d.ok ? d : { ok: false, error: d?.error || 'Preview failed' };
         if (d?.ok && Array.isArray(d.conflicts)) {
           for (const cf of d.conflicts) {
@@ -976,12 +1247,11 @@
       state.previewData = null;
       render();
       try {
-        const d = await adapter.getContextPreview({
+        state.previewData = await adapter.getContextPreview({
           projectKey: state.projectKey || 'global-unassigned',
           sessionUid: state.sessionUid || undefined,
           hostSource: state.hostSource || 'agy',
         });
-        state.previewData = d;
       } catch (err) {
         state.previewData = { ok: false, error: String(err?.message || err) };
       }
@@ -989,9 +1259,12 @@
     }
 
     async function runSearch() {
+      if (state.searchScope === 'media') {
+        await loadMedia();
+        return;
+      }
       const q = state.searchQuery.trim();
       if (!q) return;
-      state.turnView = null;
       state.busy = true;
       render();
       try {
@@ -1013,7 +1286,7 @@
       render();
       try {
         const d = await adapter.getMedia({
-          query: state.mediaQuery.trim(),
+          query: state.searchQuery.trim(),
           kind: state.mediaKind === 'all' ? undefined : state.mediaKind,
           limit: 30,
         });
@@ -1026,49 +1299,103 @@
       }
     }
 
-    async function runCompactAnalyze() {
-      const sessUid = state.compactSessionUid || state.sessionUid;
+    function buildCompactOverrides() {
+      return {
+        modes: state.compactModes,
+        editedTitles: state.compactEditedTitles,
+        editedDetails: state.compactEditedDetails,
+        deletedIds: state.compactDeletedIds,
+        customNotes: state.compactCustomNotes,
+      };
+    }
+
+    async function recompileCompact() {
+      const plan = state.compactPlan || state.compactData?.plan || state.compactData;
+      if (!plan) return;
+      try {
+        const d = await adapter.compactCompile({
+          plan,
+          overrides: buildCompactOverrides(),
+        });
+        if (d?.ok) {
+          state.compactStats = d.stats || state.compactStats;
+          state.compactCompiled = String(d.compactPrompt || d.rendered || '');
+          state.compactHandoff = String(d.handoffMarkdown || '');
+          state.compactRelay = String(d.mcpRelayPrompt || '');
+          render();
+        }
+      } catch {}
+    }
+
+    async function runCompactAnalyze(forceSessionUid = '') {
+      const sessUid = forceSessionUid || state.compactSessionUid || state.sessionUid || state.overview?.activeSession?.sessionUid || state.overview?.recentSessions?.[0]?.session_uid || '';
       if (!sessUid) return;
-      state.busy = true;
+      state.compactSessionUid = sessUid;
+      state.compactLoading = true;
       state.compactData = null;
-      state.compactCompiled = '';
+      state.compactPlan = null;
+      state.compactStats = null;
+      state.compactEditingId = '';
       render();
       try {
         const d = await adapter.compactAnalyze({
           sessionUid: sessUid,
-          useAi: state.compactUseAi,
-          lang: state.lang === 'ru' ? 'ru' : 'en',
+          useAi: true,
+          lang: (state.lang === 'ru' || state.lang === 'uk') ? 'ru' : 'en',
         });
         if (!d?.ok) {
           showToast(t('errPrefix') + (d?.error || 'compact failed'), true);
+          state.compactData = { ok: false, error: d?.error || 'Smart Compact failed' };
         } else {
-          state.compactData = d;
+          const planObj = d.plan || d;
+          const theses = Array.isArray(d.theses) ? d.theses : (Array.isArray(planObj.theses) ? planObj.theses : []);
+          state.compactPlan = planObj;
+          state.compactData = {
+            ...d,
+            headline: d.headline || d.summaryHeadline || planObj.headline || '',
+            modelLabel: d.modelLabel || planObj.modelLabel || d.modelUsed || planObj.modelUsed || planObj.engine || '',
+            mediaItems: Array.isArray(d.mediaItems) ? d.mediaItems : (Array.isArray(planObj.mediaItems) ? planObj.mediaItems : []),
+            theses,
+            window: d.window || planObj.window || null,
+          };
           state.compactModes = {};
-          for (const th of (d.theses || [])) {
+          state.compactEditedTitles = {};
+          state.compactEditedDetails = {};
+          state.compactDeletedIds = [];
+          state.compactCustomNotes = [];
+          for (const th of theses) {
             state.compactModes[th.id] = th.recommendedMode || 'brief';
           }
-          state.compactCompiled = String(d.compiled || '');
+          for (const mi of (state.compactData.mediaItems || [])) {
+            if (mi?.id) state.compactModes[mi.id] = mi.recommendedMode || 'brief';
+          }
+          state.compactStats = d.stats || null;
+          state.compactCompiled = String(d.compiled || d.compactPrompt || '');
+          state.compactHandoff = String(d.handoffMarkdown || '');
+          state.compactRelay = String(d.mcpRelayPrompt || '');
+          // Always ensure compiled stats, compactPrompt, handoffMarkdown, and mcpRelayPrompt are freshly populated
+          if (!state.compactStats || !state.compactCompiled || !state.compactRelay) {
+            await recompileCompact();
+          }
         }
       } catch (err) {
         showToast(t('errPrefix') + (err?.message || err), true);
+        state.compactData = { ok: false, error: String(err?.message || err) };
       } finally {
-        state.busy = false;
+        state.compactLoading = false;
         render();
       }
     }
 
-    async function recompileCompact() {
-      if (!state.compactData?.plan) return;
-      try {
-        const d = await adapter.compactCompile({
-          plan: state.compactData.plan,
-          overrides: state.compactModes,
-        });
-        if (d?.ok) {
-          state.compactCompiled = String(d.compactPrompt || d.rendered || '');
-          render();
-        }
-      } catch {}
+    function openCompactView() {
+      const ov = state.overview || {};
+      const hasAi = Boolean(ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'));
+      state.view = 'compact';
+      state.langMenuOpen = false;
+      render();
+      if (hasAi && !state.compactData && !state.compactLoading) {
+        void runCompactAnalyze();
+      }
     }
 
     function srcBadgeText(ns) {
@@ -1079,17 +1406,43 @@
       return '';
     }
 
+    /* ========================================================================
+     * 1-in-1 AntiGravity Features Topbar: [🔍] [📝 9] [▓▓▓ 84%] i [EN|RU ▾]
+     * ======================================================================== */
     function renderStickyTopbar() {
       const ov = state.overview || {};
       const ch = state.chronicle || {};
+      const cfgCh = ov.config?.chronicle || {};
+      const provMode = String(cfgCh.provider || ov.provider?.mode || 'off');
+      const recEnabled = cfgCh.recordEnabled !== false;
+      const injMode = String(cfgCh.injectMode || 'on_demand');
+
       const counts = ch.counts || {};
-      const activeCount = Number(counts.plane1 || 0) + Number(counts.plane2 || 0);
+      const focusCount = Number(counts.plane1 || 0);
       const activePk = String(ch.activeProjectKey || ch.filterProjectKey || state.projectKey || 'global-unassigned');
       const isProjectless = Boolean(ch.memoryPolicy?.isProjectless || activePk === 'global-unassigned');
       const projLabel = isProjectless
         ? t('standaloneChat')
         : String(ch.filterProjectLabel || ch.activeProjectLabel || ov.activeSession?.projectLabel || activePk);
       const hostTag = srcBadgeText(state.hostSource || ov.hostSource || ov.activeSession?.source || '');
+
+      const chrModeCls = (provMode === 'off' || !recEnabled)
+        ? ' mode-pause'
+        : (injMode === 'on_demand' ? ' mode-rec' : '');
+
+      // Live Context Window % capsule (exact AGY Features style!)
+      const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 200000 };
+      const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
+      const ctxLvlCls = ctxPct >= 82 ? ' lvl-crit' : (ctxPct >= 65 ? ' lvl-warn' : '');
+      const ctxFillW = ctxPct > 0 ? Math.max(8, ctxPct) : 6;
+      const ctxTip = t('ctxTooltip', {
+        pct: ctxPct,
+        used: fmtCompactCount(ctx.tokensUsed || 0),
+        lim: fmtCompactCount(ctx.contextLimit || 200000),
+      });
+
+      const upd = ov.updateState || {};
+      const hasUpd = Boolean(upd.updateAvailable);
 
       const ctxChip = el('button', {
         type: 'button',
@@ -1106,25 +1459,7 @@
         hostTag ? el('span', { class: 'cm-host-badge', text: hostTag }) : null,
       );
 
-      const navBtn = (viewKey, iconName, label, extraBadge = null) => el('button', {
-        type: 'button',
-        class: 'cm-tb-btn',
-        'data-nav': viewKey,
-        'aria-pressed': String(state.view === viewKey),
-        'aria-label': label,
-        title: label,
-        onclick: () => {
-          state.view = viewKey;
-          render();
-          if (viewKey === 'chronicle' && !state.chronicle) void loadChronicle();
-          if (viewKey === 'media' && state.mediaItems === null) void loadMedia();
-        },
-      },
-        svgIcon(iconName),
-        el('span', { class: 'cm-tb-lbl', text: label }),
-        extraBadge,
-      );
-
+      // Optional compact display-mode toggle (PiP / Fullscreen) only when host advertises it
       const dmState = typeof adapter.getDisplayModeState === 'function' ? adapter.getDisplayModeState() : null;
       const canPip = Boolean(dmState && Array.isArray(dmState.available) && dmState.available.includes('pip'));
       const canFs = Boolean(dmState && Array.isArray(dmState.available) && dmState.available.includes('fullscreen'));
@@ -1134,27 +1469,63 @@
       const dmBtn = targetDm
         ? el('button', {
             type: 'button',
-            class: 'cm-tb-btn icon-only',
+            class: 'cm-agy-circle-btn',
             'data-action': 'display-mode',
             'aria-label': targetDm === 'inline' ? t('modeInline') : (targetDm === 'pip' ? t('modePip') : t('modeFullscreen')),
             title: targetDm === 'inline' ? t('modeInline') : (targetDm === 'pip' ? t('modePip') : t('modeFullscreen')),
-            onclick: async () => {
-              await adapter.requestDisplayMode(targetDm);
-              render();
-            },
+            onclick: async () => { await adapter.requestDisplayMode(targetDm); render(); },
           }, svgIcon(targetDm === 'pip' ? 'pip' : 'expand'))
         : null;
 
-      const langSel = el('select', {
-        class: 'cm-lang-select',
-        'aria-label': 'Language',
-        onchange: (e) => {
-          state.lang = e.target.value;
-          state.langManual = true;
-          void adapter.saveUiPrefs({ lang: state.lang });
-          render();
-        },
-      }, ...UI_LANGS.map((l) => el('option', { value: l.code, selected: l.code === state.lang, text: `${l.short} · ${l.native}` })));
+      // Exact 1-in-1 AntiGravity Language Switcher: [ EN | RU ▾ ] + floating 12-lang popover
+      const secObj = UI_LANGS.find((l) => l.code === state.secondaryLang) || UI_LANGS[1] || { code: 'ru', short: 'RU' };
+      const langDropdown = state.langMenuOpen
+        ? el('div', { class: 'cm-lang-dropdown', role: 'menu', 'aria-label': t('langMenuTitle') },
+            ...UI_LANGS.map((l) => el('button', {
+              type: 'button',
+              role: 'menuitemradio',
+              'aria-checked': String(l.code === state.lang),
+              'data-lang-opt': l.code,
+              class: 'cm-lang-opt' + (l.code === state.lang ? ' active' : ''),
+              onclick: (e) => { e.stopPropagation(); setLang(l.code); },
+            },
+              el('span', { class: 'cm-row' },
+                el('span', { class: 'cm-lang-code-tag', text: l.short }),
+                el('span', { text: l.native }),
+              ),
+              l.code === state.lang ? el('span', { text: '✓' }) : null,
+            )),
+          )
+        : null;
+
+      const langWrap = el('div', { class: 'cm-lang-wrap' },
+        el('div', { class: 'cm-lang-switcher', role: 'group', 'aria-label': t('langMenuTitle') },
+          el('button', {
+            type: 'button',
+            class: 'cm-lang-seg' + (state.lang === 'en' ? ' active' : ''),
+            'data-lang-quick': 'en',
+            text: 'EN',
+            onclick: (e) => { e.stopPropagation(); setLang('en'); },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'cm-lang-seg' + (state.lang !== 'en' ? ' active' : ''),
+            'data-lang-quick': secObj.code,
+            text: secObj.short,
+            onclick: (e) => { e.stopPropagation(); setLang(secObj.code); },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'cm-lang-caret',
+            'data-action': 'lang-menu',
+            'aria-expanded': String(state.langMenuOpen),
+            'aria-label': t('langMenuTitle'),
+            text: '▾',
+            onclick: (e) => { e.stopPropagation(); state.langMenuOpen = !state.langMenuOpen; render(); },
+          }),
+        ),
+        langDropdown,
+      );
 
       const tb = el('div', {
         class: 'cm-topbar',
@@ -1162,43 +1533,71 @@
         focusgroup: 'toolbar wrap',
         'aria-label': 'CrossMem toolbar',
       },
-        el('div', { class: 'cm-tb-left' },
-          el('div', { class: 'cm-brand-pill', title: state.liveConnected ? t('liveSyncTitle') : 'CrossMem' },
-            el('span', { class: 'cm-dot' }),
-            el('span', { text: 'CrossMem' }),
-            el('span', { class: 'cm-ver-tag', text: 'v' + (ov.version || i18nBundle.version || '1.7.0') }),
-          ),
-          ctxChip,
-        ),
-        el('div', { class: 'cm-tb-actions' },
-          el('div', { class: 'cm-tb-group', role: 'group', 'aria-label': 'Views' },
-            navBtn('search', 'search', t('navSearch')),
-            navBtn('chronicle', 'dossier', t('navMemory'), activeCount > 0 ? el('span', { class: 'cm-tb-count', text: String(activeCount) }) : null),
-            navBtn('compact', 'scissors', t('navCompact')),
-            navBtn('media', 'image', t('navMedia')),
-            navBtn('settings', 'sliders', t('navSettings')),
-          ),
-          el('span', { class: 'cm-tb-sep', role: 'separator', 'aria-orientation': 'vertical' }),
-          dmBtn,
+        el('div', { class: 'cm-tb-left' }, ctxChip),
+        el('div', { class: 'cm-tb-agy-bar' },
+          // 1) [ 🔍 ] Search
           el('button', {
             type: 'button',
-            class: 'cm-tb-btn icon-only wn-btn',
-            'data-action': 'whats-new',
-            'aria-label': t('whatsNewBtn'),
-            title: t('whatsNewBtn'),
-            onclick: () => { state.showWhatsNew = !state.showWhatsNew; render(); },
-          }, svgIcon('sparkle')),
+            class: 'cm-agy-circle-btn',
+            'data-nav': 'search',
+            'aria-pressed': String(state.view === 'search'),
+            'aria-label': t('navSearch'),
+            title: t('navSearch'),
+            onclick: () => { state.view = 'search'; state.langMenuOpen = false; render(); },
+          }, svgIcon('search')),
+          // 2) [ 📝 9 ] Project Memory
           el('button', {
             type: 'button',
-            class: 'cm-tb-btn icon-only',
-            'aria-label': t('refresh'),
-            title: t('refresh'),
-            onclick: async () => {
-              await loadOverview(false);
-              if (state.view === 'chronicle') await loadChronicle(false);
+            class: 'cm-agy-chr-btn' + chrModeCls,
+            'data-nav': 'chronicle',
+            'aria-pressed': String(state.view === 'chronicle'),
+            'aria-label': t('navMemory'),
+            title: t('navMemory'),
+            onclick: () => {
+              state.view = 'chronicle';
+              state.langMenuOpen = false;
+              render();
+              if (!state.chronicle) void loadChronicle();
             },
-          }, svgIcon('refresh')),
-          langSel,
+          },
+            svgIcon('dossierPen'),
+            el('span', { class: 'cm-chr-cnt', text: String(focusCount) }),
+          ),
+          // 3) [ ▓▓▓ 84% ] Context Window -> Smart Chat Compact
+          el('button', {
+            type: 'button',
+            class: 'cm-ctx-mini-bar' + ctxLvlCls,
+            'data-nav': 'compact',
+            'aria-pressed': String(state.view === 'compact'),
+            'aria-label': t('scHeaderTitle'),
+            title: ctxTip,
+            onclick: () => openCompactView(),
+          },
+            el('span', { class: 'cm-ctx-mini-track' },
+              el('span', { class: 'cm-ctx-mini-fill', style: `width:${ctxFillW}%` }),
+            ),
+            el('span', { class: 'cm-ctx-mini-pct', text: `${ctxPct}%` }),
+          ),
+          // 4) [ i ] Settings Menu
+          el('button', {
+            type: 'button',
+            class: 'cm-ver-btn' + (hasUpd ? ' has-update' : ''),
+            'data-nav': 'settings',
+            'aria-pressed': String(state.view === 'settings'),
+            'aria-label': t('navSettings'),
+            title: hasUpd ? t('updateAvail', { v: upd.latestVersion }) : `CrossMem v${ov.version || i18nBundle.version || '1.7.0'}`,
+            onclick: () => {
+              state.view = state.view === 'settings' ? 'chronicle' : 'settings';
+              state.langMenuOpen = false;
+              render();
+            },
+          },
+            el('span', { class: 'cm-info-dot' }),
+            el('span', { class: 'cm-info-stem' }),
+          ),
+          // 5) [ EN | RU ▾ ] Language Switcher
+          langWrap,
+          dmBtn,
         ),
       );
 
@@ -1225,10 +1624,7 @@
               svgIcon('sparkle'),
               el('strong', { style: 'font-size:13.5px;', text: t('whatsNewTitle') }),
             ),
-            el('button', {
-              type: 'button', class: 'cm-icon-btn', text: '✕',
-              onclick: () => closeWhatsNew(true),
-            }),
+            el('button', { type: 'button', class: 'cm-icon-btn ghost', text: '✕', onclick: () => closeWhatsNew(true) }),
           ),
           el('div', { class: 'cm-muted', text: t('whatsNewSub') }),
           el('div', { class: 'cm-drawer-box' },
@@ -1245,21 +1641,17 @@
           el('div', { class: 'cm-row' },
             el('button', {
               type: 'button', class: 'cm-btn primary sm',
-              onclick: () => {
-                state.view = 'settings';
-                state.settingsTab = 'models';
-                closeWhatsNew(true);
-              },
-            }, svgIcon('sliders'), el('span', { text: t('wnCtaSettings') })),
-            el('button', {
-              type: 'button', class: 'cm-btn sm', text: t('wnCtaGotIt'),
-              onclick: () => closeWhatsNew(true),
-            }),
+              onclick: () => { state.view = 'settings'; state.settingsTab = 'models'; closeWhatsNew(true); },
+            }, el('span', { text: t('wnCtaSettings') })),
+            el('button', { type: 'button', class: 'cm-btn sm', text: t('wnCtaGotIt'), onclick: () => closeWhatsNew(true) }),
           ),
         ),
       );
     }
 
+    /* ========================================================================
+     * 1-in-1 «Память проекта» (Chronicle View)
+     * ======================================================================== */
     function renderChronicleView() {
       const ov = state.overview || {};
       const ch = state.chronicle || {};
@@ -1294,21 +1686,21 @@
       panel.append(
         el('div', { class: 'cm-panel-head' },
           el('div', { class: 'cm-panel-title-wrap' },
-            svgIcon('dossier'),
-            el('span', { class: 'cm-panel-title', text: t('navMemory') }),
+            svgIcon('dossierPen'),
+            el('span', { class: 'cm-panel-title', text: t('scGoMemory').replace(/\s*→\s*$/, '') }),
             el('span', { class: 'cm-beta-pill', text: 'BETA' }),
             el('span', { class: 'cm-status-pill' + (provMode === 'off' || !recEnabled ? ' muted' : ''), text: statusBadgeLabel }),
           ),
           el('div', { class: 'cm-row' },
             el('button', {
-              type: 'button', class: 'cm-icon-btn', title: t('extractChat'), text: '↻',
+              type: 'button', class: 'cm-icon-btn', title: t('extractChat'),
               onclick: async () => {
                 if (!state.sessionUid) { await loadChronicle(false); return; }
                 const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
                 showToast(r?.ok ? `${t('saved')} (+${r.appliedCount || 0})` : (r?.error || 'Error'), !r?.ok);
                 await loadChronicle(false);
               },
-            }),
+            }, svgIcon('refresh')),
             el('button', {
               type: 'button',
               class: 'cm-icon-btn' + (state.chrDrawer === 'settings' ? ' active' : ''),
@@ -1321,7 +1713,7 @@
         ),
       );
 
-      // Drawer: Mode settings with rich ? toggletips on EVERY option!
+      // Drawer: Mode settings with rich ? toggletips
       if (state.chrDrawer === 'settings') {
         const saveChrMode = async (patch) => {
           const r = await adapter.saveConfig(patch);
@@ -1350,15 +1742,13 @@
           el('div', { class: 'cm-mode-sub', text: t('modeInjectSub') }),
           el('div', { class: 'cm-row' },
             el('button', {
-              type: 'button',
-              class: 'cm-scope-btn',
+              type: 'button', class: 'cm-scope-btn',
               'aria-pressed': String(isInjectActive && injMode === 'every_turn'),
               onclick: (e) => { e.stopPropagation(); void saveChrMode({ recordEnabled: true, injectMode: 'every_turn' }); },
             }, el('span', { text: t('modeEvery') })),
             makeHelpTip(t('modeEvery'), t('tipModeEvery')),
             el('button', {
-              type: 'button',
-              class: 'cm-scope-btn',
+              type: 'button', class: 'cm-scope-btn',
               'aria-pressed': String(isInjectActive && injMode === 'session_start'),
               onclick: (e) => { e.stopPropagation(); void saveChrMode({ recordEnabled: true, injectMode: 'session_start' }); },
             }, el('span', { text: t('modeStart') })),
@@ -1368,8 +1758,7 @@
             ? el('div', { class: 'cm-row', onclick: (e) => e.stopPropagation() },
                 el('label', { class: 'cm-chk' },
                   el('input', {
-                    type: 'checkbox',
-                    checked: waitFresh,
+                    type: 'checkbox', checked: waitFresh,
                     onchange: (e) => void saveChrMode({ waitForFreshMemory: Boolean(e.target.checked) }),
                   }),
                   el('span', { text: t('waitFresh') }),
@@ -1400,8 +1789,7 @@
             el('div', { class: 'cm-row' },
               el('label', { class: 'cm-chk' },
                 el('input', {
-                  type: 'checkbox',
-                  checked: decGate,
+                  type: 'checkbox', checked: decGate,
                   onchange: (e) => void saveChrMode({ decisionGate: Boolean(e.target.checked) }),
                 }),
                 el('span', { text: t('gateLbl') }),
@@ -1440,14 +1828,13 @@
         ),
       );
 
-      // Drawer: Agent Context Preview
       if (state.chrDrawer === 'preview') {
         const pd = state.previewData;
         panel.append(
           el('div', { class: 'cm-drawer-box', 'data-panel': 'context-preview' },
             el('div', { class: 'cm-panel-head' },
               el('strong', { text: '👁 ' + t('ctxTitle') }),
-              el('button', { type: 'button', class: 'cm-icon-btn', text: '✕', onclick: () => { state.chrDrawer = ''; render(); } }),
+              el('button', { type: 'button', class: 'cm-icon-btn ghost', text: '✕', onclick: () => { state.chrDrawer = ''; render(); } }),
             ),
             !pd
               ? el('div', { class: 'cm-muted', text: t('loading') })
@@ -1456,17 +1843,14 @@
         );
       }
 
-      // Scope Toolbar (Stage 1 + Stage 2, 1-in-1 with AntiGravity Features!)
+      // Scope Toolbar (Stage 1 + Stage 2)
       const scopeBar = el('div', { class: 'cm-scope-bar', role: 'toolbar', 'aria-label': t('scopeProject') });
       if (isProjectless) {
         scopeBar.append(
           el('span', { class: 'cm-scope-btn is-chat static', text: t('standaloneChat') }),
           el('span', { class: 'cm-scope-hint', text: t('standaloneHint') }),
           el('button', {
-            type: 'button',
-            class: 'cm-scope-btn',
-            'data-action': 'assign-project',
-            style: 'margin-left:auto;',
+            type: 'button', class: 'cm-scope-btn', 'data-action': 'assign-project', style: 'margin-left:auto;',
             text: t('linkToProject'),
             onclick: () => { state.chrDrawer = state.chrDrawer === 'assign' ? '' : 'assign'; render(); },
           }),
@@ -1479,29 +1863,21 @@
             hostSource: memPol.hostSource || state.hostSource || 'agy',
             ...patch,
           });
-          if (r?.ok) {
-            showToast(t('saved'));
-            await loadChronicle(true);
-          } else {
-            showToast(t('errPrefix') + (r?.error || 'Failed'), true);
-          }
+          if (r?.ok) { showToast(t('saved')); await loadChronicle(true); }
+          else showToast(t('errPrefix') + (r?.error || 'Failed'), true);
         };
 
         scopeBar.append(
           el('div', { class: 'cm-scope-group', role: 'group' },
             el('button', {
-              type: 'button', class: 'cm-scope-btn',
-              'data-scope-mode': 'project',
-              'aria-pressed': String(!memPol.isChatIsolated),
-              text: t('scopeProject'),
+              type: 'button', class: 'cm-scope-btn', 'data-scope-mode': 'project',
+              'aria-pressed': String(!memPol.isChatIsolated), text: t('scopeProject'),
               onclick: () => { if (memPol.isChatIsolated) void savePol({ scope: 'project' }); },
             }),
             makeHelpTip(t('scopeProject'), t('tipScopeProject')),
             el('button', {
-              type: 'button', class: 'cm-scope-btn is-chat',
-              'data-scope-mode': 'chat',
-              'aria-pressed': String(Boolean(memPol.isChatIsolated)),
-              text: t('chatBranch'),
+              type: 'button', class: 'cm-scope-btn is-chat', 'data-scope-mode': 'chat',
+              'aria-pressed': String(Boolean(memPol.isChatIsolated)), text: t('chatBranch'),
               onclick: () => { if (!memPol.isChatIsolated) void savePol({ scope: 'chat' }); },
             }),
             makeHelpTip(t('chatBranch'), t('tipScopeBranch')),
@@ -1518,17 +1894,13 @@
           const activeExt = Array.isArray(memPol.externalSources) ? memPol.externalSources : [];
           const srcCounts = ch.sourceCounts || {};
           const extLbls = { agy: 'AntiGravity', codex: 'Codex', claude: 'Claude' };
-          const grpExt = el('div', { class: 'cm-scope-group', role: 'group' },
-            el('span', { class: 'cm-scope-hint', text: '+' }),
-          );
+          const grpExt = el('div', { class: 'cm-scope-group', role: 'group' }, el('span', { class: 'cm-scope-hint', text: '+' }));
           for (const sk of availExt) {
             const isOn = Boolean(memPol.includeExternal && activeExt.includes(sk));
             const sCnt = Number(srcCounts?.[sk]?.sessions || 0);
             grpExt.append(
               el('button', {
-                type: 'button', class: 'cm-scope-btn',
-                'data-ext-source': sk,
-                'aria-pressed': String(isOn),
+                type: 'button', class: 'cm-scope-btn', 'data-ext-source': sk, 'aria-pressed': String(isOn),
                 onclick: () => {
                   const base = memPol.includeExternal ? [...activeExt] : [];
                   const next = isOn ? base.filter((x) => x !== sk) : [...new Set([...base, sk])];
@@ -1547,9 +1919,7 @@
         if (branchCardsCount > 0) {
           scopeBar.append(
             el('button', {
-              type: 'button',
-              class: 'cm-scope-btn merge-cta',
-              'data-action': 'branch-merge',
+              type: 'button', class: 'cm-scope-btn merge-cta', 'data-action': 'branch-merge',
               text: `${t('mergeBranch')} (${branchCardsCount})`,
               onclick: () => {
                 if (state.chrDrawer === 'merge') { state.chrDrawer = ''; render(); }
@@ -1568,25 +1938,21 @@
         ['plane3', `${t('p3')} (${counts.plane3 || 0})`],
         ['archive', `${t('arch')} (${counts.archive || 0})`],
       ];
-      const projChipText = isProjectless
-        ? t('noWs')
-        : String(ch.filterProjectLabel || ch.activeProjectLabel || activePk);
+      const projChipText = isProjectless ? t('noWs') : String(ch.filterProjectLabel || ch.activeProjectLabel || activePk);
       panel.append(
         el('div', { class: 'cm-nav-row' },
           el('div', { class: 'cm-pills' }, ...tabs.map(([pk, lbl]) => el('button', {
-            type: 'button',
-            class: 'cm-pill' + (state.plane === pk ? ' on' : ''),
-            text: lbl,
+            type: 'button', class: 'cm-pill' + (state.plane === pk ? ' on' : ''), text: lbl,
             onclick: () => { state.plane = pk; render(); },
           }))),
           el('button', {
             type: 'button', class: 'cm-proj-chip', 'data-action': 'project-chip',
             onclick: () => { state.chrDrawer = state.chrDrawer === 'assign' ? '' : 'assign'; render(); },
-          }, el('span', { text: `📁 ${projChipText} ▾` })),
+          }, svgIcon('folder'), el('span', { text: `${projChipText} ▾` })),
         ),
       );
 
-      // Drawer: Stage 2 Branch Merge & Conflict Resolution
+      // Drawer: Branch Merge & Conflict Resolution
       if (state.chrDrawer === 'merge') {
         const mb = el('div', { class: 'cm-drawer-box', 'data-panel': 'branch-merge' });
         mb.append(el('strong', { text: t('mergePanelTitle') }));
@@ -1602,13 +1968,11 @@
           const confMap = new Map((p.conflicts || []).map((c) => [c.branchTopicId, c]));
           for (const bc of (p.branchCards || []).slice(0, 14)) {
             const cf = confMap.get(bc.topicId);
-            const row = el('div', { class: 'cm-card' },
-              el('strong', { text: (cf ? '⚠ ' : '✓ ') + bc.title }),
-            );
+            const row = el('div', { class: 'cm-card' }, el('strong', { text: (cf ? '⚠ ' : '✓ ') + bc.title }));
             if (cf) {
               row.append(el('div', { class: 'cm-muted', text: t('mergeConflictWith', { title: cf.projectTitle, reason: cf.reason }) }));
               const curAct = state.mergeResolutions[bc.topicId]?.action || 'replace_project';
-              const sel = el('select', {
+              row.append(el('select', {
                 class: 'cm-select',
                 onchange: (e) => { state.mergeResolutions[bc.topicId] = { action: e.target.value, projectTopicId: cf.projectTopicId }; },
               },
@@ -1616,8 +1980,7 @@
                 el('option', { value: 'promote', selected: curAct === 'promote', text: t('mergeActBoth') }),
                 el('option', { value: 'keep_project', selected: curAct === 'keep_project', text: t('mergeActKeep') }),
                 el('option', { value: 'skip', selected: curAct === 'skip', text: t('mergeActSkip') }),
-              );
-              row.append(sel);
+              ));
             }
             mb.append(row);
           }
@@ -1628,10 +1991,8 @@
                 type: 'button', class: 'cm-btn sm primary', text: t('mergeApply'),
                 onclick: async () => {
                   const r = await adapter.mergeBranch({
-                    projectKey: activePk,
-                    sessionUid: state.sessionUid,
-                    resolutions: state.mergeResolutions,
-                    switchToProjectScope: true,
+                    projectKey: activePk, sessionUid: state.sessionUid,
+                    resolutions: state.mergeResolutions, switchToProjectScope: true,
                   });
                   if (r?.ok) {
                     state.chrDrawer = '';
@@ -1648,7 +2009,7 @@
         panel.append(mb);
       }
 
-      // Drawer: Stage 1 & 2 Assign Project + Create 0-folder + Cross-IDE Manual Links + Migrate
+      // Drawer: Assign Project & Cross-IDE Links
       if (state.chrDrawer === 'assign') {
         const ab = el('div', { class: 'cm-drawer-box', 'data-panel': 'assign-project' });
         ab.append(el('strong', { text: isProjectless ? t('assignTitleStandalone') : t('assignTitleProject') }));
@@ -1661,19 +2022,14 @@
             const fTag = pr.nativeSource ? (fCnt === 0 ? ` · ${t('badgeZeroDirs')}` : (fCnt > 1 ? ` · ${fCnt} ${t('badgeDirsShort')}` : '')) : '';
             const tagPart = sb ? ` [${sb}${fTag}]` : '';
             return el('option', {
-              value: pr.projectKey,
-              selected: pr.projectKey === activePk,
+              value: pr.projectKey, selected: pr.projectKey === activePk,
               text: `${pr.label}${tagPart} (${pr.cardCount || 0} ${t('topics')} · ${pr.sessionCount || 0} ${t('sessions')})`,
             });
           }),
         );
         const newInp = el('input', { type: 'text', class: 'cm-input', placeholder: t('assignNewPh') });
         const mvChk = el('input', { type: 'checkbox', checked: true });
-        ab.append(
-          prSel,
-          newInp,
-          el('label', { class: 'cm-chk' }, mvChk, el('span', { text: t('assignMoveChk') })),
-        );
+        ab.append(prSel, newInp, el('label', { class: 'cm-chk' }, mvChk, el('span', { text: t('assignMoveChk') })));
 
         const foot = el('div', { class: 'cm-row' },
           el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.chrDrawer = ''; render(); } }),
@@ -1683,17 +2039,13 @@
               const target = newInp.value.trim() || prSel.value;
               if (!target) return;
               const r = await adapter.assignProject({
-                sessionUid: state.sessionUid,
-                targetProjectKey: target,
-                moveSessionCards: mvChk.checked,
-                createManual: Boolean(newInp.value.trim()),
+                sessionUid: state.sessionUid, targetProjectKey: target,
+                moveSessionCards: mvChk.checked, createManual: Boolean(newInp.value.trim()),
               });
               if (r?.ok) {
-                state.chrDrawer = '';
-                state.projectKey = r.projectKey || target;
+                state.chrDrawer = ''; state.projectKey = r.projectKey || target;
                 showToast(t('assignDone', { label: r.projectLabel || target, moved: r.movedCards || 0 }));
-                await loadOverview(true);
-                await loadChronicle(false);
+                await loadOverview(true); await loadChronicle(false);
               } else {
                 showToast(t('errPrefix') + (r?.error || 'Failed'), true);
               }
@@ -1708,18 +2060,14 @@
                 const target = newInp.value.trim() || prSel.value;
                 if (!target) return;
                 const r = await adapter.migrateProject({
-                  sessionUid: state.sessionUid,
-                  targetProjectKey: target,
-                  moveSessionCards: mvChk.checked,
-                  createManual: Boolean(newInp.value.trim()),
+                  sessionUid: state.sessionUid, targetProjectKey: target,
+                  moveSessionCards: mvChk.checked, createManual: Boolean(newInp.value.trim()),
                 });
                 if (r?.ok) {
-                  state.chrDrawer = '';
-                  state.projectKey = r.projectKey || target;
+                  state.chrDrawer = ''; state.projectKey = r.projectKey || target;
                   if (r.briefPrompt) copyText(r.briefPrompt, t('assignMigrateCopied', { label: r.projectLabel || target }));
                   else showToast(t('assignDone', { label: r.projectLabel || target, moved: r.movedCards || 0 }));
-                  await loadOverview(true);
-                  await loadChronicle(false);
+                  await loadOverview(true); await loadChronicle(false);
                 } else {
                   showToast(t('errPrefix') + (r?.error || 'Failed'), true);
                 }
@@ -1729,21 +2077,18 @@
         }
         ab.append(foot);
 
-        // Stage 2: Cross-IDE manual links + detach to standalone
         if (!isProjectless && activePk) {
           const linkedList = Array.isArray(ch.activeProjectLinked) ? ch.activeProjectLinked : [];
           ab.append(el('div', { class: 'cm-muted', style: 'padding-top:6px;border-top:1px solid var(--cm-border);', text: t('linkedProjectsTitle') }));
           if (linkedList.length) {
-            ab.append(
-              el('div', { class: 'cm-row' }, ...linkedList.map((lp) => el('button', {
-                type: 'button', class: 'cm-scope-btn', title: t('unlinkTip'),
-                text: `${lp.label}${lp.nativeSource ? ` [${srcBadgeText(lp.nativeSource)}]` : ''} ×`,
-                onclick: async () => {
-                  const r = await adapter.linkProject({ action: 'unlink', projectKeyA: activePk, projectKeyB: lp.projectKey });
-                  if (r?.ok) { showToast(t('unlinkedOk')); await loadChronicle(false); }
-                },
-              }))),
-            );
+            ab.append(el('div', { class: 'cm-row' }, ...linkedList.map((lp) => el('button', {
+              type: 'button', class: 'cm-scope-btn', title: t('unlinkTip'),
+              text: `${lp.label}${lp.nativeSource ? ` [${srcBadgeText(lp.nativeSource)}]` : ''} ×`,
+              onclick: async () => {
+                const r = await adapter.linkProject({ action: 'unlink', projectKeyA: activePk, projectKeyB: lp.projectKey });
+                if (r?.ok) { showToast(t('unlinkedOk')); await loadChronicle(false); }
+              },
+            }))));
           }
           const linkedSet = new Set([activePk, ...linkedList.map((x) => x.projectKey)]);
           const linkable = projects.filter((p) => !linkedSet.has(p.projectKey));
@@ -1751,39 +2096,25 @@
             const lSel = el('select', { class: 'cm-select cm-grow' },
               el('option', { value: '', text: t('linkAnotherPh') }),
               ...linkable.map((p) => el('option', {
-                value: p.projectKey,
-                text: `${p.label}${p.nativeSource ? ` [${srcBadgeText(p.nativeSource)}]` : ''}`,
+                value: p.projectKey, text: `${p.label}${p.nativeSource ? ` [${srcBadgeText(p.nativeSource)}]` : ''}`,
               })),
             );
-            ab.append(
-              el('div', { class: 'cm-row nowrap' },
-                lSel,
-                el('button', {
-                  type: 'button', class: 'cm-btn sm', text: t('linkBtn'),
-                  onclick: async () => {
-                    if (!lSel.value) return;
-                    const r = await adapter.linkProject({ action: 'link', projectKeyA: activePk, projectKeyB: lSel.value });
-                    if (r?.ok) { showToast(t('linkedOk')); await loadChronicle(false); }
-                  },
-                }),
-              ),
-            );
-          }
-          ab.append(
-            el('button', {
-              type: 'button', class: 'cm-link-btn', style: 'color:var(--cm-muted);align-self:flex-start;',
-              text: t('detachStandalone'),
+            ab.append(el('div', { class: 'cm-row nowrap' }, lSel, el('button', {
+              type: 'button', class: 'cm-btn sm', text: t('linkBtn'),
               onclick: async () => {
-                const r = await adapter.assignProject({ sessionUid: state.sessionUid, targetProjectKey: 'global-unassigned', moveSessionCards: false });
-                if (r?.ok) {
-                  state.chrDrawer = '';
-                  state.projectKey = 'global-unassigned';
-                  showToast(t('detachedOk'));
-                  await loadChronicle(false);
-                }
+                if (!lSel.value) return;
+                const r = await adapter.linkProject({ action: 'link', projectKeyA: activePk, projectKeyB: lSel.value });
+                if (r?.ok) { showToast(t('linkedOk')); await loadChronicle(false); }
               },
-            }),
-          );
+            })));
+          }
+          ab.append(el('button', {
+            type: 'button', class: 'cm-link-btn muted', style: 'align-self:flex-start;', text: t('detachStandalone'),
+            onclick: async () => {
+              const r = await adapter.assignProject({ sessionUid: state.sessionUid, targetProjectKey: 'global-unassigned', moveSessionCards: false });
+              if (r?.ok) { state.chrDrawer = ''; state.projectKey = 'global-unassigned'; showToast(t('detachedOk')); await loadChronicle(false); }
+            },
+          }));
         }
         panel.append(ab);
       }
@@ -1807,11 +2138,8 @@
                 onclick: async () => {
                   if (!ti.value.trim()) return;
                   const r = await adapter.saveCard({
-                    projectKey: activePk,
-                    title: ti.value.trim(),
-                    layer2Summary: su.value.trim(),
-                    kind: 'decision',
-                    state: 'foreground_active',
+                    projectKey: activePk, title: ti.value.trim(), layer2Summary: su.value.trim(),
+                    kind: 'decision', state: 'foreground_active',
                     scopeSessionUid: memPol.isChatIsolated ? state.sessionUid : '',
                   });
                   if (r?.ok) { state.chrDrawer = ''; showToast(t('saved')); await loadChronicle(false); }
@@ -1822,15 +2150,13 @@
         );
       }
 
-      // Cards list (2-line calm cards matching AntiGravity Features!)
+      // Cards list
       let list = Array.isArray(ch[state.plane]) ? ch[state.plane] : [];
       if (state.plane === 'archive' && list.length > 6) {
-        panel.append(
-          el('input', {
-            type: 'text', class: 'cm-input', placeholder: t('filterArch'), value: state.archiveQuery,
-            oninput: (e) => { state.archiveQuery = e.target.value; render(); },
-          }),
-        );
+        panel.append(el('input', {
+          type: 'text', class: 'cm-input', placeholder: t('filterArch'), value: state.archiveQuery,
+          oninput: (e) => { state.archiveQuery = e.target.value; render(); },
+        }));
         if (state.archiveQuery.trim()) {
           const q = state.archiveQuery.trim().toLowerCase();
           list = list.filter((c) => `${c.title || ''} ${c.layer2Summary || ''}`.toLowerCase().includes(q));
@@ -1838,12 +2164,7 @@
       }
 
       if (!state.sessionUid && !list.length && (state.hostSource === 'codex' || state.hostSource === 'claude')) {
-        panel.append(
-          el('div', { class: 'cm-empty' },
-            el('strong', { text: t('noActiveChatTitle') }),
-            el('div', { style: 'margin-top:4px;', text: t('noActiveChatDesc') }),
-          ),
-        );
+        panel.append(el('div', { class: 'cm-empty' }, el('strong', { text: t('noActiveChatTitle') }), el('div', { style: 'margin-top:4px;', text: t('noActiveChatDesc') })));
       } else if (!list.length) {
         panel.append(el('div', { class: 'cm-empty', text: t('noCards') }));
       } else {
@@ -1854,6 +2175,8 @@
           const l3 = c.layer3 || {};
           const fCnt = Array.isArray(l3.canonFacts) ? l3.canonFacts.length : 0;
           const lCnt = Array.isArray(c.links) ? c.links.length : 0;
+          const confCnt = Number(c.conflictCount || 0);
+          const metaStr = `${confCnt > 0 ? `!${confCnt} · ` : ''}${fCnt} ${t('factsShort')} · ${lCnt} ${t('linksShort')}`;
           const wrap = el('div', { class: 'cm-pm-wrap' + (c.pinned ? ' is-pinned' : '') + (isOpen ? ' open' : '') },
             el('button', {
               type: 'button', class: 'cm-pm-row',
@@ -1866,7 +2189,7 @@
                 ),
                 c.layer2Summary ? el('div', { class: 'cm-pm-sub', text: c.layer2Summary }) : null,
               ),
-              el('span', { class: 'cm-pm-meta', text: `${fCnt} ${t('factsShort')} · ${lCnt} ${t('linksShort')}` }),
+              el('span', { class: 'cm-pm-meta' + (confCnt > 0 ? ' has-warn' : ''), text: metaStr }),
               el('span', { class: 'cm-pm-chev', text: isOpen ? '⌄' : '›' }),
             ),
           );
@@ -1885,19 +2208,12 @@
               el('div', { class: 'cm-row' },
                 el('button', {
                   type: 'button', class: 'cm-btn sm', text: c.pinned ? t('unpin') : t('pin'),
-                  onclick: async () => {
-                    await adapter.saveCard({ topicId: c.topicId, projectKey: c.projectKey, pinned: !c.pinned });
-                    await loadChronicle(true);
-                  },
+                  onclick: async () => { await adapter.saveCard({ topicId: c.topicId, projectKey: c.projectKey, pinned: !c.pinned }); await loadChronicle(true); },
                 }),
                 el('button', {
-                  type: 'button', class: 'cm-btn sm',
-                  text: state.plane === 'archive' ? t('restore') : t('toArchive'),
+                  type: 'button', class: 'cm-btn sm', text: state.plane === 'archive' ? t('restore') : t('toArchive'),
                   onclick: async () => {
-                    await adapter.saveCard({
-                      topicId: c.topicId, projectKey: c.projectKey,
-                      state: state.plane === 'archive' ? 'foreground_active' : 'completed_archived',
-                    });
+                    await adapter.saveCard({ topicId: c.topicId, projectKey: c.projectKey, state: state.plane === 'archive' ? 'foreground_active' : 'completed_archived' });
                     await loadChronicle(true);
                   },
                 }),
@@ -1910,57 +2226,145 @@
         panel.append(cardsBox);
       }
 
-      // Footer
+      // Exact AGY Features Footer: full-width [+ Добавить тему] + [↻ Вся история]
       panel.append(
-        el('div', { class: 'cm-panel-head' },
+        el('div', { class: 'cm-row nowrap' },
           el('button', {
-            type: 'button', class: 'cm-btn sm', text: t('addTopic'),
+            type: 'button', class: 'cm-btn cm-grow', text: t('addTopic'),
             onclick: () => { state.chrDrawer = state.chrDrawer === 'add' ? '' : 'add'; render(); },
           }),
-          (ov.recentSessions && ov.recentSessions.length > 1 && opts.allowSessionPicker !== false)
-            ? el('select', {
-                class: 'cm-select', style: 'max-width:240px;',
-                'aria-label': t('boundChat'),
-                onchange: (e) => {
-                  const chosen = (ov.recentSessions || []).find((s) => s.session_uid === e.target.value);
-                  state.sessionUid = e.target.value;
-                  state.projectKey = chosen?.project_key || 'global-unassigned';
-                  void loadChronicle(false);
-                },
-              }, ...ov.recentSessions.slice(0, 25).map((s) => el('option', {
-                value: s.session_uid,
-                selected: s.session_uid === state.sessionUid,
-                text: `[${String(s.source || '').toUpperCase()}] ${(s.title || s.session_uid).slice(0, 42)}`,
-              })))
-            : null,
+          el('button', {
+            type: 'button', class: 'cm-btn',
+            title: t('extractChat'),
+            onclick: async () => {
+              if (!state.sessionUid) { await loadChronicle(false); return; }
+              const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
+              showToast(r?.ok ? `${t('saved')} (+${r.appliedCount || 0})` : (r?.error || 'Error'), !r?.ok);
+              await loadChronicle(false);
+            },
+          }, svgIcon('refresh'), el('span', { text: t('refresh') })),
         ),
       );
+
+      // WebUI-only optional session switcher (never shown inside Codex / AGY bound panes)
+      if (ov.recentSessions && ov.recentSessions.length > 1 && opts.allowSessionPicker !== false) {
+        panel.append(
+          el('select', {
+            class: 'cm-select', 'aria-label': t('boundChat'),
+            onchange: (e) => {
+              const chosen = (ov.recentSessions || []).find((s) => s.session_uid === e.target.value);
+              state.sessionUid = e.target.value;
+              state.compactSessionUid = e.target.value;
+              state.compactData = null;
+              state.projectKey = chosen?.project_key || 'global-unassigned';
+              void loadOverview(true);
+              void loadChronicle(false);
+            },
+          }, ...ov.recentSessions.slice(0, 25).map((s) => el('option', {
+            value: s.session_uid, selected: s.session_uid === state.sessionUid,
+            text: `[${String(s.source || '').toUpperCase()}] ${(s.title || s.session_uid).slice(0, 56)}`,
+          }))),
+        );
+      }
       return panel;
     }
 
+    /* ========================================================================
+     * 1-in-1 Unified Search View (All | Chats | Memory | Media)
+     * ======================================================================== */
     function renderSearchView() {
       const panel = el('div', { class: 'cm-panel', 'data-view': 'search' });
       const inp = el('input', {
-        type: 'text', class: 'cm-input cm-grow', placeholder: t('searchPh'), value: state.searchQuery,
+        type: 'text', class: 'cm-input cm-grow',
+        placeholder: state.searchScope === 'media' ? t('mediaPh') : t('searchPh'),
+        value: state.searchQuery,
         oninput: (e) => { state.searchQuery = e.target.value; },
         onkeydown: (e) => { if (e.key === 'Enter') void runSearch(); },
       });
+
+      const scopeTabs = [
+        ['all', t('searchTabAll')],
+        ['chats', t('searchTabChats')],
+        ['memory', t('searchTabMemory')],
+        ['media', t('searchTabMedia')],
+      ];
+
       panel.append(
         el('div', { class: 'cm-row nowrap' },
           inp,
           el('button', { type: 'button', class: 'cm-btn primary', text: t('find'), onclick: () => void runSearch() }),
         ),
-        el('div', { class: 'cm-pills' }, ...[['all', t('all')], ['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => el('button', {
-          type: 'button', class: 'cm-pill' + (state.searchSource === s ? ' on' : ''), text: lbl,
-          onclick: () => { state.searchSource = s; if (state.searchQuery.trim()) void runSearch(); else render(); },
-        }))),
+        el('div', { class: 'cm-nav-row' },
+          el('div', { class: 'cm-pills' }, ...scopeTabs.map(([sc, lbl]) => el('button', {
+            type: 'button',
+            class: 'cm-pill' + (state.searchScope === sc ? ' on' : ''),
+            'data-search-scope': sc,
+            text: lbl,
+            onclick: () => {
+              state.searchScope = sc;
+              if (sc === 'media') void loadMedia();
+              else render();
+            },
+          }))),
+          state.searchScope !== 'media'
+            ? el('div', { class: 'cm-pills' }, ...[['all', t('all')], ['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => el('button', {
+                type: 'button', class: 'cm-pill' + (state.searchSource === s ? ' on' : ''), text: lbl,
+                onclick: () => { state.searchSource = s; if (state.searchQuery.trim()) void runSearch(); else render(); },
+              })))
+            : el('div', { class: 'cm-pills' }, ...[
+                ['all', t('mediaAll')],
+                ['image', t('mediaImages')],
+                ['pdf', t('mediaPdf')],
+                ['doc', t('mediaDocs')],
+              ].map(([k, lbl]) => el('button', {
+                type: 'button', class: 'cm-pill' + (state.mediaKind === k ? ' on' : ''), text: lbl,
+                onclick: () => { state.mediaKind = k; void loadMedia(); },
+              }))),
+        ),
       );
+
+      if (state.searchScope === 'media') {
+        const items = state.mediaItems || [];
+        if (state.mediaItems === null) {
+          panel.append(el('div', { class: 'cm-empty', text: t('loading') }));
+        } else if (!items.length) {
+          panel.append(el('div', { class: 'cm-empty', text: t('noMedia') }));
+        } else {
+          for (const it of items) {
+            const sha = it.sha256 || '';
+            const kind = String(it.kind || 'file');
+            const fname = it.file_name || it.fileName || '';
+            const fpath = it.file_path || it.filePath || '';
+            const summary = it.l0_summary || it.l0Summary || fpath;
+            const thumbSrc = (kind === 'image' && sha && typeof adapter.mediaThumbUrl === 'function')
+              ? adapter.mediaThumbUrl(sha)
+              : '';
+            panel.append(
+              el('div', { class: 'cm-media-card' },
+                thumbSrc ? el('img', { class: 'cm-media-thumb', src: thumbSrc, alt: fname, loading: 'lazy' }) : null,
+                el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;min-width:0;' },
+                  el('div', { class: 'cm-panel-head' },
+                    el('div', { class: 'cm-row', style: 'min-width:0;flex:1;' },
+                      el('span', { class: 'cm-kind-badge', text: kind }),
+                      el('strong', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', text: fname }),
+                    ),
+                    fpath ? el('button', { type: 'button', class: 'cm-btn sm', text: t('copyPath'), onclick: () => copyText(fpath, t('pathCopied')) }) : null,
+                  ),
+                  el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: summary }),
+                ),
+              ),
+            );
+          }
+        }
+        return panel;
+      }
+
       if (!state.searchRes) {
         panel.append(el('div', { class: 'cm-empty', text: t('fallbackHint') }));
       } else {
         const sr = state.searchRes;
-        const hits = sr.hits || [];
-        const cHits = sr.chronicleHits || [];
+        const hits = (state.searchScope === 'all' || state.searchScope === 'chats') ? (sr.hits || []) : [];
+        const cHits = (state.searchScope === 'all' || state.searchScope === 'memory') ? (sr.chronicleHits || []) : [];
         if (!hits.length && !cHits.length) {
           panel.append(el('div', { class: 'cm-empty', text: t('noHits') }));
         } else {
@@ -1990,33 +2394,53 @@
       return panel;
     }
 
+    /* ========================================================================
+     * 1-in-1 AntiGravity Features «Умное сжатие чата» (frame_08_38s.jpg)
+     * ======================================================================== */
     function renderCompactView() {
       const ov = state.overview || {};
       const hasAi = Boolean(ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'));
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'compact' },
+      const cd = state.compactData;
+      const theses = (cd?.ok && Array.isArray(cd.theses)) ? cd.theses : [];
+      const mediaItems = (cd?.ok && Array.isArray(cd.mediaItems)) ? cd.mediaItems : [];
+      const st = state.compactStats || cd?.stats || {};
+
+      const beforeTok = Number(st.totalOrigTokens || cd?.beforeTokens || cd?.window?.totalOrigTokens || ov.contextUsage?.tokensUsed || 0);
+      const afterTok = Number(st.afterTokens || cd?.afterTokens || 0);
+      const savedPct = beforeTok > 0 && afterTok >= 0
+        ? Math.max(0, Math.min(99, Number(st.savedPct ?? cd?.savedPct ?? Math.round(((beforeTok - afterTok) / beforeTok) * 100))))
+        : 0;
+
+      const panel = el('div', { class: 'cm-panel', 'data-view': 'compact' });
+
+      // 1) Header row: ← Умное сжатие чата [BETA]   40k → 4.4k [-89%]  ✕
+      panel.append(
         el('div', { class: 'cm-panel-head' },
           el('div', { class: 'cm-panel-title-wrap' },
-            svgIcon('scissors'),
-            el('span', { class: 'cm-panel-title', text: t('compactTitle') }),
+            el('button', {
+              type: 'button', class: 'cm-icon-btn ghost', title: t('back'), text: '←',
+              onclick: () => { state.view = 'chronicle'; render(); },
+            }),
+            el('span', { class: 'cm-panel-title', text: t('scHeaderTitle') }),
             el('span', { class: 'cm-beta-pill', text: 'BETA' }),
           ),
-          hasAi
-            ? el('div', { class: 'cm-pills' },
-                el('button', {
-                  type: 'button', class: 'cm-pill' + (state.compactUseAi ? ' on' : ''),
-                  text: t('compactAi'),
-                  onclick: () => { state.compactUseAi = true; render(); },
-                }),
-                el('button', {
-                  type: 'button', class: 'cm-pill' + (!state.compactUseAi ? ' on' : ''),
-                  text: t('compactOffline'),
-                  onclick: () => { state.compactUseAi = false; render(); },
-                }),
-              )
-            : null,
+          el('div', { class: 'cm-row' },
+            (cd?.ok && beforeTok > 0)
+              ? el('div', { class: 'cm-sc-delta' },
+                  el('span', { text: fmtCompactCount(beforeTok) }),
+                  el('span', { text: '→' }),
+                  el('strong', { text: fmtCompactCount(afterTok) }),
+                  el('span', { class: 'cm-sc-saved-pill', text: `−${savedPct}%` }),
+                )
+              : null,
+            el('button', {
+              type: 'button', class: 'cm-icon-btn ghost', text: '✕',
+              onclick: () => { state.view = 'chronicle'; render(); },
+            }),
+          ),
         ),
-        el('div', { class: 'cm-muted', text: t('compactHint') }),
       );
+
       if (!hasAi) {
         panel.append(
           el('div', { class: 'cm-card' },
@@ -2028,142 +2452,353 @@
             }),
           ),
         );
-      } else {
-        const sessions = ov.recentSessions || [];
-        const sSel = el('select', {
-          class: 'cm-select cm-grow',
-          onchange: (e) => { state.compactSessionUid = e.target.value; },
-        }, ...sessions.slice(0, 30).map((s) => el('option', {
-          value: s.session_uid,
-          selected: s.session_uid === (state.compactSessionUid || state.sessionUid),
-          text: `[${String(s.source || '').toUpperCase()}] ${(s.title || s.session_uid).slice(0, 48)} (${s.turn_count || 0})`,
-        })));
+        return panel;
+      }
+
+      // 2) Subtitle / headline
+      panel.append(el('div', { class: 'cm-muted', text: (cd?.ok && cd.headline) ? cd.headline : t('compactHint') }));
+
+      // 3) Model bar: ⚡ Gemini 3.5 Flash Lite   настроить в «Модели» ↗   ↻
+      const modelLabel = (cd?.ok && cd.modelLabel)
+        ? cd.modelLabel
+        : (ov.provider?.model || ov.config?.chronicle?.model || ov.provider?.mode || 'Gemini API');
+      panel.append(
+        el('div', { class: 'cm-sc-modelbar' },
+          el('div', { class: 'cm-row' },
+            el('span', { style: 'color:var(--cm-amber);display:inline-flex;' }, svgIcon('zap')),
+            el('span', { style: 'font-size:11.8px;font-weight:600;', text: String(modelLabel) }),
+          ),
+          el('div', { class: 'cm-row' },
+            el('button', {
+              type: 'button', class: 'cm-link-btn muted', text: t('scModelCfg'),
+              onclick: () => { state.view = 'settings'; state.settingsTab = 'models'; render(); },
+            }),
+            el('button', {
+              type: 'button', class: 'cm-icon-btn', disabled: state.compactLoading, title: t('analyze'),
+              onclick: () => void runCompactAnalyze(),
+            }, svgIcon('refresh')),
+          ),
+        ),
+      );
+
+      if (state.compactLoading) {
+        panel.append(el('div', { class: 'cm-empty', text: t('scAnalyzing') }));
+        return panel;
+      }
+
+      if (cd && !cd.ok) {
         panel.append(
-          el('div', { class: 'cm-row nowrap' },
-            sSel,
-            el('button', { type: 'button', class: 'cm-btn primary', disabled: state.busy, text: t('analyze'), onclick: () => void runCompactAnalyze() }),
+          el('div', { class: 'cm-card' },
+            el('div', { style: 'color:var(--cm-danger);', text: cd.error || t('scNoTurns') }),
+            el('button', { type: 'button', class: 'cm-btn sm primary', style: 'align-self:flex-start;', text: t('analyze'), onclick: () => void runCompactAnalyze() }),
           ),
         );
-        if (state.compactData?.ok) {
-          const cd = state.compactData;
-          panel.append(el('div', { class: 'cm-muted', text: cd.summaryLine || '' }));
-          for (const th of (cd.theses || [])) {
-            const mode = state.compactModes[th.id] || 'brief';
-            panel.append(
-              el('div', { class: 'cm-card' },
-                el('div', { class: 'cm-panel-head' },
-                  el('strong', { text: th.title || th.id }),
-                  el('div', { class: 'cm-pills' }, ...[['keep', t('keepFull')], ['brief', t('brief')], ['drop', t('drop')]].map(([mv, lbl]) => el('button', {
-                    type: 'button', class: 'cm-pill' + (mode === mv ? ' on' : ''), text: lbl,
-                    onclick: () => { state.compactModes[th.id] = mv; void recompileCompact(); },
-                  }))),
-                ),
-                th.detail ? el('div', { class: 'cm-muted', text: th.detail }) : null,
-              ),
-            );
-          }
-          if (state.compactCompiled) {
-            panel.append(
-              el('textarea', { class: 'cm-textarea', rows: '6', value: state.compactCompiled, oninput: (e) => { state.compactCompiled = e.target.value; } }),
-              el('div', { class: 'cm-row' },
-                el('button', { type: 'button', class: 'cm-btn primary', text: '📋 ' + t('copy'), onclick: () => copyText(state.compactCompiled, t('copied')) }),
-                adapter.sendToChat
-                  ? el('button', {
-                      type: 'button', class: 'cm-btn', text: '↗ ' + t('sendChat'),
-                      onclick: async () => { await adapter.sendToChat(state.compactCompiled); showToast(t('sent')); },
-                    })
-                  : null,
-              ),
-            );
-          }
-        }
+        return panel;
       }
-      return panel;
-    }
 
-    function renderMediaView() {
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'media' },
-        el('div', { class: 'cm-row nowrap' },
-          el('input', {
-            type: 'text', class: 'cm-input cm-grow', placeholder: t('mediaPh'), value: state.mediaQuery,
-            oninput: (e) => { state.mediaQuery = e.target.value; },
-            onkeydown: (e) => { if (e.key === 'Enter') void loadMedia(); },
-          }),
-          el('button', { type: 'button', class: 'cm-btn primary', text: t('find'), onclick: () => void loadMedia() }),
+      if (!cd?.ok) {
+        panel.append(
+          el('div', { class: 'cm-empty' },
+            el('button', { type: 'button', class: 'cm-btn primary', text: t('analyze'), onclick: () => void runCompactAnalyze() }),
+          ),
+        );
+        return panel;
+      }
+
+      // 4) 3-color proportional savings bar + legend + "Память проекта →"
+      const deletedSet = new Set(state.compactDeletedIds);
+      let kCnt = state.compactCustomNotes.length;
+      let bCnt = 0;
+      let dCnt = 0;
+      for (const th of theses) {
+        if (deletedSet.has(th.id)) { dCnt++; continue; }
+        const m = state.compactModes[th.id] || th.recommendedMode || 'brief';
+        if (m === 'keep') kCnt++;
+        else if (m === 'brief') bCnt++;
+        else dCnt++;
+      }
+      for (const mi of mediaItems) {
+        const m = state.compactModes[mi.id] || mi.recommendedMode || 'brief';
+        if (m === 'keep') kCnt++;
+        else if (m === 'brief') bCnt++;
+        else dCnt++;
+      }
+      const sumCnt = Math.max(1, kCnt + bCnt + dCnt);
+      panel.append(
+        el('div', { class: 'cm-sc-tribar' },
+          el('div', { class: 'cm-sc-seg-keep', style: `width:${Math.round((kCnt / sumCnt) * 100)}%` }),
+          el('div', { class: 'cm-sc-seg-brief', style: `width:${Math.round((bCnt / sumCnt) * 100)}%` }),
+          el('div', { class: 'cm-sc-seg-drop', style: `width:${Math.max(0, 100 - Math.round((kCnt / sumCnt) * 100) - Math.round((bCnt / sumCnt) * 100))}%` }),
         ),
-        el('div', { class: 'cm-pills' }, ...[
-          ['all', t('mediaAll')],
-          ['image', t('mediaImages')],
-          ['pdf', t('mediaPdf')],
-          ['doc', t('mediaDocs')],
-        ].map(([k, lbl]) => el('button', {
-          type: 'button', class: 'cm-pill' + (state.mediaKind === k ? ' on' : ''), text: lbl,
-          onclick: () => { state.mediaKind = k; void loadMedia(); },
-        }))),
+        el('div', { class: 'cm-sc-legend' },
+          el('div', { class: 'cm-sc-leg-items' },
+            el('span', { class: 'cm-sc-leg-item' }, el('span', { class: 'cm-pm-dot' }), el('span', { text: `${t('scKeepCnt')}:` }), el('strong', { text: String(kCnt) })),
+            el('span', { class: 'cm-sc-leg-item' }, el('span', { class: 'cm-pm-dot rule' }), el('span', { text: `${t('scBriefCnt')}:` }), el('strong', { text: String(bCnt) })),
+            el('span', { class: 'cm-sc-leg-item' }, el('span', { class: 'cm-pm-dot bug' }), el('span', { text: `${t('scDropCnt')}:` }), el('strong', { text: String(dCnt) })),
+          ),
+          el('button', {
+            type: 'button', class: 'cm-btn sm',
+            onclick: () => { state.view = 'chronicle'; render(); },
+          }, svgIcon('dossierPen'), el('span', { text: t('scGoMemory') })),
+        ),
       );
-      const items = state.mediaItems || [];
-      if (!items.length) {
-        panel.append(el('div', { class: 'cm-empty', text: t('noMedia') }));
-      } else {
-        for (const it of items) {
-          const sha = it.sha256 || '';
-          const kind = String(it.kind || 'file');
-          const fname = it.file_name || it.fileName || '';
-          const fpath = it.file_path || it.filePath || '';
-          const summary = it.l0_summary || it.l0Summary || fpath;
-          const thumbSrc = (kind === 'image' && sha && typeof adapter.mediaThumbUrl === 'function')
-            ? adapter.mediaThumbUrl(sha)
-            : '';
-          panel.append(
-            el('div', { class: 'cm-media-card' },
-              thumbSrc ? el('img', { class: 'cm-media-thumb', src: thumbSrc, alt: fname, loading: 'lazy' }) : null,
-              el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;min-width:0;' },
-                el('div', { class: 'cm-panel-head' },
-                  el('div', { class: 'cm-row', style: 'min-width:0;flex:1;' },
-                    el('span', { class: 'cm-kind-badge', text: kind }),
-                    el('strong', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', text: fname }),
-                  ),
-                  fpath
-                    ? el('button', {
-                        type: 'button', class: 'cm-btn sm', text: t('copyPath'),
-                        onclick: () => copyText(fpath, t('pathCopied')),
-                      })
-                    : null,
-                ),
-                el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: summary }),
+
+      // 5) Thesis Cards (exact match to frame_08_38s.jpg!)
+      const cardsWrap = el('div', { class: 'cm-list-cards' });
+      for (const th of theses) {
+        if (deletedSet.has(th.id)) continue;
+        const mode = state.compactModes[th.id] || th.recommendedMode || 'brief';
+        const curTitle = state.compactEditedTitles[th.id] ?? th.title ?? th.id;
+        const curDetail = state.compactEditedDetails[th.id] ?? th.detail ?? th.text ?? '';
+        const [tagTxt, tagCls] = tagLabelAndClass(th.tag, state.lang);
+        const origT = Number(th.origTokens || th.tokensBefore || 0);
+        const afterT = mode === 'drop'
+          ? 0
+          : (mode === 'keep' ? Number(th.keepTokens || Math.round(origT * 0.45)) : Number(th.briefTokens || th.tokensAfter || 50));
+
+        const card = el('div', { class: 'cm-sc-card' + (mode === 'drop' ? ' mode-drop' : ''), 'data-thesis-id': th.id });
+        if (state.compactEditingId === th.id) {
+          const tInp = el('input', { class: 'cm-input', value: curTitle });
+          const dInp = el('textarea', { class: 'cm-textarea', rows: '3', value: curDetail });
+          card.append(
+            tInp, dInp,
+            el('div', { class: 'cm-row' },
+              el('button', {
+                type: 'button', class: 'cm-btn sm primary', text: t('save'),
+                onclick: () => {
+                  state.compactEditedTitles[th.id] = tInp.value.trim() || th.title;
+                  state.compactEditedDetails[th.id] = dInp.value.trim();
+                  state.compactEditingId = '';
+                  void recompileCompact();
+                },
+              }),
+              el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.compactEditingId = ''; render(); } }),
+            ),
+          );
+        } else {
+          card.append(
+            el('div', { class: 'cm-panel-head', style: 'flex-wrap:nowrap;' },
+              el('strong', { style: 'font-size:12.5px;min-width:0;', text: curTitle }),
+              el('span', { class: `cm-sc-tag ${tagCls}`, text: tagTxt }),
+            ),
+            ...(curDetail ? [el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: curDetail })] : []),
+            el('div', { class: 'cm-panel-head' },
+              el('div', { class: 'cm-sc-seg-group' },
+                ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => el('button', {
+                  type: 'button',
+                  class: 'cm-sc-seg-btn' + (mode === mv ? ` on-${mv}` : ''),
+                  'data-thesis-mode': mv,
+                  text: lbl,
+                  onclick: () => { state.compactModes[th.id] = mv; render(); void recompileCompact(); },
+                })),
+              ),
+              el('div', { class: 'cm-row' },
+                origT > 0
+                  ? el('span', { class: 'cm-muted', style: 'font-variant-numeric:tabular-nums;', text: `~${fmtCompactCount(origT)} → ${afterT > 0 ? '~' + fmtCompactCount(afterT) : '0'}` })
+                  : null,
+                el('button', {
+                  type: 'button', class: 'cm-link-btn muted', text: `${t('scEdit')} ✎`,
+                  onclick: () => { state.compactEditingId = th.id; render(); },
+                }),
               ),
             ),
           );
         }
+        cardsWrap.append(card);
       }
+
+      // User-added custom notes
+      state.compactCustomNotes.forEach((cn, idx) => {
+        cardsWrap.append(
+          el('div', { class: 'cm-prov-row active' },
+            el('span', { style: 'font-size:12px;', text: '✎ ' + cn.text }),
+            el('button', {
+              type: 'button', class: 'cm-icon-btn ghost', text: '✕',
+              onclick: () => { state.compactCustomNotes.splice(idx, 1); render(); void recompileCompact(); },
+            }),
+          ),
+        );
+      });
+      panel.append(cardsWrap);
+
+      // 6) Add custom note + Media count pill row
+      panel.append(
+        el('div', { class: 'cm-sc-add-row' },
+          el('button', {
+            type: 'button', class: 'cm-sc-add-btn', 'data-action': 'add-compact-note',
+            text: t('scAddNote'),
+            onclick: () => { state.compactShowAddNote = !state.compactShowAddNote; render(); },
+          }),
+          el('button', {
+            type: 'button',
+            class: 'cm-btn sm' + (state.compactShowMedia ? ' primary' : ''),
+            onclick: () => { state.compactShowMedia = !state.compactShowMedia; render(); },
+          }, svgIcon('clip'), el('span', { text: String(mediaItems.length) })),
+        ),
+      );
+
+      if (state.compactShowAddNote) {
+        const noteInp = el('input', { type: 'text', class: 'cm-input cm-grow', placeholder: t('scAddNotePh') });
+        const addFn = () => {
+          const val = noteInp.value.trim();
+          if (!val) return;
+          state.compactCustomNotes.push({ text: val, mode: 'keep' });
+          state.compactShowAddNote = false;
+          render();
+          void recompileCompact();
+        };
+        noteInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') addFn(); });
+        panel.append(
+          el('div', { class: 'cm-row nowrap' },
+            noteInp,
+            el('button', { type: 'button', class: 'cm-btn sm primary', text: t('addKey'), onclick: addFn }),
+          ),
+        );
+      }
+
+      if (state.compactShowMedia && mediaItems.length) {
+        const mb = el('div', { class: 'cm-drawer-box' });
+        for (const m of mediaItems) {
+          const mMode = state.compactModes[m.id] || m.recommendedMode || 'brief';
+          mb.append(
+            el('div', { class: 'cm-panel-head' },
+              el('span', { style: 'font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;', text: `[${m.kind || 'file'}] ${m.fileName || ''}` }),
+              el('div', { class: 'cm-sc-seg-group' },
+                ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => el('button', {
+                  type: 'button', class: 'cm-sc-seg-btn' + (mMode === mv ? ` on-${mv}` : ''), text: lbl,
+                  onclick: () => { state.compactModes[m.id] = mv; render(); void recompileCompact(); },
+                })),
+              ),
+            ),
+          );
+        }
+        panel.append(mb);
+      }
+
+      // 7) Optional raw compiled preview (when "Показать текст" clicked)
+      if (state.compactShowRaw) {
+        panel.append(
+          el('textarea', {
+            class: 'cm-textarea', rows: '6', value: state.compactCompiled,
+            oninput: (e) => { state.compactCompiled = e.target.value; },
+          }),
+        );
+      }
+
+      // 8) Footer Actions (exact match to frame_08_38s.jpg!)
+      panel.append(
+        el('div', { class: 'cm-sc-footer' },
+          el('div', { class: 'cm-row' },
+            el('button', {
+              type: 'button', class: 'cm-link-btn muted', text: t('scReset'),
+              onclick: () => {
+                state.compactModes = {};
+                state.compactEditedTitles = {};
+                state.compactEditedDetails = {};
+                state.compactDeletedIds = [];
+                state.compactCustomNotes = [];
+                for (const th of theses) state.compactModes[th.id] = th.recommendedMode || 'brief';
+                render();
+                void recompileCompact();
+              },
+            }),
+            el('button', {
+              type: 'button', class: 'cm-link-btn muted',
+              text: state.compactShowRaw ? t('scHideText') : t('scShowText'),
+              onclick: () => { state.compactShowRaw = !state.compactShowRaw; render(); },
+            }),
+          ),
+          el('div', { class: 'cm-row' },
+            el('button', {
+              type: 'button', class: 'cm-btn', 'data-action': 'move-new-chat',
+              text: t('scMoveNewChat'),
+              onclick: () => {
+                const payload = state.compactShortRelay
+                  ? (state.compactRelay || state.compactHandoff || state.compactCompiled)
+                  : (state.compactHandoff || state.compactCompiled);
+                copyText(payload, t('copied'));
+              },
+            }),
+            el('button', {
+              type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'compact-this-chat',
+              text: t('scCompactChat'),
+              onclick: async () => {
+                const promptText = state.compactCompiled;
+                if (!promptText) return;
+                if (typeof adapter.sendToChat === 'function') {
+                  try { await adapter.sendToChat(promptText); showToast(t('sent')); return; } catch {}
+                }
+                copyText(promptText, t('copied'));
+              },
+            }),
+          ),
+        ),
+        // 9) 6-line short relay checkbox (exact match to frame_08_38s.jpg!)
+        el('label', { class: 'cm-chk', style: 'align-items:flex-start;' },
+          el('input', {
+            type: 'checkbox', checked: state.compactShortRelay, style: 'margin-top:2px;',
+            onchange: (e) => { state.compactShortRelay = Boolean(e.target.checked); render(); },
+          }),
+          el('span', { class: 'cm-muted', style: 'line-height:1.35;', text: t('scShortRelayTitle') + t('scShortRelaySub') }),
+        ),
+      );
       return panel;
     }
 
+    /* ========================================================================
+     * 1-in-1 AntiGravity Features Settings Menu `i` (Поиск | Модели | IDE | Инфо)
+     * ======================================================================== */
     function renderSettingsView() {
       const ov = state.overview || {};
       const cfg = ov.config || {};
       const cfgCh = cfg.chronicle || {};
+      const uiPrefs = ov.uiPrefs || cfg.ui || {};
+      const upd = ov.updateState || {};
       const cp = ov.customProvider || {};
       const cliTools = ov.cliTools || {};
       const routing = cfgCh.routing || { enabled: false, cliEnabled: [], cliModels: {}, byTask: {}, keepWarm: true };
       const usage = ov.usage || {};
       const keys = ov.keys || [];
       const curProv = String(cfgCh.provider || ov.provider?.mode || 'off');
+      const hasAi = Boolean(ov.hasAiProvider || (curProv && curProv !== 'off'));
+      const verStr = 'v' + (ov.version || i18nBundle.version || '1.7.0');
 
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
       const sTabs = [
         ['search', 'search', t('setTabSearch')],
         ['models', 'sparkle', t('setTabModels')],
         ['apps', 'layers', t('setTabApps')],
-        ['info', 'info', t('setTabInfo')],
+        ['info', 'refresh', t('setTabInfo')],
       ];
+      const curTabLbl = (sTabs.find(([k]) => k === state.settingsTab) || sTabs[1])[2];
+
+      const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
+
+      // Brand header matching AntiGravity Features popup 1-in-1!
       panel.append(
+        el('div', { class: 'cm-brand-hdr' },
+          el('div', { class: 'cm-brand-hdr-left' },
+            el('div', { class: 'cm-brand-logo' }, svgIcon('layers')),
+            el('div', {},
+              el('div', { style: 'font-size:13.5px;font-weight:700;line-height:1.2;', text: 'CrossMem' }),
+              el('div', { class: 'cm-muted', style: 'font-size:11px;', text: `${verStr} · ${curTabLbl}` }),
+            ),
+          ),
+          el('button', {
+            type: 'button', class: 'cm-icon-btn ghost', text: '✕',
+            onclick: () => { state.view = 'chronicle'; render(); },
+          }),
+        ),
         el('div', { class: 'cm-set-tabs' }, ...sTabs.map(([k, ic, lbl]) => el('button', {
           type: 'button',
           class: 'cm-set-tab' + (state.settingsTab === k ? ' active' : ''),
           'data-settings-tab': k,
           onclick: () => { state.settingsTab = k; render(); },
-        }, svgIcon(ic), el('span', { text: lbl })))),
+        },
+          svgIcon(ic),
+          el('span', { text: lbl }),
+          (k === 'models' && hasAi) ? el('span', { class: 'cm-tab-dot' }) : null,
+          (k === 'info' && upd.updateAvailable) ? el('span', { class: 'cm-tab-dot amber' }) : null,
+        ))),
       );
 
       if (state.settingsTab === 'search') {
@@ -2172,8 +2807,7 @@
           type: 'checkbox', checked: cfg.strictWorkspace !== false,
           onchange: async (e) => {
             await adapter.saveConfig({ strictWorkspace: Boolean(e.target.checked) });
-            showToast(t('saved'));
-            await loadOverview(true);
+            showToast(t('saved')); await loadOverview(true);
           },
         });
         panel.append(
@@ -2191,8 +2825,7 @@
                     if (e.target.checked) enabled.add(s); else enabled.delete(s);
                     if (enabled.size === 0) { e.target.checked = true; enabled.add(s); return; }
                     await adapter.saveConfig({ enabledSources: [...enabled] });
-                    showToast(t('saved'));
-                    await loadOverview(true);
+                    showToast(t('saved')); await loadOverview(true);
                   },
                 }),
                 el('span', { text: lbl }),
@@ -2211,7 +2844,7 @@
       }
 
       if (state.settingsTab === 'models') {
-        // 1. Connect Models card — 1-in-1 with AntiGravity Features ("+ Gemini API | + OpenAI / ПК | + Anthropic")
+        // 1. Connect Models card
         const addKeyLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
         const addKeyVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
         const connectCard = el('div', { class: 'cm-card' },
@@ -2222,18 +2855,15 @@
           el('div', { class: 'cm-muted', text: t('connectModelsSub') }),
           el('div', { class: 'cm-conn-grid' },
             el('button', {
-              type: 'button', class: 'cm-btn sm' + (state.showAddGeminiKey ? ' primary' : ''),
-              text: '+ Gemini API',
+              type: 'button', class: 'cm-btn sm' + (state.showAddGeminiKey ? ' primary' : ''), text: '+ Gemini API',
               onclick: () => { state.showAddGeminiKey = !state.showAddGeminiKey; state.connFormProto = ''; render(); },
             }),
             el('button', {
-              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'openai-compat' ? ' primary' : ''),
-              text: '+ OpenAI / Local',
+              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'openai-compat' ? ' primary' : ''), text: '+ OpenAI / Local',
               onclick: () => { state.connFormProto = state.connFormProto === 'openai-compat' ? '' : 'openai-compat'; state.showAddGeminiKey = false; render(); },
             }),
             el('button', {
-              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'anthropic' ? ' primary' : ''),
-              text: '+ Anthropic',
+              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'anthropic' ? ' primary' : ''), text: '+ Anthropic',
               onclick: () => { state.connFormProto = state.connFormProto === 'anthropic' ? '' : 'anthropic'; state.showAddGeminiKey = false; render(); },
             }),
           ),
@@ -2282,7 +2912,7 @@
         }
         panel.append(connectCard);
 
-        // 2. Connected Models + CLI Subscriptions & Task Tandem (1-in-1 with AntiGravity Features!)
+        // 2. Connected Models + Cascade Selector + 2-row CLI Subscriptions & Tandem (frame_02_9s.jpg!)
         const namedConns = Array.isArray(cp.connections) ? cp.connections : [];
         const activeCount = (keys.length > 0 ? 1 : 0) + namedConns.length;
         const modelsCard = el('div', { class: 'cm-card' },
@@ -2293,26 +2923,45 @@
           el('div', { class: 'cm-muted', text: t('connectedModelsSub') }),
         );
 
-        // Active provider row: Google Gemini API
         const isGemActive = curProv === 'byok-gemini';
+        const curGemModel = String(cfgCh.model || '');
+        const gemModelOpts = [
+          ['', t('autoCascadeLbl')],
+          ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite'],
+          ['gemini-3.1-flash-lite-preview', 'Gemini 3.1 Flash Lite'],
+          ['gemma-4-31b-it', 'Gemma 4 31B'],
+          ['gemma-4-26b-a4b-it', 'Gemma 4 26B A4B'],
+          ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash Lite'],
+        ];
+        if (curGemModel && !gemModelOpts.some(([id]) => id === curGemModel)) {
+          gemModelOpts.push([curGemModel, curGemModel]);
+        }
         modelsCard.append(
-          el('div', { class: 'cm-prov-row' + (isGemActive ? ' active' : '') },
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
-              el('strong', { style: 'font-size:12px;', text: 'Google Gemini API' }),
-              el('span', { class: 'cm-host-badge', text: 'Gemini' }),
+          el('div', { class: 'cm-prov-block' + (isGemActive ? ' active' : '') },
+            el('div', { class: 'cm-panel-head' },
+              el('div', { class: 'cm-row' },
+                el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
+                el('strong', { style: 'font-size:12px;', text: 'Google Gemini API' }),
+                el('span', { class: 'cm-host-badge', text: 'Gemini' }),
+              ),
+              el('button', {
+                type: 'button', class: 'cm-btn sm' + (isGemActive ? ' primary' : ''),
+                text: isGemActive ? t('activeBtn') : t('selectBtn'),
+                onclick: async () => { await adapter.saveConfig({ provider: 'byok-gemini' }); showToast(t('saved')); await loadOverview(true); },
+              }),
             ),
-            el('button', {
-              type: 'button', class: 'cm-btn sm' + (isGemActive ? ' primary' : ''),
-              text: isGemActive ? t('activeBtn') : t('selectBtn'),
-              onclick: async () => {
-                await adapter.saveConfig({ provider: 'byok-gemini' });
-                showToast(t('saved'));
-                await loadOverview(true);
-              },
-            }),
+            isGemActive
+              ? el('select', {
+                  class: 'cm-select',
+                  onchange: async (e) => {
+                    await adapter.saveConfig({ provider: 'byok-gemini', model: e.target.value });
+                    showToast(t('saved')); await loadOverview(true);
+                  },
+                }, ...gemModelOpts.map(([id, lbl]) => el('option', { value: id, selected: id === curGemModel, text: lbl })))
+              : null,
           ),
         );
+
         for (const cn of namedConns) {
           const isCnAct = curProv === cn.protocol && String(cp.activeConnectionId || '') === String(cn.id || '');
           modelsCard.append(
@@ -2327,26 +2976,24 @@
                 text: isCnAct ? t('activeBtn') : t('selectBtn'),
                 onclick: async () => {
                   await adapter.saveConfig({ provider: cn.protocol, activeConnectionId: cn.id });
-                  showToast(t('saved'));
-                  await loadOverview(true);
+                  showToast(t('saved')); await loadOverview(true);
                 },
               }),
             ),
           );
         }
 
-        // CLI Subscriptions & Task Tandem box
+        // CLI Subscriptions & Task Tandem box (2-row compact cards matching frame_02_9s.jpg!)
         const cliBox = el('div', { class: 'cm-cli-box' },
           el('div', { class: 'cm-panel-head' },
             el('div', { class: 'cm-row' },
-              svgIcon('zap'),
+              el('span', { style: 'color:var(--cm-amber);display:inline-flex;' }, svgIcon('zap')),
               el('strong', { style: 'font-size:12px;', text: t('tandemTitle') }),
               makeHelpTip(t('tandemTitle'), t('tipCliModels')),
             ),
             el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-host-badge', text: t('hotPoolBadge') }),
               el('button', {
-                type: 'button', class: 'cm-icon-btn', title: t('refresh'),
+                type: 'button', class: 'cm-icon-btn ghost', title: t('refresh'),
                 onclick: async () => {
                   state.cliRefreshing = true; render();
                   const r = await adapter.refreshCliStatus();
@@ -2354,17 +3001,13 @@
                   state.cliRefreshing = false; render();
                 },
               }, svgIcon('refresh')),
+              el('span', { class: 'cm-host-badge', text: t('hotPoolBadge') }),
             ),
           ),
           el('div', { class: 'cm-muted', text: t('tandemSub') }),
         );
 
-        const cliLabels = {
-          agy: 'AntiGravity CLI (agy)',
-          codex: 'Codex CLI',
-          gemini: 'Gemini CLI',
-          claude: 'Claude CLI',
-        };
+        const cliLabels = { agy: 'AntiGravity CLI (agy)', codex: 'Codex CLI', gemini: 'Gemini CLI', claude: 'Claude CLI' };
         const cliChecks = {};
         const cliModelSels = {};
         for (const cid of ['agy', 'codex', 'gemini', 'claude']) {
@@ -2376,19 +3019,19 @@
             ? info.models
             : [{ id: info.defaultModel || '', label: info.defaultModel || `Default ${cid}` }];
           const chk = el('input', { type: 'checkbox', checked: curEnabled, disabled: !installed });
-          const sel = el('select', { class: 'cm-select', id: `cm-cli-model-${cid}`, style: 'max-width:195px;' },
+          const sel = el('select', { class: 'cm-select', id: `cm-cli-model-${cid}`, style: 'max-width:210px;' },
             ...models.map((m) => el('option', { value: m.id, selected: m.id === curModel, text: m.label || m.id || `Default ${cid}` })),
           );
           cliChecks[cid] = chk;
           cliModelSels[cid] = sel;
           cliBox.append(
-            el('div', { class: 'cm-cli-row' },
+            el('div', { class: 'cm-cli-card' },
               el('label', { class: 'cm-chk', title: installed ? (info.path || t('cliFound')) : t('cliMissing') },
                 chk,
                 el('span', { class: 'cm-dot-sm' + (installed ? ' ok' : '') }),
                 el('span', { style: installed ? 'font-weight:600;' : 'color:var(--cm-muted);', text: cliLabels[cid] }),
               ),
-              el('div', { class: 'cm-row nowrap' },
+              el('div', { class: 'cm-cli-card-bottom' },
                 sel,
                 el('button', {
                   type: 'button', class: 'cm-btn sm', disabled: !installed, text: t('testBtn'),
@@ -2402,7 +3045,6 @@
           );
         }
 
-        // 3-role Tandem Task Routing (Radar / Chronicle / Compact) + Warm Daemon checkbox
         const taskOpts = [
           ['auto', t('roleAuto')],
           ['byok-gemini', 'Gemini API'],
@@ -2440,14 +3082,11 @@
                   routing: {
                     ...routing,
                     enabled: nextEnabled.length > 0 || Object.keys(nextByTask).length > 0,
-                    cliEnabled: nextEnabled,
-                    cliModels: nextModels,
-                    byTask: nextByTask,
+                    cliEnabled: nextEnabled, cliModels: nextModels, byTask: nextByTask,
                     keepWarm: Boolean(warmChk.checked),
                   },
                 });
-                showToast(t('saved'));
-                await loadOverview(true);
+                showToast(t('saved')); await loadOverview(true);
               },
             }),
           ),
@@ -2455,17 +3094,14 @@
         modelsCard.append(cliBox);
         panel.append(modelsCard);
 
-        // 3. Google Gemini API · Limits & Keys (1-in-1 6-model RPD/RPM quota table!)
+        // 3. Google Gemini API · Limits & 6-model RPD/RPM quota table
         const usageModels = Array.isArray(usage.models) ? usage.models : [];
         const totalToday = Number(
           usage.totalRequestsToday !== undefined
             ? usage.totalRequestsToday
             : (usage.rpdUsed !== undefined ? usage.rpdUsed : keys.reduce((s, k) => s + Number(k.usedToday || k.rpdUsed || 0), 0)),
         );
-        const totalCap = Math.max(
-          1,
-          usageModels.reduce((s, m) => s + Number(m.rpdLimit || 0), 0) || Number(usage.rpdLimit || 9500),
-        );
+        const totalCap = Math.max(1, usageModels.reduce((s, m) => s + Number(m.rpdLimit || 0), 0) || Number(usage.rpdLimit || 9500));
         const pctTot = Math.min(100, Math.round((totalToday / totalCap) * 100));
         const resetTxt = usage.resetInLabel ? ` · ${t('resetIn', { t: usage.resetInLabel })}` : '';
 
@@ -2476,12 +3112,10 @@
             el('span', { class: 'cm-subhdr', text: t('geminiLimitsTitle') }),
             el('span', { class: 'cm-host-badge', text: `${totalToday} ${t('perDayShort')}` }),
           ),
-          el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
-              el('span', { style: 'font-size:11.5px;font-weight:600;', text: t('totalReqs', { n: totalToday }) }),
-              resetTxt ? el('span', { class: 'cm-muted', text: resetTxt }) : null,
-            ),
+          el('div', { class: 'cm-row' },
+            el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
+            el('span', { style: 'font-size:11.5px;font-weight:600;', text: t('totalReqs', { n: totalToday }) }),
+            resetTxt ? el('span', { class: 'cm-muted', text: resetTxt }) : null,
           ),
           el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(totalToday > 0 ? 3 : 0, pctTot)}%` })),
         );
@@ -2515,7 +3149,6 @@
           }
         }
 
-        // Full 6-model RPD/RPM quota table (exact match to AntiGravity Features!)
         if (usageModels.length > 0) {
           const tbl = el('div', { class: 'cm-gtable' },
             el('div', { class: 'cm-gtable-head' },
@@ -2611,19 +3244,121 @@
       }
 
       if (state.settingsTab === 'info') {
+        // Exact 1-in-1 AntiGravity Features Info tab (media_1796851226288_ad944a13.jpg)!
         const tot = ov.database?.totals || {};
-        const verStr = 'v' + (ov.version || i18nBundle.version || '1.7.0');
-        panel.append(
-          el('div', { class: 'cm-card' },
-            el('div', { class: 'cm-panel-head' },
-              el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-dot-sm ok' }),
-                el('strong', { style: 'font-size:13px;', text: t('installedLatest') }),
-              ),
-              el('span', { class: 'cm-ver-tag', text: verStr }),
+        const autoUpdOn = uiPrefs.autoUpdate !== false;
+        const betaChOn = uiPrefs.updateChannel === 'beta';
+        const checkedHhMm = fmtTimeHHMM(upd.checkedAt);
+        const curLangObj = UI_LANGS.find((l) => l.code === state.lang) || UI_LANGS[0];
+
+        const updCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-panel-head' },
+            el('div', { class: 'cm-row' },
+              el('span', { class: 'cm-dot-sm ' + (upd.updateAvailable ? 'warn' : 'ok') }),
+              el('strong', {
+                style: 'font-size:13px;',
+                text: upd.updateAvailable ? t('updateAvail', { v: upd.latestVersion }) : t('upToDate'),
+              }),
             ),
-            el('div', { class: 'cm-muted', text: `CrossMem ${verStr} · ${tot.sessions || 0} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}` }),
+            el('span', { class: 'cm-ver-tag', text: verStr }),
           ),
+          el('div', {
+            class: 'cm-muted',
+            text: `${verStr}${checkedHhMm ? ` · ${checkedHhMm}` : ''} · ${tot.sessions || 0} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}`,
+          }),
+          el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: upd.changelog || t('whatsNewSub') }),
+          el('div', { style: 'display:flex;justify-content:flex-end;' },
+            el('button', {
+              type: 'button', class: 'cm-link-btn', style: 'color:#60a5fa;', text: t('allReleases'),
+              onclick: () => openExternal(upd.releaseUrl || `${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/releases`),
+            }),
+          ),
+          el('div', { class: 'cm-row nowrap' },
+            upd.updateAvailable
+              ? el('button', {
+                  type: 'button', class: 'cm-btn-solid-emerald cm-grow', 'data-action': 'apply-update',
+                  disabled: state.updateBusy,
+                  onclick: async () => {
+                    if (typeof adapter.applyUpdate !== 'function') return;
+                    state.updateBusy = true; render();
+                    try {
+                      const r = await adapter.applyUpdate(betaChOn ? 'beta' : 'stable');
+                      showToast(r?.ok ? (r.message || t('saved')) : (r?.error || 'Update failed'), !r?.ok);
+                      await loadOverview(true);
+                    } finally { state.updateBusy = false; render(); }
+                  },
+                }, svgIcon('download'), el('span', { text: state.updateBusy ? t('updating') : t('updateNow', { v: upd.latestVersion }) }))
+              : el('button', {
+                  type: 'button', class: 'cm-btn cm-grow', 'data-action': 'check-update',
+                  disabled: state.updateBusy,
+                  onclick: async () => {
+                    if (typeof adapter.checkUpdate !== 'function') return;
+                    state.updateBusy = true; render();
+                    try {
+                      const r = await adapter.checkUpdate(betaChOn ? 'beta' : 'stable');
+                      if (r?.ok && state.overview) state.overview.updateState = r;
+                      showToast(r?.updateAvailable ? t('updateAvail', { v: r.latestVersion }) : t('upToDate'));
+                    } finally { state.updateBusy = false; render(); }
+                  },
+                }, svgIcon('refresh'), el('span', { text: state.updateBusy ? t('updating') : t('checkUpdates') })),
+            el('button', {
+              type: 'button', class: 'cm-btn', 'data-action': 'reload-ui',
+              onclick: async () => {
+                await loadOverview(false);
+                await loadChronicle(false);
+                showToast(t('saved'));
+              },
+            }, svgIcon('power'), el('span', { text: t('reloadUi') })),
+          ),
+        );
+
+        const switchCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-grow' },
+              el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('autoUpdateLbl') }),
+              el('div', { class: 'cm-muted', text: t('autoUpdateSub') }),
+            ),
+            el('label', { class: 'cm-switch' },
+              el('input', {
+                type: 'checkbox', checked: autoUpdOn, 'data-pref': 'autoUpdate',
+                onchange: async (e) => {
+                  const val = Boolean(e.target.checked);
+                  await adapter.saveUiPrefs({ autoUpdate: val });
+                  showToast(t('saved')); await loadOverview(true);
+                },
+              }),
+              el('span', { class: 'cm-switch-slider' }),
+            ),
+          ),
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-grow' },
+              el('div', { class: 'cm-row' },
+                el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('betaChannelLbl') }),
+                el('span', { class: 'cm-beta-pill', text: 'BETA' }),
+              ),
+              el('div', { class: 'cm-muted', text: t('betaChannelSub') }),
+            ),
+            el('label', { class: 'cm-switch' },
+              el('input', {
+                type: 'checkbox', checked: betaChOn, 'data-pref': 'updateChannel',
+                onchange: async (e) => {
+                  const nextCh = e.target.checked ? 'beta' : 'stable';
+                  await adapter.saveUiPrefs({ updateChannel: nextCh });
+                  if (typeof adapter.checkUpdate === 'function') {
+                    const r = await adapter.checkUpdate(nextCh);
+                    if (r?.ok && state.overview) state.overview.updateState = r;
+                  }
+                  showToast(t('saved')); await loadOverview(true);
+                },
+              }),
+              el('span', { class: 'cm-switch-slider' }),
+            ),
+          ),
+        );
+
+        panel.append(
+          updCard,
+          switchCard,
           el('div', { class: 'cm-info-cta-grid' },
             el('button', {
               type: 'button', class: 'cm-btn star',
@@ -2634,25 +3369,51 @@
               onclick: () => { state.showSupportBox = !state.showSupportBox; render(); },
             }, svgIcon('heart'), el('span', { text: t('donateBtn') })),
           ),
+          ...(state.showSupportBox
+            ? [el('div', { class: 'cm-card support-card', 'data-panel': 'support-box' },
+                el('div', { class: 'cm-row' }, svgIcon('heart'), el('strong', { text: t('supportTitle') })),
+                el('div', { class: 'cm-row' },
+                  el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeWeb'), onclick: () => openExternal(LINKS.tributeWeb || 'https://web.tribute.tg/d/SGR') }),
+                  el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeTg'), onclick: () => openExternal(LINKS.tributeTg || 'https://t.me/tribute/app?startapp=dSGR') }),
+                ),
+                LINKS.cryptoEth
+                  ? el('div', { class: 'cm-row' },
+                      el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:10.8px;', text: `${t('cryptoLbl')}: ${LINKS.cryptoEth}` }),
+                      el('button', { type: 'button', class: 'cm-btn sm', text: t('copyAddr'), onclick: () => copyText(LINKS.cryptoEth, t('addrCopied')) }),
+                    )
+                  : null,
+              )]
+            : []),
           el('button', {
-            type: 'button', class: 'cm-info-link-row',
+            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-whats-new',
             onclick: () => { state.showWhatsNew = true; render(); },
           },
-            el('span', { class: 'cm-row' }, svgIcon('sparkle'), el('span', { text: t('whatsNewTitle') })),
+            el('span', { class: 'cm-row' }, el('span', { style: 'color:var(--cm-emerald);display:inline-flex;' }, svgIcon('sparkle')), el('span', { text: t('whatsNewTitle') })),
             el('span', { class: 'cm-new-pill', text: 'NEW' }),
           ),
-          el('div', { class: 'cm-card support-card' },
-            el('div', { class: 'cm-row' }, svgIcon('heart'), el('strong', { text: t('supportTitle') })),
-            el('div', { class: 'cm-row' },
-              el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeWeb'), onclick: () => openExternal(LINKS.tributeWeb || 'https://web.tribute.tg/d/SGR') }),
-              el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeTg'), onclick: () => openExternal(LINKS.tributeTg || 'https://t.me/tribute/app?startapp=dSGR') }),
-            ),
-            LINKS.cryptoEth
-              ? el('div', { class: 'cm-row' },
-                  el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:10.8px;', text: `${t('cryptoLbl')}: ${LINKS.cryptoEth}` }),
-                  el('button', { type: 'button', class: 'cm-btn sm', text: t('copyAddr'), onclick: () => copyText(LINKS.cryptoEth, t('addrCopied')) }),
-                )
-              : null,
+          el('button', {
+            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-lang-toggle',
+            onclick: () => { state.showInfoLangGrid = !state.showInfoLangGrid; render(); },
+          },
+            el('span', { class: 'cm-row' }, svgIcon('globe'), el('span', { text: t('uiLangLbl') })),
+            el('span', { class: 'cm-muted', text: `${curLangObj.short} ▾` }),
+          ),
+          ...(state.showInfoLangGrid
+            ? [el('div', { class: 'cm-lang-grid' }, ...UI_LANGS.map((l) => el('button', {
+                type: 'button',
+                class: 'cm-lang-opt' + (l.code === state.lang ? ' active' : ''),
+                onclick: () => { setLang(l.code); state.showInfoLangGrid = false; render(); },
+              },
+                el('span', { class: 'cm-row' }, el('span', { class: 'cm-lang-code-tag', text: l.short }), el('span', { text: l.native })),
+                l.code === state.lang ? el('span', { text: '✓' }) : null,
+              )))]
+            : []),
+          el('button', {
+            type: 'button', class: 'cm-info-link-row',
+            onclick: () => openExternal(`${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/issues`),
+          },
+            el('span', { class: 'cm-row' }, svgIcon('chat'), el('span', { text: t('feedbackLbl') })),
+            el('span', { class: 'cm-muted', text: '↗' }),
           ),
         );
       }
@@ -2669,7 +3430,6 @@
       if (state.view === 'chronicle') body.append(renderChronicleView());
       else if (state.view === 'search') body.append(renderSearchView());
       else if (state.view === 'compact') body.append(renderCompactView());
-      else if (state.view === 'media') body.append(renderMediaView());
       else body.append(renderSettingsView());
 
       root.append(body);
@@ -2677,18 +3437,25 @@
       if (wn) root.append(wn);
     }
 
-    // Close floating Spotlight modal on Escape
+    // Close floating language dropdown & Spotlight modal on Escape or outside click
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && state.showWhatsNew) closeWhatsNew(true);
+        if (e.key === 'Escape') {
+          if (state.showWhatsNew) closeWhatsNew(true);
+          else if (state.langMenuOpen) { state.langMenuOpen = false; render(); }
+        }
+      });
+      document.addEventListener('click', (e) => {
+        if (state.langMenuOpen && !e.target?.closest?.('.cm-lang-wrap')) {
+          state.langMenuOpen = false;
+          render();
+        }
       });
     }
 
     // Reactive live sync (SSE push when available + debounced focus/visibility sync, 0 polling!)
-    let unsubEvents = null;
     let liveRefreshTimer = null;
     function scheduleSilentRefresh() {
-      // Never clobber an actively edited text field
       const ae = typeof document !== 'undefined' ? document.activeElement : null;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
       if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
@@ -2700,10 +3467,7 @@
     }
     if (typeof adapter.subscribeEvents === 'function') {
       try {
-        unsubEvents = adapter.subscribeEvents(() => {
-          state.liveConnected = true;
-          scheduleSilentRefresh();
-        });
+        adapter.subscribeEvents(() => { state.liveConnected = true; scheduleSilentRefresh(); });
         state.liveConnected = true;
       } catch {}
     }
@@ -2729,7 +3493,10 @@
           state.overview = initialPayload;
           applyUiPrefsFromOverview(initialPayload);
           if (initialPayload.hostSource) state.hostSource = initialPayload.hostSource;
-          if (initialPayload.initialTab) state.view = initialPayload.initialTab;
+          if (initialPayload.initialTab) {
+            if (initialPayload.initialTab === 'media') { state.view = 'search'; state.searchScope = 'media'; }
+            else state.view = initialPayload.initialTab;
+          }
           if (initialPayload.initialQuery) state.searchQuery = initialPayload.initialQuery;
           if (initialPayload.activeSession?.sessionUid) state.sessionUid = initialPayload.activeSession.sessionUid;
           if (initialPayload.activeSession?.projectKey) state.projectKey = initialPayload.activeSession.projectKey;
@@ -2740,12 +3507,20 @@
           await loadOverview(false);
         }
         if (state.view === 'chronicle') await loadChronicle(false);
+        else if (state.view === 'search' && state.searchScope === 'media') await loadMedia();
         else if (state.view === 'search' && state.searchQuery) await runSearch();
-        else if (state.view === 'media') await loadMedia();
+        else if (state.view === 'compact') {
+          const ov = state.overview || {};
+          if (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off')) await runCompactAnalyze();
+        }
       },
       setContext({ sessionUid, projectKey, hostSource } = {}) {
         if (hostSource) state.hostSource = hostSource;
-        if (sessionUid !== undefined) state.sessionUid = String(sessionUid || '');
+        if (sessionUid !== undefined) {
+          state.sessionUid = String(sessionUid || '');
+          state.compactSessionUid = state.sessionUid;
+          state.compactData = null;
+        }
         if (projectKey !== undefined) state.projectKey = String(projectKey || '');
         void loadOverview(true).then(() => { if (state.view === 'chronicle') void loadChronicle(true); });
       },

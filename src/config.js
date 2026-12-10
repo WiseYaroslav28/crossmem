@@ -82,6 +82,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     firstSeenAt: 0,
     starPromptDone: false,
     lastSeenWhatsNewVersion: '',
+    autoUpdate: true,
+    updateChannel: 'stable',
   },
 });
 

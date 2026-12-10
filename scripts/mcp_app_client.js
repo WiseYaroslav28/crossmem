@@ -134,7 +134,11 @@ const adapter = {
     ...(patch.lang ? { uiLang: patch.lang } : {}),
     ...(typeof patch.starPromptDone === 'boolean' ? { starPromptDone: patch.starPromptDone } : {}),
     ...(typeof patch.lastSeenWhatsNewVersion === 'string' ? { lastSeenWhatsNewVersion: patch.lastSeenWhatsNewVersion } : {}),
+    ...(typeof patch.autoUpdate === 'boolean' ? { autoUpdate: patch.autoUpdate } : {}),
+    ...(patch.updateChannel ? { updateChannel: patch.updateChannel } : {}),
   }),
+  checkUpdate: (ch) => callTool('memory_app_settings', { action: 'check_update', ...(ch ? { updateChannel: ch } : {}) }),
+  applyUpdate: (ch) => callTool('memory_app_settings', { action: 'apply_update', ...(ch ? { updateChannel: ch } : {}) }),
   openExternal: (url) => {
     try {
       if (typeof app.openLink === 'function') { void app.openLink({ url }); return; }

@@ -60,6 +60,14 @@ import {
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
+import {
+  applyCrossmemUpdate,
+  checkCrossmemUpdate,
+  getCachedUpdateState,
+  getCurrentCrossmemVersion,
+  maybeAutoUpdateInBackground,
+  readSessionContextUsage,
+} from './updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.join(__dirname, 'webui.html');
@@ -272,8 +280,21 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.lang === 'string' && body.lang.trim()) uiPatch.lang = body.lang.trim().slice(0, 12);
         if (typeof body.starPromptDone === 'boolean') uiPatch.starPromptDone = body.starPromptDone;
         if (typeof body.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = body.lastSeenWhatsNewVersion.trim().slice(0, 24);
+        if (typeof body.autoUpdate === 'boolean') uiPatch.autoUpdate = body.autoUpdate;
+        if (body.updateChannel === 'stable' || body.updateChannel === 'beta') uiPatch.updateChannel = body.updateChannel;
         const saved = saveConfig({ ui: uiPatch });
-        return sendJson(res, 200, { ok: true, uiPrefs: saved.ui });
+        return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
+      }
+
+      if (method === 'GET' && pathname === '/api/update/check') {
+        const ch = urlObj.searchParams.get('channel') || undefined;
+        const st = await checkCrossmemUpdate(getCfg(), { channel: ch });
+        return sendJson(res, 200, st);
+      }
+      if (method === 'POST' && pathname === '/api/update/apply') {
+        const body = await readJsonBody(req);
+        const r = await applyCrossmemUpdate(getCfg(), { channel: body?.channel });
+        return sendJson(res, r.ok ? 200 : 400, { ...r, updateState: getCachedUpdateState(getCfg()) });
       }
 
       if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
@@ -317,10 +338,13 @@ export function createWebUiServer(opts = {}) {
               lastActivityAt: recentSessions[0].last_activity_at,
             }
           : null;
+        maybeAutoUpdateInBackground(cfg);
         return sendJson(res, 200, {
           ok: true,
-          version,
+          version: getCurrentCrossmemVersion() || version,
           hostSource: activeSession?.source || 'agy',
+          contextUsage: readSessionContextUsage(db, cfg, activeSession),
+          updateState: getCachedUpdateState(cfg),
           database: getDatabaseStats(db, dbPath),
           media: getMediaStats(db),
           provider: getProviderStatus(cfg),

@@ -78,6 +78,8 @@
     setupIde: (target) => api('/api/setup', 'POST', { targets: [target] }),
     reindex: () => api('/api/index', 'POST', {}),
     saveUiPrefs: (patch) => api('/api/ui-prefs', 'POST', patch),
+    checkUpdate: (ch) => api('/api/update/check' + (ch ? ('?channel=' + encodeURIComponent(ch)) : '')),
+    applyUpdate: (ch) => api('/api/update/apply', 'POST', ch ? { channel: ch } : {}),
     mediaThumbUrl: (sha) => '/api/media/file/' + encodeURIComponent(String(sha || '')),
     subscribeEvents: (onEvent) => {
       if (typeof EventSource !== 'function') return () => {};

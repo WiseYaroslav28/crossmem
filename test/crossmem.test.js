@@ -4920,3 +4920,64 @@ test('v1.7.0-beta.6: strict Codex/Claude host isolation in MCP server & Stage 1/
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.8 updater semver, live Codex context % reader & ui_prefs autoUpdate/updateChannel', async () => {
+  const { compareSemver, getCurrentCrossmemVersion, readSessionContextUsage, getCachedUpdateState } = await import('../src/updater.js');
+  assert.ok(compareSemver('1.7.0', '1.7.0-beta.8') > 0, 'stable release must be newer than beta');
+  assert.ok(compareSemver('1.7.0-beta.8', '1.7.0-beta.7') > 0, 'beta.8 must be newer than beta.7');
+  assert.ok(compareSemver('1.7.0-beta.8', '1.6.0') > 0, '1.7.0-beta.8 must be newer than 1.6.0');
+  assert.equal(compareSemver('1.7.0-beta.8', 'v1.7.0-beta.8'), 0);
+  assert.match(getCurrentCrossmemVersion(), /^\d+\.\d+\.\d+/);
+
+  const tmp = makeTmpDir('crossmem-ctx-upd-');
+  const dbPath = path.join(tmp, 'memory.db');
+  const db = openDatabase(dbPath);
+  try {
+    const rolloutPath = path.join(tmp, 'rollout-codex-live.jsonl');
+    fs.writeFileSync(rolloutPath, [
+      JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6-luna' } }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: {
+            last_token_usage: { input_tokens: 120000, cached_input_tokens: 9200, output_tokens: 1000 },
+            model_context_window: 258400,
+          },
+        },
+      }),
+    ].join('\n') + '\n', 'utf8');
+
+    const nowIso = new Date().toISOString();
+    upsertProject(db, { projectKey: 'codex:p-live', label: 'LiveCtxProj' });
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, model_hint, turn_count, started_at, last_activity_at)
+      VALUES ('codex:cx-live', 'codex', 'cx-live', 'Live Codex Session', 'codex:p-live', ?, ?, 'gpt-6-luna', 4, ?, ?)
+    `).run(tmp, rolloutPath, nowIso, nowIso);
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, model_hint, turn_count, started_at, last_activity_at)
+      VALUES ('agy:fb-live', 'agy', 'fb-live', 'Fallback Session', 'codex:p-live', ?, 'sqlite:none', 'claude-sonnet', 2, ?, ?)
+    `).run(tmp, nowIso, nowIso);
+    db.prepare('INSERT INTO messages(session_uid, turn_index, role, text, session_title, created_at) VALUES (?,?,?,?,?,?)')
+      .run('agy:fb-live', 0, 'user', 'Build unified topbar context indicator '.repeat(400), 'Fallback Session', nowIso);
+
+    const codexCtx = readSessionContextUsage(db, { codexHome: path.join(tmp, 'empty-codex') }, { sessionUid: 'codex:cx-live', source: 'codex' });
+    assert.equal(codexCtx.available, true);
+    assert.equal(codexCtx.hasExactTokens, true);
+    assert.equal(codexCtx.contextLimit, 258400);
+    assert.ok(codexCtx.percent >= 46 && codexCtx.percent <= 52, `Expected ~47% from rollout token_count, got ${codexCtx.percent}%`);
+
+    const fbCtx = readSessionContextUsage(db, {}, { sessionUid: 'agy:fb-live', source: 'agy' });
+    assert.equal(fbCtx.available, true);
+    assert.equal(fbCtx.hasExactTokens, false);
+    assert.ok(fbCtx.tokensUsed > 1000 && fbCtx.percent >= 1, `Expected fallback estimate >0%, got ${JSON.stringify(fbCtx)}`);
+
+    const upd = getCachedUpdateState({ ui: { autoUpdate: false, updateChannel: 'beta' } });
+    assert.equal(upd.channel, 'beta');
+    assert.equal(upd.autoUpdate, false);
+    assert.equal(upd.currentVersion, getCurrentCrossmemVersion());
+  } finally {
+    db.close();
+    cleanupTmpDir(tmp);
+  }
+});

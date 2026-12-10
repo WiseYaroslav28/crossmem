@@ -91,6 +91,8 @@
     setupIde: (target) => api('/api/setup', 'POST', { target }),
     reindex: () => api('/api/reindex', 'POST', {}),
     saveUiPrefs: (patch) => api('/api/ui-prefs', 'POST', patch),
+    checkUpdate: (ch) => api('/api/update/check' + (ch ? ('?channel=' + encodeURIComponent(ch)) : '')),
+    applyUpdate: (ch) => api('/api/update/apply', 'POST', ch ? { channel: ch } : {}),
   };
 
   const ui = window.mountCrossmemUnifiedUi(adapter, {

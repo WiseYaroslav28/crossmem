@@ -62,6 +62,15 @@ import {
   stopHotCliBroker,
 } from './cli_pool.js';
 import { readSessionTurns, searchMemory } from './search.js';
+import { readLiveCodexActiveRoute } from './hud.js';
+import {
+  applyCrossmemUpdate,
+  checkCrossmemUpdate,
+  getCachedUpdateState,
+  getCurrentCrossmemVersion,
+  maybeAutoUpdateInBackground,
+  readSessionContextUsage,
+} from './updater.js';
 import {
   configureAntigravityRadarHook,
   configureDesktopApps,
@@ -577,6 +586,15 @@ export function createCrossmemServer(opts = {}) {
         const hit = pickRow(envTid.startsWith('codex:') ? envTid : `codex:${envTid}`);
         if (hit) return hit;
       }
+      if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
+        try {
+          const liveRoute = readLiveCodexActiveRoute(getCfg());
+          if (liveRoute?.threadId) {
+            const hit = pickRow(`codex:${liveRoute.threadId}`);
+            if (hit) return hit;
+          }
+        } catch {}
+      }
       if (hintPath) {
         const byCwd = db.prepare(`
           SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
@@ -675,10 +693,16 @@ export function createCrossmemServer(opts = {}) {
     });
     const desktopApps = detectDesktopApps(cfg);
     const uiPrefs = ensureUiFirstSeen(cfg);
+    maybeAutoUpdateInBackground(cfg);
+    const liveVersion = getCurrentCrossmemVersion();
+    const contextUsage = readSessionContextUsage(db, cfg, activeSession);
+    const updateState = getCachedUpdateState(cfg);
     return {
       ok: true,
-      version: CROSSMEM_VERSION,
+      version: liveVersion,
       hostSource: hostSource || activeSession?.source || 'agy',
+      contextUsage,
+      updateState,
       database: getDatabaseStats(db, dbPath),
       media: getMediaStats(db),
       config: { ...cfg, ui: uiPrefs },
@@ -884,7 +908,8 @@ export function createCrossmemServer(opts = {}) {
         initialSessionUid: String(args.sessionUid || '').trim(),
       });
       const tot = payload.database?.totals || {};
-      const summary = `CrossMem v${CROSSMEM_VERSION} native panel opened (${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). If your client cannot render MCP Apps inline, run: node bin/crossmem.js ui (http://127.0.0.1:39229).`;
+      const curVer = getCurrentCrossmemVersion();
+      const summary = `CrossMem v${curVer} native panel opened (${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). If your client cannot render MCP Apps inline, run: node bin/crossmem.js ui (http://127.0.0.1:39229).`;
       return asAppResult(payload, summary);
     }
   );
@@ -1034,11 +1059,13 @@ export function createCrossmemServer(opts = {}) {
           'config', 'ui_prefs', 'add_key', 'toggle_key', 'delete_key', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
           'save_card', 'extract_chronicle', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
-          'setup_ide', 'reindex',
+          'setup_ide', 'reindex', 'check_update', 'apply_update',
         ]),
         uiLang: z.string().optional(),
         starPromptDone: z.boolean().optional(),
         lastSeenWhatsNewVersion: z.string().optional(),
+        autoUpdate: z.boolean().optional(),
+        updateChannel: z.enum(['stable', 'beta']).optional(),
         provider: z.enum(['off', 'byok-gemini', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']).optional(),
         model: z.string().optional(),
         decisionGate: z.boolean().optional(),
@@ -1093,8 +1120,18 @@ export function createCrossmemServer(opts = {}) {
         if (typeof args.uiLang === 'string' && args.uiLang.trim()) uiPatch.lang = args.uiLang.trim().slice(0, 12);
         if (typeof args.starPromptDone === 'boolean') uiPatch.starPromptDone = args.starPromptDone;
         if (typeof args.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = args.lastSeenWhatsNewVersion.trim().slice(0, 24);
+        if (typeof args.autoUpdate === 'boolean') uiPatch.autoUpdate = args.autoUpdate;
+        if (args.updateChannel === 'stable' || args.updateChannel === 'beta') uiPatch.updateChannel = args.updateChannel;
         const saved = saveConfig({ ui: uiPatch });
-        return asAppResult({ ok: true, uiPrefs: saved.ui });
+        return asAppResult({ ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
+      }
+      if (args.action === 'check_update') {
+        const st = await checkCrossmemUpdate(current, { channel: args.updateChannel });
+        return asAppResult(st);
+      }
+      if (args.action === 'apply_update') {
+        const res = await applyCrossmemUpdate(current, { channel: args.updateChannel });
+        return asAppResult({ ...res, updateState: getCachedUpdateState(getCfg()) }, '', !res.ok);
       }
       if (args.action === 'config') {
         const isValidHttpUrl = (u) => {
@@ -1408,11 +1445,17 @@ export function createCrossmemServer(opts = {}) {
           detail: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
           briefLine: String(x.briefLine || x.title || '').slice(0, 200),
           text: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
+          origTokens: Number(x.origTokens || 0),
+          keepTokens: Number(x.keepTokens || 0),
+          briefTokens: Number(x.briefTokens || 0),
         }));
         const compiledObj = compileCompactInstructions(plan);
         const compiled = typeof compiledObj === 'string'
           ? compiledObj
           : String(compiledObj?.compactPrompt || compiledObj?.rendered || plan.compactPrompt || plan.rendered || '');
+        const handoffMarkdown = String(compiledObj?.handoffMarkdown || plan.handoffMarkdown || '');
+        const mcpRelayPrompt = String(compiledObj?.mcpRelayPrompt || '');
+        const stObj = compiledObj?.stats || {};
         return asAppResult({
           ok: true,
           mode: plan.usedLlm ? 'ai' : 'no_ai',
@@ -1420,16 +1463,23 @@ export function createCrossmemServer(opts = {}) {
           providerMode: plan.providerMode || cfg?.chronicle?.provider || 'off',
           providerError: plan.providerError || '',
           modelUsed: plan.modelUsed || plan.engine || '',
+          modelLabel: plan.modelLabel || plan.modelUsed || plan.engine || '',
+          headline: String(plan.headline || ''),
+          summaryHeadline: String(plan.headline || ''),
+          mediaItems: Array.isArray(plan.mediaItems) ? plan.mediaItems : [],
           window: plan.window || null,
-          beforeTokens: Number(compiledObj?.beforeTokens || plan.window?.estimatedWindowTokens || 0),
-          afterTokens: Number(compiledObj?.afterTokens || 0),
-          savedPct: Number(compiledObj?.savedPct || 0),
+          stats: stObj,
+          beforeTokens: Number(stObj.totalOrigTokens || plan.window?.totalOrigTokens || plan.window?.windowTextTokens || 0),
+          afterTokens: Number(stObj.afterTokens || 0),
+          savedPct: Number(stObj.savedPct || 0),
           summaryLine: plan.usedLlm
-            ? `AI (${plan.modelUsed || plan.engine || 'auto'}) · ${theses.length} theses`
+            ? `AI (${plan.modelLabel || plan.modelUsed || plan.engine || 'auto'}) · ${theses.length} theses`
             : 'Local telemetry only (connect AI or CLI)',
           theses,
           plan,
           compiled,
+          handoffMarkdown,
+          mcpRelayPrompt,
           agyCompactPrompt: String(compiledObj?.agyCompactPrompt || plan.agyCompactPrompt || ''),
         });
       }
