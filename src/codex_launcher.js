@@ -69,6 +69,8 @@ import {
   maybeAutoUpdateInBackground,
   readSessionContextUsage,
 } from './updater.js';
+import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
+import { readCodexLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -102,7 +104,8 @@ function listMaskedGeminiKeysSafe() {
 export function createCrossmemHostBridge(opts = {}) {
   const defaultHost = opts.hostSource === 'claude' || opts.hostSource === 'agy' ? opts.hostSource : 'codex';
   const dbPath = opts.dbPath || getPaths().dbPath;
-  const db = openDatabase(dbPath);
+  const ownsDb = !opts.db;
+  const db = opts.db || openDatabase(dbPath);
   let lastNativeSyncMs = 0;
   let lastQuickIndexMs = 0;
 
@@ -254,6 +257,10 @@ export function createCrossmemHostBridge(opts = {}) {
         maybeAutoUpdateInBackground(cfg);
         const activeSession = resolveActive(p.sessionUid || '', host);
         const contextUsage = readSessionContextUsage(db, cfg, activeSession);
+        const codexQuota = host === 'codex' ? readCodexLiveQuota(cfg) : null;
+        const activeBookmarks = activeSession?.sessionUid
+          ? listBookmarks(db, { sessionUid: activeSession.sessionUid })
+          : { ok: true, count: 0, items: [] };
         const recentSessions = db.prepare(`
           SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
                  s.turn_count, s.last_activity_at
@@ -268,6 +275,8 @@ export function createCrossmemHostBridge(opts = {}) {
           version: getCurrentCrossmemVersion(),
           hostSource: host,
           contextUsage,
+          quota: codexQuota,
+          bookmarksCount: Number(activeBookmarks?.count || 0),
           updateState: getCachedUpdateState(cfg),
           database: getDatabaseStats(db, dbPath),
           media: getMediaStats(db),
@@ -625,6 +634,35 @@ export function createCrossmemHostBridge(opts = {}) {
         return checkCrossmemUpdate(cfg, { channel: p.channel });
       }
 
+      case 'getBookmarks': {
+        const active = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
+        if (!sessUid) return { ok: true, sessionUid: '', count: 0, items: [] };
+        return listBookmarks(db, { sessionUid: sessUid, limit: p.limit || 100 });
+      }
+
+      case 'saveBookmark': {
+        const active = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
+        if (!sessUid) return { ok: false, error: 'No active chat to bookmark.' };
+        return saveBookmark(db, {
+          ...p,
+          sessionUid: sessUid,
+          source: p.source || host,
+          projectKey: p.projectKey || active?.projectKey || '',
+        });
+      }
+
+      case 'deleteBookmark': {
+        return deleteBookmark(db, p.id || '');
+      }
+
+      case 'getQuota': {
+        const src = String(p.source || host || 'codex').toLowerCase();
+        if (src === 'codex') return readCodexLiveQuota(cfg, { force: Boolean(p.force) });
+        return { ok: true, available: false, source: src, windows: [] };
+      }
+
       case 'applyUpdate': {
         const r = await applyCrossmemUpdate(cfg, { channel: p.channel });
         if (r?.applied && typeof opts.onUpdated === 'function') {
@@ -641,7 +679,9 @@ export function createCrossmemHostBridge(opts = {}) {
   return {
     handle,
     close() {
-      try { db.close(); } catch {}
+      if (ownsDb) {
+        try { db.close(); } catch {}
+      }
     },
   };
 }
@@ -795,6 +835,10 @@ export function buildInjectedTopbarBundle(hostSource = 'codex') {
     setupIde: (t) => callBridge('setupIde', { setupTarget: t }),
     reindex: () => callBridge('reindex', {}),
     saveUiPrefs: (d) => callBridge('saveUiPrefs', d),
+    getBookmarks: (d) => callBridge('getBookmarks', d),
+    saveBookmark: (d) => callBridge('saveBookmark', d),
+    deleteBookmark: (d) => callBridge('deleteBookmark', d),
+    getQuota: (d) => callBridge('getQuota', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
     openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
@@ -875,6 +919,8 @@ export async function attachCodexCdpTopbar(opts = {}) {
 
   const bridge = createCrossmemHostBridge({
     hostSource,
+    db: opts.db,
+    dbPath: opts.dbPath,
     onUpdated: () => {
       setTimeout(() => { void hotReloadIfBundleChanged(true); }, 300);
     },
@@ -996,7 +1042,7 @@ export async function attachCodexCdpTopbar(opts = {}) {
     bridge.close();
   }
 
-  return { ok: true, port, stop };
+  return { ok: true, port, stop, hotReload: () => hotReloadIfBundleChanged(true) };
 }
 
 /**

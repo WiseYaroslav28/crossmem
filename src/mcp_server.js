@@ -65,6 +65,7 @@ import {
 } from './cli_pool.js';
 import { readSessionTurns, searchMemory } from './search.js';
 import { readLiveCodexActiveRoute } from './hud.js';
+import { readCodexLiveQuota } from './quota.js';
 import {
   applyCrossmemUpdate,
   checkCrossmemUpdate,
@@ -480,9 +481,23 @@ export function createCrossmemServer(opts = {}) {
         indexReport = indexAllSources(db, cfg, { force: Boolean(args.force), sources: args.sources });
         lastSyncMs = Date.now();
       }
+      let coreDaemonLock = null;
+      try {
+        const lockFile = path.join(getPaths().locksDir, 'core-daemon.json');
+        if (fs.existsSync(lockFile)) {
+          const parsed = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+          if (parsed && parsed.pid) {
+            let alive = false;
+            try { process.kill(Number(parsed.pid), 0); alive = true; } catch {}
+            coreDaemonLock = { running: alive, pid: parsed.pid, port: parsed.port, version: parsed.version };
+          }
+        }
+      } catch {}
       const payload = {
         ok: true,
         version: CROSSMEM_VERSION,
+        coreDaemon: coreDaemonLock || { running: false, port: 39229 },
+        codexQuota: readCodexLiveQuota(cfg),
         database: getDatabaseStats(db, dbPath),
         media: getMediaStats(db),
         enabledSources: cfg.enabledSources,

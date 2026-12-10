@@ -155,6 +155,16 @@ export {
   launchCodexWithTopbar,
   probeCodexCdp,
 } from './codex_launcher.js';
+export { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
+export { readCodexLiveQuota } from './quota.js';
+export {
+  callCoreDaemonBridge,
+  DEFAULT_CORE_DAEMON_PORT,
+  ensureCoreDaemonRunning,
+  getCoreDaemonStatus,
+  startCrossmemCoreDaemon,
+  stopCoreDaemon,
+} from './core_daemon.js';
 export { createCrossmemServer, CROSSMEM_APP_MIME, CROSSMEM_APP_URI, CROSSMEM_VERSION, startStdioMcpServer } from './mcp_server.js';
 export { createWebUiServer, DEFAULT_WEBUI_PORT, startWebUiServer } from './webui.js';
 export { createHudServer, DEFAULT_HUD_PORT, getHudStatus, readLiveCodexActiveRoute, readLiveCodexThreads, readRolloutLastTokenUsage, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from './hud.js';

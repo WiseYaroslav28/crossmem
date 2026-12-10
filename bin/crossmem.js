@@ -17,7 +17,15 @@ import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolki
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension } from '../src/setup.js';
 import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, launchCodexWithTopbar } from '../src/codex_launcher.js';
-import { DEFAULT_WEBUI_PORT, startWebUiServer } from '../src/webui.js';
+import {
+  DEFAULT_CORE_DAEMON_PORT,
+  ensureCoreDaemonRunning,
+  getCoreDaemonStatus,
+  startCrossmemCoreDaemon,
+  stopCoreDaemon,
+} from '../src/core_daemon.js';
+import { readCodexLiveQuota } from '../src/quota.js';
+import { DEFAULT_WEBUI_PORT } from '../src/webui.js';
 import { DEFAULT_HUD_PORT, getHudStatus, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from '../src/hud.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -63,8 +71,9 @@ Usage:
   crossmem showcase [--workspace <name>] [--preset compact|balanced|deep]
   crossmem compact-prep [--session <uid>] [--workspace <name>] [--full] [--no-media-enrich] [--offline] [--json]
   crossmem media <scan|enrich|stats> [--sources agy,codex] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
-  crossmem ui [--port 39229]       Start local Web UI dashboard on 127.0.0.1
-  crossmem launch codex [--port 39235] [--restart] [--attach-only]   Zero-Patch 1-in-1 CrossMem Topbar in Codex header
+  crossmem ui [--port 39229]       Start unified CrossMem Core Daemon + Web UI on 127.0.0.1
+  crossmem daemon [start|run|status|stop] [--port 39229]  Manage single shared CrossMem Core Daemon
+  crossmem launch codex [--port 39235] [--restart] [--attach-only] [--standalone]  Zero-Patch 1-in-1 CrossMem Topbar in Codex header
   crossmem shortcut codex [--port 39235] [--dry-run]                 Create Desktop/Start Menu shortcut "Codex (CrossMem)"
   crossmem hud [on|off|status] [--pin] [--terminals] [--port 39230]   Floating Overlay HUD for Codex / Claude
   crossmem import-keys --from <path/to/byok-secrets.json> [--dry-run]
@@ -95,6 +104,37 @@ Usage:
     return;
   }
 
+  if (cmd === 'daemon') {
+    const sub = (args[1] && !args[1].startsWith('--') ? args[1] : 'start').toLowerCase();
+    const port = Number(getFlag('--port', String(DEFAULT_CORE_DAEMON_PORT)));
+    if (sub === 'status') {
+      const st = await getCoreDaemonStatus(port);
+      console.log(JSON.stringify(st, null, 2));
+      return;
+    }
+    if (sub === 'stop' || sub === 'off') {
+      const res = await stopCoreDaemon(port);
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === 'run') {
+      const started = await startCrossmemCoreDaemon({
+        port,
+        log: (m) => console.error(m),
+        onShutdown: () => process.exit(0),
+      });
+      console.log(JSON.stringify({ ok: true, mode: 'daemon-run', url: started.url, port: started.port, pid: started.pid }, null, 2));
+      const stop = () => { void started.shutdown(); };
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+      return;
+    }
+    const ensured = await ensureCoreDaemonRunning({ port, binScript: path.resolve(__filename) });
+    console.log(JSON.stringify(ensured, null, 2));
+    if (!ensured.ok) process.exitCode = 1;
+    return;
+  }
+
   if (cmd === 'launch') {
     const target = (args[1] && !args[1].startsWith('--') ? args[1] : 'codex').toLowerCase();
     if (target !== 'codex') {
@@ -103,8 +143,38 @@ Usage:
       return;
     }
     const port = Number(getFlag('--port', String(DEFAULT_CODEX_CDP_PORT)));
+    const daemonPort = Number(getFlag('--daemon-port', String(DEFAULT_CORE_DAEMON_PORT)));
     const restart = hasFlag('--restart');
     const attachOnly = hasFlag('--attach-only');
+    const standalone = hasFlag('--standalone');
+
+    // Unified single-daemon mode (default): delegate Codex launch/attach to the shared CrossMem Core Daemon
+    // so AntiGravity Features, Codex, Codex++, Claude, Bookmarks, Quota & Auto-Updater share ONE resident engine!
+    if (!standalone) {
+      const daemon = await ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+      if (daemon.ok) {
+        const endpoint = attachOnly ? '/api/codex/attach' : '/api/codex/launch';
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 35_000);
+        try {
+          const r = await fetch(`http://127.0.0.1:${daemon.port || daemonPort}${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ port, restart, attachOnly }),
+            signal: ctrl.signal,
+          });
+          clearTimeout(t);
+          const payload = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+          console.log(JSON.stringify({ ...payload, target: 'codex', managedBy: 'crossmem-core-daemon', daemonPort: daemon.port || daemonPort }, null, 2));
+          if (!payload.ok) process.exitCode = 1;
+          return;
+        } catch (err) {
+          clearTimeout(t);
+          console.error(`[CrossMem] Daemon delegation fallback: ${err?.message || err}`);
+        }
+      }
+    }
+
     const res = await launchCodexWithTopbar({
       port,
       restart,
@@ -118,7 +188,7 @@ Usage:
       process.exitCode = 1;
       return;
     }
-    console.log(JSON.stringify({ ok: true, target: 'codex', port: res.port, status: 'attached' }, null, 2));
+    console.log(JSON.stringify({ ok: true, target: 'codex', port: res.port, status: 'attached', managedBy: 'standalone' }, null, 2));
     process.on('SIGINT', () => { res.stop?.(); process.exit(0); });
     process.on('SIGTERM', () => { res.stop?.(); process.exit(0); });
     // Keep bridge alive until Codex exits
@@ -195,11 +265,18 @@ Usage:
 
   if (cmd === 'ui' || cmd === 'dashboard') {
     const port = Number(getFlag('--port', String(DEFAULT_WEBUI_PORT)));
-    const started = await startWebUiServer({ port, version: CROSSMEM_VERSION });
-    console.log(`CrossMem Web UI running locally at ${started.url} (127.0.0.1 only, press Ctrl+C to stop)`);
-    const stop = () => {
-      started.server.close(() => process.exit(0));
-    };
+    const existing = await getCoreDaemonStatus(port);
+    if (existing.running) {
+      console.log(`CrossMem Core Daemon + Web UI is already running at http://127.0.0.1:${port} (PID ${existing.pid})`);
+      return;
+    }
+    const started = await startCrossmemCoreDaemon({
+      port,
+      log: (m) => console.error(m),
+      onShutdown: () => process.exit(0),
+    });
+    console.log(`CrossMem Core Daemon + Web UI running locally at ${started.url} (127.0.0.1 only, press Ctrl+C to stop)`);
+    const stop = () => { void started.shutdown(); };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
     return;
@@ -223,9 +300,12 @@ Usage:
     }
 
     if (cmd === 'status') {
+      const daemon = await getCoreDaemonStatus(DEFAULT_CORE_DAEMON_PORT);
       console.log(JSON.stringify({
         ok: true,
         version: CROSSMEM_VERSION,
+        coreDaemon: daemon,
+        codexQuota: readCodexLiveQuota(cfg),
         database: getDatabaseStats(db, dbPath),
         media: getMediaStats(db),
         provider: getProviderStatus(cfg),

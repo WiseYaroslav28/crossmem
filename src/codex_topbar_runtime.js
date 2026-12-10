@@ -91,6 +91,38 @@
     .cm-chr.mode-rec .cm-dossier .cm-nib { stroke: #e2e8f0; }
     .cm-chr.mode-pause .cm-dossier .cm-nib { stroke: var(--cm-muted); }
 
+    .cm-bm {
+      appearance: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      min-width: 26px; height: 26px; padding: 0 7px; border-radius: 9999px;
+      border: 1px solid var(--cm-pill-bd);
+      background: var(--cm-pill-bg);
+      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
+      font: 700 11px/1 inherit; font-variant-numeric: tabular-nums;
+      transition: background .14s, border-color .14s, color .14s;
+    }
+    .cm-bm:hover { background: var(--cm-pill-hover); border-color: rgba(255,255,255,0.26); }
+    .cm-bm[aria-pressed="true"] {
+      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
+    }
+    .cm-bm.has-items svg { stroke: var(--cm-amber); }
+
+    .cm-quota {
+      appearance: none;
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 26px; padding: 0 8px 0 6px; border-radius: 9999px;
+      border: 1px solid var(--cm-pill-bd);
+      background: var(--cm-ctx-bg);
+      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
+      font: 600 11px/1 inherit; font-variant-numeric: tabular-nums;
+      transition: background .14s, border-color .14s, color .14s;
+    }
+    .cm-quota:hover { border-color: rgba(255,255,255,0.28); }
+    .cm-quota[aria-pressed="true"] { border-color: var(--cm-emerald-bd); background: var(--cm-emerald-bg); }
+    .cm-quota.lvl-warn { border-color: rgba(251, 191, 36, 0.48); color: var(--cm-amber); }
+    .cm-quota.lvl-crit { border-color: rgba(248, 113, 113, 0.56); color: var(--cm-danger); }
+    .cm-quota.hidden { display: none; }
+
     .cm-ctx {
       appearance: none;
       display: inline-flex; align-items: center; gap: 6px;
@@ -245,6 +277,79 @@
       background: rgba(148, 163, 184, 0.16); color: #94a3b8;
     }
     .cm-lopt.active .cm-lcode { background: rgba(52, 211, 153, 0.24); color: #34d399; }
+
+    /* Dedicated Bookmarks & Quota floating popovers */
+    .cm-subpop {
+      position: fixed;
+      pointer-events: auto;
+      width: min(390px, calc(100vw - 24px));
+      max-height: min(520px, calc(100vh - 68px));
+      overflow-y: auto;
+      padding: 12px 13px;
+      border-radius: 13px;
+      border: 1px solid rgba(160, 174, 192, 0.24);
+      background: #14161c;
+      color: #eef2f6;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.56);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 2147483603;
+    }
+    :host([data-theme="light"]) .cm-subpop {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(15, 23, 42, 0.16);
+      box-shadow: 0 14px 40px rgba(15, 23, 42, 0.20);
+    }
+    .cm-subpop.open { display: flex; animation: cm-pop-in .14s cubic-bezier(.16,1,.3,1); }
+    .cm-sp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .cm-sp-title { font-size: 13.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+    .cm-sp-badge {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.36); color: #34d399;
+    }
+    .cm-sp-muted { font-size: 11.5px; color: #94a3b8; line-height: 1.4; }
+    .cm-bm-add { display: flex; gap: 6px; align-items: center; }
+    .cm-bm-inp {
+      flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 9px; border-radius: 8px;
+      border: 1px solid rgba(160, 174, 192, 0.22); background: rgba(255,255,255,0.04);
+      color: inherit; font: 500 12px/1 inherit; outline: none;
+    }
+    .cm-bm-inp:focus { border-color: rgba(52, 211, 153, 0.55); }
+    .cm-bm-btn {
+      appearance: none; height: 30px; padding: 0 11px; border-radius: 8px;
+      border: 1px solid rgba(52, 211, 153, 0.48); background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7; font: 600 11.5px/1 inherit; cursor: pointer; white-space: nowrap;
+    }
+    .cm-bm-btn:hover { background: rgba(16, 185, 129, 0.28); }
+    .cm-bm-list { display: flex; flex-direction: column; gap: 6px; }
+    .cm-bm-item {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 9px;
+      border: 1px solid rgba(160, 174, 192, 0.16); background: rgba(255,255,255,0.025);
+      cursor: pointer; transition: border-color .13s, background .13s;
+    }
+    .cm-bm-item:hover { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.06); }
+    .cm-bm-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .cm-bm-note { font-size: 12px; font-weight: 600; color: inherit; }
+    .cm-bm-snip { font-size: 11.2px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .cm-bm-del {
+      appearance: none; border: 0; background: transparent; color: #94a3b8;
+      width: 22px; height: 22px; border-radius: 6px; cursor: pointer; flex-shrink: 0;
+      font-size: 14px; line-height: 1;
+    }
+    .cm-bm-del:hover { color: #f87171; background: rgba(248, 113, 113, 0.14); }
+    .cm-q-row {
+      display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; border-radius: 9px;
+      border: 1px solid rgba(160, 174, 192, 0.16); background: rgba(255,255,255,0.025);
+    }
+    .cm-q-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+    .cm-q-bar { width: 100%; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.2); overflow: hidden; }
+    .cm-q-fill { height: 100%; border-radius: 999px; background: #34d399; transition: width .25s ease; }
+    .cm-q-fill.sky { background: #38bdf8; }
+    .cm-q-fill.warn { background: #fbbf24; }
+    .cm-q-fill.crit { background: #f87171; }
   `;
 
   function createSvg(kind) {
@@ -277,8 +382,119 @@
       nib.setAttribute('class', 'cm-nib');
       nib.setAttribute('d', 'M18.5 2.5a2.1 2.1 0 0 1 3 3L14 13l-4 1 1-4 7.5-7.5z');
       svg.append(p1, p2, p3, nib);
+    } else if (kind === 'bookmark') {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z');
+      svg.append(p);
     }
     return svg;
+  }
+
+  function createQuotaRingSvg(outerRemPct, innerRemPct = null) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.style.flexShrink = '0';
+    svg.style.transform = 'rotate(-90deg)';
+    const mkCircle = (r, sw, stroke, dashArray, dashOffset, opacity = '1') => {
+      const c = document.createElementNS(ns, 'circle');
+      c.setAttribute('cx', '10'); c.setAttribute('cy', '10'); c.setAttribute('r', String(r));
+      c.setAttribute('fill', 'none'); c.setAttribute('stroke', stroke);
+      c.setAttribute('stroke-width', String(sw)); c.setAttribute('stroke-linecap', 'round');
+      if (dashArray) c.setAttribute('stroke-dasharray', dashArray);
+      if (dashOffset !== null) c.setAttribute('stroke-dashoffset', String(dashOffset));
+      if (opacity !== '1') c.setAttribute('opacity', opacity);
+      return c;
+    };
+    const colorFor = (rem, def) => (rem <= 15 ? '#f87171' : (rem <= 35 ? '#fbbf24' : def));
+    const r1 = 7.6;
+    const c1 = 2 * Math.PI * r1;
+    const p1 = Math.max(0, Math.min(100, Number(outerRemPct || 0)));
+    svg.append(
+      mkCircle(r1, 2.2, 'rgba(148,163,184,0.24)', null, null),
+      mkCircle(r1, 2.2, colorFor(p1, '#34d399'), `${c1}`, c1 * (1 - p1 / 100)),
+    );
+    if (innerRemPct !== null && innerRemPct !== undefined) {
+      const r2 = 4.4;
+      const c2 = 2 * Math.PI * r2;
+      const p2 = Math.max(0, Math.min(100, Number(innerRemPct || 0)));
+      svg.append(
+        mkCircle(r2, 2.0, 'rgba(148,163,184,0.20)', null, null),
+        mkCircle(r2, 2.0, colorFor(p2, '#38bdf8'), `${c2}`, c2 * (1 - p2 / 100)),
+      );
+    }
+    return svg;
+  }
+
+  function findVisibleCodexMessages() {
+    const selectors = [
+      '.thread-scroll-container [data-message-author-role]',
+      '.thread-scroll-container article',
+      '.thread-scroll-container [data-local-conversation-item-target-ids]',
+    ];
+    for (const sel of selectors) {
+      const list = [...document.querySelectorAll(sel)].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.height > 16 && (el.textContent || '').trim().length > 4;
+      });
+      if (list.length) return list;
+    }
+    return [];
+  }
+
+  function captureActiveViewportMessage() {
+    const msgs = findVisibleCodexMessages();
+    if (!msgs.length) return null;
+    const midY = (window.innerHeight || 800) * 0.45;
+    let best = msgs[msgs.length - 1];
+    let bestIdx = msgs.length - 1;
+    let bestDist = Infinity;
+    msgs.forEach((el, idx) => {
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 40 || r.top > (window.innerHeight || 800)) return;
+      const d = Math.abs((r.top + r.bottom) / 2 - midY);
+      if (d < bestDist) { bestDist = d; best = el; bestIdx = idx; }
+    });
+    const text = (best.innerText || best.textContent || '').replace(/\s+/g, ' ').trim();
+    const roleAttr = String(best.getAttribute?.('data-message-author-role') || '').toLowerCase();
+    return {
+      turnIndex: bestIdx,
+      role: roleAttr === 'user' ? 'user' : 'assistant',
+      anchorText: text.slice(0, 260),
+    };
+  }
+
+  function scrollToCodexBookmark(item) {
+    const msgs = findVisibleCodexMessages();
+    if (!msgs.length) return false;
+    const needle = String(item?.anchorText || '').replace(/\s+/g, ' ').trim().slice(0, 72).toLowerCase();
+    let target = null;
+    if (needle) {
+      target = msgs.find((el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').toLowerCase().includes(needle));
+    }
+    if (!target && Number.isInteger(item?.turnIndex) && item.turnIndex >= 0 && item.turnIndex < msgs.length) {
+      target = msgs[item.turnIndex];
+    }
+    if (!target) return false;
+    try {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const prevOutline = target.style.outline;
+      const prevRadius = target.style.borderRadius;
+      const prevTrans = target.style.transition;
+      target.style.transition = 'outline-color .25s ease';
+      target.style.outline = '2px solid rgba(52, 211, 153, 0.85)';
+      target.style.borderRadius = '10px';
+      setTimeout(() => {
+        target.style.outline = prevOutline;
+        target.style.borderRadius = prevRadius;
+        target.style.transition = prevTrans;
+      }, 1800);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function detectCodexTheme() {
@@ -377,9 +593,13 @@
     // and auto-sync CrossMem language with Codex's active UI locale (manual override remains in `i -> Info`).
     const showLangPill = Boolean(opts.showLangPill);
     let popoverOpen = false;
+    let activeSubPop = ''; // '' | 'bookmarks' | 'quota'
     let langMenuOpen = false;
     let lastNativeLocale = '';
     let activeAnchorEl = null;
+    let liveBookmarks = [];
+    let liveBookmarksLoaded = false;
+    let liveQuota = null;
     let lastSnap = {
       view: 'chronicle',
       lang: 'en',
@@ -428,6 +648,14 @@
     chrCountEl.textContent = '0';
     btnChr.append(createSvg('dossier'), chrCountEl);
 
+    const btnBm = document.createElement('button');
+    btnBm.type = 'button';
+    btnBm.className = 'cm-bm';
+    btnBm.setAttribute('data-cm-btn', 'bookmarks');
+    const bmCountEl = document.createElement('span');
+    bmCountEl.style.display = 'none';
+    btnBm.append(createSvg('bookmark'), bmCountEl);
+
     const btnCtx = document.createElement('button');
     btnCtx.type = 'button';
     btnCtx.className = 'cm-ctx';
@@ -441,6 +669,16 @@
     const ctxPctEl = document.createElement('span');
     ctxPctEl.textContent = '0%';
     btnCtx.append(ctxTrack, ctxPctEl);
+
+    const btnQuota = document.createElement('button');
+    btnQuota.type = 'button';
+    btnQuota.className = 'cm-quota hidden';
+    btnQuota.setAttribute('data-cm-btn', 'quota');
+    const quotaRingSlot = document.createElement('span');
+    quotaRingSlot.style.cssText = 'display:inline-flex;align-items:center;';
+    const quotaPctEl = document.createElement('span');
+    quotaPctEl.textContent = '';
+    btnQuota.append(quotaRingSlot, quotaPctEl);
 
     const btnInfo = document.createElement('button');
     btnInfo.type = 'button';
@@ -473,13 +711,13 @@
     sep.setAttribute('aria-hidden', 'true');
 
     if (showLangPill) {
-      strip.append(btnSearch, btnChr, btnCtx, btnInfo, langBox, sep);
+      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnQuota, btnInfo, langBox, sep);
     } else {
-      strip.append(btnSearch, btnChr, btnCtx, btnInfo, sep);
+      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnQuota, btnInfo, sep);
     }
     barShadow.append(barStyle, strip);
 
-    // 2. Build Overlay Shadow Host (Floating Popover + Unclipped 12-Lang Dropdown)
+    // 2. Build Overlay Shadow Host (Floating Popover + Bookmarks/Quota Sub-popovers + 12-Lang Dropdown)
     const popHost = document.createElement('div');
     popHost.id = 'crossmem-codex-popover-host';
     popHost.setAttribute('data-crossmem-popover', '1');
@@ -495,11 +733,15 @@
     popInner.className = 'cm-pop-inner';
     popCard.appendChild(popInner);
 
+    const subPop = document.createElement('div');
+    subPop.className = 'cm-subpop';
+    subPop.setAttribute('role', 'dialog');
+
     const langPop = document.createElement('div');
     langPop.className = 'cm-lang-pop';
     langPop.setAttribute('role', 'menu');
 
-    popShadow.append(popShellStyle, popCard, langPop);
+    popShadow.append(popShellStyle, popCard, subPop, langPop);
 
     function syncTheme() {
       const th = detectCodexTheme();
@@ -570,6 +812,15 @@
       btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
       chrCountEl.textContent = String(s.focusCount || 0);
 
+      const isRu = s.lang === 'ru' || s.lang === 'uk';
+      const bmCnt = liveBookmarksLoaded ? liveBookmarks.length : Number(controller.state?.overview?.bookmarksCount || 0);
+      btnBm.className = 'cm-bm' + (bmCnt > 0 ? ' has-items' : '');
+      btnBm.title = isRu ? `Закладки чата (${bmCnt})` : `Chat Bookmarks (${bmCnt})`;
+      btnBm.setAttribute('aria-label', btnBm.title);
+      btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
+      bmCountEl.textContent = bmCnt > 0 ? String(bmCnt) : '';
+      bmCountEl.style.display = bmCnt > 0 ? 'inline' : 'none';
+
       const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
       const lvl = pct >= 82 ? ' lvl-crit' : (pct >= 65 ? ' lvl-warn' : '');
       btnCtx.className = 'cm-ctx' + lvl;
@@ -578,6 +829,25 @@
       btnCtx.setAttribute('aria-pressed', String(popoverOpen && s.view === 'compact'));
       ctxFill.style.width = `${pct > 0 ? Math.max(8, pct) : 6}%`;
       ctxPctEl.textContent = `${pct}%`;
+
+      // Live Codex Quota pill (5h / 1w) from local rollout rate_limits (0 OpenAI API calls!)
+      const q = liveQuota || controller.state?.overview?.quota || null;
+      if (q && q.available && Array.isArray(q.windows) && q.windows.length > 0) {
+        const wOuter = q.weekly || q.primary || q.windows[0];
+        const wInner = (q.fiveHour && q.weekly) ? q.fiveHour : (q.windows.length > 1 ? q.windows[1] : null);
+        const minRem = Math.min(...q.windows.map((w) => Number(w.remainingPercent ?? 100)));
+        const qLvl = minRem <= 15 ? ' lvl-crit' : (minRem <= 35 ? ' lvl-warn' : '');
+        btnQuota.className = 'cm-quota' + qLvl;
+        btnQuota.setAttribute('aria-pressed', String(activeSubPop === 'quota'));
+        quotaRingSlot.innerHTML = '';
+        quotaRingSlot.appendChild(createQuotaRingSvg(wOuter.remainingPercent, wInner ? wInner.remainingPercent : null));
+        quotaPctEl.textContent = `${wOuter.remainingPercent}%`;
+        const parts = q.windows.map((w) => `${w.shortLabel}: ${w.remainingPercent}%${w.resetsIn ? ` (${w.resetsIn})` : ''}`);
+        btnQuota.title = (isRu ? 'Квота Codex · ' : 'Codex Quota · ') + parts.join(' · ');
+        btnQuota.setAttribute('aria-label', btnQuota.title);
+      } else {
+        btnQuota.className = 'cm-quota hidden';
+      }
 
       btnInfo.className = 'cm-info' + (s.hasUpdate ? ' has-upd' : '');
       btnInfo.title = lbl.navSettings || 'Settings & Info';
@@ -594,15 +864,228 @@
       if (langMenuOpen) renderLangDropdown();
     }
 
+    function closeSubPop() {
+      activeSubPop = '';
+      subPop.classList.remove('open');
+      updateHeaderButtons();
+    }
+
     function closePopover() {
       popoverOpen = false;
       popCard.classList.remove('open');
+      closeSubPop();
+      updateHeaderButtons();
+    }
+
+    async function refreshBookmarks() {
+      if (typeof adapter.getBookmarks !== 'function') return;
+      const sid = controller.state?.sessionUid || '';
+      if (!sid) { liveBookmarks = []; updateHeaderButtons(); return; }
+      try {
+        const res = await adapter.getBookmarks({ sessionUid: sid });
+        liveBookmarks = Array.isArray(res?.items) ? res.items : [];
+        liveBookmarksLoaded = true;
+      } catch {
+        liveBookmarks = [];
+      }
+      updateHeaderButtons();
+      if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
+    }
+
+    async function refreshQuota(force = false) {
+      if (typeof adapter.getQuota !== 'function') return;
+      try {
+        const res = await adapter.getQuota({ source: hostSource, force });
+        if (res && res.available) liveQuota = res;
+      } catch {}
+      updateHeaderButtons();
+      if (activeSubPop === 'quota') renderQuotaSubPop();
+    }
+
+    function renderBookmarksSubPop() {
+      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      const sid = controller.state?.sessionUid || '';
+      subPop.innerHTML = '';
+      const head = document.createElement('div');
+      head.className = 'cm-sp-head';
+      const title = document.createElement('div');
+      title.className = 'cm-sp-title';
+      title.append(createSvg('bookmark'), document.createTextNode(isRu ? 'Закладки чата' : 'Chat Bookmarks'));
+      const badge = document.createElement('span');
+      badge.className = 'cm-sp-badge';
+      badge.textContent = String(liveBookmarks.length);
+      head.append(title, badge);
+      subPop.appendChild(head);
+
+      if (!sid) {
+        const empty = document.createElement('div');
+        empty.className = 'cm-sp-muted';
+        empty.textContent = isRu
+          ? 'Откройте диалог с сообщениями, чтобы сохранять закладки.'
+          : 'Open a chat with messages to save bookmarks.';
+        subPop.appendChild(empty);
+        return;
+      }
+
+      const addRow = document.createElement('div');
+      addRow.className = 'cm-bm-add';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'cm-bm-inp';
+      inp.placeholder = isRu ? 'Заметка к текущему сообщению (необяз.)...' : 'Optional label for current message...';
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'cm-bm-btn';
+      addBtn.textContent = isRu ? '+ Закладка' : '+ Bookmark';
+      const doSave = async () => {
+        const cap = captureActiveViewportMessage();
+        const anchor = cap?.anchorText || (isRu ? 'Позиция в чате' : 'Chat position');
+        await adapter.saveBookmark({
+          sessionUid: sid,
+          source: hostSource,
+          projectKey: controller.state?.projectKey || '',
+          turnIndex: cap ? cap.turnIndex : -1,
+          role: cap ? cap.role : 'assistant',
+          anchorText: anchor,
+          note: inp.value.trim(),
+        });
+        inp.value = '';
+        await refreshBookmarks();
+      };
+      addBtn.addEventListener('click', (e) => { e.stopPropagation(); void doSave(); });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void doSave(); } });
+      addRow.append(inp, addBtn);
+      subPop.appendChild(addRow);
+
+      if (!liveBookmarks.length) {
+        const hint = document.createElement('div');
+        hint.className = 'cm-sp-muted';
+        hint.textContent = isRu
+          ? 'Закладок в этом чате пока нет. Прокрутите к нужному ответу и нажмите «+ Закладка» — они сохранятся в общей базе CrossMem.'
+          : 'No bookmarks in this chat yet. Scroll to any message and click "+ Bookmark" — stored in shared CrossMem DB.';
+        subPop.appendChild(hint);
+        return;
+      }
+
+      const list = document.createElement('div');
+      list.className = 'cm-bm-list';
+      for (const bm of liveBookmarks) {
+        const row = document.createElement('div');
+        row.className = 'cm-bm-item';
+        const body = document.createElement('div');
+        body.className = 'cm-bm-body';
+        if (bm.note) {
+          const n = document.createElement('div');
+          n.className = 'cm-bm-note';
+          n.textContent = bm.note;
+          body.appendChild(n);
+        }
+        const sn = document.createElement('div');
+        sn.className = 'cm-bm-snip';
+        sn.textContent = bm.anchorText || `#${bm.turnIndex + 1}`;
+        body.appendChild(sn);
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          scrollToCodexBookmark(bm);
+          closeSubPop();
+        });
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'cm-bm-del';
+        del.title = isRu ? 'Удалить закладку' : 'Delete bookmark';
+        del.textContent = '×';
+        del.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await adapter.deleteBookmark({ id: bm.id });
+          await refreshBookmarks();
+        });
+        row.append(body, del);
+        list.appendChild(row);
+      }
+      subPop.appendChild(list);
+    }
+
+    function renderQuotaSubPop() {
+      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      const q = liveQuota || controller.state?.overview?.quota || null;
+      subPop.innerHTML = '';
+      const head = document.createElement('div');
+      head.className = 'cm-sp-head';
+      const title = document.createElement('div');
+      title.className = 'cm-sp-title';
+      title.textContent = isRu ? 'Лимиты Codex' : 'Codex Rate Limits';
+      const badge = document.createElement('span');
+      badge.className = 'cm-sp-badge';
+      badge.textContent = (q?.planType || 'codex').toUpperCase();
+      head.append(title, badge);
+      subPop.appendChild(head);
+
+      const wins = Array.isArray(q?.windows) ? q.windows : [];
+      for (const w of wins) {
+        const card = document.createElement('div');
+        card.className = 'cm-q-row';
+        const top = document.createElement('div');
+        top.className = 'cm-q-top';
+        const name = w.kind === '5h'
+          ? (isRu ? '5-часовой лимит (5h)' : '5-hour window (5h)')
+          : (w.kind === '1w' ? (isRu ? 'Недельный лимит (1w)' : 'Weekly limit (1w)') : `${w.shortLabel}`);
+        const leftLbl = document.createElement('span');
+        leftLbl.textContent = name;
+        const pctLbl = document.createElement('span');
+        pctLbl.textContent = isRu ? `Осталось ${w.remainingPercent}%` : `${w.remainingPercent}% left`;
+        top.append(leftLbl, pctLbl);
+
+        const bar = document.createElement('div');
+        bar.className = 'cm-q-bar';
+        const fill = document.createElement('div');
+        const fillCls = w.remainingPercent <= 15 ? ' crit' : (w.remainingPercent <= 35 ? ' warn' : (w.kind === '5h' ? ' sky' : ''));
+        fill.className = 'cm-q-fill' + fillCls;
+        fill.style.width = `${Math.max(4, w.remainingPercent)}%`;
+        bar.appendChild(fill);
+
+        const meta = document.createElement('div');
+        meta.className = 'cm-sp-muted';
+        meta.textContent = (isRu ? `Использовано ${w.usedPercent}%` : `Used ${w.usedPercent}%`)
+          + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn}` : ` · resets in ${w.resetsIn}`) : '');
+        card.append(top, bar, meta);
+        subPop.appendChild(card);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'cm-sp-muted';
+      foot.textContent = isRu
+        ? 'Данные читаются локально из логов Codex (0 лишних запросов к OpenAI).'
+        : 'Read locally from Codex session telemetry (0 extra requests to OpenAI).';
+      subPop.appendChild(foot);
+    }
+
+    function toggleSubPop(kind, anchorEl) {
+      langMenuOpen = false;
+      langPop.classList.remove('open');
+      if (popoverOpen) { popoverOpen = false; popCard.classList.remove('open'); }
+      if (activeSubPop === kind) {
+        closeSubPop();
+        return;
+      }
+      activeSubPop = kind;
+      activeAnchorEl = anchorEl || strip;
+      syncTheme();
+      if (kind === 'bookmarks') {
+        renderBookmarksSubPop();
+        void refreshBookmarks();
+      } else if (kind === 'quota') {
+        renderQuotaSubPop();
+        void refreshQuota(true);
+      }
+      positionCard(activeAnchorEl, subPop, 390);
+      subPop.classList.add('open');
       updateHeaderButtons();
     }
 
     function openOrToggleView(view, anchorEl) {
       langMenuOpen = false;
       langPop.classList.remove('open');
+      if (activeSubPop) closeSubPop();
       if (popoverOpen && lastSnap.view === view) {
         closePopover();
         return;
@@ -632,7 +1115,9 @@
 
     btnSearch.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('search', btnSearch); });
     btnChr.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('chronicle', btnChr); });
+    btnBm.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('bookmarks', btnBm); });
     btnCtx.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('compact', btnCtx); });
+    btnQuota.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('quota', btnQuota); });
     btnInfo.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('settings', btnInfo); });
     btnEn.addEventListener('click', (e) => { e.stopPropagation(); langMenuOpen = false; langPop.classList.remove('open'); controller.setLang('en'); });
     btnSec.addEventListener('click', (e) => {
@@ -661,7 +1146,7 @@
       const insideBar = path.includes(barHost);
       const insidePop = path.includes(popHost);
       if (!insideBar && !insidePop) {
-        if (popoverOpen) closePopover();
+        if (popoverOpen || activeSubPop) closePopover();
         if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
       } else if (!path.includes(langBox) && !path.includes(langPop) && langMenuOpen) {
         langMenuOpen = false;
@@ -672,11 +1157,13 @@
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
+        else if (activeSubPop) closeSubPop();
         else if (popoverOpen) closePopover();
       }
     };
     const onResize = () => {
       if (popoverOpen) positionCard(activeAnchorEl || strip, popCard, 560);
+      if (activeSubPop) positionCard(activeAnchorEl || strip, subPop, 390);
       if (langMenuOpen) positionCard(langBox, langPop, 224);
     };
     document.addEventListener('click', onDocClick, true);
@@ -737,11 +1224,14 @@
       const parsed = parseLiveCodexPathname(curPath);
       if (parsed.isNewEmptyChat) {
         controller.setContext({ sessionUid: '', hostSource });
+        liveBookmarks = [];
       } else if (parsed.threadId) {
         controller.setContext({ sessionUid: `${hostSource}:${parsed.threadId}`, hostSource });
+        void refreshBookmarks();
       } else {
         void controller.loadOverview(true);
       }
+      void refreshQuota(false);
     };
     const routeTimer = setInterval(() => {
       if (!managedSlots && !barHost.isConnected) ensureMountedInHeader();
@@ -749,6 +1239,7 @@
       syncNativeLocale();
       syncLiveRoute(false);
     }, 650);
+    const quotaPollTimer = setInterval(() => { void refreshQuota(false); }, 30_000);
     window.addEventListener('popstate', () => syncLiveRoute(true));
 
     // Initial data load (deferred 1 tick so synchronous mount returns immediately!)
@@ -756,6 +1247,8 @@
     const initTimer = setTimeout(() => {
       void controller.init(null).then(() => {
         syncNativeLocale();
+        void refreshQuota(false);
+        void refreshBookmarks();
         if (initRoute.threadId || initRoute.isNewEmptyChat) syncLiveRoute(true);
       });
     }, 60);
@@ -763,6 +1256,7 @@
     const cleanup = () => {
       clearTimeout(initTimer);
       clearInterval(routeTimer);
+      clearInterval(quotaPollTimer);
       try { mutObs?.disconnect(); } catch {}
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);

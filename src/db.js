@@ -192,6 +192,21 @@ CREATE TABLE IF NOT EXISTS media_index (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_media_proj ON media_index(project_key, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+  id TEXT PRIMARY KEY,
+  session_uid TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'codex',
+  project_key TEXT NOT NULL DEFAULT '',
+  turn_index INTEGER NOT NULL DEFAULT -1,
+  role TEXT NOT NULL DEFAULT 'assistant',
+  anchor_text TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_session ON bookmarks(session_uid, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_source ON bookmarks(source, updated_at DESC);
 `;
 
 export function openDatabase(customDbPath) {

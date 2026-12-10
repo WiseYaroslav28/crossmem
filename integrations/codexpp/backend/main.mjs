@@ -30,20 +30,58 @@ function resolveCrossmemDir() {
 
 export default async function initCrossmemCodexPlusBackend(ctx = {}) {
   const cmDir = resolveCrossmemDir();
-  if (!cmDir) {
-    return {
-      dispatch: async () => ({
-        ok: false,
-        error: 'CrossMem installation not found. Re-run `crossmem setup --codexpp`.',
-      }),
-    };
+  const daemonPort = Number(process.env.CROSSMEM_DAEMON_PORT || 39229);
+  let daemonProbe = { checkedAt: 0, alive: false };
+
+  async function probeDaemonFast() {
+    const now = Date.now();
+    if (now - daemonProbe.checkedAt < 15_000) return daemonProbe.alive;
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 700);
+      const r = await fetch(`http://127.0.0.1:${daemonPort}/api/daemon/health`, { signal: ctrl.signal });
+      clearTimeout(t);
+      const data = r.ok ? await r.json().catch(() => null) : null;
+      daemonProbe = { checkedAt: now, alive: Boolean(data?.ok && data?.daemon === 'crossmem-core') };
+    } catch {
+      daemonProbe = { checkedAt: now, alive: false };
+    }
+    return daemonProbe.alive;
   }
-  const modUrl = pathToFileURL(path.join(cmDir, 'src', 'codex_launcher.js')).href;
-  const mod = await import(modUrl);
+
+  async function callCoreDaemon(method, params, hostSource) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 25_000);
+    try {
+      const r = await fetch(`http://127.0.0.1:${daemonPort}/api/bridge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method, params: params || {}, hostSource: hostSource || 'codex' }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      if (!r.ok) {
+        daemonProbe = { checkedAt: Date.now(), alive: false };
+        return null;
+      }
+      return await r.json();
+    } catch {
+      clearTimeout(t);
+      daemonProbe = { checkedAt: Date.now(), alive: false };
+      return null;
+    }
+  }
+
+  let localMod = null;
   const bridges = new Map();
-  const getBridge = (hostSource = 'codex') => {
+  const getLocalBridge = async (hostSource = 'codex') => {
+    if (!localMod) {
+      if (!cmDir) return null;
+      const modUrl = pathToFileURL(path.join(cmDir, 'src', 'codex_launcher.js')).href;
+      localMod = await import(modUrl);
+    }
     const k = hostSource === 'claude' ? 'claude' : 'codex';
-    if (!bridges.has(k)) bridges.set(k, mod.createCrossmemHostBridge({ hostSource: k }));
+    if (!bridges.has(k)) bridges.set(k, localMod.createCrossmemHostBridge({ hostSource: k }));
     return bridges.get(k);
   };
 
@@ -59,8 +97,21 @@ export default async function initCrossmemCodexPlusBackend(ctx = {}) {
   return {
     async dispatch({ method, params, hostSource } = {}) {
       try {
-        const b = getBridge(hostSource || 'codex');
-        return await b.handle(String(method || ''), params || {});
+        const rpcMethod = String(method || '');
+        const host = hostSource || 'codex';
+        // Prefer the unified CrossMem Core Daemon (127.0.0.1:39229) when running so all IDEs share 1 engine!
+        if (await probeDaemonFast()) {
+          const viaDaemon = await callCoreDaemon(rpcMethod, params, host);
+          if (viaDaemon && typeof viaDaemon === 'object') return viaDaemon;
+        }
+        const b = await getLocalBridge(host);
+        if (!b) {
+          return {
+            ok: false,
+            error: 'CrossMem installation not found. Re-run `crossmem setup --codexpp`.',
+          };
+        }
+        return await b.handle(rpcMethod, params || {});
       } catch (err) {
         return { ok: false, error: String(err?.message || err) };
       }

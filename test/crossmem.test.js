@@ -5377,3 +5377,191 @@ test('v1.7.0-beta.12: Zero-Patch Codex Topbar bundle, Host Bridge firewall & Cod
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.14: Unified CrossMem Core Daemon, cross-IDE Bookmarks CRUD & live Codex 5h/1w Quota', async () => {
+  const vm = await import('node:vm');
+  const { openDatabase } = await import('../src/db.js');
+  const { listBookmarks, saveBookmark, deleteBookmark } = await import('../src/bookmarks.js');
+  const { readCodexLiveQuota } = await import('../src/quota.js');
+  const { startCrossmemCoreDaemon, getCoreDaemonStatus, callCoreDaemonBridge } = await import('../src/core_daemon.js');
+  const { buildInjectedTopbarBundle } = await import('../src/codex_launcher.js');
+
+  const tmp = makeTmpDir('crossmem-v17b14-core-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const dbPath = path.join(tmp, 'memory.db');
+
+  try {
+    // 1. Cross-IDE Bookmarks CRUD + deduplication
+    const db = openDatabase(dbPath);
+    try {
+      const b1 = saveBookmark(db, {
+        sessionUid: 'codex:sess-1',
+        source: 'codex',
+        projectKey: 'proj-a',
+        turnIndex: 4,
+        role: 'assistant',
+        anchorText: 'Implemented unified Core Daemon on 127.0.0.1:39229',
+        note: 'Core architecture',
+      });
+      assert.equal(b1.ok, true);
+      assert.equal(b1.created, true);
+
+      // Deduplicating update on same (sessionUid, turnIndex)
+      const b1Dup = saveBookmark(db, {
+        sessionUid: 'codex:sess-1',
+        source: 'codex',
+        turnIndex: 4,
+        anchorText: 'Implemented unified Core Daemon on 127.0.0.1:39229',
+        note: 'Core architecture (updated)',
+      });
+      assert.equal(b1Dup.ok, true);
+      assert.equal(b1Dup.updated, true);
+      assert.equal(b1Dup.item.id, b1.item.id);
+      assert.equal(b1Dup.item.note, 'Core architecture (updated)');
+
+      const b2 = saveBookmark(db, {
+        sessionUid: 'agy:conv-9',
+        source: 'agy',
+        anchorText: 'AntiGravity mirrored bookmark',
+        note: 'Keep',
+      });
+      assert.equal(b2.ok, true);
+
+      const onlyCodex = listBookmarks(db, { source: 'codex' });
+      assert.equal(onlyCodex.count, 1);
+      assert.equal(onlyCodex.items[0].sessionUid, 'codex:sess-1');
+
+      const allBms = listBookmarks(db, {});
+      assert.equal(allBms.count, 2);
+
+      const del = deleteBookmark(db, b2.item.id);
+      assert.equal(del.ok, true);
+      assert.equal(del.deleted, true);
+      assert.equal(listBookmarks(db, {}).count, 1);
+    } finally {
+      db.close();
+    }
+
+    // 2. Live Codex Quota reader: 1-window (prolite 1w) AND 2-window (plus 5h + 1w)
+    const futureSec = Math.floor(Date.now() / 1000) + 7200;
+    const futureWeekSec = Math.floor(Date.now() / 1000) + 4 * 86400;
+    const fakeCodex1 = path.join(tmp, 'codex-prolite');
+    const sessDir1 = path.join(fakeCodex1, 'sessions', '2026', '12', '10');
+    fs.mkdirSync(sessDir1, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessDir1, 'rollout-prolite.jsonl'),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          rate_limits: {
+            limit_id: 'codex',
+            plan_type: 'prolite',
+            primary: { used_percent: 12, window_minutes: 10080, resets_at: futureWeekSec },
+            secondary: null,
+          },
+        },
+      }) + '\n',
+      'utf8'
+    );
+    const q1 = readCodexLiveQuota(null, { codexHome: fakeCodex1, force: true });
+    assert.equal(q1.ok, true);
+    assert.equal(q1.available, true);
+    assert.equal(q1.planType, 'prolite');
+    assert.equal(q1.windows.length, 1);
+    assert.equal(q1.weekly?.remainingPercent, 88);
+    assert.equal(q1.fiveHour, null);
+    assert.ok(q1.weekly?.resetsIn.includes('d'));
+
+    const fakeCodex2 = path.join(tmp, 'codex-plus');
+    const sessDir2 = path.join(fakeCodex2, 'sessions', '2026', '12', '10');
+    fs.mkdirSync(sessDir2, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessDir2, 'rollout-plus.jsonl'),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          rate_limits: {
+            limit_id: 'codex',
+            plan_type: 'plus',
+            primary: { used_percent: 35, window_minutes: 300, resets_at: futureSec },
+            secondary: { used_percent: 20, window_minutes: 10080, resets_at: futureWeekSec },
+          },
+        },
+      }) + '\n',
+      'utf8'
+    );
+    const q2 = readCodexLiveQuota(null, { codexHome: fakeCodex2, force: true });
+    assert.equal(q2.ok, true);
+    assert.equal(q2.available, true);
+    assert.equal(q2.planType, 'plus');
+    assert.equal(q2.windows.length, 2);
+    assert.equal(q2.fiveHour?.remainingPercent, 65);
+    assert.equal(q2.weekly?.remainingPercent, 80);
+
+    // 3. Unified CrossMem Core Daemon HTTP API, shared bridge & CSRF origin guard
+    const daemon = await startCrossmemCoreDaemon({
+      port: 0,
+      dbPath,
+      disableCliBroker: true,
+      disableAutoUpdate: true,
+      skipSkillSync: true,
+    });
+    try {
+      const health = await getCoreDaemonStatus(daemon.port);
+      assert.equal(health.running, true);
+      assert.equal(health.daemon, 'crossmem-core');
+      assert.equal(health.port, daemon.port);
+
+      // Bridge RPC through single daemon
+      const ov = await callCoreDaemonBridge('getOverview', {}, { port: daemon.port, hostSource: 'codex' });
+      assert.equal(ov.ok, true);
+      assert.equal(ov.hostSource, 'codex');
+
+      const bmSaveRes = await fetch(`${daemon.url}/api/bookmarks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionUid: 'codex:live-demo',
+          source: 'codex',
+          anchorText: 'Check quota ring in Codex header',
+          note: 'UI check',
+        }),
+      });
+      const bmSaved = await bmSaveRes.json();
+      assert.equal(bmSaved.ok, true);
+
+      const bmList = await (await fetch(`${daemon.url}/api/bookmarks?sessionUid=codex:live-demo`)).json();
+      assert.equal(bmList.ok, true);
+      assert.equal(bmList.count, 1);
+
+      const bmDel = await (await fetch(`${daemon.url}/api/bookmarks/${encodeURIComponent(bmSaved.item.id)}`, { method: 'DELETE' })).json();
+      assert.equal(bmDel.ok, true);
+      assert.equal(bmDel.deleted, true);
+
+      // CSRF / Origin guard MUST block external websites from calling loopback daemon
+      const evilRes = await fetch(`${daemon.url}/api/bridge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+        body: JSON.stringify({ method: 'getOverview', params: {} }),
+      });
+      assert.equal(evilRes.status, 403);
+    } finally {
+      await daemon.shutdown();
+    }
+
+    // 4. Injected Topbar bundle contains Bookmarks [🔖] & Quota ring and compiles cleanly
+    const bundle = buildInjectedTopbarBundle('codex');
+    assert.ok(bundle.includes("setAttribute('data-cm-btn', 'bookmarks')"));
+    assert.ok(bundle.includes("setAttribute('data-cm-btn', 'quota')"));
+    assert.ok(bundle.includes('getBookmarks'));
+    assert.ok(bundle.includes('getQuota'));
+    new vm.Script(bundle, { filename: 'codex-topbar-v17b14.js' });
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});

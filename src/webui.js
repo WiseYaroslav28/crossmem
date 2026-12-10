@@ -223,7 +223,7 @@ export function createWebUiServer(opts = {}) {
       res.setHeader('Vary', 'Origin');
     }
     if (method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.writeHead(204);
       res.end();
@@ -239,6 +239,13 @@ export function createWebUiServer(opts = {}) {
     const pathname = urlObj.pathname;
 
     try {
+      if (typeof opts.extraRouteHandler === 'function') {
+        const handled = await opts.extraRouteHandler({
+          req, res, method, pathname, urlObj, db, dbPath, readJsonBody, sendJson, broadcastEvent,
+        });
+        if (handled) return;
+      }
+
       // Static HTML UI & shared 12-language dictionary + unified 1-in-1 UI engine
       if (method === 'GET' && pathname === '/i18n.js') {
         res.writeHead(200, {

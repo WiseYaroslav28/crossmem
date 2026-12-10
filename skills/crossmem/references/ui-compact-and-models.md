@@ -4,16 +4,19 @@ Read this reference when opening the CrossMem UI, running Smart `/compact`, crea
 
 ## 1. Opening the Native Interactive Dashboard (`memory_app_open`)
 CrossMem ships a self-contained 12-language SEP-1865 MCP App (`ui://crossmem/dashboard.html`) styled 1-in-1 with AntiGravity Features:
-- Topbar controls: `[🔍 Search]` · `[📝 N Project Memory]` · `[▓▓▓ N% Context / Smart Compact]` · `[i Models / IDEs / Info]` · `[EN | RU ▾ 12 langs]`.
+- Topbar controls: `[🔍 Search]` · `[📝 N Project Memory]` · `[🔖 Bookmarks]` · `[▓▓▓ N% Context / Smart Compact]` · `[◔ N% Live Quota]` · `[i Models / IDEs / Info]`.
 - Always pass `cwd` (and `workspace` if known) when calling `memory_app_open`:
   ```json
   { "tab": "chronicle", "cwd": "C:/path/to/active/project" }
   ```
 - Valid `tab` values: `chronicle` (default), `search`, `compact`, `media`, `settings`.
-- In clients that cannot render MCP Apps inline, direct the user to run `crossmem ui` (`http://127.0.0.1:39229`).
+- **Unified CrossMem Core Daemon (`127.0.0.1:39229`):**
+  - One shared resident background engine for AntiGravity Features, Codex Desktop, Codex++, Claude, WebUI, shared cross-IDE Bookmarks, live Codex `5h/1w` Quota, and centralized GitHub auto-updates.
+  - Manage via `crossmem daemon [start|status|stop]` or `crossmem ui` (`http://127.0.0.1:39229`).
 - **Native Codex Header Topbar (Zero-Patch, 100% chat width preserved):**
-  - Built-in Zero-Patch launcher (no third-party manager needed, never edits `WindowsApps`/`app.asar`): run `crossmem launch codex` (or `crossmem shortcut codex` to create a Desktop/Start Menu shortcut).
-  - **Codex++ extension** (for users who already run Codex++): run `crossmem setup --codexpp` to install into `%APPDATA%\Codex++\user_scripts\crossmem` (supports `titlebar` + `overlay` slots and Claude Desktop).
+  - Built-in Zero-Patch launcher (never edits `WindowsApps`/`app.asar`): run `crossmem launch codex` (delegates to the single Core Daemon) or `crossmem shortcut codex` to create a Desktop/Start Menu shortcut.
+  - Includes cross-IDE **Bookmarks `[🔖]`** (saved in shared SQLite `bookmarks` table, smooth scroll to saved messages) and **Live Codex Quota `[◔ N%]`** (reads local rollout `rate_limits` for `5h`/`1w` windows with zero network requests).
+  - **Codex++ extension** (for users who already run Codex++): run `crossmem setup --codexpp` to install into `%APPDATA%\Codex++\user_scripts\crossmem` (routes through the Core Daemon when running, supports `titlebar` + `overlay` slots and Claude Desktop).
 - **Host Isolation Guarantee:** Inside Codex or Claude, CrossMem binds strictly to the host IDE's active chat (honest `0%` on empty `/new` chats) and never leaks AntiGravity sessions.
 
 ## 2. Smart `/compact` & Cross-IDE Handoffs
