@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 import {
@@ -23,6 +24,7 @@ import {
   getCurrentCrossmemVersion,
 } from './updater.js';
 import { createWebUiServer, DEFAULT_WEBUI_PORT } from './webui.js';
+import { disposeLoadedPipeline, getOnnxIndexLockStatus } from './vectors.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,7 +34,109 @@ export const DEFAULT_CORE_DAEMON_PORT = DEFAULT_WEBUI_PORT; // 39229 — single 
 const DEFAULT_LEASE_TTL_MS = 90_000;
 const DEFAULT_IDLE_GRACE_MS = 50_000;
 const DEFAULT_WATCHDOG_INTERVAL_MS = 10_000;
+const DEFAULT_RESOURCE_WATCHDOG_MS = 60_000;
+const RSS_PRESSURE_THRESHOLD_MB = 380;
+const MAX_ALERT_LOG_BYTES = 64 * 1024;
+const STALE_TEMP_DIR_MS = 10 * 60_000;
 const BOOT_LOCK_STALE_MS = 12_000;
+
+function appendResourceAlert(line) {
+  try {
+    const { locksDir } = getPaths();
+    fs.mkdirSync(locksDir, { recursive: true });
+    const logPath = path.join(locksDir, 'resource-alerts.log');
+    try {
+      if (fs.existsSync(logPath) && fs.statSync(logPath).size > MAX_ALERT_LOG_BYTES) {
+        const buf = fs.readFileSync(logPath);
+        fs.writeFileSync(logPath, buf.subarray(Math.max(0, buf.length - 16 * 1024)));
+      }
+    } catch {}
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+  } catch {}
+}
+
+function cleanupStaleLauncherTempDirs(maxToClean = 10) {
+  let cleaned = 0;
+  try {
+    const tmp = os.tmpdir();
+    const entries = fs.readdirSync(tmp);
+    const now = Date.now();
+    for (const name of entries) {
+      if (!name.startsWith('cm-cx-')) continue;
+      if (cleaned >= maxToClean) break;
+      const full = path.join(tmp, name);
+      try {
+        const st = fs.statSync(full);
+        if (st.isDirectory() && (now - st.mtimeMs) > STALE_TEMP_DIR_MS) {
+          fs.rmSync(full, { recursive: true, force: true });
+          cleaned++;
+        }
+      } catch {}
+    }
+  } catch {}
+  return cleaned;
+}
+
+/**
+ * Safely reaps ONLY orphaned CrossMem CLI helper workers whose parent PID is dead.
+ * NEVER touches AntiGravity, Codex, Claude, live MCP servers, or any user process!
+ */
+function reapDeadParentCrossmemHelpers() {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      const psScript = [
+        '$ErrorActionPreference = "SilentlyContinue"',
+        '$procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -match "crossmem" -and $_.CommandLine -match "cli_worker|cli-worker|crossmem-cli-worker") }',
+        '$out = @()',
+        'foreach ($p in $procs) { $out += [PSCustomObject]@{ pid = [int]$p.ProcessId; ppid = [int]$p.ParentProcessId } }',
+        '$out | ConvertTo-Json -Compress',
+      ].join('; ');
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+        if (err || !stdout || !stdout.trim()) return resolve(0);
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          const list = Array.isArray(parsed) ? parsed : [parsed];
+          let reaped = 0;
+          for (const item of list) {
+            const pid = Number(item?.pid || 0);
+            const ppid = Number(item?.ppid || 0);
+            if (pid > 0 && pid !== process.pid && ppid > 0 && !isPidAlive(ppid)) {
+              try {
+                process.kill(pid, 'SIGTERM');
+                reaped++;
+              } catch {}
+            }
+          }
+          if (reaped > 0) appendResourceAlert(`Reaped ${reaped} dead-parent crossmem-cli-worker orphan(s)`);
+          resolve(reaped);
+        } catch {
+          resolve(0);
+        }
+      });
+      return;
+    }
+    execFile('ps', ['-eo', 'pid=,ppid=,args='], { timeout: 4000 }, (err, stdout) => {
+      if (err || !stdout) return resolve(0);
+      let reaped = 0;
+      for (const line of String(stdout).split('\n')) {
+        const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+        if (!m) continue;
+        const pid = Number(m[1]);
+        const ppid = Number(m[2]);
+        const cmd = m[3];
+        if (!/crossmem/i.test(cmd) || !/cli[_-]worker|crossmem-cli-worker/i.test(cmd)) continue;
+        if (pid > 0 && pid !== process.pid && (ppid === 1 || (ppid > 1 && !isPidAlive(ppid)))) {
+          try {
+            process.kill(pid, 'SIGTERM');
+            reaped++;
+          } catch {}
+        }
+      }
+      if (reaped > 0) appendResourceAlert(`Reaped ${reaped} dead-parent crossmem-cli-worker orphan(s)`);
+      resolve(reaped);
+    });
+  });
+}
 
 /**
  * Checks whether an OS process with the given numeric PID is currently alive.
@@ -479,10 +583,114 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   let bgUpdateTimer = null;
   let initialUpdateTimer = null;
   let idleWatchdogTimer = null;
+  let resourceWatchdogTimer = null;
   let codexAutoProbeTimer = null;
   let lastActiveAt = startedAt;
   let closing = false;
   let webuiHandle = null;
+  let resourceTickCount = 0;
+  let pressureReliefCount = 0;
+  let staleTempCleanedTotal = 0;
+  let orphansReapedTotal = 0;
+  let lastHealthSnapshot = null;
+
+  function fileSizeMB(p) {
+    try {
+      if (!p || !fs.existsSync(p)) return 0;
+      return Number((fs.statSync(p).size / 1048576).toFixed(2));
+    } catch {
+      return 0;
+    }
+  }
+
+  function buildHealthSnapshot(statusOverride = '') {
+    const mem = process.memoryUsage();
+    const rssMB = Math.round(mem.rss / 1048576);
+    const heapUsedMB = Math.round(mem.heapUsed / 1048576);
+    const paths = getPaths();
+    const dbPath = webuiHandle?.dbPath || paths.dbPath;
+    const onnxLock = getOnnxIndexLockStatus();
+    const sseClients = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
+    const status = statusOverride || (rssMB > RSS_PRESSURE_THRESHOLD_MB ? 'elevated' : 'healthy');
+    return {
+      ts: Date.now(),
+      pid: process.pid,
+      version: getCurrentCrossmemVersion(),
+      uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+      rssMB,
+      heapUsedMB,
+      rssThresholdMB: RSS_PRESSURE_THRESHOLD_MB,
+      dbMB: fileSizeMB(dbPath),
+      walMB: fileSizeMB(`${dbPath}-wal`),
+      vectorsDbMB: fileSizeMB(paths.vectorsDbPath),
+      activeLeases: leases.size,
+      sseClients,
+      codexConnected: isCodexSessionConnected(),
+      onnxLocked: Boolean(onnxLock?.locked),
+      onnxLockOwner: onnxLock?.owner || '',
+      pressureReliefCount,
+      staleTempCleaned: staleTempCleanedTotal,
+      orphansReaped: orphansReapedTotal,
+      status,
+    };
+  }
+
+  async function runResourceWatchdogTick() {
+    if (closing) return;
+    resourceTickCount++;
+    let status = '';
+    const cleaned = cleanupStaleLauncherTempDirs(10);
+    if (cleaned > 0) {
+      staleTempCleanedTotal += cleaned;
+      appendResourceAlert(`Cleaned ${cleaned} stale launcher temp dir(s) (%TEMP%/cm-cx-*)`);
+    }
+
+    const memBefore = process.memoryUsage();
+    const rssBeforeMB = Math.round(memBefore.rss / 1048576);
+    if (rssBeforeMB > RSS_PRESSURE_THRESHOLD_MB) {
+      let relieved = false;
+      try {
+        webuiHandle?.db?.exec?.('PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;');
+        relieved = true;
+      } catch {}
+      const onnxLock = getOnnxIndexLockStatus();
+      if (!onnxLock?.locked) {
+        try {
+          await disposeLoadedPipeline();
+          relieved = true;
+        } catch {}
+      }
+      if (relieved) {
+        pressureReliefCount++;
+        const rssAfterMB = Math.round(process.memoryUsage().rss / 1048576);
+        status = 'relieved';
+        appendResourceAlert(`RSS pressure relief triggered: ${rssBeforeMB} MB -> ${rssAfterMB} MB (threshold ${RSS_PRESSURE_THRESHOLD_MB} MB)`);
+      }
+    }
+
+    if (
+      resourceTickCount % 5 === 0
+      && opts.disableOrphanReaper !== true
+      && !process.env.CROSSMEM_HOME
+      && process.env.CROSSMEM_NO_AUTO_SYNC !== '1'
+    ) {
+      const reaped = await reapDeadParentCrossmemHelpers().catch(() => 0);
+      if (reaped > 0) orphansReapedTotal += reaped;
+    }
+
+    lastHealthSnapshot = buildHealthSnapshot(status);
+    try {
+      const { locksDir } = getPaths();
+      fs.mkdirSync(locksDir, { recursive: true });
+      const telPath = path.join(locksDir, 'health-telemetry.json');
+      const tmp = `${telPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(lastHealthSnapshot, null, 2) + '\n', 'utf8');
+      try { fs.renameSync(tmp, telPath); } catch {
+        fs.writeFileSync(telPath, JSON.stringify(lastHealthSnapshot, null, 2) + '\n', 'utf8');
+        try { fs.unlinkSync(tmp); } catch {}
+      }
+    } catch {}
+  }
 
   function pruneDeadLeases() {
     const now = Date.now();
@@ -627,6 +835,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         idleForSec: Math.max(0, Math.round((Date.now() - lastActiveAt) / 1000)),
         updateState: getCachedUpdateState(cfg),
         antigravityFeatures: agyUpdateCache.state || detectAntigravityFeaturesInstalled(cfg),
+        health: lastHealthSnapshot || buildHealthSnapshot(),
       });
       return true;
     }
@@ -878,6 +1087,17 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     idleWatchdogTimer.unref?.();
   }
 
+  // Self-healing runtime resource watchdog (60s telemetry snapshot, stale temp cleanup,
+  // safe RSS pressure relief via WAL PASSIVE + shrink_memory + idle ONNX unload, dead-parent helper reaper).
+  const resourceWatchdogMs = Math.max(500, Number(opts.resourceWatchdogIntervalMs ?? DEFAULT_RESOURCE_WATCHDOG_MS));
+  if (opts.disableResourceWatchdog !== true) {
+    void runResourceWatchdogTick().catch(() => {});
+    resourceWatchdogTimer = setInterval(() => {
+      void runResourceWatchdogTick().catch(() => {});
+    }, resourceWatchdogMs);
+    resourceWatchdogTimer.unref?.();
+  }
+
   // Centralized hourly update loop (both CrossMem + AntiGravity Features status!)
   if (opts.disableAutoUpdate !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
     initialUpdateTimer = setTimeout(() => {
@@ -896,6 +1116,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     if (initialUpdateTimer) clearTimeout(initialUpdateTimer);
     if (bgUpdateTimer) clearInterval(bgUpdateTimer);
     if (idleWatchdogTimer) clearInterval(idleWatchdogTimer);
+    if (resourceWatchdogTimer) clearInterval(resourceWatchdogTimer);
     if (codexAutoProbeTimer) clearTimeout(codexAutoProbeTimer);
     leases.clear();
     try { codexSession?.stop?.(); } catch {}

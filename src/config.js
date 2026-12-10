@@ -108,6 +108,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     vectorEnabled: false, // optional local ONNX semantic search (e5-small / gemma-300m)
     vectorModel: 'e5-small',
     rerankEnabled: false, // precision Gemini Decision top-12 rerank (1 req/search)
+    syncedAt: 0,
   },
   modules: {
     smartSearch: true,
@@ -215,20 +216,36 @@ export function patchConfig(patch) {
   const { configPath } = ensureCrossmemDirs();
   const base = loadConfig();
   const merged = deepMerge(base, patch);
+  if (patch && typeof patch.search === 'object' && patch.search !== null && Object.keys(patch.search).some((k) => ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled'].includes(k))) {
+    if (!merged.search || typeof merged.search !== 'object') merged.search = structuredClone(DEFAULT_CONFIG.search);
+    merged.search.syncedAt = Date.now();
+  }
   writeConfigAtomic(configPath, merged);
   return merged;
 }
 
 export function saveConfig(cfg) {
   const { configPath } = ensureCrossmemDirs();
+  const prevOnDisk = fs.existsSync(configPath) ? loadConfig() : null;
   const isPartialPatch = Boolean(
     cfg && typeof cfg === 'object' && !Array.isArray(cfg)
     && (!Object.prototype.hasOwnProperty.call(cfg, 'chronicle') || !Object.prototype.hasOwnProperty.call(cfg, 'schemaVersion'))
   );
   // Self-defense: if ANY caller accidentally passes a partial object (like `{ ui }` without `chronicle`),
   // merge onto existing on-disk config instead of wiping user settings back to DEFAULT_CONFIG!
-  const base = (isPartialPatch && fs.existsSync(configPath)) ? loadConfig() : DEFAULT_CONFIG;
+  const base = (isPartialPatch && prevOnDisk) ? prevOnDisk : DEFAULT_CONFIG;
   const merged = deepMerge(base, cfg);
+  if (cfg && typeof cfg.search === 'object' && cfg.search !== null) {
+    const syncKeys = ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled'];
+    const changed = syncKeys.some((k) => {
+      const nextVal = merged.search?.[k];
+      const prevVal = prevOnDisk?.search?.[k];
+      return prevOnDisk ? nextVal !== prevVal : Object.prototype.hasOwnProperty.call(cfg.search, k);
+    });
+    if (changed) {
+      merged.search.syncedAt = Date.now();
+    }
+  }
   writeConfigAtomic(configPath, merged);
   return merged;
 }
@@ -367,6 +384,9 @@ export function patchIdeProfile(hostIde, patch = {}) {
   // Global top-level keys
   if (patch.search && typeof patch.search === 'object') {
     next.search = deepMerge(next.search || DEFAULT_CONFIG.search, patch.search);
+    if (Object.keys(patch.search).some((k) => ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled'].includes(k))) {
+      next.search.syncedAt = Date.now();
+    }
   }
   if (Array.isArray(patch.enabledSources)) next.enabledSources = patch.enabledSources;
   if (typeof patch.strictWorkspace === 'boolean') next.strictWorkspace = patch.strictWorkspace;

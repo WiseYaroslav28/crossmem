@@ -6234,3 +6234,92 @@ test('v1.7.4: Zero-console MSIX launcher, zero-MCP agy CLI worker & instant chat
   assert.ok(bundle.includes('is-loading'));
   assert.ok(bundle.includes('switchingChat'));
 });
+
+test('v1.7.5: Cultural lucky version policy, dynamic MSIX alias parser, ONNX cross-process lock, search sync stamp & daemon health telemetry', async () => {
+  const {
+    acquireOnnxIndexLock,
+    getOnnxIndexLockStatus,
+    loadConfig,
+    parseMsixAppExecutionAlias,
+    patchConfig,
+    releaseOnnxIndexLock,
+    startCrossmemCoreDaemon,
+  } = await import('../src/index.js');
+
+  // 1. Cultural lucky version guard on package.json (no digit 4, no 13 / 17 / 666)
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
+  const segments = String(pkg.version || '').match(/\d+/g) || [];
+  assert.ok(segments.length >= 3, `Expected semver in package.json, got ${pkg.version}`);
+  for (const seg of segments) {
+    assert.ok(!seg.includes('4'), `Version ${pkg.version} violates no-digit-4 cultural policy (segment "${seg}")`);
+    assert.ok(!['13', '17', '666'].includes(seg), `Version ${pkg.version} violates lucky number policy (segment "${seg}")`);
+  }
+
+  // 2. Dynamic MSIX AppxManifest.xml ExecutionAlias parsing (future-proof if OpenAI renames alias)
+  const tmp = makeTmpDir('crossmem-v175-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  const prevNoSync = process.env.CROSSMEM_NO_AUTO_SYNC;
+  process.env.CROSSMEM_HOME = tmp;
+  process.env.CROSSMEM_NO_AUTO_SYNC = '1';
+  let daemon = null;
+  try {
+    const manifestDir = path.join(tmp, 'msix-app');
+    fs.mkdirSync(manifestDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(manifestDir, 'AppxManifest.xml'),
+      [
+        '<Package>',
+        '  <Applications>',
+        '    <Application Id="Helper"><Extensions><desktop:ExecutionAlias Alias="helper.exe" /></Extensions></Application>',
+        '    <Application Id="App"><Extensions><uap5:Extension><uap5:AppExecutionAlias><desktop:ExecutionAlias Alias="codex-future-alias.exe" /></uap5:AppExecutionAlias></uap5:Extension></Extensions></Application>',
+        '  </Applications>',
+        '</Package>',
+      ].join('\n'),
+      'utf8'
+    );
+    assert.equal(parseMsixAppExecutionAlias(manifestDir), 'codex-future-alias.exe');
+
+    // 3. Cross-process ONNX indexing lock prevents dual neural-net RAM spikes
+    const lockA = await acquireOnnxIndexLock('crossmem', { modelProfile: 'gemma-300m', lockWaitMs: 0 });
+    assert.equal(lockA.acquired, true);
+    assert.equal(getOnnxIndexLockStatus().locked, true);
+    const lockB = await acquireOnnxIndexLock('antigravity-features', { modelProfile: 'gemma-300m', lockWaitMs: 0 });
+    assert.equal(lockB.acquired, false);
+    assert.equal(lockB.deferred, true);
+    assert.equal(releaseOnnxIndexLock(lockA), true);
+    assert.equal(getOnnxIndexLockStatus().locked, false);
+
+    // 4. Global search setting patch stamps search.syncedAt for two-way AGY Features sync
+    const patched = patchConfig({ search: { vectorEnabled: true, vectorModel: 'gemma-300m' } });
+    assert.equal(patched.search.vectorEnabled, true);
+    assert.equal(patched.search.vectorModel, 'gemma-300m');
+    assert.ok(Number(patched.search.syncedAt) > 0, 'patchConfig must stamp search.syncedAt');
+    assert.equal(loadConfig().search.vectorModel, 'gemma-300m');
+
+    // 5. Core Daemon exposes self-healing health telemetry on /api/daemon/health & locks/health-telemetry.json
+    daemon = await startCrossmemCoreDaemon({
+      port: 0,
+      writeLock: false,
+      autoShutdown: false,
+      disableCliBroker: true,
+      disableAutoUpdate: true,
+      disableCodexAutoAttach: true,
+      disableOrphanReaper: true,
+      skipSkillSync: true,
+    });
+    const res = await fetch(`${daemon.url}/api/daemon/health`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.ok(body.health && typeof body.health.rssMB === 'number' && body.health.rssMB > 0);
+    assert.equal(body.health.rssThresholdMB, 380);
+    assert.ok(fs.existsSync(path.join(tmp, 'locks', 'health-telemetry.json')));
+  } finally {
+    if (daemon) { try { await daemon.shutdown(); } catch {} }
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    if (prevNoSync === undefined) delete process.env.CROSSMEM_NO_AUTO_SYNC;
+    else process.env.CROSSMEM_NO_AUTO_SYNC = prevNoSync;
+    cleanupTmpDir(tmp);
+  }
+});

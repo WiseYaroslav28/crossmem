@@ -159,9 +159,16 @@ export {
   discoverCodexDesktopApp,
   kickOffCodexDesktopWindow,
   launchCodexWithTopbar,
+  parseMsixAppExecutionAlias,
   probeCodexCdp,
   spawnCodexMsixSilent,
 } from './codex_launcher.js';
+export {
+  acquireOnnxIndexLock,
+  disposeLoadedPipeline,
+  getOnnxIndexLockStatus,
+  releaseOnnxIndexLock,
+} from './vectors.js';
 export { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 export { readCodexLiveQuota } from './quota.js';
 export {

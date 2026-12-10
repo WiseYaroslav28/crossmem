@@ -8,6 +8,118 @@ import { getPaths } from './config.js';
 import { detectAntigravityFeaturesInstalled } from './setup.js';
 
 const IDLE_DISPOSE_MS = 3 * 60 * 1000;
+const ONNX_LOCK_STALE_MS = 30 * 60 * 1000;
+
+function isPidAliveSafe(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+export function getOnnxIndexLockPath() {
+  const { locksDir } = getPaths();
+  fs.mkdirSync(locksDir, { recursive: true });
+  return path.join(locksDir, 'onnx-indexing.lock');
+}
+
+export function getOnnxIndexLockStatus() {
+  const lockPath = getOnnxIndexLockPath();
+  if (!fs.existsSync(lockPath)) return { locked: false, pid: 0, owner: '', modelProfile: '', ageMs: 0 };
+  try {
+    const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    const pid = Number(raw?.pid || 0);
+    const startedAt = Number(raw?.startedAt || 0);
+    const ageMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : 0;
+    const alive = pid > 0 && isPidAliveSafe(pid);
+    if (!alive || ageMs > ONNX_LOCK_STALE_MS) {
+      return { locked: false, stale: true, pid, owner: String(raw?.owner || ''), modelProfile: String(raw?.modelProfile || ''), ageMs };
+    }
+    return {
+      locked: true,
+      ownedBySelf: pid === process.pid,
+      pid,
+      owner: String(raw?.owner || ''),
+      modelProfile: String(raw?.modelProfile || ''),
+      ageMs,
+    };
+  } catch {
+    return { locked: false, stale: true, pid: 0, owner: '', modelProfile: '', ageMs: 0 };
+  }
+}
+
+/**
+ * Cross-process mutex (`~/.crossmem/locks/onnx-indexing.lock`) shared between
+ * CrossMem Core Daemon and AntiGravity Features so two local ONNX neural nets
+ * never run heavy embedding indexing simultaneously on the same machine.
+ */
+export async function acquireOnnxIndexLock(owner = 'crossmem', opts = {}) {
+  const lockPath = getOnnxIndexLockPath();
+  const staleMs = Math.max(2000, Number(opts.staleMs || ONNX_LOCK_STALE_MS));
+  const waitMs = Math.max(0, Number(opts.lockWaitMs ?? 90_000));
+  const pollMs = Math.max(50, Math.min(2000, Number(opts.pollMs || 600)));
+  const modelProfile = String(opts.modelProfile || '');
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const deadline = Date.now() + waitMs;
+
+  while (true) {
+    if (opts.checkAbort && opts.checkAbort()) {
+      return { acquired: false, aborted: true, lockPath, lockedByPid: 0 };
+    }
+    const payload = JSON.stringify({ pid: process.pid, owner, modelProfile, startedAt: Date.now(), token }) + '\n';
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try { fs.writeFileSync(fd, payload, 'utf8'); } finally { fs.closeSync(fd); }
+      return { acquired: true, lockPath, token, pid: process.pid, owner };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        return { acquired: false, lockPath, error: String(err?.message || err), lockedByPid: 0 };
+      }
+      let holderPid = 0;
+      let holderOwner = '';
+      let stale = false;
+      try {
+        const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+        holderPid = Number(raw?.pid || 0);
+        holderOwner = String(raw?.owner || '');
+        const ageMs = Date.now() - Number(raw?.startedAt || 0);
+        const alive = holderPid > 0 && isPidAliveSafe(holderPid);
+        if (!alive || ageMs > staleMs) stale = true;
+      } catch {
+        try {
+          const st = fs.statSync(lockPath);
+          if ((Date.now() - st.mtimeMs) > Math.min(staleMs, 10_000)) stale = true;
+        } catch {
+          stale = true;
+        }
+      }
+      if (stale) {
+        try { fs.unlinkSync(lockPath); } catch {}
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        return { acquired: false, deferred: true, lockPath, lockedByPid: holderPid, lockedByOwner: holderOwner };
+      }
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+}
+
+export function releaseOnnxIndexLock(handle) {
+  if (!handle || !handle.acquired || !handle.lockPath) return false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(handle.lockPath, 'utf8'));
+    if (raw?.token === handle.token) {
+      fs.unlinkSync(handle.lockPath);
+      return true;
+    }
+  } catch {}
+  return false;
+}
 
 export const VECTOR_PROFILES = Object.freeze({
   'e5-small': {
@@ -295,6 +407,7 @@ export function getVectorStatus(opts = {}) {
     ok: true,
     phase,
     busy,
+    externalLock: getOnnxIndexLockStatus(),
     modelProfile: pid,
     runtimeInstalled: rtInstalled,
     modelCached,
@@ -333,7 +446,24 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
   __indexPromise = (async () => {
     const t0 = Date.now();
     let vDb = null;
+    let onnxLock = null;
     try {
+      onnxLock = await acquireOnnxIndexLock('crossmem', {
+        modelProfile: pid,
+        lockWaitMs: opts.lockWaitMs ?? 90_000,
+        checkAbort: () => runtimeState.abortRequested,
+      });
+      if (!onnxLock.acquired) {
+        runtimeState.phase = countIndexedDocs(vDbPath, pid) > 0 ? 'ready' : 'idle';
+        return {
+          ok: false,
+          deferred: Boolean(onnxLock.deferred),
+          aborted: Boolean(onnxLock.aborted),
+          lockedByPid: onnxLock.lockedByPid || 0,
+          reason: onnxLock.aborted ? 'aborted' : 'onnx_busy_in_other_ide',
+          elapsedMs: Date.now() - t0,
+        };
+      }
       const extractor = await ensurePipelineLoaded(runtimeDir, pid);
       vDb = openVectorsDb(vDbPath, false);
 
@@ -434,6 +564,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
       return { ok: false, error: runtimeState.lastError };
     } finally {
       try { vDb?.close(); } catch {}
+      try { releaseOnnxIndexLock(onnxLock); } catch {}
       __indexPromise = null;
     }
   })();

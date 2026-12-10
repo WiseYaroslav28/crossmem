@@ -907,6 +907,8 @@ export function discoverCodexDesktopApp(opts = {}) {
           installLocation: pkg.install,
           exePath,
         };
+        const resolvedAlias = findCodexExecutionAliasWindows(info);
+        if (resolvedAlias) info.aliasExe = resolvedAlias;
         _codexAppMemCache = info;
         if (cachePath) {
           try { fs.writeFileSync(cachePath, JSON.stringify(info, null, 2) + '\n', 'utf8'); } catch {}
@@ -914,6 +916,21 @@ export function discoverCodexDesktopApp(opts = {}) {
         return info;
       }
     } catch {}
+    // Non-Store / standalone Windows fallback paths
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const progFiles = process.env.ProgramFiles || 'C:\\Program Files';
+    for (const cand of [
+      path.join(localAppData, 'Programs', 'Codex', 'Codex.exe'),
+      path.join(localAppData, 'Programs', 'Codex', 'ChatGPT.exe'),
+      path.join(progFiles, 'Codex', 'Codex.exe'),
+    ]) {
+      if (fs.existsSync(cand)) {
+        const info = { found: true, platform: 'win32-exe', exePath: cand };
+        _codexAppMemCache = info;
+        if (cachePath) { try { fs.writeFileSync(cachePath, JSON.stringify(info, null, 2) + '\n', 'utf8'); } catch {} }
+        return info;
+      }
+    }
     return { found: false, platform: 'win32', reason: 'msix_not_found' };
   }
   if (process.platform === 'darwin') {
@@ -926,6 +943,16 @@ export function discoverCodexDesktopApp(opts = {}) {
       }
     }
     return { found: false, platform: 'darwin', reason: 'app_not_found' };
+  }
+  if (process.platform === 'linux') {
+    for (const cand of ['/usr/bin/codex-desktop', '/opt/Codex/codex', path.join(os.homedir(), '.local', 'bin', 'codex-desktop')]) {
+      if (fs.existsSync(cand)) {
+        const info = { found: true, platform: 'linux', exePath: cand };
+        _codexAppMemCache = info;
+        return info;
+      }
+    }
+    return { found: false, platform: 'linux', reason: 'app_not_found' };
   }
   return { found: false, platform: process.platform, reason: 'unsupported_platform' };
 }
@@ -996,19 +1023,64 @@ function isCodexGuiRunningWindows() {
   }
 }
 
-const DEFAULT_CODEX_APP_EXEC_ALIAS = 'chatgpt-desktop.exe';
+const FALLBACK_CODEX_EXEC_ALIASES = ['chatgpt-desktop.exe', 'codex-desktop.exe', 'codex.exe'];
 
-function findCodexExecutionAliasWindows() {
+export function parseMsixAppExecutionAlias(installLocation = '') {
+  if (!installLocation) return '';
+  try {
+    const manifestPath = path.join(installLocation, 'AppxManifest.xml');
+    if (!fs.existsSync(manifestPath)) return '';
+    const xml = fs.readFileSync(manifestPath, 'utf8');
+    // Match primary App entry (`<Application Id="App"...>...</Application>`) first so we never pick a helper alias!
+    const appBlock = xml.match(/<Application\b[^>]*Id=["']App["'][^>]*>[\s\S]*?<\/Application>/i)?.[0] || xml;
+    const m = appBlock.match(/<desktop:ExecutionAlias\b[^>]*Alias=["']([^"']+\.exe)["']/i)
+      || appBlock.match(/<uap\d*:ExecutionAlias\b[^>]*Alias=["']([^"']+\.exe)["']/i);
+    return m && m[1] ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function existsOrAppExecAlias(p) {
+  if (!p) return false;
+  try {
+    if (fs.existsSync(p)) return true;
+  } catch {}
+  try {
+    // Windows MSIX AppExecutionAlias (IO_REPARSE_TAG_APPEXECLINK 0x8000001b) returns false in fs.existsSync/statSync
+    // on Node.js, while lstatSync() reliably detects the reparse entry!
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findCodexExecutionAliasWindows(appInfo = null) {
   if (process.platform !== 'win32') return '';
+  if (appInfo?.aliasExe && existsOrAppExecAlias(appInfo.aliasExe)) return appInfo.aliasExe;
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const winApps = path.join(localAppData, 'Microsoft', 'WindowsApps');
-  const direct = path.join(winApps, DEFAULT_CODEX_APP_EXEC_ALIAS);
-  if (fs.existsSync(direct)) return direct;
+  const manifestAlias = parseMsixAppExecutionAlias(appInfo?.installLocation || '');
+  const names = [...new Set([manifestAlias, ...FALLBACK_CODEX_EXEC_ALIASES].filter(Boolean))];
+  for (const aliasName of names) {
+    const direct = path.join(winApps, aliasName);
+    if (existsOrAppExecAlias(direct)) return direct;
+  }
+  const famDir = appInfo?.packageFamilyName ? path.join(winApps, appInfo.packageFamilyName) : '';
+  if (famDir && fs.existsSync(famDir)) {
+    for (const aliasName of names) {
+      const nested = path.join(famDir, aliasName);
+      if (existsOrAppExecAlias(nested)) return nested;
+    }
+  }
   try {
     for (const ent of fs.readdirSync(winApps, { withFileTypes: true })) {
       if (ent.isDirectory() && ent.name.startsWith('OpenAI.Codex_')) {
-        const nested = path.join(winApps, ent.name, DEFAULT_CODEX_APP_EXEC_ALIAS);
-        if (fs.existsSync(nested)) return nested;
+        for (const aliasName of names) {
+          const nested = path.join(winApps, ent.name, aliasName);
+          if (existsOrAppExecAlias(nested)) return nested;
+        }
       }
     }
   } catch {}
@@ -1053,8 +1125,10 @@ export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, u
     ...(userDataDir ? [`--user-data-dir=${userDataDir}`] : []),
   ];
 
-  // Fast Path 1: Official Windows MSIX AppExecutionAlias (pure GUI exe, ~5 ms, zero PowerShell, zero console!)
-  const aliasExe = findCodexExecutionAliasWindows();
+  // Fast Path 1: Official Windows MSIX AppExecutionAlias (auto-parsed from AppxManifest.xml — pure GUI exe, ~5 ms, zero PowerShell, zero console!)
+  const aliasExe = appInfo?.platform === 'win32-exe'
+    ? (appInfo.exePath && fs.existsSync(appInfo.exePath) ? appInfo.exePath : '')
+    : findCodexExecutionAliasWindows(appInfo);
   if (aliasExe) {
     const child = spawn(aliasExe, flags, {
       detached: true,
@@ -1130,7 +1204,7 @@ export async function kickOffCodexDesktopWindow(opts = {}) {
     } catch {}
   }
 
-  if (appInfo.platform === 'win32-msix') {
+  if (appInfo.platform === 'win32-msix' || appInfo.platform === 'win32-exe') {
     const launched = spawnCodexMsixSilent({ appInfo, port, userDataDir: opts.userDataDir || '' });
     return { ok: Boolean(launched.ok), launched: true, method: launched.method, port, appInfo };
   }
@@ -1139,6 +1213,15 @@ export async function kickOffCodexDesktopWindow(opts = {}) {
     const child = spawn('open', ['-a', appInfo.appPath, '--args', `--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
       detached: true,
       stdio: 'ignore',
+    });
+    child.unref();
+    return { ok: true, launched: true, port, appInfo };
+  }
+  if (appInfo.platform === 'linux' && appInfo.exePath) {
+    const child = spawn(appInfo.exePath, [`--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
+      detached: true,
+      stdio: 'ignore',
+      env: buildScrubbedCodexEnv(opts.userDataDir || ''),
     });
     child.unref();
     return { ok: true, launched: true, port, appInfo };
@@ -1497,12 +1580,19 @@ export async function launchCodexWithTopbar(opts = {}) {
     }
   }
 
-  if (!opts.launchedByClient && appInfo.platform === 'win32-msix') {
+  if (!opts.launchedByClient && (appInfo.platform === 'win32-msix' || appInfo.platform === 'win32-exe')) {
     spawnCodexMsixSilent({ appInfo, port, userDataDir: opts.userDataDir || '' });
   } else if (!opts.launchedByClient && appInfo.platform === 'darwin') {
     const child = spawn('open', ['-a', appInfo.appPath, '--args', `--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
       detached: true,
       stdio: 'ignore',
+    });
+    child.unref();
+  } else if (!opts.launchedByClient && appInfo.platform === 'linux' && appInfo.exePath) {
+    const child = spawn(appInfo.exePath, [`--remote-debugging-port=${port}`, `--remote-allow-origins=http://127.0.0.1:${port}`], {
+      detached: true,
+      stdio: 'ignore',
+      env: buildScrubbedCodexEnv(opts.userDataDir || ''),
     });
     child.unref();
   }

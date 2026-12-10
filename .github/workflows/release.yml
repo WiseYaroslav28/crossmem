@@ -30,6 +30,15 @@ jobs:
 
       - name: Install dependencies & verify test suite
         run: |
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            for (const seg of String(p.version || "").match(/\d+/g) || []) {
+              if (seg.includes("4") || seg === "13" || seg === "17" || seg === "666") {
+                throw new Error("Forbidden unlucky version number in package.json: " + p.version + " (segment " + seg + ")");
+              }
+            }
+          '
           npm ci
           npm test
 
