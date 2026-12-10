@@ -174,7 +174,23 @@ if ($agyTip -like 'AGY_FEATURES:*') {
   Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
 } elseif ($agyTip -eq 'AGY_PLAIN') {
   Write-Host '  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE binary patching).' -ForegroundColor Cyan
-  Write-Host '  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2' -ForegroundColor DarkGray
+  Write-Host '  Optional companion: AntiGravity Features adds 12-language IDE translation, native topbar buttons & 5h/1w quota gauges (modifies AntiGravity UI bundle).' -ForegroundColor DarkGray
+  if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI -and -not $env:CROSSMEM_NON_INTERACTIVE) {
+    $agyAns = Read-Host '  Install AntiGravity Features now too? [y/N]'
+    if ($agyAns -match '^(y|yes|д|да)$') {
+      Write-Host '  Installing AntiGravity Features...' -ForegroundColor Cyan
+      try {
+        irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex
+        & node "$AppDir\bin\crossmem.js" setup | Out-Null
+        Write-Host '  AntiGravity Features installed; duplicate side panel removed automatically.' -ForegroundColor Green
+      } catch {
+        Write-Host "  Could not auto-install AntiGravity Features: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host '  Manual install: irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex' -ForegroundColor DarkGray
+      }
+    }
+  } else {
+    Write-Host '  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2' -ForegroundColor DarkGray
+  }
 }
 Write-Host "  4) Local Web UI & Core Daemon dashboard: http://127.0.0.1:39229 (or double-click $cmdPath)" -ForegroundColor White
 Write-Host "     CLI:  node `"$AppDir\bin\crossmem.js`" daemon status" -ForegroundColor DarkGray

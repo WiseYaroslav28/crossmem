@@ -408,6 +408,7 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, 200, {
           ok: true,
           version: getCurrentCrossmemVersion() || version,
+          platform: process.platform,
           hostSource: activeSession?.source || 'agy',
           contextUsage: readSessionContextUsage(db, cfg, activeSession),
           updateState: getCachedUpdateState(cfg),

@@ -4035,6 +4035,96 @@ for (const [lc, kv] of Object.entries(SEARCH_V18_I18N)) {
   if (UI_STRINGS[lc]) Object.assign(UI_STRINGS[lc], kv);
 }
 
+const AGY_COMPANION_I18N = {
+  en: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 langs · Topbar · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity detected! Add native topbar buttons, 12-language IDE translation & 5h/1w quota gauges while sharing the same ~/.crossmem/memory.db (modifies AntiGravity UI bundle).",
+    agyUpgradeCopy: "Copy install command",
+    agyUpgradeCopied: "Install command copied",
+  },
+  ru: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 языков · Шапка · 5h/1w",
+    agyUpgradeDesc: "Найден Google AntiGravity! Добавьте кнопки 1-в-1 в верхнюю шапку, перевод IDE на 12 языков и шкалы квот 5h/1w на той же базе ~/.crossmem/memory.db (патчит UI-бандл AntiGravity).",
+    agyUpgradeCopy: "Скопировать команду",
+    agyUpgradeCopied: "Команда установки скопирована",
+  },
+  uk: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 мов · Шапка · 5h/1w",
+    agyUpgradeDesc: "Виявлено Google AntiGravity! Додайте кнопки 1-в-1 у верхню панель, переклад IDE на 12 мов і шкали квот 5h/1w на тій самій базі ~/.crossmem/memory.db (змінює UI-бандл AntiGravity).",
+    agyUpgradeCopy: "Скопіювати команду",
+    agyUpgradeCopied: "Команду встановлення скопійовано",
+  },
+  de: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 Spr. · Topbar · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity erkannt! Füge native Topbar-Buttons, 12-Sprachen-UI & 5h/1w-Kontingentbalken hinzu — mit derselben ~/.crossmem/memory.db (ändert AntiGravity-UI-Bundle).",
+    agyUpgradeCopy: "Installationsbefehl kopieren",
+    agyUpgradeCopied: "Installationsbefehl kopiert",
+  },
+  es: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 idiomas · Topbar · 5h/1w",
+    agyUpgradeDesc: "¡Google AntiGravity detectado! Añade botones nativos en la barra superior, traducción de IDE en 12 idiomas y barras de cuota 5h/1w compartiendo ~/.crossmem/memory.db (modifica el paquete UI).",
+    agyUpgradeCopy: "Copiar comando",
+    agyUpgradeCopied: "Comando de instalación copiado",
+  },
+  fr: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 langues · Topbar · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity détecté ! Ajoutez les boutons natifs en en-tête, la traduction IDE en 12 langues et les jauges 5h/1w sur la même base ~/.crossmem/memory.db (modifie le bundle UI).",
+    agyUpgradeCopy: "Copier la commande",
+    agyUpgradeCopied: "Commande d'installation copiée",
+  },
+  'pt-BR': {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 idiomas · Topbar · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity detectado! Adicione botões nativos no topo, tradução da IDE em 12 idiomas e barras de cota 5h/1w usando o mesmo ~/.crossmem/memory.db (modifica o pacote de UI).",
+    agyUpgradeCopy: "Copiar comando",
+    agyUpgradeCopied: "Comando de instalação copiado",
+  },
+  tr: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 dil · Üst Çubuk · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity algılandı! Aynı ~/.crossmem/memory.db ile üst çubuk düğmeleri, 12 dilde IDE çevirisi ve 5h/1w kota göstergeleri ekleyin (AntiGravity UI paketini düzenler).",
+    agyUpgradeCopy: "Kurulum komutunu kopyala",
+    agyUpgradeCopied: "Kurulum komutu kopyalandı",
+  },
+  'zh-CN': {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 语言 · 顶栏 · 5h/1w",
+    agyUpgradeDesc: "检测到 Google AntiGravity！安装可选伴侣插件即可获得原生顶栏按钮、12 种语言界面翻译与 5h/1w 额度条，共享同一 ~/.crossmem/memory.db（会修改 AntiGravity UI 包）。",
+    agyUpgradeCopy: "复制安装命令",
+    agyUpgradeCopied: "已复制安装命令",
+  },
+  'zh-TW': {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12 語言 · 頂欄 · 5h/1w",
+    agyUpgradeDesc: "偵測到 Google AntiGravity！安裝可選夥伴外掛即可獲得原生頂欄按鈕、12 種語言介面翻譯與 5h/1w 額度條，共用同一 ~/.crossmem/memory.db（會修改 AntiGravity UI 套件）。",
+    agyUpgradeCopy: "複製安裝指令",
+    agyUpgradeCopied: "已複製安裝指令",
+  },
+  ja: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12言語 · トップバー · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity を検出しました！同じ ~/.crossmem/memory.db を共有しつつ、トップバーボタン・12言語IDE翻訳・5h/1wクォータバーを追加できます（UIバンドルを変更します）。",
+    agyUpgradeCopy: "インストールコマンドをコピー",
+    agyUpgradeCopied: "インストールコマンドをコピーしました",
+  },
+  ko: {
+    agyUpgradeTitle: "AntiGravity Features (Toolkit)",
+    agyUpgradeBadge: "12개 언어 · 상단바 · 5h/1w",
+    agyUpgradeDesc: "Google AntiGravity가 감지되었습니다! 동일한 ~/.crossmem/memory.db를 공유하면서 상단바 버튼, 12개 언어 IDE 번역 및 5h/1w 할당량 게이지를 추가하세요 (UI 번들을 수정합니다).",
+    agyUpgradeCopy: "설치 명령 복사",
+    agyUpgradeCopied: "설치 명령이 복사되었습니다",
+  },
+};
+for (const [lc, kv] of Object.entries(AGY_COMPANION_I18N)) {
+  if (UI_STRINGS[lc]) Object.assign(UI_STRINGS[lc], kv);
+}
+
 export function getUiStrings(lang = 'en') {
   const code = resolveUiLang(lang, '');
   return { ...UI_STRINGS.en, ...(UI_STRINGS[code] || {}), _lang: code };

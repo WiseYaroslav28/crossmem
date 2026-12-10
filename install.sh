@@ -110,6 +110,24 @@ if [[ "$AGY_TIP" == AGY_FEATURES:* ]]; then
   echo "  [AntiGravity Features ${AGY_TIP#AGY_FEATURES:} detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added."
 elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
   echo "  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE patching)."
-  echo "  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2"
+  echo "  Optional companion: AntiGravity Features adds 12-language IDE translation, native topbar buttons & 5h/1w quota gauges (modifies AntiGravity UI bundle)."
+  if [ -t 1 ] && [ -r /dev/tty ] && [ -z "${CI:-}" ] && [ -z "${CROSSMEM_NON_INTERACTIVE:-}" ]; then
+    printf "  Install AntiGravity Features now too? [y/N] " > /dev/tty
+    IFS= read -r AGY_ANS < /dev/tty || AGY_ANS=""
+    case "$AGY_ANS" in
+      y|Y|yes|YES|д|Д|да|ДА)
+        echo "  Installing AntiGravity Features..."
+        if curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash; then
+          node "$APP_DIR/bin/crossmem.js" setup >/dev/null 2>&1 || true
+          echo "  AntiGravity Features installed; duplicate side panel removed automatically."
+        else
+          echo "  Could not auto-install AntiGravity Features. Manual install:"
+          echo "    curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash"
+        fi
+        ;;
+    esac
+  else
+    echo "  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2"
+  fi
 fi
 echo ""

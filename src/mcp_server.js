@@ -839,6 +839,7 @@ export function createCrossmemServer(opts = {}) {
       })(),
       customProvider: getCustomProviderSettings(cfg),
       keys: listMaskedGeminiKeysForApp(),
+      platform: process.platform,
       desktopApps,
       projects: readProjectsSummary(activeSession?.projectKey || ''),
       recentSessions: readRecentSessions(40, hostSource),

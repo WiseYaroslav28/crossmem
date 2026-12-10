@@ -4195,10 +4195,41 @@
           );
         }
 
+        const agyInfo = (apps && !Array.isArray(apps) ? apps.antigravity : (Array.isArray(apps) ? apps.find((x) => x.id === 'antigravity') : null)) || {};
+        let agyUpgradeCard = null;
+        if (agyInfo.detected && !agyInfo.featuresInstalled) {
+          const isWin = String(ov.platform || (typeof navigator !== 'undefined' ? `${navigator.platform || ''} ${navigator.userAgent || ''}` : '')).toLowerCase().includes('win');
+          const agyInstallCmd = isWin
+            ? 'irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex'
+            : 'curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash';
+          agyUpgradeCard = el('div', { class: 'cm-card', style: 'border-color:rgba(16,185,129,0.34);background:rgba(16,185,129,0.06);' },
+            el('div', { class: 'cm-panel-head' },
+              el('strong', { style: 'font-size:12.4px;', text: `🚀 ${t('agyUpgradeTitle')}` }),
+              el('span', { class: 'cm-mod-req ok', text: t('agyUpgradeBadge') }),
+            ),
+            el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: t('agyUpgradeDesc') }),
+            el('code', {
+              style: 'display:block;font-size:10.8px;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,0.32);border:1px solid var(--cm-border);overflow-x:auto;white-space:nowrap;user-select:all;',
+              text: agyInstallCmd,
+            }),
+            el('div', { class: 'cm-row' },
+              el('button', {
+                type: 'button', class: 'cm-btn sm primary',
+                onclick: () => copyText(agyInstallCmd, t('agyUpgradeCopied')),
+              }, el('span', { text: `📋 ${t('agyUpgradeCopy')}` })),
+              el('button', {
+                type: 'button', class: 'cm-btn sm',
+                onclick: () => openExternal('https://github.com/WiseYaroslav28/antigravity-features-v2'),
+              }, el('span', { text: 'GitHub ↗' })),
+            ),
+          );
+        }
+
         panel.append(
           renderProfileScopeBar(['modules']),
           modsCard,
           appCard,
+          ...(agyUpgradeCard ? [agyUpgradeCard] : []),
           el('details', { class: 'cm-adv-details' },
             el('summary', { class: 'cm-adv-summary', text: `${t('enginesTitle')} ▾` }),
             el('div', { class: 'cm-eng-grid', style: 'margin-top:8px;' },
