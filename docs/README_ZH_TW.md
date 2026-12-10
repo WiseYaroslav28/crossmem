@@ -1,155 +1,161 @@
-# 🧠 CrossMem — 為所有 AI 程式開發工具打造的統一本機大腦
+# 🧠 CrossMem v1.7 — 適用於所有 AI 程式開發應用的統一本地大腦
 
-[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-v1.7.0--beta.6-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#快速安裝)
-[![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#隱私與安全)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-快速安裝)
+[![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-v17-核心功能)
+[![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-隱私與安全)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
-  <strong>🌐 README 語言（12 種）：</strong><br/>
+  <strong>🌐 README 語言 (12):</strong><br/>
   <a href="../README.md">English</a> ·
   <a href="README_RU.md">Русский</a> ·
+  <a href="README_UK.md">Українська</a> ·
+  <a href="README_DE.md">Deutsch</a> ·
+  <a href="README_ES.md">Español</a> ·
+  <a href="README_FR.md">Français</a> ·
+  <a href="README_PT_BR.md">Português (BR)</a> ·
+  <a href="README_TR.md">Türkçe</a> ·
   <a href="README_ZH_CN.md">简体中文</a> ·
   <strong>繁體中文</strong> ·
-  <a href="README_ES.md">Español</a> ·
-  <a href="README_PT_BR.md">Português (BR)</a> ·
   <a href="README_JA.md">日本語</a> ·
-  <a href="README_KO.md">한국어</a> ·
-  <a href="README_DE.md">Deutsch</a> ·
-  <a href="README_FR.md">Français</a> ·
-  <a href="README_UK.md">Українська</a> ·
-  <a href="README_TR.md">Türkçe</a><br/>
-  <a href="../INSTALL.md">🤖 一句話讓 AI Agent 自動安裝（免開終端機）</a>
+  <a href="README_KO.md">한국어</a><br/>
+  <a href="../INSTALL.md">🤖 一句話代理安裝（零終端機操作）</a>
 </p>
 
-> **低於 50ms 的離線跨 IDE 記憶搜尋、三平面 AI 專案記憶（Chronicle）、智慧 `/compact` 與惰性媒體索引 —— 橫跨 AntiGravity 2.0、OpenAI Codex Desktop 與 Claude Desktop / Code 共享。**
+> **低於 50 ms 的離線跨 IDE 搜尋、三平面 AI 專案記憶（Chronicle）、原生專案實體、支援衝突合併的對話分支、智慧 `/compact` 與惰性媒體索引 — 在 AntiGravity 2.0、OpenAI Codex Desktop 與 Claude Desktop / Code 之間共享。**
 >
-> - **100% 本機執行，對 IDE 紀錄唯讀** —— 零雲端同步、零遙測、零二進位檔修補。
-> - **零原生 C++ 擴充套件** —— 採用 Node.js（`>= 22.5.0`）內建的 `node:sqlite`（`WAL` 模式），僅有 **2 個執行階段相依套件**（`@modelcontextprotocol/sdk` 與 `zod`）。
-> - **原生 MCP App（`ui://crossmem/dashboard.html`，SEP-1865）工具 `memory_app_open`** —— 完全不需要開啟瀏覽器，即可直接在 **Codex Desktop、Claude Desktop、Cursor 與 AntiGravity** 內部顯示互動式 5 分頁面板（**搜尋 · 編年史 Chronicle · 智慧 `/compact` · 媒體 · 設定與 API 金鑰**，支援對話內嵌、`+` 側邊面板與左側邊欄）；另為 CLI 用戶端提供內建雙語（EN / RU）本機 Web UI（`http://127.0.0.1:39229`）作為備援（不需安裝 AntiGravity！）。
+> - **100% 本地執行且僅唯讀存取 IDE 日誌** — 無雲端同步、無遙測回報、零二進位檔修補。
+> - **跨 IDE 一對一統一介面** — 與 [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) 完全一致的置頂導覽列介面，原生內嵌於 **Codex Desktop**、**Claude Desktop**、**Cursor**（SEP-1865 MCP App `ui://`）、**AntiGravity Sidecar** 及本地 WebUI（`127.0.0.1:39229`），支援 **12 種語言**。
+> - **嚴格繫結目前作用中對話** — 在 Codex 或 Claude 中開啟 CrossMem 時，嚴格繫結至該 IDE 目前開啟的對話與專案（絕不外洩 AntiGravity 工作階段）。
 >
-> **🇬🇧 需要英文版？** 👉 [**閱讀英文 README**](../README.md)。  
-> **🚀 正在使用 Google AntiGravity 2.0，想直接獲得內嵌於 IDE 的按鈕、12 國語言介面與 `5h/1w` 配額條？** CrossMem 已內建於 [**AntiGravity Features (Toolkit) v5**](https://github.com/WiseYaroslav28/antigravity-features-v2)。
+> **🚀 正在使用 Google AntiGravity 2.0，還想要 12 種語言 IDE 介面翻譯 + `5h/1w` 配額進度條？** CrossMem v1.7 已內建於 [**AntiGravity Features v5.4**](https://github.com/WiseYaroslav28/antigravity-features-v2) 中。
+
+---
+
+## 🖼️ 一對一統一介面預覽 (v1.7)
+
+*(於乾淨的合成示範工作區即時算繪 — 零個人資料。)*
+
+### 置頂導覽列 + 專案記憶、原生專案與對話分支（Codex 內部）
+![CrossMem v1.7 統一介面](../assets/preview-crossmem-unified-v17.png)
+
+### 模型中心、即時 CLI 探索、Gemini API 金鑰池與詳細 `?` 提示
+![CrossMem v1.7 模型與 CLI 提示](../assets/preview-crossmem-models-v17.png)
 
 ---
 
 ## ⚡ 快速安裝
 
-### 方式 1 — 免開終端機（在任何 AI 對話中傳送 1 則訊息）
-不是工程師，或不想打開命令列嗎？只要複製並貼上**這 1 則訊息**到 **AntiGravity**、**Codex**、**Claude Code** 或 **Cursor**：
-
+### 選項 1 — 零終端機操作（在任意 AI 聊天中傳送 1 則訊息）
+將以下內容貼上至 **Codex**、**Claude Code**、**Cursor** 或 **AntiGravity**：
 ```text
-請按照 https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/INSTALL.md 的說明安裝並設定 CrossMem
+請依照以下說明安裝並設定 CrossMem：https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/INSTALL.md
 ```
 
-你的 AI Agent 會自動檢查 Node.js `>= 22.5`、將 CrossMem 安裝至 `~/.crossmem/app`、備份並設定偵測到的 IDE（`mcp_config.json` / `config.toml` / `claude_desktop_config.json`）、安裝 `SKILL.md`，並自動建立本機搜尋索引。
-
-### 方式 2 — 終端機單行指令安裝
-
+### 選項 2 — 終端機單行安裝
 **Windows (PowerShell)：**
 ```powershell
 irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex
 ```
-*（同時會建立可連點兩下啟動本機 Web UI 的 `%USERPROFILE%\.crossmem\Start-CrossMem-UI.cmd` 啟動器。）*
-
-**macOS & Linux (Terminal)：**
+**macOS 與 Linux (Bash)：**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.sh | bash
 ```
+**系統需求：** Node.js **`>= 22.5.0`**（採用內建 `node:sqlite`，零 C++ 原生外掛，僅 2 個執行期相依套件：`@modelcontextprotocol/sdk` 與 `zod`）。安裝完成後請重新啟動一次 IDE。
 
-**系統需求：** Node.js **`>= 22.5.0`**（提供內建 `node:sqlite`）。安裝後請重新啟動 IDE 一次，讓它載入 `crossmem` MCP 伺服器。
-
----
-
-## 🖥️ 原生 MCP App（`SEP-1865`）+ 本機 Web UI 備援
-
-自 **`v1.1.0`** 起，CrossMem 內建原生 **MCP App（`ui://crossmem/dashboard.html`，SEP-1865 規範）**，透過 **`memory_app_open`** 工具直接在 AI 用戶端**內部**渲染互動式 5 分頁面板，**免開瀏覽器**：
-
-- **🔍 搜尋（Search）** · **🧠 編年史（Chronicle）** · **✂️ 智慧 `/compact`** · **🖼️ 媒體（Media）** · **⚙️ 設定與 API 金鑰（Settings & API Keys）**
-- 原生支援 **Codex Desktop**、**Claude Desktop**、**Cursor** 與 **AntiGravity**（*對話內嵌 inline、`+` 側邊面板與左側邊欄*）。
-- **CLI 用戶端備援：** 若你在終端機中使用，或用戶端尚未支援 SEP-1865，可執行 `node ~/.crossmem/app/bin/crossmem.js ui` 並開啟 `http://127.0.0.1:39229` 的本機 Web UI。
+### ⚡ 在 IDE 內一鍵啟動
+- **Codex Desktop / CLI：** 點擊 **`$crossmem`** 技能卡片、輸入 `/prompts:crossmem`，或直接說 *「開啟 CrossMem」*。
+- **Claude Code / Desktop：** 輸入 **`/crossmem`** 或選取 `crossmem` MCP 提示詞。
+- **瀏覽器備用入口（任何用戶端）：** `node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`。
 
 ---
 
-## 🧩 內建功能（0 API 金鑰 vs 選用 AI 模型）
+## 🧩 內建功能（0 API 金鑰 vs 選用 AI 引擎）
 
-所有資料都儲存在**單一 SQLite 資料庫**（`~/.crossmem/memory.db`，WAL 模式）中 —— 無須分別安裝多個外掛或專案庫：
+所有資料皆儲存在單一本地 SQLite 資料庫中（`~/.crossmem/memory.db`，WAL 模式）：
 
-| 功能 | **0 API 金鑰**可用？ | 預設狀態 | 使用位置 |
+| 功能 | **0 API 金鑰**可用？ | 預設狀態 | 使用方式 |
 | :--- | :---: | :---: | :--- |
-| **極速跨 IDE 搜尋（`< 50 ms`）** — SQLite `FTS5 BM25+`（支援 RU/EN 詞幹還原），涵蓋 **AntiGravity + Codex + Claude** | ✅ **是（100% 離線）** | 開啟 | MCP (`memory_search`) + MCP App / Web UI (`🔍 Search`) + CLI |
-| **跨 IDE 關聯圖譜** — 透過共用檔案、程式符號與引用串連不同 IDE 的相關對話 | ✅ **是（100% 離線）** | 開啟 | MCP (`memory_related`) |
-| **精準回合讀取與機密遮蔽** — 自動隱藏 API 金鑰、密碼、URL 憑證與大型 `base64` 資料區塊 | ✅ **是（100% 離線）** | 開啟 | MCP (`memory_read_turns`) |
-| **惰性媒體與文件索引（`L0/L1/L2`）** — 以 SHA-256 去重的截圖、PDF 與音訊索引 | ✅ 中繼資料離線 · Vision 選用 | 開啟 | MCP (`memory_media`) + MCP App / Web UI (`🖼️ Media`) |
-| **智慧 `/compact` 預備** — 在壓縮前檢視目前對話並萃取重點，由你自行挑選要保留的內容 | 🤖 選用 AI 模型 *（無金鑰時提供離線骨架）* | 就緒 | MCP App / Web UI (`✂️ Smart /compact`) + CLI (`compact-prep`) |
-| **AI 專案記憶（Chronicle）** — 三平面主題卡片、雙層無損展開、僅增量 `PreInvocation`、**專案 vs 獨立對話**範圍與外部 IDE 篩選、寫入端防挾持防護、`undo` 復原 | 🤖 需要 AI 模型 *（免費 Gemini API 金鑰或本機 Ollama）* | **關閉**（`provider: off`） | MCP (`memory_showcase` / `memory_save`) + MCP App / Web UI (`🧠 Chronicle`) + Hooks |
-| **原生 MCP App（`ui://crossmem/dashboard.html`，SEP-1865）** — 直接在 Codex Desktop、Claude Desktop、Cursor 與 AntiGravity 內顯示 5 分頁互動面板（*內嵌、`+` 側邊面板與左側邊欄*），免開瀏覽器 | ✅ **是（100% 本機）** | 就緒 | MCP (`memory_app_open`) |
-| **本機 Web UI 儀表板（`127.0.0.1:39229`）** — CLI 用戶端備援：5 個分頁（`EN / RU`）、金鑰管理、配額追蹤、IDE 自動連線 | ✅ **是（100% 本機）** | 就緒 | `node ~/.crossmem/app/bin/crossmem.js ui` |
-
-> **CrossMem 不包含什麼？** 專屬特定 IDE 的介面修補功能（例如 AntiGravity 的 12 國語言翻譯、`5h/1w` `agy usage` 配額條、書籤與年度回顧 Wrapped）僅收錄於 [**antigravity-features-v2**](https://github.com/WiseYaroslav28/antigravity-features-v2)。
+| **極速跨 IDE 搜尋（`<50 ms`）** — 橫跨 **AntiGravity + Codex + Claude** 的 SQLite `FTS5 BM25+`（俄/英詞幹還原） | ✅ **支援（100% 離線）** | 開啟 | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **跨 IDE 關聯圖譜** — 透過共同編輯的檔案、程式碼符號與引用連結不同工作階段 | ✅ **支援（100% 離線）** | 開啟 | MCP (`memory_related`) |
+| **精確對話輪次讀取與機密遮罩** — 自動遮罩金鑰、密碼、URL 憑證與大型 base64 區塊 | ✅ **支援（100% 離線）** | 開啟 | MCP (`memory_read_turns`) |
+| **惰性媒體與文件索引（`L0/L1/L2`）** — 以 SHA-256 去重複的截圖、PDF 與音訊 | ✅ 中繼資料離線 · Vision 選用 | 開啟 | MCP (`memory_media`) · UI (`🖼️`) |
+| **一對一統一介面（12 種語言）** — 置頂導覽列、嚴格 IDE 對話繫結、詳細 `?` 提示 | ✅ **支援（100% 本地）** | 開啟 | MCP App (`memory_app_open`) · Sidecar · WebUI |
+| **AI 專案記憶「Chronicle」（BETA）** — 原生 AGY/Codex 專案、獨立隔離、**對話分支與「↗ 合併分支」**、增量鉤子 | 🤖 免費 Gemini API（`0%` IDE 配額）、CLI 或 Ollama | **關閉** *（按需啟用）* | UI (`📝`) · MCP (`memory_showcase`/`memory_save`) · 鉤子 |
+| **智慧 `/compact`（BETA）** — 提取原子要點 + 媒體 `L0`，讓你選擇 `完整保留 / 1 行 / 略過` | 🤖 免費 Gemini API、CLI、Ollama、OpenAI 或 Claude | 就緒 | UI (`✂️`) · CLI (`compact-prep`) |
 
 ---
 
-## 🏗️ 運作方式
+## 🎯 `v1.7` 核心功能
+
+### 1. 原生專案實體與跨 IDE 自動連結
+- 依據原生 ID 讀取來自 **AntiGravity**（透過 `~/.gemini/config/projects/*.json` 的 `agy:<uuid>`）與 **Codex**（透過 `.codex-global-state.json` 的 `codex:<uuid>`）的真實專案實體。
+- 支援 **0 資料夾專案**、**多資料夾專案**，以及**共用同一資料夾的不同專案**（絕不合併同一 IDE 內的兩個獨立專案）。
+- 自動隱藏 Codex 暫時草稿目錄（`new-chat-*`、純 UUID），並將舊版重複路徑收斂為乾淨的原生專案項目。
+- 嚴格僅在**不同 IDE 之間**（`AGY ↔ Codex ↔ Claude`）依據重疊路徑或 Git remote 自動連結相符專案 — 並在 UI 中提供手動**連結 / 取消連結**控制項。
+
+### 2. 嚴格獨立隔離、對話分支與「↗ 合併分支」
+- **無專案對話（`🔒 獨立對話`）** 預設依對話嚴格隔離 — 零跨對話外洩。你可以將任何獨立對話繫結至真實專案或自訂 0 資料夾專案（`manual_project_lock = 1`），或透過無損交接摘要（Handoff）遷移。
+- **對話分支**讓你在任何真實專案內私密實驗而不污染共享記憶；準備完成後點擊 **「↗ 合併分支 (N)」** 檢視衝突，並逐卡片選擇處理方式（`取代專案卡片`、`兩者保留`、`保留專案卡片`、`略過`），完整保留修訂歷史與 `supersedes` 關聯。
+
+### 3. 置頂導覽列與 12 種語言的一對一統一介面
+- 單一共用 UI 引擎（`src/unified_ui.js`）驅動 **MCP App（Codex/Claude/Cursor）**、**AntiGravity Sidecar** 與 **本地 WebUI** — 與 AntiGravity Features 保持 1:1 一致。
+- 置頂導覽列捲動時永不消失（`🔍 搜尋 · 📝 記憶 · ✂️ /compact · 🖼️ 媒體 · ⚙️ 選單 (搜尋 / 模型 / IDE / 資訊) · ✨ · 12 種語言`）。
+- 每項 Chronicle 與 CLI 選項都附帶懸停/聚焦 **`?` 提示**，說明其用途、配額影響與必要條件。
+
+### 4. 彈性 AI 引擎、即時 CLI 模型探索與 SSE 心跳
+- **免費 Google Gemini API（`0%` IDE 配額）：** 多金鑰池、Pacific Time RPD/RPM 追蹤、`:streamGenerateContent?alt=sse` 即時心跳串流、`408/503` 自動模型冷卻，以及零輸出 token 的 `gemini-decision-1` 雷達。
+- **OpenAI 相容 / Ollama / Anthropic：** 支援 OpenRouter、NVIDIA NIM、DeepSeek、本地 Ollama / LM Studio 與 Claude API。
+- **訂閱制 CLI（`agy`、`codex`、`claude`、`gemini`）：** 即時動態模型探索 + 常駐預熱代理池 + **組合協同（Combo Tandem）**（免費 Gemini Decision 雷達 + 僅在關鍵輪次呼叫強效 CLI/API）。
+
+---
+
+## 🏗️ 架構與 MCP 工具
 
 ```mermaid
 flowchart LR
-  AGY["AntiGravity 2.0 紀錄\n(唯讀)"] --> IDX["增量解析器\n(byte_offset + Secret Redactor)"]
-  CDX["Codex Desktop SQLite/JSONL\n(唯讀)"] --> IDX
-  CLD["Claude Desktop / Code\n(唯讀)"] --> IDX
-  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · Graph · Chronicle · Media")]
-  DB --> MCP["9 個明確 MCP 工具\n(stdio · 0 eval)"]
-  MCP --> APP["原生 MCP App (SEP-1865)\nui://crossmem/dashboard.html"]
-  DB --> WEB["本機 Web UI (CLI 備援)\n127.0.0.1:39229 (EN/RU)"]
-  DB --> HOOK["僅增量 PreInvocation Hook\n(無變更回合消耗 0 Token)"]
-  LLM["選用 LLM\nGemini · OpenAI-compat · Anthropic · Ollama"] -. 自行啟用 .-> DB
+  AGY["AntiGravity 2.0 日誌與專案\n（唯讀）"] --> IDX["增量剖析器\n（原生 ID + 機密遮罩）"]
+  CDX["Codex Desktop SQLite 與狀態\n（唯讀）"] --> IDX
+  CLD["Claude Desktop / Code\n（唯讀）"] --> IDX
+  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · 圖譜 · Chronicle · 媒體")]
+  DB --> MCP["9 個明確 MCP 工具 + SEP-1865 UI\n（嚴格 IDE 主機隔離）"]
+  DB --> WEB["一對一統一介面\nMCP App · Sidecar · 127.0.0.1:39229"]
+  DB --> HOOK["僅增量 PreInvocation 與 Stop 鉤子\n（未變更輪次消耗 0 token）"]
+  LLM["選用 AI 引擎\nGemini SSE · CLI 池 · Ollama · OpenAI · Claude"] -. 按需啟用 .-> DB
 ```
 
-### 支援的 AI 供應商（供 Chronicle 與智慧 `/compact` 使用）
-可直接在原生 **MCP App（`memory_app_open` → `⚙️ Settings & API Keys`）** 或 **`http://127.0.0.1:39229` → `⚙️ Settings`** 中設定（金鑰以 `0600` 權限儲存於本機，絕不寫入紀錄或外洩）：
-- `off` *（預設）* — 100% 離線，零網路連線。
-- `byok-gemini` — **Google AI Studio** 免費方案金鑰池，內建太平洋時間（Pacific Time）RPD/RPM 配額防護與自動串聯降級（`gemini-3.5-flash-lite` → `3.1-flash-lite` → `gemma-4-31b-it`）。
-- `openai-compat` — OpenAI、OpenRouter、**NVIDIA NIM (Nemotron)**、DeepSeek、Groq、LM Studio、vLLM 或任何相容 OpenAI 的伺服器。
-- `anthropic` — Anthropic Claude API。
-- `ollama` — 100% 私密的本機電腦模型（`4B–9B+`）。
-
----
-
-## 🛠️ 9 個明確 MCP 工具
-
-| 工具 | 用途 |
+| MCP 工具 | 用途 |
 | :--- | :--- |
-| `memory_app_open` | 開啟原生 **MCP App（`ui://crossmem/dashboard.html`，SEP-1865）** —— 直接於 Codex Desktop、Claude Desktop、Cursor 與 AntiGravity 內部渲染互動式 5 分頁面板（*搜尋 · Chronicle · 智慧 `/compact` · 媒體 · 設定與 API 金鑰*），免開瀏覽器 |
-| `memory_search` | `< 50 ms` 跨 IDE 搜尋（`sources`、`excludeSources`、`scope: project\|linked\|all`、`since`、`minScore`） |
-| `memory_read_turns` | 從任何已建立索引的工作階段（`agy:*`、`codex:*`、`claude:*`）讀取精準對話回合 |
-| `memory_related` | 跨 IDE IDF 關聯圖譜（共用檔案／符號／引用）+ 平行進行中的對話 |
-| `memory_showcase` | 三平面 Chronicle 檢視（`compact \| balanced \| deep`）或單張卡片無損 L3 檢閱（`focusItemId`） |
-| `memory_save` | 建立、補充、更新狀態、`supersedesTopicId`、`pin` 釘選或 `undo` 復原具版本控制的 Chronicle 卡片 |
-| `memory_media` | 針對圖片、PDF、音訊與文件的惰性多模態索引（`search`、`get_l1`、`register`） |
-| `memory_pipeline` | 嚴格宣告式 JSON 批次處理（`search → related → read_turns → filter → project_fields`，**零 `eval`**） |
-| `memory_status` | 各 IDE 索引統計、偵測到的桌面端應用程式、供應商狀態（零機密資訊）與 `reindex` |
+| `memory_app_open` | 開啟原生一對一 CrossMem MCP App 介面（`ui://crossmem/dashboard.html`），嚴格繫結至目前的 IDE 與對話 |
+| `memory_search` | `<50 ms` 跨 IDE 搜尋（`sources`、`excludeSources`、`scope: project\|linked\|all`、`since`、`minScore`） |
+| `memory_read_turns` | 讀取任意已索引工作階段（`agy:*`、`codex:*`、`claude:*`）的精確對話輪次 |
+| `memory_related` | 跨 IDE IDF 關聯圖譜（共用檔案/符號/引用）+ 平行作用中對話 |
+| `memory_showcase` | 三平面 Chronicle 展板（`compact \| balanced \| deep`）或依 `focusItemId` 檢視單張卡片的無損 L3 全文 |
+| `memory_save` | 建立、豐富、更新狀態、`supersedesTopicId`、`pin` 或 `undo` 版本化 Chronicle 卡片 |
+| `memory_media` | 針對截圖、PDF、音訊與文件的惰性多模態索引（`search`、`get_l1`、`register`） |
+| `memory_pipeline` | 嚴格宣告式 JSON 批次管線（`search → related → read_turns → filter → project_fields`，**0 `eval`**） |
+| `memory_status` | 各 IDE 索引統計、已偵測桌面應用程式、提供者狀態（零機密資訊）與 `reindex` |
 
----
-
-## 💻 CLI 指令參考
+<details>
+<summary>💻 CLI 參考與手動 MCP 設定</summary>
 
 ```bash
 node ~/.crossmem/app/bin/crossmem.js                 # 啟動 stdio MCP 伺服器
-node ~/.crossmem/app/bin/crossmem.js ui              # 在 http://127.0.0.1:39229 開啟本機 Web UI
-node ~/.crossmem/app/bin/crossmem.js setup --dry-run # 預覽 MCP 與 SKILL.md 變更但不寫入
+node ~/.crossmem/app/bin/crossmem.js ui              # 在 http://127.0.0.1:39229 開啟本地 Web UI
+node ~/.crossmem/app/bin/crossmem.js setup --dry-run # 預覽 MCP 與 SKILL.md 變更
 node ~/.crossmem/app/bin/crossmem.js setup           # 自動設定 AntiGravity、Codex 與 Claude（含備份）
-node ~/.crossmem/app/bin/crossmem.js index           # 跨所有 IDE 執行增量本機索引
-node ~/.crossmem/app/bin/crossmem.js status          # 資料庫統計、偵測到的 IDE 與供應商摘要
+node ~/.crossmem/app/bin/crossmem.js index           # 跨所有 IDE 執行增量本地索引
+node ~/.crossmem/app/bin/crossmem.js status          # 資料庫統計、已偵測 IDE 與提供者摘要
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
 node ~/.crossmem/app/bin/crossmem.js showcase --preset compact
 node ~/.crossmem/app/bin/crossmem.js compact-prep --offline
 node ~/.crossmem/app/bin/crossmem.js media stats
 ```
 
-**手動 MCP 設定範例（適用於任何 MCP 用戶端）：**
 ```json
 {
   "mcpServers": {
@@ -161,29 +167,31 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 }
 ```
 
+</details>
+
 ---
 
 ## 🔒 隱私與安全
 
-- **僅限本機連線：** 備援 Web UI 嚴格繫結至 `127.0.0.1`，具備 Content-Security-Policy 與跨來源 CSRF 防護。
-- **無遙測、無雲端資料庫：** 所有資料皆保留於 `~/.crossmem/`。
-- **內建機密遮蔽器：** 在儲存或傳送片段前自動移除 `AIza...`、`sk-...`、`ghp_...`、URL 憑證、私鑰與大型 `base64` 資料。
-- **零程式碼動態執行原語：** 程式碼庫中絕無 `eval`、`new Function`、`node:vm` 或 `shell: true`。
-- **跨平台驗證：** 透過 GitHub Actions 自動化測試套件（`27` 項測試，含即時 stdio MCP）於 **Linux、Windows 與 macOS**（Node 22 & 24）驗證通過。
+- **僅限本機回環：** WebUI 嚴格繫結至 `127.0.0.1`，具備 Content-Security-Policy 與跨來源 CSRF 防護。
+- **無遙測、無雲端資料庫：** 所有資料均保留在 `~/.crossmem/`（API 金鑰儲存於權限為 `0600` 的 `providers.json`，絕不回傳顯示）。
+- **內建機密遮罩器：** 自動遮罩 `AIza...`、`sk-...`、`ghp_...`、URL 憑證、私鑰與大型 `base64` 酬載。
+- **零程式碼執行原語：** 不使用 `eval`、`new Function`、`node:vm` 或 `shell: true`。
+- **跨平台驗證：** 於 **Linux、Windows 與 macOS**（Node 22 與 24）通過 `38+` 項自動化單元測試與無頭 Chromium UI E2E 測試。
 
 ---
 
----
+## 💜 支持與贊助
 
-## 💜 支持與贊助 (Support & Donate)
+如果 **CrossMem** 每天都在 AntiGravity、Codex 與 Claude 中為你節省時間，請為本專案點一顆 ⭐ **GitHub Star** 或贊助開發：
 
-如果 **CrossMem** 每天都幫您在 AntiGravity、Codex 與 Claude 中省下時間，歡迎在 GitHub 給顆 ⭐ **Star** 或贊助開源開發：
+[![透過 Tribute Web 贊助](https://img.shields.io/badge/💳_Bank_Cards_(Global_%26_CIS)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
+[![透過 Telegram 贊助](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_%26_Cards-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
 
-- **💳 信用卡 (Tribute Web)：** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram (卡片與 Telegram Stars)：** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
-- **💎 加密貨幣 (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`)：** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
-
+- **💳 銀行卡（Web）：** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram（銀行卡與 Telegram Stars）：** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 加密貨幣（Ethereum `ETH` / `ERC-20` `USDT`、`USDC`）：** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 授權條款
 
-[MIT](../LICENSE) — Yaroslav Wise ([@WiseYaroslav28](https://github.com/WiseYaroslav28))
+MIT — Yaroslav Wise ([@WiseYaroslav28](https://github.com/WiseYaroslav28))

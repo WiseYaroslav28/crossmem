@@ -1,155 +1,161 @@
-# 🧠 CrossMem — すべての AI コーディングアプリで共有する、ひとつのローカルブレイン
+# 🧠 CrossMem v1.7 — すべての AI コーディングアプリで共有する、ひとつのローカルブレイン
 
-[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-v1.7.0--beta.6-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#クイックインストール)
-[![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#プライバシーとセキュリティ)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-クイックインストール)
+[![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-v17-の主な機能)
+[![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-プライバシーとセキュリティ)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
-  <strong>🌐 README の言語（12 言語）:</strong><br/>
+  <strong>🌐 README の言語 (12):</strong><br/>
   <a href="../README.md">English</a> ·
   <a href="README_RU.md">Русский</a> ·
+  <a href="README_UK.md">Українська</a> ·
+  <a href="README_DE.md">Deutsch</a> ·
+  <a href="README_ES.md">Español</a> ·
+  <a href="README_FR.md">Français</a> ·
+  <a href="README_PT_BR.md">Português (BR)</a> ·
+  <a href="README_TR.md">Türkçe</a> ·
   <a href="README_ZH_CN.md">简体中文</a> ·
   <a href="README_ZH_TW.md">繁體中文</a> ·
-  <a href="README_ES.md">Español</a> ·
-  <a href="README_PT_BR.md">Português (BR)</a> ·
   <strong>日本語</strong> ·
-  <a href="README_KO.md">한국어</a> ·
-  <a href="README_DE.md">Deutsch</a> ·
-  <a href="README_FR.md">Français</a> ·
-  <a href="README_UK.md">Українська</a> ·
-  <a href="README_TR.md">Türkçe</a><br/>
-  <a href="../INSTALL.md">🤖 1 プロンプトでエージェント導入（ターミナル不要）</a>
+  <a href="README_KO.md">한국어</a><br/>
+  <a href="../INSTALL.md">🤖 1 プロンプトでエージェント自動導入（ターミナル不要）</a>
 </p>
 
-> **50ms 未満のオフライン IDE 横断メモリ検索、3 プレーン AI プロジェクト記憶（Chronicle）、スマート `/compact`、遅延メディアインデックスを、AntiGravity 2.0・OpenAI Codex Desktop・Claude Desktop / Code で共有します。**
+> **50 ms 未満のオフライン IDE 横断検索、3 プレーン構成の AI プロジェクトメモリ（Chronicle）、ネイティブプロジェクトエンティティ、競合マージ対応のチャットブランチ、スマート `/compact`、そして遅延メディアインデックスを、AntiGravity 2.0・OpenAI Codex Desktop・Claude Desktop / Code 間でシームレスに共有します。**
 >
-> - **100% ローカル動作 ＆ IDE ログは読み取り専用** — クラウド同期なし、テレメトリなし、バイナリパッチなし。
-> - **ネイティブ C++ アドオン不要** — Node.js（`>= 22.5.0`）組み込みの `node:sqlite`（`WAL` モード）上に構築され、ランタイム依存関係はわずか **2 つ**（`@modelcontextprotocol/sdk` と `zod`）のみ。
-> - **ネイティブ MCP App（`ui://crossmem/dashboard.html`、SEP-1865）ツール `memory_app_open`** — ブラウザを開かずに、**Codex Desktop・Claude Desktop・Cursor・AntiGravity の内部**（チャット内インライン、`+` サイドペイン、左サイドバー）へ 5 タブのインタラクティブパネル（**検索 · Chronicle · スマート `/compact` · メディア · 設定・API キー**）を直接表示！さらに CLI クライアント向けのフォールバックとして、バイリンガル（EN / RU）対応のローカル Web UI（`http://127.0.0.1:39229`）も同梱（AntiGravity 不要！）。
+> - **100% ローカル動作 & IDE ログは読み取り専用** — クラウド同期なし、テレメトリなし、バイナリパッチゼロ。
+> - **すべての IDE で 1 対 1 の統一 UI** — [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) と完全に同じ固定トップバー UI を、**Codex Desktop**、**Claude Desktop**、**Cursor**（SEP-1865 MCP App `ui://`）、**AntiGravity Sidecar**、ローカル WebUI（`127.0.0.1:39229`）にネイティブ内蔵し、**12 言語**に対応。
+> - **厳格なアクティブチャット紐付け** — Codex や Claude 内で CrossMem を開くと、その IDE のアクティブなチャットとプロジェクトに厳密にバインドされます（AntiGravity セッションの混入ゼロ）。
 >
-> **🇬🇧 英語版をお探しですか？** 👉 [**英語の README を読む**](../README.md)  
-> **🚀 Google AntiGravity 2.0 をお使いで、IDE 直結のボタン・12 言語 UI・`5h/1w` クォータバーが必要ですか？** CrossMem は [**AntiGravity Features (Toolkit) v5**](https://github.com/WiseYaroslav28/antigravity-features-v2) にあらかじめ同梱されています。
+> **🚀 Google AntiGravity 2.0 をお使いで、IDE の 12 言語翻訳と `5h/1w` クォータバーも使いたい方へ：** CrossMem v1.7 は [**AntiGravity Features v5.4**](https://github.com/WiseYaroslav28/antigravity-features-v2) にすでに同梱されています。
+
+---
+
+## 🖼️ 統一 1 対 1 インターフェースプレビュー (v1.7)
+
+*(クリーンな合成デモワークスペース上でライブレンダリング済み — 個人データゼロ。)*
+
+### 固定トップバー + プロジェクトメモリ、ネイティブプロジェクト、チャットブランチ（Codex 内）
+![CrossMem v1.7 統一 UI](../assets/preview-crossmem-unified-v17.png)
+
+### モデルハブ、ライブ CLI 検出、Gemini API プール、詳細な `?` ツールチップ
+![CrossMem v1.7 モデルと CLI ツールチップ](../assets/preview-crossmem-models-v17.png)
 
 ---
 
 ## ⚡ クイックインストール
 
 ### 方法 1 — ターミナル不要（AI チャットに 1 通送るだけ）
-シェルを開きたくない場合や非エンジニアの方でも簡単です。**AntiGravity**・**Codex**・**Claude Code**・**Cursor** のいずれかに、次の **1 メッセージ**をコピー＆ペーストして送信してください：
-
+以下を **Codex**、**Claude Code**、**Cursor**、または **AntiGravity** のチャットに貼り付けてください：
 ```text
-https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/INSTALL.md の手順に従って CrossMem をインストールして設定してください
+次の手順に従って CrossMem をインストールして設定してください: https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/INSTALL.md
 ```
 
-AI エージェントが Node.js `>= 22.5` を確認し、`~/.crossmem/app` に CrossMem をインストールしたうえで、検出した IDE の設定（`mcp_config.json` / `config.toml` / `claude_desktop_config.json`）をバックアップ付きで自動構成し、`SKILL.md` の配置とローカル検索インデックスの構築まで完了します。
-
-### 方法 2 — ターミナルで 1 行インストール
-
+### 方法 2 — ターミナル 1 行インストール
 **Windows (PowerShell):**
 ```powershell
 irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex
 ```
-*（ダブルクリックでローカル Web UI を起動できる `%USERPROFILE%\.crossmem\Start-CrossMem-UI.cmd` ランチャーも作成されます。）*
-
-**macOS ＆ Linux (Terminal):**
+**macOS & Linux (Bash):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.sh | bash
 ```
+**動作要件:** Node.js **`>= 22.5.0`**（組み込み `node:sqlite` を使用、C++ ネイティブアドオン不要、実行時依存は `@modelcontextprotocol/sdk` と `zod` の 2 つのみ）。インストール後、IDE を一度再起動してください。
 
-**動作要件:** Node.js **`>= 22.5.0`**（組み込み `node:sqlite` が必要です）。インストール後、`crossmem` MCP サーバーを読み込むために IDE を 1 回再起動してください。
-
----
-
-## 🖥️ ネイティブ MCP App（`SEP-1865`）＋ Web UI フォールバック
-
-**`v1.1.0`** から、**`memory_app_open`** ツールで起動できるネイティブ **MCP App（`ui://crossmem/dashboard.html`、SEP-1865 準拠）** を搭載しました。**ブラウザ不要**で、AI クライアントの中に 5 タブのインタラクティブパネルをそのまま描画します：
-
-- **🔍 検索（Search）** · **🧠 Chronicle** · **✂️ スマート `/compact`** · **🖼️ メディア（Media）** · **⚙️ 設定・API キー（Settings & API Keys）**
-- **Codex Desktop**・**Claude Desktop**・**Cursor**・**AntiGravity** にネイティブ対応（*インライン、`+` サイドペイン、左サイドバー*）。
-- **CLI クライアント向けフォールバック:** ターミナル利用時や SEP-1865 非対応クライアントでは、`node ~/.crossmem/app/bin/crossmem.js ui` を実行して `http://127.0.0.1:39229` のローカル Web UI を利用できます。
+### ⚡ IDE 内からワンクリック起動
+- **Codex Desktop / CLI:** **`$crossmem`** スキルカードをクリックするか、`/prompts:crossmem` と入力、または *「CrossMem を開いて」* と話しかけてください。
+- **Claude Code / Desktop:** **`/crossmem`** と入力するか、`crossmem` MCP プロンプトを選択します。
+- **ブラウザフォールバック（全クライアント共通）:** `node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`。
 
 ---
 
-## 🧩 収録機能（API キー不要 vs オプションの AI モデル）
+## 🧩 収録機能（API キー 0 個 vs オプション AI エンジン）
 
-すべてが **単一の SQLite データベース**（`~/.crossmem/memory.db`、WAL モード）に収まります。複数のプラグインやリポジトリを個別に導入する必要はありません：
+すべて単一のローカル SQLite データベース（`~/.crossmem/memory.db`、WAL モード）に保存されます：
 
-| 機能 | **API キー 0 個**で動作？ | デフォルト | 利用場所 |
+| 機能 | **API キー 0 個**で動作？ | 初期状態 | 利用場所 |
 | :--- | :---: | :---: | :--- |
-| **高速 IDE 横断検索（`< 50 ms`）** — SQLite `FTS5 BM25+`（RU/EN ステミング）で **AntiGravity + Codex + Claude** を横断検索 | ✅ **はい（100% オフライン）** | オン | MCP (`memory_search`) + MCP App / Web UI (`🔍 Search`) + CLI |
-| **IDE 横断リレーショングラフ** — 共有ファイル・シンボル・引用から別 IDE の関連チャットをリンク | ✅ **はい（100% オフライン）** | オン | MCP (`memory_related`) |
-| **正確なターン読取 ＆ 機密マスキング** — API キー、パスワード、URL 認証情報、巨大な `base64` を自動マスク | ✅ **はい（100% オフライン）** | オン | MCP (`memory_read_turns`) |
-| **遅延メディア・ドキュメントインデックス（`L0/L1/L2`）** — SHA-256 重複排除済みのスクリーンショット・PDF・音声 | ✅ メタデータはオフライン · Vision は任意 | オン | MCP (`memory_media`) + MCP App / Web UI (`🖼️ Media`) |
-| **スマート `/compact` 準備** — 圧縮前にアクティブなチャットを分析し、要点を抽出して残す内容を選択可能 | 🤖 任意の AI モデル *（キーなしでもオフライン骨子に対応）* | 利用可能 | MCP App / Web UI (`✂️ Smart /compact`) + CLI (`compact-prep`) |
-| **AI プロジェクト記憶（Chronicle）** — 3 プレーントピックカード、2 階層ロスレス開示、差分のみの `PreInvocation`、**プロジェクト vs 独立チャット** スコープ ＆ 外部 IDE フィルタ、書込側ハイジャック防止、`undo` | 🤖 AI モデルが必要 *（無料 Gemini API キーまたはローカル Ollama）* | **オフ**（`provider: off`） | MCP (`memory_showcase` / `memory_save`) + MCP App / Web UI (`🧠 Chronicle`) + Hooks |
-| **ネイティブ MCP App（`ui://crossmem/dashboard.html`、SEP-1865）** — Codex Desktop・Claude Desktop・Cursor・AntiGravity 内に 5 タブパネル（*インライン、`+` サイドペイン、左サイドバー*）をブラウザ不要で表示 | ✅ **はい（100% ローカル）** | 利用可能 | MCP (`memory_app_open`) |
-| **ローカル Web UI ダッシュボード（`127.0.0.1:39229`）** — CLI クライアント向けフォールバック：5 タブ（`EN / RU`）、キー管理、クォータ追跡、IDE 自動接続 | ✅ **はい（100% ローカル）** | 利用可能 | `node ~/.crossmem/app/bin/crossmem.js ui` |
-
-> **CrossMem に含まれないもの** — AntiGravity の 12 言語翻訳、`5h/1w` `agy usage` クォータバー、ブックマーク、Wrapped などの IDE 固有 UI パッチは、[**antigravity-features-v2**](https://github.com/WiseYaroslav28/antigravity-features-v2) のみに含まれます。
+| **高速 IDE 横断検索（`<50 ms`）** — **AntiGravity + Codex + Claude** を横断する SQLite `FTS5 BM25+`（RU/EN ステミング） | ✅ **動作（100% オフライン）** | オン | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **IDE 横断リレーショングラフ** — 共通編集ファイル・コードシンボル・引用からセッション間をリンク | ✅ **動作（100% オフライン）** | オン | MCP (`memory_related`) |
+| **厳密なターン閲覧 & シークレットマスカー** — キー、パスワード、URL 認証情報、巨大な base64 を自動マスク | ✅ **動作（100% オフライン）** | オン | MCP (`memory_read_turns`) |
+| **遅延メディア・文書インデックス（`L0/L1/L2`）** — SHA-256 重複排除付きスクリーンショット・PDF・音声インデックス | ✅ メタデータはオフライン · Vision は任意 | オン | MCP (`memory_media`) · UI (`🖼️`) |
+| **統一 1 対 1 UI（12 言語）** — 固定トップバー、厳格な IDE チャット紐付け、詳細な `?` ツールチップ | ✅ **動作（100% ローカル）** | オン | MCP App (`memory_app_open`) · Sidecar · WebUI |
+| **AI プロジェクトメモリ「Chronicle」（BETA）** — ネイティブ AGY/Codex プロジェクト、独立隔離、**チャットブランチ & 「↗ ブランチを統合」**、差分フック | 🤖 無料 Gemini API（IDE クォータ消費 `0%`）、CLI または Ollama | **オフ** *（オプトイン）* | UI (`📝`) · MCP (`memory_showcase`/`memory_save`) · フック |
+| **スマート `/compact`（BETA）** — 原子要点 + メディア `L0` を抽出し、`全文 / 1 行 / 除外` を選択可能 | 🤖 無料 Gemini API、CLI、Ollama、OpenAI または Claude | 利用可能 | UI (`✂️`) · CLI (`compact-prep`) |
 
 ---
 
-## 🏗️ 仕組み
+## 🎯 `v1.7` の主な機能
+
+### 1. ネイティブプロジェクトエンティティ & IDE 横断自動リンク
+- **AntiGravity**（`~/.gemini/config/projects/*.json` 経由の `agy:<uuid>`）および **Codex**（`.codex-global-state.json` 経由の `codex:<uuid>`）から、ネイティブ ID に基づいて実際のプロジェクト実体を読み取ります。
+- **フォルダなし（0 フォルダ）プロジェクト**、**複数フォルダプロジェクト**、さらに**同一フォルダを共有する別プロジェクト**に対応（同一 IDE 内の別プロジェクトを誤って統合しません）。
+- Codex の一時作業ディレクトリ（`new-chat-*` や素の UUID）を非表示にし、旧来の重複パスをクリーンなネイティブプロジェクト項目へ集約します。
+- 重複パスや Git remote をもとに、厳密に**異なる IDE 間のみ**（`AGY ↔ Codex ↔ Claude`）で該当プロジェクトを自動リンク — UI 上から手動で**リンク / リンク解除**も可能です。
+
+### 2. 厳格な独立チャット隔離、チャットブランチ & 「↗ ブランチを統合」
+- **プロジェクト未所属チャット（`🔒 独立チャット`）** はデフォルトで会話ごとに厳格隔離され、他チャットへの情報漏れはゼロです。任意の独立チャットを既存プロジェクトや新規の 0 フォルダプロジェクトへ紐付けたり（`manual_project_lock = 1`）、ロスレスな引き継ぎ要約（Handoff）で移行できます。
+- **チャットブランチ**を使うと、共有メモリを汚さずに実際のプロジェクト内でプライベートに実験できます。準備ができたら **「↗ ブランチを統合 (N)」** をクリックして競合を確認し、カード単位で処理を選択（`プロジェクト側を置換`、`両方残す`、`プロジェクト側を維持`、`スキップ`）でき、改訂履歴と `supersedes` リンクも保持されます。
+
+### 3. 固定トップバー & 12 言語対応の統一 1 対 1 UI
+- 単一の共通 UI エンジン（`src/unified_ui.js`）が **MCP App（Codex/Claude/Cursor）**、**AntiGravity Sidecar**、**ローカル WebUI** をすべて駆動し、AntiGravity Features と 1 対 1 で一致します。
+- スクロールしても消えない固定トップバー（`🔍 検索 · 📝 メモリ · ✂️ /compact · 🖼️ メディア · ⚙️ メニュー (検索 / モデル / IDE / 情報) · ✨ · 12 言語`）。
+- Chronicle や CLI の各設定項目に、役割・クォータへの影響・前提条件を説明するホバー/フォーカス対応 **`?` ツールチップ**を備えています。
+
+### 4. 柔軟な AI エンジン、ライブ CLI モデル検出 & SSE ハートビート
+- **無料 Google Gemini API（IDE クォータ消費 `0%`）:** マルチキープール、Pacific Time 基準の RPD/RPM 管理、`:streamGenerateContent?alt=sse` ライブハートビートストリーミング、`408/503` 時の自動モデルクールダウン、出力トークン 0 の `gemini-decision-1` レーダー。
+- **OpenAI 互換 / Ollama / Anthropic:** OpenRouter、NVIDIA NIM、DeepSeek、ローカル Ollama / LM Studio、Claude API に対応。
+- **サブスクリプション CLI（`agy`、`codex`、`claude`、`gemini`）:** ライブ動的モデル検出 + ウォームブローカープール + **コンボタンデム（Combo Tandem）**（無料の Gemini Decision レーダーで選別し、重要なターンだけ高性能 CLI/API を実行）。
+
+---
+
+## 🏗️ アーキテクチャ & MCP ツール
 
 ```mermaid
 flowchart LR
-  AGY["AntiGravity 2.0 ログ\n(読み取り専用)"] --> IDX["増分パーサー\n(byte_offset + Secret Redactor)"]
-  CDX["Codex Desktop SQLite/JSONL\n(読み取り専用)"] --> IDX
-  CLD["Claude Desktop / Code\n(読み取り専用)"] --> IDX
-  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · Graph · Chronicle · Media")]
-  DB --> MCP["9 つの明示的 MCP ツール\n(stdio · 0 eval)"]
-  MCP --> APP["ネイティブ MCP App (SEP-1865)\nui://crossmem/dashboard.html"]
-  DB --> WEB["ローカル Web UI (CLI フォールバック)\n127.0.0.1:39229 (EN/RU)"]
-  DB --> HOOK["差分専用 PreInvocation Hook\n(未変更ターンは 0 トークン)"]
-  LLM["任意の LLM\nGemini · OpenAI-compat · Anthropic · Ollama"] -. オプトイン .-> DB
+  AGY["AntiGravity 2.0 ログ・プロジェクト\n（読み取り専用）"] --> IDX["差分パーサー\n（ネイティブ ID + シークレットマスカー）"]
+  CDX["Codex Desktop SQLite・状態\n（読み取り専用）"] --> IDX
+  CLD["Claude Desktop / Code\n（読み取り専用）"] --> IDX
+  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · グラフ · Chronicle · メディア")]
+  DB --> MCP["9 つの明示的 MCP ツール + SEP-1865 UI\n（厳格な IDE ホスト隔離）"]
+  DB --> WEB["統一 1 対 1 UI\nMCP App · Sidecar · 127.0.0.1:39229"]
+  DB --> HOOK["差分専用 PreInvocation & Stop フック\n（変更なしターンは 0 トークン）"]
+  LLM["オプション AI\nGemini SSE · CLI プール · Ollama · OpenAI · Claude"] -. オプトイン .-> DB
 ```
 
-### 対応 AI プロバイダー（Chronicle ＆ スマート `/compact` 用）
-ネイティブ **MCP App（`memory_app_open` → `⚙️ Settings & API Keys`）** または **`http://127.0.0.1:39229` → `⚙️ Settings`** から設定できます（API キーは `0600` パーミッションでローカル保存され、ログ出力や外部漏洩は一切ありません）：
-- `off` *（デフォルト）* — 100% オフライン、ネットワーク通信ゼロ。
-- `byok-gemini` — **Google AI Studio** 無料枠キープール。Pacific Time 基準の RPD/RPM クォータ保護と自動カスケード（`gemini-3.5-flash-lite` → `3.1-flash-lite` → `gemma-4-31b-it`）に対応。
-- `openai-compat` — OpenAI、OpenRouter、**NVIDIA NIM (Nemotron)**、DeepSeek、Groq、LM Studio、vLLM、その他任意の OpenAI 互換サーバー。
-- `anthropic` — Anthropic Claude API。
-- `ollama` — お使いの PC 上で完結する 100% プライベートなローカルモデル（`4B–9B+`）。
-
----
-
-## 🛠️ 9 つの明示的 MCP ツール
-
-| ツール | 役割 |
+| MCP ツール | 用途 |
 | :--- | :--- |
-| `memory_app_open` | ネイティブ **MCP App（`ui://crossmem/dashboard.html`、SEP-1865）** を起動し、ブラウザ不要で Codex Desktop・Claude Desktop・Cursor・AntiGravity 内に 5 タブの対話パネル（*検索 · Chronicle · スマート `/compact` · メディア · 設定・API キー*）を表示 |
-| `memory_search` | `< 50 ms` の IDE 横断検索（`sources`, `excludeSources`, `scope: project\|linked\|all`, `since`, `minScore`） |
-| `memory_read_turns` | インデックス済みの任意セッション（`agy:*`, `codex:*`, `claude:*`）から正確な会話ターンを取得 |
-| `memory_related` | IDE 横断 IDF リレーショングラフ（共有ファイル／シンボル／引用）＋ 並行アクティブチャット |
-| `memory_showcase` | 3 プレーン Chronicle ショーケース（`compact \| balanced \| deep`）または単一カードのロスレス L3 詳細（`focusItemId`） |
+| `memory_app_open` | 現在の IDE とチャットに厳密に紐付いたネイティブ 1 対 1 CrossMem MCP App UI（`ui://crossmem/dashboard.html`）を開く |
+| `memory_search` | `<50 ms` の IDE 横断検索（`sources`、`excludeSources`、`scope: project\|linked\|all`、`since`、`minScore`） |
+| `memory_read_turns` | インデックス済みセッション（`agy:*`、`codex:*`、`claude:*`）から正確な会話ターンを読み取る |
+| `memory_related` | IDE 横断 IDF リレーショングラフ（共通ファイル・シンボル・引用）+ 並行アクティブチャット |
+| `memory_showcase` | 3 プレーン Chronicle ショーケース（`compact \| balanced \| deep`）または `focusItemId` による単一カードのロスレス L3 取得 |
 | `memory_save` | バージョン管理された Chronicle カードの作成・拡充・状態更新・`supersedesTopicId`・`pin`・`undo` |
-| `memory_media` | 画像・PDF・音声・ドキュメント向けの遅延マルチモーダルインデックス（`search`, `get_l1`, `register`） |
-| `memory_pipeline` | 厳格に宣言的な JSON バッチ処理（`search → related → read_turns → filter → project_fields`、**`eval` ゼロ**） |
-| `memory_status` | IDE ごとのインデックス統計、検出済みデスクトップアプリ、プロバイダー状態（機密情報なし）、`reindex` |
+| `memory_media` | スクリーンショット・PDF・音声・文書向けの遅延マルチモーダルインデックス（`search`、`get_l1`、`register`） |
+| `memory_pipeline` | 厳格な宣言型 JSON バッチ処理（`search → related → read_turns → filter → project_fields`、**`eval` ゼロ**） |
+| `memory_status` | IDE 別インデックス統計、検出済みデスクトップアプリ、プロバイダ状態（機密情報ゼロ）、`reindex` |
 
----
-
-## 💻 CLI リファレンス
+<details>
+<summary>💻 CLI リファレンス & 手動 MCP 設定</summary>
 
 ```bash
 node ~/.crossmem/app/bin/crossmem.js                 # stdio MCP サーバーを起動
 node ~/.crossmem/app/bin/crossmem.js ui              # http://127.0.0.1:39229 でローカル Web UI を開く
-node ~/.crossmem/app/bin/crossmem.js setup --dry-run # 書き込まずに MCP と SKILL.md の変更をプレビュー
+node ~/.crossmem/app/bin/crossmem.js setup --dry-run # MCP と SKILL.md の変更をプレビュー
 node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity・Codex・Claude を自動設定（バックアップ付き）
-node ~/.crossmem/app/bin/crossmem.js index           # 全 IDE のローカル増分インデックスを実行
-node ~/.crossmem/app/bin/crossmem.js status          # DB 統計・検出済み IDE・プロバイダー概要を表示
+node ~/.crossmem/app/bin/crossmem.js index           # 全 IDE を横断してローカル差分インデックスを実行
+node ~/.crossmem/app/bin/crossmem.js status          # DB 統計、検出済み IDE、プロバイダ概要を表示
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
 node ~/.crossmem/app/bin/crossmem.js showcase --preset compact
 node ~/.crossmem/app/bin/crossmem.js compact-prep --offline
 node ~/.crossmem/app/bin/crossmem.js media stats
 ```
 
-**手動 MCP 設定スニペット（任意の MCP クライアント向け）:**
 ```json
 {
   "mcpServers": {
@@ -161,29 +167,31 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 }
 ```
 
+</details>
+
 ---
 
 ## 🔒 プライバシーとセキュリティ
 
-- **ローカルホスト限定:** フォールバック Web UI は `127.0.0.1` に厳格バインドされ、Content-Security-Policy とクロスオリジン CSRF 保護を備えています。
-- **テレメトリなし・クラウド DB なし:** すべてのデータは `~/.crossmem/` に留まります。
-- **組み込みシークレットマスカー:** 保存・送信前に `AIza...`、`sk-...`、`ghp_...`、URL 認証情報、秘密鍵、巨大な `base64` ペイロードを除去します。
-- **危険なコード実行プリミティブゼロ:** コードベース全体で `eval`、`new Function`、`node:vm`、`shell: true` を一切使用していません。
-- **クロスプラットフォーム検証済み:** **Linux・Windows・macOS**（Node 22 ＆ 24）上で、GitHub Actions による自動テストスイート（ライブ stdio MCP を含む `27` テスト）を実行・検証しています。
+- **ローカルホスト限定:** WebUI は `127.0.0.1` に厳格バインドされ、Content-Security-Policy とクロスオリジン CSRF 保護を備えています。
+- **テレメトリなし・クラウド DB なし:** すべて `~/.crossmem/` 内に完結します（API キーは権限 `0600` の `providers.json` に保存され、外部へ返却されません）。
+- **組み込みシークレットマスカー:** `AIza...`、`sk-...`、`ghp_...`、URL 認証情報、秘密鍵、巨大な `base64` ペイロードを自動マスクします。
+- **コード実行プリミティブゼロ:** `eval`、`new Function`、`node:vm`、`shell: true` を一切使用していません。
+- **クロスプラットフォーム検証済み:** **Linux・Windows・macOS**（Node 22 & 24）上で `38+` 件の自動ユニットテストおよびヘッドレス Chromium UI E2E テストを検証済みです。
 
 ---
 
----
+## 💜 支援・寄付
 
-## 💜 支援・寄付 (Support & Donate)
+**CrossMem** が毎日の AntiGravity・Codex・Claude での開発時間を短縮できているなら、⭐ **GitHub Star** や開発へのご支援をぜひお願いします：
 
-**CrossMem** が日々の開発の時短に役立っているなら、⭐ **GitHub Star** や寄付で開発を応援していただけると嬉しいです：
+[![Tribute Web で支援する](https://img.shields.io/badge/💳_Bank_Cards_(Global_%26_CIS)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
+[![Telegram で支援する](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_%26_Cards-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
 
-- **💳 カード決済 (Tribute Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram (カード & Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
-- **💎 暗号資産 (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
-
+- **💳 銀行カード（Web）:** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
+- **✈️ Telegram（カード & Telegram Stars）:** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💎 暗号資産（Ethereum `ETH` / `ERC-20` `USDT`、`USDC`）:** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 ライセンス
 
-[MIT](../LICENSE) — Yaroslav Wise ([@WiseYaroslav28](https://github.com/WiseYaroslav28))
+MIT — Yaroslav Wise ([@WiseYaroslav28](https://github.com/WiseYaroslav28))

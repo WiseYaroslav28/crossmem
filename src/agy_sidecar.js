@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildChronicleShowcase,
+  compileProjectMigrationBrief,
   listChronicleCardsByPlanes,
   mergeBranchToProject,
   previewBranchMerge,
@@ -64,6 +65,7 @@ import { renderBrowserI18nScript } from './ui_i18n.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const UI_HTML_PATH = path.join(__dirname, 'agy_sidecar_ui.html');
+const UNIFIED_UI_JS_PATH = path.join(__dirname, 'unified_ui.js');
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
 function listMaskedKeys() {
@@ -135,6 +137,10 @@ export function createSidecarHandlers(opts = {}) {
       return renderBrowserI18nScript();
     },
 
+    getUnifiedUiScript() {
+      return fs.readFileSync(UNIFIED_UI_JS_PATH, 'utf8');
+    },
+
     saveUiPrefs(data = {}) {
       const uiPatch = {};
       if (typeof data.lang === 'string' && data.lang.trim()) uiPatch.lang = data.lang.trim().slice(0, 12);
@@ -198,7 +204,7 @@ export function createSidecarHandlers(opts = {}) {
           hasAiProvider: hasAi,
           usage: getGeminiUsageReport(cfg),
           keys: listMaskedKeys(),
-          cliTools: detectInstalledClis({ fetchModels: true }),
+          cliTools: detectInstalledClis({ fetchModels: Boolean(data.refreshCli), force: Boolean(data.refreshCli) }),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
@@ -451,6 +457,34 @@ export function createSidecarHandlers(opts = {}) {
       return withDb((db) => fn(db, cfg, data.projectKeyA || '', data.projectKeyB || ''));
     },
 
+    migrateProject(data = {}) {
+      const cfg = getCfg();
+      const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
+      const targetProjectKey = String(data.targetProjectKey || '').trim();
+      return withDb((db) => {
+        const moved = reassignSessionProject(db, cfg, {
+          sessionUid,
+          targetProjectKey,
+          moveSessionCards: data.moveSessionCards !== false,
+          createManual: Boolean(data.createManual),
+        });
+        if (!moved?.ok) return moved || { ok: false, error: 'Failed to assign project' };
+        const brief = compileProjectMigrationBrief(db, cfg, {
+          sessionUid,
+          projectKey: moved.projectKey || targetProjectKey,
+          targetProjectLabel: moved.projectLabel || targetProjectKey,
+        });
+        return {
+          ok: true,
+          nativeCreated: false,
+          projectKey: moved.projectKey,
+          projectLabel: moved.projectLabel,
+          movedCards: Number(moved.movedCards || 0),
+          briefPrompt: brief?.prompt || brief?.briefPrompt || '',
+        };
+      });
+    },
+
     reindex() {
       const cfg = getCfg();
       return withDb((db) => indexAllSources(db, cfg, { force: false, skipGit: true }));
@@ -471,6 +505,7 @@ async function runAsSidecar() {
 
   app.page('/', () => new Response(h.getHtml(), { contentType: 'text/html; charset=utf-8' }));
   app.page('/i18n.js', () => new Response(h.getI18nScript(), { contentType: 'application/javascript; charset=utf-8' }));
+  app.page('/unified_ui.js', () => new Response(h.getUnifiedUiScript(), { contentType: 'application/javascript; charset=utf-8' }));
   app.api('/api/ui-prefs', (d) => h.saveUiPrefs(d), 'POST');
   app.api('/api/state', (d) => h.getState({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/context-preview', (d) => h.getContextPreview({ ...d, conversationId: convFrom(d) }), 'GET');
@@ -479,6 +514,7 @@ async function runAsSidecar() {
   app.api('/api/chronicle/branch-merge-preview', (d) => h.previewBranchMerge({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/chronicle/branch-merge', (d) => h.mergeBranch({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/chronicle/project-link', (d) => h.linkProject(d), 'POST');
+  app.api('/api/chronicle/migrate-project', (d) => h.migrateProject({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/chronicle/save', (d) => h.saveCard(d), 'POST');
   app.api('/api/chronicle/extract', (d) => h.extractChronicle({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/compact/plan', (d) => h.compactPlan({ ...d, conversationId: convFrom(d) }), 'POST');

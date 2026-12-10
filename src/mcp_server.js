@@ -9,9 +9,20 @@ import {
   EPISTEMIC_STATUSES,
   TOPIC_KINDS,
   buildChronicleShowcase,
+  compileProjectMigrationBrief,
   listChronicleCardsByPlanes,
+  mergeBranchToProject,
+  previewBranchMerge,
+  reassignSessionProject,
   saveChronicleCard,
 } from './chronicle.js';
+import {
+  linkProjectsManually,
+  listCleanProjects,
+  normalizeFsPathSafe,
+  syncNativeProjectsAndAutoLinks,
+  unlinkProjectsManually,
+} from './projects.js';
 import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
 import {
   getPaths,
@@ -173,6 +184,7 @@ export function createCrossmemServer(opts = {}) {
     try { indexAllSources(db, getCfg(), { force, skipGit: true }); } catch {}
   };
   const scheduleBackgroundSync = (allowBlockingCold = true) => {
+    if (process.env.CROSSMEM_NO_AUTO_SYNC === '1') return;
     const now = Date.now();
     if (syncScheduled || now - lastSyncMs < 45_000) return;
     // Cold empty DB only: index immediately on first search call so first search isn't empty
@@ -472,54 +484,78 @@ export function createCrossmemServer(opts = {}) {
     }
   );
 
-  const readRecentSessions = (limit = 40) => db.prepare(`
-    SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
-           s.turn_count, s.last_activity_at
-    FROM sessions s
-    LEFT JOIN projects p ON p.project_key = s.project_key
-    WHERE coalesce(s.is_subagent, 0) = 0
-    ORDER BY s.last_activity_at DESC
-    LIMIT ?
-  `).all(limit);
+  let lastNativeProjectSyncMs = 0;
+  let lastHostQuickIndexMs = 0;
+  const ensureNativeProjectsSynced = (cfg) => {
+    const now = Date.now();
+    if (now - lastNativeProjectSyncMs < 60_000) return;
+    lastNativeProjectSyncMs = now;
+    try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
+  };
 
-  const UUID_ONLY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-  const readProjectsSummary = () => {
-    const raw = db.prepare(`
-      SELECT p.project_key AS projectKey, p.label AS label,
-             (SELECT COUNT(*) FROM chronicle_topics c WHERE c.project_key = p.project_key AND coalesce(c.scope_session_uid, '') = '') AS cardCount,
-             (SELECT COUNT(*) FROM sessions s WHERE s.project_key = p.project_key AND coalesce(s.is_subagent, 0) = 0) AS sessionCount
-      FROM projects p
-      WHERE p.project_key IN (SELECT DISTINCT project_key FROM chronicle_topics)
-         OR p.project_key IN (SELECT project_key FROM sessions GROUP BY project_key HAVING COUNT(*) >= 1)
-      ORDER BY cardCount DESC, sessionCount DESC, label ASC
-      LIMIT 80
-    `).all();
-    const filtered = raw.filter((r) => !(UUID_ONLY_RE.test(String(r.label || r.projectKey || '').trim()) && Number(r.sessionCount || 0) === 0));
-    const countsByLbl = new Map();
-    for (const r of filtered) {
-      const k = String(r.label || r.projectKey || '').trim().toLowerCase();
-      countsByLbl.set(k, (countsByLbl.get(k) || 0) + 1);
+  const detectMcpHostSource = (explicit = '') => {
+    const clean = String(explicit || '').trim().toLowerCase();
+    if (clean === 'agy' || clean === 'codex' || clean === 'claude') return clean;
+    if (opts.hostSource === 'agy' || opts.hostSource === 'codex' || opts.hostSource === 'claude') {
+      return opts.hostSource;
     }
-    return filtered.slice(0, 60).map((r) => {
-      let lbl = String(r.label || r.projectKey || '').trim();
-      if (lbl.includes('%')) {
-        try { lbl = decodeURIComponent(lbl); } catch {}
-      }
-      if ((countsByLbl.get(lbl.toLowerCase()) || 0) > 1 && r.projectKey && r.projectKey !== 'global-unassigned') {
-        const suffix = String(r.projectKey).replace(/^[^:]+:/, '').slice(-6);
-        lbl = `${lbl} · ${suffix}`;
-      }
-      return { ...r, label: lbl };
+    try {
+      const cv = server?.server?.getClientVersion?.();
+      const cname = String(cv?.name || '').toLowerCase();
+      if (/codex|openai/.test(cname)) return 'codex';
+      if (/claude|anthropic/.test(cname)) return 'claude';
+      if (/antigravity|\bagy\b/.test(cname)) return 'agy';
+    } catch {}
+    if (process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || process.env.CODEX_SANDBOX || process.env.CODEX_CI || process.env.CODEX_HOME) {
+      return 'codex';
+    }
+    if (process.env.CLAUDE_CODE || process.env.CLAUDE_PROJECT_DIR || process.env.CLAUDE_CODE_SSE_PORT) {
+      return 'claude';
+    }
+    if (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_CSRF_TOKEN || process.env.AGY_HOME) {
+      return 'agy';
+    }
+    return '';
+  };
+
+  const readRecentSessions = (limit = 40, preferredSource = '') => {
+    const src = String(preferredSource || '').trim().toLowerCase();
+    if (src === 'agy' || src === 'codex' || src === 'claude') {
+      return db.prepare(`
+        SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
+               s.turn_count, s.last_activity_at
+        FROM sessions s
+        LEFT JOIN projects p ON p.project_key = s.project_key
+        WHERE coalesce(s.is_subagent, 0) = 0
+        ORDER BY CASE WHEN s.source = ? THEN 0 ELSE 1 END ASC, s.last_activity_at DESC
+        LIMIT ?
+      `).all(src, limit);
+    }
+    return db.prepare(`
+      SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
+             s.turn_count, s.last_activity_at
+      FROM sessions s
+      LEFT JOIN projects p ON p.project_key = s.project_key
+      WHERE coalesce(s.is_subagent, 0) = 0
+      ORDER BY s.last_activity_at DESC
+      LIMIT ?
+    `).all(limit);
+  };
+
+  const readProjectsSummary = (activeProjectKey = '') => {
+    return listCleanProjects(db, {
+      includeUnassigned: false,
+      activeProjectKey: String(activeProjectKey || '').trim(),
+      limit: 80,
     });
   };
 
-  const resolveActiveSessionContext = (preferredSessionUid = '') => {
+  const resolveActiveSessionContext = (preferredSessionUid = '', ctxOpts = {}) => {
     const explicit = String(preferredSessionUid || '').trim();
     const pickRow = (uid) => {
       if (!uid) return null;
       return db.prepare(`
-        SELECT s.session_uid AS sessionUid, s.source, s.title, s.project_key AS projectKey,
+        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
                p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
         FROM sessions s
         LEFT JOIN projects p ON p.project_key = s.project_key
@@ -530,13 +566,87 @@ export function createCrossmemServer(opts = {}) {
       const r = pickRow(explicit);
       if (r) return r;
     }
+
+    const host = detectMcpHostSource(ctxOpts.hostSource || '');
+    const hintPath = normalizeFsPathSafe(ctxOpts.cwd || ctxOpts.workspace || (host === 'claude' ? process.env.CLAUDE_PROJECT_DIR : '') || '');
+
+    // STRICT IDE ISOLATION: Never leak AntiGravity's PreInvocation hook session into Codex or Claude!
+    if (host === 'codex') {
+      const envTid = String(process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || '').trim();
+      if (envTid) {
+        const hit = pickRow(envTid.startsWith('codex:') ? envTid : `codex:${envTid}`);
+        if (hit) return hit;
+      }
+      if (hintPath) {
+        const byCwd = db.prepare(`
+          SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+                 p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+          FROM sessions s
+          LEFT JOIN projects p ON p.project_key = s.project_key
+          WHERE s.source = 'codex' AND coalesce(s.is_subagent, 0) = 0
+          ORDER BY s.last_activity_at DESC
+          LIMIT 60
+        `).all();
+        const exact = byCwd.find((r) => normalizeFsPathSafe(r.cwd) === hintPath || r.projectKey === ctxOpts.workspace);
+        if (exact) return exact;
+      }
+      return db.prepare(`
+        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+        FROM sessions s
+        LEFT JOIN projects p ON p.project_key = s.project_key
+        WHERE s.source = 'codex' AND coalesce(s.is_subagent, 0) = 0
+        ORDER BY s.last_activity_at DESC
+        LIMIT 1
+      `).get() || null;
+    }
+
+    if (host === 'claude') {
+      if (hintPath) {
+        const byCwd = db.prepare(`
+          SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+                 p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+          FROM sessions s
+          LEFT JOIN projects p ON p.project_key = s.project_key
+          WHERE s.source = 'claude' AND coalesce(s.is_subagent, 0) = 0
+          ORDER BY s.last_activity_at DESC
+          LIMIT 60
+        `).all();
+        const exact = byCwd.find((r) => normalizeFsPathSafe(r.cwd) === hintPath || r.projectKey === ctxOpts.workspace);
+        if (exact) return exact;
+      }
+      return db.prepare(`
+        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+        FROM sessions s
+        LEFT JOIN projects p ON p.project_key = s.project_key
+        WHERE s.source = 'claude' AND coalesce(s.is_subagent, 0) = 0
+        ORDER BY s.last_activity_at DESC
+        LIMIT 1
+      `).get() || null;
+    }
+
+    // AntiGravity (or unknown generic MCP client): check AGY PreInvocation hook first
     const latestHook = getLastHookInjectionState(getPaths().locksDir, '', '');
     if (latestHook?.sessionUid && (Date.now() - Number(latestHook.lastCheckedTs || latestHook.ts || 0)) < 24 * 3600_000) {
-      const r = pickRow(latestHook.sessionUid);
-      if (r) return r;
+      if (!host || latestHook.sessionUid.startsWith(`${host}:`)) {
+        const r = pickRow(latestHook.sessionUid);
+        if (r) return r;
+      }
+    }
+    if (host === 'agy') {
+      return db.prepare(`
+        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
+               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
+        FROM sessions s
+        LEFT JOIN projects p ON p.project_key = s.project_key
+        WHERE s.source = 'agy' AND coalesce(s.is_subagent, 0) = 0
+        ORDER BY s.last_activity_at DESC
+        LIMIT 1
+      `).get() || null;
     }
     return db.prepare(`
-      SELECT s.session_uid AS sessionUid, s.source, s.title, s.project_key AS projectKey,
+      SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
              p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
       FROM sessions s
       LEFT JOIN projects p ON p.project_key = s.project_key
@@ -556,24 +666,31 @@ export function createCrossmemServer(opts = {}) {
   };
 
   const buildOverviewPayload = (cfg, extra = {}) => {
-    const activeSession = resolveActiveSessionContext(extra.initialSessionUid || '');
+    ensureNativeProjectsSynced(cfg);
+    const hostSource = detectMcpHostSource(extra.hostSource || '');
+    const activeSession = resolveActiveSessionContext(extra.initialSessionUid || '', {
+      hostSource,
+      workspace: extra.initialWorkspace || '',
+      cwd: extra.initialCwd || '',
+    });
     const desktopApps = detectDesktopApps(cfg);
     const uiPrefs = ensureUiFirstSeen(cfg);
     return {
       ok: true,
       version: CROSSMEM_VERSION,
+      hostSource: hostSource || activeSession?.source || 'agy',
       database: getDatabaseStats(db, dbPath),
       media: getMediaStats(db),
       config: { ...cfg, ui: uiPrefs },
       uiPrefs,
       provider: getProviderStatus(cfg),
       usage: getGeminiUsageReport(cfg),
-      cliTools: detectInstalledClis({ fetchModels: true }),
+      cliTools: detectInstalledClis({ fetchModels: false }),
       hotPool: getHotCliPoolStatus(),
       defaultCliModels: DEFAULT_CLI_MODELS,
       curatedCliModels: CURATED_CLI_MODELS,
       hookStatus: getAntigravityRadarHookStatus(),
-      lastHookInjection: activeSession
+      lastHookInjection: (activeSession && activeSession.source === 'agy')
         ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey)
         : null,
       activeSession,
@@ -595,8 +712,8 @@ export function createCrossmemServer(opts = {}) {
       customProvider: getCustomProviderSettings(cfg),
       keys: listMaskedGeminiKeysForApp(),
       desktopApps,
-      projects: readProjectsSummary(),
-      recentSessions: readRecentSessions(40),
+      projects: readProjectsSummary(activeSession?.projectKey || ''),
+      recentSessions: readRecentSessions(40, hostSource),
       ...extra,
     };
   };
@@ -656,7 +773,7 @@ export function createCrossmemServer(opts = {}) {
           role: 'user',
           content: {
             type: 'text',
-            text: `Call the CrossMem MCP tool \`memory_app_open\` with \`tab: "${tab || 'chronicle'}"\` to open the interactive CrossMem dashboard right inside this chat.`,
+            text: `Call the CrossMem MCP tool \`memory_app_open\` with \`tab: "${tab || 'chronicle'}"\` (and pass your current workspace \`cwd\` if known) to open the interactive CrossMem dashboard bound to this chat.`,
           },
         },
       ],
@@ -730,7 +847,8 @@ export function createCrossmemServer(opts = {}) {
       inputSchema: {
         tab: z.enum(['search', 'chronicle', 'compact', 'media', 'settings']).optional().describe('Initial tab to display (default: chronicle)'),
         query: z.string().optional().describe('Optional initial search query'),
-        workspace: z.string().optional().describe('Optional project_key or workspace folder name for Chronicle tab'),
+        workspace: z.string().optional().describe('Optional project_key or workspace folder path for the active chat'),
+        cwd: z.string().optional().describe('Optional current working directory of this chat to bind exact project & session'),
         sessionUid: z.string().optional().describe('Optional exact conversation sessionUid (e.g. agy:<id> or codex:<id>)'),
       },
       _meta: {
@@ -748,12 +866,21 @@ export function createCrossmemServer(opts = {}) {
       },
     },
     async (args = {}) => {
-      if (hasAnySessions()) scheduleBackgroundSync(false);
       const cfg = getCfg();
+      const hostSource = detectMcpHostSource('');
+      // Fast incremental sync for Codex / Claude when DB is already warm so a freshly opened chat is immediately bound!
+      if ((hostSource === 'codex' || hostSource === 'claude') && hasAnySessions() && !opts.disableLiveHostIndex && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && (Date.now() - lastHostQuickIndexMs > 4000)) {
+        lastHostQuickIndexMs = Date.now();
+        try { indexAllSources(db, cfg, { sources: [hostSource], force: false, skipGit: true }); } catch {}
+      } else if (hasAnySessions()) {
+        scheduleBackgroundSync(false);
+      }
       const payload = buildOverviewPayload(cfg, {
+        hostSource,
         initialTab: args.tab || (args.query ? 'search' : 'chronicle'),
         initialQuery: String(args.query || '').trim(),
         initialWorkspace: String(args.workspace || '').trim(),
+        initialCwd: String(args.cwd || '').trim(),
         initialSessionUid: String(args.sessionUid || '').trim(),
       });
       const tot = payload.database?.totals || {};
@@ -769,7 +896,7 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem App State',
       description: 'Internal MCP App state/query reader (app-only visibility).',
       inputSchema: {
-        action: z.enum(['overview', 'chronicle', 'context_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1']),
+        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1']),
         projectKey: z.string().optional(),
         query: z.string().optional(),
         source: z.enum(['agy', 'codex', 'claude']).optional(),
@@ -785,44 +912,48 @@ export function createCrossmemServer(opts = {}) {
     },
     async (args) => {
       const cfg = getCfg();
+      const host = detectMcpHostSource(args.hostSource || '');
       if (args.action === 'overview') {
         return asAppResult(buildOverviewPayload(cfg, {
+          hostSource: host,
           ...(args.sessionUid ? { initialSessionUid: args.sessionUid } : {}),
         }));
       }
       if (args.action === 'chronicle') {
-        const active = resolveActiveSessionContext(args.sessionUid || '');
+        ensureNativeProjectsSynced(cfg);
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
         const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
-        const hostSrc = args.hostSource || active?.source || 'agy';
-        const pk = args.projectKey || active?.projectKey || 'all';
+        const hostSrc = host || active?.source || 'agy';
+        const pk = args.projectKey || active?.projectKey || 'global-unassigned';
         const data = listChronicleCardsByPlanes(db, {
           projectKey: pk,
           sessionUid: sessUid,
           hostSource: hostSrc,
           cfg,
         });
-        const lastHookInjection = sessUid
+        const lastHookInjection = (sessUid && hostSrc === 'agy')
           ? getLastHookInjectionState(getPaths().locksDir, sessUid, data.filterProjectKey || pk)
           : null;
         return asAppResult({
           ...data,
+          hostSource: hostSrc,
           activeSession: active,
           lastHookInjection,
           hookStatus: getAntigravityRadarHookStatus(),
         });
       }
       if (args.action === 'context_preview') {
-        const active = resolveActiveSessionContext(args.sessionUid || '');
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
         const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
         const pk = String(args.projectKey || active?.projectKey || 'global-unassigned').trim();
-        const hostSrc = args.hostSource || active?.source || 'agy';
+        const hostSrc = host || active?.source || 'agy';
         const current = buildChronicleShowcase(db, cfg, {
           workspace: pk,
           sessionUid: sessUid,
           hostSource: hostSrc,
           preset: cfg.showcasePreset || 'compact',
         });
-        const lastInjected = getLastHookContextSnapshot(getPaths().locksDir, sessUid, pk);
+        const lastInjected = hostSrc === 'agy' ? getLastHookContextSnapshot(getPaths().locksDir, sessUid, pk) : null;
         return asAppResult({
           ok: true,
           projectKey: pk,
@@ -832,10 +963,17 @@ export function createCrossmemServer(opts = {}) {
           lastInjected,
         });
       }
+      if (args.action === 'branch_merge_preview') {
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const pk = String(args.projectKey || active?.projectKey || '').trim();
+        const res = previewBranchMerge(db, cfg, { projectKey: pk, sessionUid: sessUid });
+        return asAppResult(res, '', !res.ok);
+      }
       if (args.action === 'cli_status') {
         return asAppResult({
           ok: true,
-          cliTools: detectInstalledClis({ fetchModels: true }),
+          cliTools: detectInstalledClis({ fetchModels: false }),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
@@ -895,7 +1033,8 @@ export function createCrossmemServer(opts = {}) {
         action: z.enum([
           'config', 'ui_prefs', 'add_key', 'toggle_key', 'delete_key', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
-          'save_card', 'extract_chronicle', 'setup_ide', 'reindex',
+          'save_card', 'extract_chronicle', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
+          'setup_ide', 'reindex',
         ]),
         uiLang: z.string().optional(),
         starPromptDone: z.boolean().optional(),
@@ -935,6 +1074,14 @@ export function createCrossmemServer(opts = {}) {
         includeExternal: z.boolean().optional(),
         externalSources: z.array(z.enum(['agy', 'codex', 'claude'])).optional(),
         card: z.record(z.string(), z.any()).optional(),
+        targetProjectKey: z.string().optional(),
+        moveSessionCards: z.boolean().optional(),
+        createManual: z.boolean().optional(),
+        resolutions: z.record(z.string(), z.any()).optional(),
+        switchToProjectScope: z.boolean().optional(),
+        linkAction: z.enum(['link', 'unlink']).optional(),
+        projectKeyA: z.string().optional(),
+        projectKeyB: z.string().optional(),
         setupTarget: z.enum(['antigravity', 'codex', 'claude']).optional(),
       },
       _meta: { ui: { visibility: ['app'] } },
@@ -1056,7 +1203,8 @@ export function createCrossmemServer(opts = {}) {
         return asAppResult(r, '', !r.ok);
       }
       if (args.action === 'extract_chronicle') {
-        const active = resolveActiveSessionContext(args.sessionUid || '');
+        const host = detectMcpHostSource(args.hostSource || '');
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
         const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
         if (!sessUid) return asAppResult({ ok: false, error: 'No active chat session found.' }, '', true);
         const tail = db.prepare(`
@@ -1070,13 +1218,69 @@ export function createCrossmemServer(opts = {}) {
         const r = await runAsyncCrystallizer(db, current, {
           projectKey: pk,
           sessionUid: sessUid,
-          source: active?.source || 'agy',
+          source: active?.source || host || 'agy',
           userText,
           assistantText,
           turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
           skipGate: true,
         });
         return asAppResult({ ...r, appliedCount: Array.isArray(r?.applied) ? r.applied.length : 0 }, '', !r?.ok);
+      }
+      if (args.action === 'assign_project') {
+        const host = detectMcpHostSource(args.hostSource || '');
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const r = reassignSessionProject(db, current, {
+          sessionUid: sessUid,
+          targetProjectKey: String(args.targetProjectKey || '').trim(),
+          moveSessionCards: args.moveSessionCards !== false,
+          createManual: Boolean(args.createManual),
+        });
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'branch_merge') {
+        const host = detectMcpHostSource(args.hostSource || '');
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const pk = String(args.projectKey || active?.projectKey || '').trim();
+        const r = mergeBranchToProject(db, current, {
+          projectKey: pk,
+          sessionUid: sessUid,
+          resolutions: args.resolutions || {},
+          switchToProjectScope: args.switchToProjectScope !== false,
+        });
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'project_link') {
+        const fn = args.linkAction === 'unlink' ? unlinkProjectsManually : linkProjectsManually;
+        const r = fn(db, current, args.projectKeyA || '', args.projectKeyB || '');
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'migrate_project') {
+        const host = detectMcpHostSource(args.hostSource || '');
+        const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
+        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const targetPk = String(args.targetProjectKey || '').trim();
+        const moved = reassignSessionProject(db, current, {
+          sessionUid: sessUid,
+          targetProjectKey: targetPk,
+          moveSessionCards: args.moveSessionCards !== false,
+          createManual: Boolean(args.createManual),
+        });
+        if (!moved?.ok) return asAppResult(moved || { ok: false, error: 'Failed to move session' }, '', true);
+        const brief = compileProjectMigrationBrief(db, current, {
+          sessionUid: sessUid,
+          projectKey: moved.projectKey || targetPk,
+          targetProjectLabel: moved.projectLabel || targetPk,
+        });
+        return asAppResult({
+          ok: true,
+          nativeCreated: false,
+          projectKey: moved.projectKey,
+          projectLabel: moved.projectLabel,
+          movedCards: Number(moved.movedCards || 0),
+          briefPrompt: brief?.prompt || brief?.briefPrompt || '',
+        });
       }
       if (args.action === 'add_key') {
         const raw = String(args.keyValue || '').trim();

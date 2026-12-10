@@ -2,9 +2,23 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildChronicleShowcase, saveChronicleCard } from './chronicle.js';
+import {
+  buildChronicleShowcase,
+  compileProjectMigrationBrief,
+  listChronicleCardsByPlanes,
+  mergeBranchToProject,
+  previewBranchMerge,
+  reassignSessionProject,
+  saveChronicleCard,
+} from './chronicle.js';
+import {
+  linkProjectsManually,
+  listCleanProjects,
+  syncNativeProjectsAndAutoLinks,
+  unlinkProjectsManually,
+} from './projects.js';
 import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
-import { getPaths, loadConfig, loadProvidersSafe, saveConfig, saveProviders } from './config.js';
+import { getPaths, loadConfig, loadProvidersSafe, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
@@ -19,8 +33,10 @@ import {
   stopHotCliBroker,
 } from './cli_pool.js';
 import {
+  deleteNamedConnection,
   describeMediaWithProvider,
   getCustomProviderSettings,
+  getGeminiUsageReport,
   getPacificDateKey,
   getProviderStatus,
   importKeysFromToolkit,
@@ -28,16 +44,26 @@ import {
   normalizeRoutingConfig,
   rerankSearchHitsWithDecisions,
   resolveTaskEngineChain,
+  runAsyncCrystallizer,
   saveCustomProviderSettings,
+  saveNamedConnection,
   testProviderConnection,
 } from './providers.js';
 import { readSessionTurns, searchMemory } from './search.js';
-import { configureDesktopApps, detectDesktopApps } from './setup.js';
+import {
+  configureAntigravityRadarHook,
+  configureDesktopApps,
+  detectDesktopApps,
+  getAntigravityRadarHookStatus,
+  getLastHookContextSnapshot,
+  getLastHookInjectionState,
+} from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.join(__dirname, 'webui.html');
+const UNIFIED_UI_JS_PATH = path.join(__dirname, 'unified_ui.js');
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
 export const DEFAULT_WEBUI_PORT = 39229;
@@ -168,7 +194,7 @@ export function createWebUiServer(opts = {}) {
     const pathname = urlObj.pathname;
 
     try {
-      // Static HTML UI & shared 12-language dictionary
+      // Static HTML UI & shared 12-language dictionary + unified 1-in-1 UI engine
       if (method === 'GET' && pathname === '/i18n.js') {
         res.writeHead(200, {
           'Content-Type': 'application/javascript; charset=utf-8',
@@ -176,6 +202,16 @@ export function createWebUiServer(opts = {}) {
           'X-Content-Type-Options': 'nosniff',
         });
         res.end(renderBrowserI18nScript());
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/unified_ui.js') {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(fs.readFileSync(UNIFIED_UI_JS_PATH, 'utf8'));
         return;
       }
 
@@ -209,17 +245,48 @@ export function createWebUiServer(opts = {}) {
           uiPrefs.firstSeenAt = Date.now();
           try { saveConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
         }
+        try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
+        const recentSessions = db.prepare(`
+          SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
+                 s.turn_count, s.last_activity_at
+          FROM sessions s
+          LEFT JOIN projects p ON p.project_key = s.project_key
+          WHERE coalesce(s.is_subagent, 0) = 0
+          ORDER BY s.last_activity_at DESC
+          LIMIT 40
+        `).all();
+        const activeSession = recentSessions[0]
+          ? {
+              sessionUid: recentSessions[0].session_uid,
+              source: recentSessions[0].source,
+              title: recentSessions[0].title,
+              projectKey: recentSessions[0].project_key,
+              projectLabel: recentSessions[0].project_label,
+              turnCount: recentSessions[0].turn_count,
+              lastActivityAt: recentSessions[0].last_activity_at,
+            }
+          : null;
         return sendJson(res, 200, {
           ok: true,
           version,
+          hostSource: activeSession?.source || 'agy',
           database: getDatabaseStats(db, dbPath),
           media: getMediaStats(db),
           provider: getProviderStatus(cfg),
+          usage: getGeminiUsageReport(cfg),
           customProvider: getCustomProviderSettings(cfg),
           keys: listMaskedGeminiKeys(),
           config: { ...cfg, ui: uiPrefs },
           uiPrefs,
           desktopApps: detectDesktopApps(cfg),
+          hookStatus: getAntigravityRadarHookStatus(),
+          activeSession,
+          recentSessions,
+          projects: listCleanProjects(db, { includeUnassigned: false, activeProjectKey: activeSession?.projectKey || '', limit: 80 }),
+          cliTools: detectInstalledClis({ fetchModels: false }),
+          hotPool: getHotCliPoolStatus(),
+          defaultCliModels: DEFAULT_CLI_MODELS,
+          curatedCliModels: CURATED_CLI_MODELS,
           toolkitSecretsFound: detectToolkitSecretsCandidates(),
         });
       }
@@ -351,6 +418,122 @@ export function createWebUiServer(opts = {}) {
           ? buildChronicleShowcase(db, getCfg(), { workspace: projectKey, includeArchived: includeClosed })
           : null;
         return sendJson(res, 200, { ok: true, cards: rows, showcase: showcase?.ok ? showcase : null });
+      }
+
+      if (method === 'GET' && pathname === '/api/chronicle/planes') {
+        const cfg = getCfg();
+        try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
+        const projectKey = String(urlObj.searchParams.get('projectKey') || '').trim();
+        const sessionUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
+        const hostSource = String(urlObj.searchParams.get('hostSource') || 'agy').trim();
+        const data = listChronicleCardsByPlanes(db, {
+          projectKey: projectKey || 'global-unassigned',
+          sessionUid,
+          hostSource,
+          cfg,
+        });
+        const lastHookInjection = sessionUid
+          ? getLastHookInjectionState(getPaths().locksDir, sessionUid, data.filterProjectKey || projectKey)
+          : null;
+        return sendJson(res, 200, { ...data, lastHookInjection, hookStatus: getAntigravityRadarHookStatus() });
+      }
+
+      if (method === 'GET' && pathname === '/api/chronicle/context-preview') {
+        const cfg = getCfg();
+        const projectKey = String(urlObj.searchParams.get('projectKey') || 'global-unassigned').trim();
+        const sessionUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
+        const hostSource = String(urlObj.searchParams.get('hostSource') || 'agy').trim();
+        const current = buildChronicleShowcase(db, cfg, {
+          workspace: projectKey,
+          sessionUid,
+          hostSource,
+          preset: cfg.showcasePreset || 'compact',
+        });
+        const lastInjected = getLastHookContextSnapshot(getPaths().locksDir, sessionUid, projectKey);
+        return sendJson(res, 200, {
+          ok: true,
+          projectKey,
+          sessionUid,
+          currentRendered: current?.ok ? current.rendered : '',
+          currentTokens: Number(current?.approxTokens || 0),
+          lastInjected,
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/policy') {
+        const body = await readJsonBody(req);
+        const resPol = setChronicleMemoryPolicy(body, { cfg: getCfg() });
+        return sendJson(res, resPol?.ok ? 200 : 400, resPol || { ok: false, error: 'Policy update failed' });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/assign-project') {
+        const body = await readJsonBody(req);
+        const r = reassignSessionProject(db, getCfg(), body);
+        return sendJson(res, r?.ok ? 200 : 400, r || { ok: false, error: 'Assign project failed' });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/branch-merge-preview') {
+        const body = await readJsonBody(req);
+        const r = previewBranchMerge(db, getCfg(), body);
+        return sendJson(res, r?.ok ? 200 : 400, r || { ok: false, error: 'Preview failed' });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/branch-merge') {
+        const body = await readJsonBody(req);
+        const r = mergeBranchToProject(db, getCfg(), body);
+        return sendJson(res, r?.ok ? 200 : 400, r || { ok: false, error: 'Merge failed' });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/project-link') {
+        const body = await readJsonBody(req);
+        const fn = body.action === 'unlink' ? unlinkProjectsManually : linkProjectsManually;
+        const r = fn(db, getCfg(), body.projectKeyA || '', body.projectKeyB || '');
+        return sendJson(res, r?.ok ? 200 : 400, r || { ok: false, error: 'Link failed' });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/migrate-project') {
+        const body = await readJsonBody(req);
+        const cfg = getCfg();
+        const moved = reassignSessionProject(db, cfg, body);
+        if (!moved?.ok) return sendJson(res, 400, moved || { ok: false, error: 'Move failed' });
+        const brief = compileProjectMigrationBrief(db, cfg, {
+          sessionUid: body.sessionUid || '',
+          projectKey: moved.projectKey || body.targetProjectKey || '',
+          targetProjectLabel: moved.projectLabel || body.targetProjectKey || '',
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          nativeCreated: false,
+          projectKey: moved.projectKey,
+          projectLabel: moved.projectLabel,
+          movedCards: Number(moved.movedCards || 0),
+          briefPrompt: brief?.prompt || brief?.briefPrompt || '',
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/extract') {
+        const body = await readJsonBody(req);
+        const cfg = getCfg();
+        const sessUid = String(body.sessionUid || '').trim();
+        if (!sessUid) return sendJson(res, 400, { ok: false, error: 'sessionUid is required' });
+        const tail = db.prepare(`
+          SELECT turn_index, role, text FROM messages
+          WHERE session_uid = ? AND role IN ('user', 'assistant')
+          ORDER BY turn_index DESC LIMIT 12
+        `).all(sessUid).reverse();
+        const userText = tail.filter((m) => m.role === 'user').slice(-4).map((m) => m.text).join('\n\n');
+        const assistantText = tail.filter((m) => m.role === 'assistant').slice(-4).map((m) => m.text).join('\n\n');
+        const pk = String(body.projectKey || 'global-unassigned');
+        const r = await runAsyncCrystallizer(db, cfg, {
+          projectKey: pk,
+          sessionUid: sessUid,
+          source: String(body.source || 'agy'),
+          userText,
+          assistantText,
+          turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
+          skipGate: true,
+        });
+        return sendJson(res, r?.ok ? 200 : 400, { ...r, appliedCount: Array.isArray(r?.applied) ? r.applied.length : 0 });
       }
 
       if (method === 'POST' && pathname === '/api/chronicle/save') {
@@ -560,10 +743,13 @@ export function createWebUiServer(opts = {}) {
             patch.chronicle.provider = body.chronicle.provider;
           }
           if (typeof body.chronicle.model === 'string') patch.chronicle.model = body.chronicle.model.trim().slice(0, 80);
+          if (typeof body.chronicle.recordEnabled === 'boolean') patch.chronicle.recordEnabled = body.chronicle.recordEnabled;
+          if (['every_turn', 'session_start', 'on_demand'].includes(body.chronicle.injectMode)) patch.chronicle.injectMode = body.chronicle.injectMode;
           if (typeof body.chronicle.radarEnabled === 'boolean') patch.chronicle.radarEnabled = body.chronicle.radarEnabled;
           if (typeof body.chronicle.decisionGate === 'boolean') patch.chronicle.decisionGate = body.chronicle.decisionGate;
           if (typeof body.chronicle.realtimeStopHook === 'boolean') patch.chronicle.realtimeStopHook = body.chronicle.realtimeStopHook;
           if (typeof body.chronicle.waitForFreshMemory === 'boolean') patch.chronicle.waitForFreshMemory = body.chronicle.waitForFreshMemory;
+          if (typeof body.chronicle.activeConnectionId === 'string') patch.chronicle.activeConnectionId = body.chronicle.activeConnectionId.trim();
           if (body.chronicle.routing && typeof body.chronicle.routing === 'object') {
             patch.chronicle.routing = normalizeRoutingConfig({
               ...(current.chronicle?.routing || {}),
@@ -572,6 +758,14 @@ export function createWebUiServer(opts = {}) {
           }
         }
         const saved = saveConfig({ ...current, ...patch, chronicle: { ...current.chronicle, ...(patch.chronicle || {}) } });
+        if (patch.chronicle && (patch.chronicle.injectMode !== undefined || patch.chronicle.recordEnabled !== undefined)) {
+          try {
+            configureAntigravityRadarHook(
+              String(saved?.chronicle?.injectMode || 'on_demand'),
+              { recordEnabled: saved?.chronicle?.recordEnabled !== false }
+            );
+          } catch {}
+        }
         let customProvider = getCustomProviderSettings(saved);
         if (body.customProvider && typeof body.customProvider === 'object') {
           const cp = body.customProvider;
@@ -659,6 +853,39 @@ export function createWebUiServer(opts = {}) {
           return sendJson(res, 200, { ok: true, provider: getProviderStatus(getCfg()) });
         }
         return sendJson(res, 400, { ok: false, error: 'Unsupported key action.' });
+      }
+
+      if (method === 'POST' && pathname === '/api/connections/save') {
+        const body = await readJsonBody(req);
+        const r = saveNamedConnection({
+          id: body.id || '',
+          protocol: body.protocol || 'openai-compat',
+          label: body.label || '',
+          baseUrl: body.baseUrl || '',
+          apiKey: body.apiKey || '',
+          liveModel: body.model || body.liveModel || '',
+          activate: true,
+        });
+        const latest = loadConfig();
+        return sendJson(res, r?.ok ? 200 : 400, { ...r, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) });
+      }
+
+      if (method === 'POST' && pathname === '/api/connections/delete') {
+        const body = await readJsonBody(req);
+        const r = deleteNamedConnection(body.id || '');
+        const latest = loadConfig();
+        return sendJson(res, r?.ok ? 200 : 400, { ...r, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) });
+      }
+
+      if (method === 'POST' && pathname === '/api/providers/test') {
+        const body = await readJsonBody(req);
+        const r = await testProviderConnection(getCfg(), {
+          provider: body.provider || getCfg()?.chronicle?.provider,
+          connectionId: body.connectionId || undefined,
+          model: body.model || undefined,
+          timeoutMs: 45_000,
+        });
+        return sendJson(res, r?.ok ? 200 : 400, { ...r, hotPool: getHotCliPoolStatus() });
       }
 
       // 1-click Desktop App MCP setup (Codex, Claude, AntiGravity)

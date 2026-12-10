@@ -1351,13 +1351,17 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
 
     started = await startWebUiServer({ db, port: 0, version: '1.5.0', disableCliBroker: true });
 
-    // 1. HTML + CSP header
+    // 1. HTML + CSP header + unified UI engine bundle
     const htmlRes = await fetch(`${started.url}/`);
     assert.equal(htmlRes.status, 200);
     assert.ok((htmlRes.headers.get('content-security-policy') || '').includes("default-src 'self'"));
     const htmlText = await htmlRes.text();
     assert.ok(htmlText.includes('CrossMem'));
-    assert.ok(htmlText.includes('closedby="any"'));
+    assert.ok(htmlText.includes('/unified_ui.js'));
+    const uiRes = await fetch(`${started.url}/unified_ui.js`);
+    assert.equal(uiRes.status, 200);
+    const uiJs = await uiRes.text();
+    assert.ok(uiJs.includes('mountCrossmemUnifiedUi') && uiJs.includes('cm-sticky-shell') && uiJs.includes('popover'));
 
     // 2. Status returns counts + masked key, ZERO raw key
     const stRes = await fetch(`${started.url}/api/status`);
@@ -4743,5 +4747,147 @@ test('v1.7.0-beta.5 Stage 1 & Stage 2: Native Project Registry (AGY+Codex), cros
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
     else process.env.CROSSMEM_HOME = prevHome;
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('v1.7.0-beta.6: strict Codex/Claude host isolation in MCP server & Stage 1/2 MCP App actions', async () => {
+  const tmp = makeTmpDir('crossmem-mcp-codex-');
+  const dbPath = path.join(tmp, 'memory.db');
+  const locksDir = path.join(tmp, 'locks');
+  fs.mkdirSync(locksDir, { recursive: true });
+  const nowIso = new Date().toISOString();
+  const sDb = openDatabase(dbPath);
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  try {
+    upsertProject(sDb, { projectKey: 'agy:p-secret', label: 'AgyPrivateProject' }, cfg);
+    upsertProject(sDb, { projectKey: 'codex:cx-shop', label: 'NovaShop API' }, cfg);
+    upsertProject(sDb, { projectKey: 'agy:p-target', label: 'TargetAgyProj' }, cfg);
+    upsertProject(sDb, { projectKey: 'global-unassigned', label: 'Global / No Workspace' }, cfg);
+
+    sDb.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, turn_count, is_subagent, started_at, last_activity_at)
+      VALUES ('agy:agy-secret','agy','agy-secret','Secret AGY Chat','agy:p-secret','C:/dev/agy','agy://1',6,0,?,?),
+             ('codex:cx-chat-1','codex','cx-chat-1','NovaShop Stripe Fix','codex:cx-shop','C:/dev/novashop','codex://1',5,0,?,?)
+    `).run(nowIso, nowIso, nowIso, nowIso);
+    sDb.prepare('INSERT INTO messages(session_uid, turn_index, role, text, created_at) VALUES (?, 0, ?, ?, ?)').run(
+      'codex:cx-chat-1', 'user', 'Fix Stripe webhook signature verification in NovaShop API', nowIso
+    );
+
+    saveChronicleCard(sDb, cfg, {
+      workspace: 'agy:p-secret',
+      kind: 'decision',
+      title: 'AGI internal secret card',
+      layer2Summary: 'Must NEVER leak into Codex MCP App.',
+      state: 'foreground_active',
+    });
+    saveChronicleCard(sDb, cfg, {
+      workspace: 'codex:cx-shop',
+      kind: 'decision',
+      title: 'Verify Stripe HMAC signature',
+      layer2Summary: 'Validate raw body HMAC-SHA256 before JSON parse.',
+      state: 'foreground_active',
+    });
+    saveChronicleCard(sDb, cfg, {
+      workspace: 'codex:cx-shop',
+      sessionUid: 'codex:cx-chat-1',
+      scopeSessionUid: 'codex:cx-chat-1',
+      kind: 'topic',
+      title: 'Retry queue for Stripe webhook',
+      layer2Summary: 'Exponential backoff on 5xx responses.',
+      state: 'foreground_active',
+    });
+  } finally {
+    sDb.close();
+  }
+
+  // Write a fresh AntiGravity PreInvocation hook lock pointing to agy:agy-secret!
+  fs.writeFileSync(path.join(locksDir, 'last_hook_injection.json'), JSON.stringify({
+    sessionUid: 'agy:agy-secret',
+    projectKey: 'agy:p-secret',
+    ts: Date.now(),
+    lastCheckedTs: Date.now(),
+  }), 'utf8');
+
+  let child = null;
+  try {
+    child = spawn(process.execPath, [BIN_PATH], {
+      env: { ...process.env, CROSSMEM_HOME: tmp, CROSSMEM_NO_AUTO_SYNC: '1', CODEX_THREAD_ID: 'cx-chat-1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const responses = new Map();
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.id !== undefined) responses.set(msg.id, msg);
+        } catch {}
+      }
+    });
+    const send = (obj) => child.stdin.write(JSON.stringify(obj) + '\n');
+    const waitForId = (id, timeoutMs = 6000) => new Promise((resolve, reject) => {
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        if (responses.has(id)) { clearInterval(iv); resolve(responses.get(id)); }
+        else if (Date.now() - t0 > timeoutMs) { clearInterval(iv); reject(new Error(`Timeout waiting for id=${id}`)); }
+      }, 20);
+    });
+
+    send({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'codex-desktop', version: '1.0' } },
+    });
+    await waitForId(1);
+    send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} });
+
+    // 1. memory_app_open MUST bind strictly to codex:cx-chat-1 and NEVER leak agy:agy-secret or lastHookInjection!
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'memory_app_open', arguments: { tab: 'chronicle' } } });
+    const openRes = (await waitForId(2)).result?.structuredContent;
+    assert.equal(openRes?.ok, true);
+    assert.equal(openRes?.hostSource, 'codex');
+    assert.equal(openRes?.activeSession?.sessionUid, 'codex:cx-chat-1', 'Codex host must bind to codex:cx-chat-1, NOT AGY hook!');
+    assert.equal(openRes?.lastHookInjection, null, 'AGY hook injection must never leak into Codex');
+
+    // 2. memory_app_state chronicle returns NovaShop API cards and ZERO AGI secret cards
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_app_state', arguments: { action: 'chronicle' } } });
+    const chrRes = (await waitForId(3)).result?.structuredContent;
+    assert.equal(chrRes?.ok, true);
+    assert.equal(chrRes?.hostSource, 'codex');
+    assert.equal(chrRes?.filterProjectKey, 'codex:cx-shop');
+    const chrText = JSON.stringify(chrRes);
+    assert.ok(chrText.includes('Verify Stripe HMAC signature'));
+    assert.ok(!chrText.includes('AGI internal secret card'), 'AGY card must never leak into Codex Chronicle');
+
+    // 3. Stage 2 branch_merge_preview sees the 1 chat-branch card in codex:cx-shop
+    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'memory_app_state', arguments: { action: 'branch_merge_preview', projectKey: 'codex:cx-shop', sessionUid: 'codex:cx-chat-1' } } });
+    const bmp = (await waitForId(4)).result?.structuredContent;
+    assert.equal(bmp?.ok, true);
+    assert.equal(bmp?.totalCount, 1);
+    assert.equal(bmp?.branchCards?.[0]?.title, 'Retry queue for Stripe webhook');
+
+    // 4. Stage 2 manual cross-IDE project_link + unlink
+    send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'memory_app_settings', arguments: { action: 'project_link', linkAction: 'link', projectKeyA: 'codex:cx-shop', projectKeyB: 'agy:p-target' } } });
+    const lnkRes = (await waitForId(5)).result?.structuredContent;
+    assert.equal(lnkRes?.ok, true);
+    assert.ok((lnkRes?.linkedKeys || []).includes('agy:p-target'));
+
+    // 5. Stage 2 migrate_project returns non-empty briefPrompt!
+    send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'memory_app_settings', arguments: { action: 'migrate_project', sessionUid: 'codex:cx-chat-1', targetProjectKey: 'agy:p-target' } } });
+    const migRes = (await waitForId(6)).result?.structuredContent;
+    assert.equal(migRes?.ok, true);
+    assert.equal(migRes?.projectKey, 'agy:p-target');
+    assert.ok(typeof migRes?.briefPrompt === 'string' && migRes.briefPrompt.includes('TargetAgyProj'), `Expected non-empty migration briefPrompt, got: ${JSON.stringify(migRes)}`);
+
+    child.stdin.end();
+    await new Promise((r) => child.once('exit', r));
+  } finally {
+    try { if (child && child.exitCode === null) { child.stdin?.end(); child.kill('SIGKILL'); } } catch {}
+    cleanupTmpDir(tmp);
   }
 });

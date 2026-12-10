@@ -1,155 +1,161 @@
-# 🧠 CrossMem — Єдина локальна пам’ять для всіх ваших AI-середовищ розробки
+# 🧠 CrossMem v1.7 — Єдиний локальний мозок для всіх ваших ШІ-середовищ розробки
 
-[![Version](https://img.shields.io/badge/version-v1.6.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml/badge.svg)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-v1.7.0--beta.6-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#швидке-встановлення)
-[![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#приватність-і-безпека)
-[![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-швидке-встановлення)
+[![Languages](https://img.shields.io/badge/мови%20UI-12-8b5cf6.svg)](#-ключові-можливості-v17)
+[![Zero Binary Patching](https://img.shields.io/badge/Файли%20IDE-Лише%20читання%20(без%20патчингу)-8b5cf6.svg)](#-приватність-та-безпека)
+[![Donate Tribute](https://img.shields.io/badge/💜_Підтримати-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
 <p align="center">
   <strong>🌐 Мови README (12):</strong><br/>
   <a href="../README.md">English</a> ·
   <a href="README_RU.md">Русский</a> ·
+  <strong>Українська</strong> ·
+  <a href="README_DE.md">Deutsch</a> ·
+  <a href="README_ES.md">Español</a> ·
+  <a href="README_FR.md">Français</a> ·
+  <a href="README_PT_BR.md">Português (BR)</a> ·
+  <a href="README_TR.md">Türkçe</a> ·
   <a href="README_ZH_CN.md">简体中文</a> ·
   <a href="README_ZH_TW.md">繁體中文</a> ·
-  <a href="README_ES.md">Español</a> ·
-  <a href="README_PT_BR.md">Português (BR)</a> ·
   <a href="README_JA.md">日本語</a> ·
-  <a href="README_KO.md">한국어</a> ·
-  <a href="README_DE.md">Deutsch</a> ·
-  <a href="README_FR.md">Français</a> ·
-  <strong>Українська</strong> ·
-  <a href="README_TR.md">Türkçe</a><br/>
-  <a href="../INSTALL.md">🤖 Встановлення 1 промптом через агента (без термінала)</a>
+  <a href="README_KO.md">한국어</a><br/>
+  <a href="../INSTALL.md">🤖 Встановлення в 1 повідомлення (без термінала)</a>
 </p>
 
-> **Офлайн-пошук пам’яттю між IDE швидше за 50 мс, 3-рівнева AI-пам’ять проєкту (Chronicle), розумний `/compact` і лінивий індекс медіа — спільні для AntiGravity 2.0, OpenAI Codex Desktop та Claude Desktop / Code.**
+> **Офлайн-пошук `<50 мс` по всіх IDE, 3-планова ШІ-пам’ять проєкту («Хроніка»), нативні проєкти, гілки чатів зі злиттям конфліктів, Розумне стиснення `/compact` та лінива індексація медіа — спільна пам’ять для AntiGravity 2.0, OpenAI Codex Desktop і Claude Desktop / Code.**
 >
-> - **100% локально й read-only для логів IDE** — без хмарної синхронізації, без телеметрії, без патчингу бінарних файлів.
-> - **Жодних нативних C++-аддонів** — працює на вбудованому в Node.js (`>= 22.5.0`) модулі `node:sqlite` (режим `WAL`), лише **2 runtime-залежності** (`@modelcontextprotocol/sdk` і `zod`).
-> - **Нативний MCP App (`ui://crossmem/dashboard.html`, SEP-1865) — інструмент `memory_app_open`** — відкриває інтерактивну панель із 5 вкладками (**Пошук · Хроніка · Розумний `/compact` · Медіа · Налаштування та API-ключі**) прямо **всередині** Codex Desktop, Claude Desktop, Cursor та AntiGravity (inline, бічна панель `+` і ліва бічна панель) **без браузера**, а для CLI-клієнтів доступний локальний двомовний (EN / RU) Web UI на `http://127.0.0.1:39229` (AntiGravity не обов’язковий!).
+> - **100% локально й лише читання логів IDE** — без хмарної синхронізації, без телеметрії та без патчингу бінарників IDE.
+> - **Єдиний інтерфейс 1-в-1 у кожній IDE** — точно така сама липка верхня панель, як в [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2), нативно вбудована всередину **Codex Desktop**, **Claude Desktop**, **Cursor** (SEP-1865 MCP App `ui://`), **AntiGravity Sidecar** та локального WebUI (`127.0.0.1:39229`), **12 мовами**.
+> - **Жорстка прив’язка до активного чату** — відкриття CrossMem у Codex чи Claude прив’язує його строго до поточного чату та проєкту цієї IDE (нуль витоків сесій AntiGravity).
 >
-> **🇬🇧 English version?** 👉 [**Read the README in English**](../README.md).  
-> **🚀 Користуєтеся Google AntiGravity 2.0 і хочете кнопки прямо в інтерфейсі IDE + UI на 12 мовах + шкали квот `5h/1w`?** CrossMem уже вбудовано в [**AntiGravity Features (Toolkit) v5**](https://github.com/WiseYaroslav28/antigravity-features-v2).
+> **🚀 Користуєтесь Google AntiGravity 2.0 і хочете також переклад IDE на 12 мов та індикатори квот `5h/1w`?** CrossMem v1.7 уже вбудований у [**AntiGravity Features v5.4**](https://github.com/WiseYaroslav28/antigravity-features-v2).
+
+---
+
+## 🖼️ Скриншоти єдиного інтерфейсу 1-в-1 (v1.7)
+
+*(Усі скриншоти відрендерено наживо на чистих синтетичних демо-проєктах — 0 особистих даних.)*
+
+### Липка верхня панель + Пам’ять проєкту, нативні проєкти та гілки чатів (усередині Codex)
+![Єдиний UI CrossMem v1.7](../assets/preview-crossmem-unified-v17.png)
+
+### Центр моделей, живе виявлення CLI-моделей, пул ключів Gemini API та докладні підказки `?`
+![Моделі та підказки CrossMem v1.7](../assets/preview-crossmem-models-v17.png)
 
 ---
 
 ## ⚡ Швидке встановлення
 
-### Варіант 1 — Без термінала (1 повідомлення в будь-якому AI-чаті)
-Не хочете відкривати консоль або не працюєте з терміналом щодня? Скопіюйте й надішліть **одне повідомлення** в **AntiGravity**, **Codex**, **Claude Code** або **Cursor**:
-
+### Варіант 1 — Без термінала (1 повідомлення в будь-який ШІ-чат)
+Вставте це в чат **Codex**, **Claude Code**, **Cursor** або **AntiGravity**:
 ```text
 Встанови та налаштуй CrossMem за інструкцією https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/INSTALL.md
 ```
 
-Ваш AI-агент автоматично перевірить Node.js `>= 22.5`, встановить CrossMem у `~/.crossmem/app`, створить резервні копії й налаштує знайдені IDE (`mcp_config.json` / `config.toml` / `claude_desktop_config.json`), додасть `SKILL.md` і побудує локальний пошуковий індекс.
-
-### Варіант 2 — Встановлення в 1 рядок у терміналі
-
+### Варіант 2 — Встановлення в 1 рядок через термінал
 **Windows (PowerShell):**
 ```powershell
 irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex
 ```
-*(Також створює ярлик `%USERPROFILE%\.crossmem\Start-CrossMem-UI.cmd` для запуску локального Web UI подвійним кліком.)*
-
-**macOS та Linux (Terminal):**
+**macOS і Linux (Bash):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.sh | bash
 ```
+**Вимога:** Node.js **`>= 22.5.0`** (використовує вбудований `node:sqlite`, 0 нативних C++ аддонів, лише 2 runtime-залежності: `@modelcontextprotocol/sdk` і `zod`). Після встановлення один раз перезапустіть IDE.
 
-**Вимога:** Node.js **`>= 22.5.0`** (містить вбудований `node:sqlite`). Після встановлення один раз перезапустіть IDE, щоб підхопився MCP-сервер `crossmem`.
-
----
-
-## 🖥️ Нативний MCP App (`SEP-1865`) + резервний Web UI
-
-Починаючи з **`v1.1.0`**, CrossMem постачається з нативним **MCP App (`ui://crossmem/dashboard.html`, специфікація SEP-1865)**, який запускається інструментом **`memory_app_open`**. Він рендерить повноцінну інтерактивну панель із 5 вкладками прямо **всередині** вашого AI-клієнта — **без відкриття браузера**:
-
-- **🔍 Пошук (Search)** · **🧠 Хроніка (Chronicle)** · **✂️ Розумний `/compact`** · **🖼️ Медіа (Media)** · **⚙️ Налаштування та API-ключі (Settings & API Keys)**
-- Працює нативно в **Codex Desktop**, **Claude Desktop**, **Cursor** та **AntiGravity** (*inline у чаті, у бічній панелі `+` та в лівій бічній панелі*).
-- **Fallback для CLI-клієнтів:** якщо ваш клієнт працює в терміналі або ще не підтримує SEP-1865, запустіть `node ~/.crossmem/app/bin/crossmem.js ui` і відкрийте локальний Web UI на `http://127.0.0.1:39229`.
+### ⚡ Запуск в 1 клік усередині IDE
+- **Codex Desktop / CLI:** натисніть картку скіла **`$crossmem`**, введіть `/prompts:crossmem` або напишіть *«відкрий CrossMem»*.
+- **Claude Code / Desktop:** введіть **`/crossmem`** або оберіть MCP-промпт `crossmem`.
+- **Запасний варіант у браузері (для будь-якого клієнта):** `node ~/.crossmem/app/bin/crossmem.js ui` → `http://127.0.0.1:39229`.
 
 ---
 
-## 🧩 Що всередині (0 API-ключів проти опціональної AI-моделі)
+## 🧩 Що всередині (0 API-ключів vs опціональний ШІ-движок)
 
-Усе зберігається в **одній базі даних SQLite** (`~/.crossmem/memory.db`, режим WAL) — не потрібно ставити окремі плагіни чи репозиторії:
+Усе зберігається в одній локальній базі SQLite (`~/.crossmem/memory.db`, режим WAL):
 
-| Можливість | Працює з **0 API-ключів**? | За замовчуванням | Де використовувати |
+| Можливість | Працює з **0 API-ключів**? | За замовчуванням | Де використовується |
 | :--- | :---: | :---: | :--- |
-| **Швидкий крос-IDE пошук (`< 50 мс`)** — SQLite `FTS5 BM25+` (RU/EN стемінг) по **AntiGravity + Codex + Claude** | ✅ **Так (100% офлайн)** | Увімк. | MCP (`memory_search`) + MCP App / Web UI (`🔍 Search`) + CLI |
-| **Крос-IDE граф зв’язків** — поєднує споріднені чати між різними IDE через спільні файли, символи й посилання | ✅ **Так (100% офлайн)** | Увімк. | MCP (`memory_related`) |
-| **Читач точних реплік і редактор секретів** — маскує API-ключі, паролі, облікові дані в URL та гігантські `base64`-блоки | ✅ **Так (100% офлайн)** | Увімк. | MCP (`memory_read_turns`) |
-| **Лінивий індекс медіа та документів (`L0/L1/L2`)** — дедуплікація скриншотів, PDF і аудіо за SHA-256 | ✅ Метадані офлайн · Vision опціонально | Увімк. | MCP (`memory_media`) + MCP App / Web UI (`🖼️ Media`) |
-| **Підготовка розумного `/compact`** — аналізує активний чат перед стисненням, витягує тези, щоб ви обрали, що залишити | 🤖 Опціональна AI-модель *(офлайн-каркас без ключа)* | Готово | MCP App / Web UI (`✂️ Smart /compact`) + CLI (`compact-prep`) |
-| **AI-пам’ять проєкту (Chronicle)** — 3-рівневі картки тем, 2-рівневе розкриття без втрат, delta-only `PreInvocation`, область **Проєкт vs Ізольований чат** і фільтр зовнішніх IDE, захист запису від підміни, `undo` | 🤖 Потрібна AI-модель *(безкоштовний Gemini API-ключ або локальна Ollama)* | **Вимк.** (`provider: off`) | MCP (`memory_showcase` / `memory_save`) + MCP App / Web UI (`🧠 Chronicle`) + Hooks |
-| **Нативний MCP App (`ui://crossmem/dashboard.html`, SEP-1865)** — інтерактивна панель на 5 вкладок усередині Codex Desktop, Claude Desktop, Cursor та AntiGravity (*inline, `+` side pane і ліва бічна панель*) без браузера | ✅ **Так (100% локально)** | Готово | MCP (`memory_app_open`) |
-| **Локальний Web UI (`127.0.0.1:39229`)** — fallback для CLI-клієнтів: 5 вкладок (`EN / RU`), менеджер ключів, трекер квот, автопідключення IDE | ✅ **Так (100% локально)** | Готово | `node ~/.crossmem/app/bin/crossmem.js ui` |
-
-> **Чого НЕМАЄ у CrossMem?** Специфічні UI-патчі для IDE, як-от переклад AntiGravity на 12 мов, шкала квот `5h/1w` (`agy usage`), закладки та Wrapped, живуть виключно в [**antigravity-features-v2**](https://github.com/WiseYaroslav28/antigravity-features-v2).
+| **Швидкий крос-IDE пошук (`<50 мс`)** — SQLite `FTS5 BM25+` (RU/EN стемінг) по **AntiGravity + Codex + Claude** | ✅ **Так (100% офлайн)** | Увімк | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **Крос-IDE граф зв’язків** — пов’язує сесії за спільними редагованими файлами, символами коду та посиланнями | ✅ **Так (100% офлайн)** | Увімк | MCP (`memory_related`) |
+| **Точне читання реплік і маскування секретів** — приховує ключі, паролі, облікові дані в URL та великі `base64` | ✅ **Так (100% офлайн)** | Увімк | MCP (`memory_read_turns`) |
+| **Лінивий індекс медіа та документів (`L0/L1/L2`)** — дедуплікація скриншотів, PDF та аудіо за SHA-256 | ✅ Метадані офлайн · Vision за бажанням | Увімк | MCP (`memory_media`) · UI (`🖼️`) |
+| **Єдиний UI 1-в-1 (12 мов)** — липка верхня панель, сувора прив’язка до чату IDE, докладні підказки `?` | ✅ **Так (100% локально)** | Увімк | MCP App (`memory_app_open`) · Sidecar · WebUI |
+| **ШІ-пам’ять проєкту «Хроніка» (BETA)** — нативні проєкти AGY/Codex, автономна ізоляція, **Гілки чату та «↗ Влити гілку»**, дельта-хуки | 🤖 Безкоштовний Gemini API (`0%` квоти IDE), CLI або Ollama | **Вимк** *(вмикається за бажанням)* | UI (`📝`) · MCP (`memory_showcase`/`memory_save`) · Хуки |
+| **Розумне стиснення `/compact` (BETA)** — витягує атомарні тези + медіа `L0` із вибором `Повністю / 1 рядком / Прибрати` | 🤖 Безкоштовний Gemini API, CLI, Ollama, OpenAI або Claude | Готово | UI (`✂️`) · CLI (`compact-prep`) |
 
 ---
 
-## 🏗️ Як це працює
+## 🎯 Ключові можливості `v1.7`
+
+### 1. Нативні проєкти за ID та крос-IDE автозв’язування
+- Читає реальні сутності проєктів за їхніми нативними ID з **AntiGravity** (`agy:<uuid>` через `~/.gemini/config/projects/*.json`) та **Codex** (`codex:<uuid>` через `.codex-global-state.json`).
+- Підтримує **проєкти з 0 папок**, **багатопапкові проєкти** та **різні проєкти на одній папці** (ніколи не об’єднує два окремі проєкти в межах однієї IDE).
+- Приховує тимчасові робочі папки Codex (`new-chat-*`, голі UUID) і згортає застарілі дублікати шляхів у чисті нативні записи проєктів.
+- Автоматично пов’язує відповідні проєкти строго **між різними IDE** (`AGY ↔ Codex ↔ Claude`) за спільними шляхами або Git remote — плюс ручне керування **Пов’язати / Відв’язати** в інтерфейсі.
+
+### 2. Сувора автономна ізоляція, гілки чатів та «↗ Влити гілку»
+- **Чати без проєкту (`🔒 Автономний чат`)** за замовчуванням жорстко ізольовані в межах кожного діалогу — нуль перехресних витоків. Будь-який автономний чат можна прив’язати до реального чи власного проєкту з 0 папок (`manual_project_lock = 1`) або перенести без втрат через Handoff-промпт.
+- **Гілка чату** дає змогу приватно перевіряти гіпотези всередині будь-якого реального проєкту, не засмічуючи спільну пам’ять; коли будете готові, натисніть **«↗ Влити гілку (N)»**, перегляньте конфлікти та оберіть дію для кожної картки (`Замінити картку проєкту`, `Додати поруч`, `Залишити картку проєкту`, `Пропустити`) зі збереженням історії ревізій та зв’язків `supersedes`.
+
+### 3. Єдиний інтерфейс 1-в-1 із липкою шапкою та 12 мовами
+- Один спільний UI-движок (`src/unified_ui.js`) керує **MCP App (Codex/Claude/Cursor)**, **AntiGravity Sidecar** та **Localhost WebUI** — 1-в-1 відповідно до AntiGravity Features.
+- Липка верхня панель ніколи не прокручується за межі екрана (`🔍 Пошук · 📝 Пам’ять · ✂️ /compact · 🖼️ Медіа · ⚙️ Меню (Пошук / Моделі / IDE / Інфо) · ✨ · 12 мов`).
+- Кожен параметр Хроніки та CLI містить hover/focus-підказку **`?`**, яка пояснює принцип роботи, вплив на квоти та вимоги.
+
+### 4. Гнучкі ШІ-движки, живе виявлення CLI-моделей та SSE heartbeat
+- **Безкоштовний Google Gemini API (`0%` квоти IDE):** пул із кількох ключів, облік RPD/RPM за Pacific Time, живий SSE-стримінг `:streamGenerateContent?alt=sse` із heartbeat, автоматичний cooldown моделей при `408/503` та радар `gemini-decision-1` із 0 вихідних токенів.
+- **OpenAI-сумісні / Ollama / Anthropic:** OpenRouter, NVIDIA NIM, DeepSeek, локальна Ollama / LM Studio, Claude API.
+- **Підписні CLI (`agy`, `codex`, `claude`, `gemini`):** живе динамічне виявлення моделей + гарячий брокерний пул + **Комбо-тандем** (безкоштовний радар Gemini Decision + потужний CLI/API лише на ключових ходах).
+
+---
+
+## 🏗️ Архітектура та 9 MCP-інструментів
 
 ```mermaid
 flowchart LR
-  AGY["Логи AntiGravity 2.0\n(read-only)"] --> IDX["Інкрементальний парсер\n(byte_offset + Secret Redactor)"]
-  CDX["Codex Desktop SQLite/JSONL\n(read-only)"] --> IDX
-  CLD["Claude Desktop / Code\n(read-only)"] --> IDX
-  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · Graph · Chronicle · Media")]
-  DB --> MCP["9 явних MCP-інструментів\n(stdio · 0 eval)"]
-  MCP --> APP["Нативний MCP App (SEP-1865)\nui://crossmem/dashboard.html"]
-  DB --> WEB["Локальний Web UI (CLI fallback)\n127.0.0.1:39229 (EN/RU)"]
-  DB --> HOOK["Delta-Only PreInvocation Hook\n(0 токенів без змін у ходах)"]
-  LLM["Опціональна LLM\nGemini · OpenAI-compat · Anthropic · Ollama"] -. opt-in .-> DB
+  AGY["AntiGravity 2.0 логи та проєкти\n(лише читання)"] --> IDX["Інкрементальний парсер\n(нативні ID + маскування секретів)"]
+  CDX["Codex Desktop SQLite і state\n(лише читання)"] --> IDX
+  CLD["Claude Desktop / Code\n(лише читання)"] --> IDX
+  IDX --> DB[("~/.crossmem/memory.db\nSQLite WAL · FTS5 · Граф · Хроніка · Медіа")]
+  DB --> MCP["9 явних MCP-інструментів + SEP-1865 UI\n(сувора ізоляція хост-IDE)"]
+  DB --> WEB["Єдиний UI 1-в-1\nMCP App · Sidecar · 127.0.0.1:39229"]
+  DB --> HOOK["Дельта-хуки PreInvocation і Stop\n(0 токенів без змін)"]
+  LLM["Опціональний ШІ\nGemini SSE · CLI-пул · Ollama · OpenAI · Claude"] -. за бажанням .-> DB
 ```
 
-### Підтримувані AI-провайдери (для Chronicle та розумного `/compact`)
-Налаштовуються прямо в нативному **MCP App (`memory_app_open` → `⚙️ Settings & API Keys`)** або в **`http://127.0.0.1:39229` → `⚙️ Settings`** (ключі зберігаються локально з правами `0600`, ніколи не логуються й не передаються назовні):
-- `off` *(за замовчуванням)* — 100% офлайн, жодних мережевих запитів.
-- `byok-gemini` — пул безкоштовних ключів **Google AI Studio** із контролем квот RPD/RPM за Pacific Time + автоматичний каскад (`gemini-3.5-flash-lite` → `3.1-flash-lite` → `gemma-4-31b-it`).
-- `openai-compat` — OpenAI, OpenRouter, **NVIDIA NIM (Nemotron)**, DeepSeek, Groq, LM Studio, vLLM або будь-який OpenAI-сумісний сервер.
-- `anthropic` — Anthropic Claude API.
-- `ollama` — 100% приватні локальні моделі на вашому ПК (`4B–9B+`).
-
----
-
-## 🛠️ 9 явних MCP-інструментів
-
-| Інструмент | Призначення |
+| MCP-інструмент | Призначення |
 | :--- | :--- |
-| `memory_app_open` | Відкриває нативний **MCP App (`ui://crossmem/dashboard.html`, SEP-1865)** — інтерактивну панель на 5 вкладок (*Пошук · Хроніка · Розумний `/compact` · Медіа · Налаштування та API-ключі*) прямо всередині Codex Desktop, Claude Desktop, Cursor і AntiGravity (без браузера) |
-| `memory_search` | Крос-IDE пошук за `< 50 мс` (`sources`, `excludeSources`, `scope: project\|linked\|all`, `since`, `minScore`) |
-| `memory_read_turns` | Читання точних реплік діалогу з будь-якої проіндексованої сесії (`agy:*`, `codex:*`, `claude:*`) |
+| `memory_app_open` | Відкриває нативний 1-в-1 UI CrossMem MCP App (`ui://crossmem/dashboard.html`), строго прив’язаний до поточної IDE та чату |
+| `memory_search` | Крос-IDE пошук `<50 мс` (`sources`, `excludeSources`, `scope: project\|linked\|all`, `since`, `minScore`) |
+| `memory_read_turns` | Читає точні репліки діалогу з будь-якої проіндексованої сесії (`agy:*`, `codex:*`, `claude:*`) |
 | `memory_related` | Крос-IDE IDF-граф зв’язків (спільні файли/символи/посилання) + паралельні активні чати |
-| `memory_showcase` | 3-рівнева вітрина Chronicle (`compact \| balanced \| deep`) або повна L3-картка без втрат (`focusItemId`) |
-| `memory_save` | Створення, доповнення, оновлення стану, `supersedesTopicId`, `pin` або `undo` версіонованої картки Chronicle |
-| `memory_media` | Лінивий мультимодальний індекс (`search`, `get_l1`, `register`) для зображень, PDF, аудіо й документів |
-| `memory_pipeline` | Суворо декларативний JSON-пакет (`search → related → read_turns → filter → project_fields`, **0 `eval`**) |
-| `memory_status` | Статистика індексу по кожній IDE, виявлені Desktop-застосунки, статус провайдера (без секретів) та `reindex` |
+| `memory_showcase` | 3-планова вітрина Хроніки (`compact \| balanced \| deep`) або повна L3-картка без втрат за `focusItemId` |
+| `memory_save` | Створення, доповнення, зміна статусу, `supersedesTopicId`, `pin` або `undo` версіонованої картки Хроніки |
+| `memory_media` | Лінивий мультимодальний індекс (`search`, `get_l1`, `register`) для скриншотів, PDF, аудіо й документів |
+| `memory_pipeline` | Суворо декларативний JSON-пайплайн (`search → related → read_turns → filter → project_fields`, **0 `eval`**) |
+| `memory_status` | Статистика індексу по IDE, знайдені Desktop-застосунки, статус провайдерів (без секретів) та `reindex` |
 
----
-
-## 💻 Довідник CLI
+<details>
+<summary>💻 Довідник CLI та ручне налаштування MCP</summary>
 
 ```bash
-node ~/.crossmem/app/bin/crossmem.js                 # Запустити stdio MCP-сервер
+node ~/.crossmem/app/bin/crossmem.js                 # Запуск stdio MCP-сервера
 node ~/.crossmem/app/bin/crossmem.js ui              # Відкрити локальний Web UI на http://127.0.0.1:39229
-node ~/.crossmem/app/bin/crossmem.js setup --dry-run # Попередній перегляд змін MCP і SKILL.md без запису
-node ~/.crossmem/app/bin/crossmem.js setup           # Автоналаштування AntiGravity, Codex і Claude (із бекапом)
-node ~/.crossmem/app/bin/crossmem.js index           # Інкрементальна локальна індексація в усіх IDE
-node ~/.crossmem/app/bin/crossmem.js status          # Статистика БД, виявлені IDE, зведення по провайдеру
-node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
+node ~/.crossmem/app/bin/crossmem.js setup --dry-run # Попередній перегляд змін MCP і SKILL.md
+node ~/.crossmem/app/bin/crossmem.js setup           # Автоналаштування AntiGravity, Codex і Claude (з бекапом)
+node ~/.crossmem/app/bin/crossmem.js index           # Інкрементальна локальна індексація всіх IDE
+node ~/.crossmem/app/bin/crossmem.js status          # Статистика БД, виявлені IDE, зведення провайдерів
+node ~/.crossmem/app/bin/crossmem.js search "запит" --scope all
 node ~/.crossmem/app/bin/crossmem.js showcase --preset compact
 node ~/.crossmem/app/bin/crossmem.js compact-prep --offline
 node ~/.crossmem/app/bin/crossmem.js media stats
 ```
 
-**Фрагмент ручної конфігурації MCP (для будь-якого MCP-клієнта):**
 ```json
 {
   "mcpServers": {
@@ -161,29 +167,31 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 }
 ```
 
----
-
-## 🔒 Приватність і безпека
-
-- **Лише localhost:** резервний Web UI прив’язується строго до `127.0.0.1` із Content-Security-Policy та захистом від cross-origin CSRF.
-- **Без телеметрії та хмарних баз:** усі дані залишаються в `~/.crossmem/`.
-- **Вбудований редактор секретів:** вирізає `AIza...`, `sk-...`, `ghp_...`, облікові дані в URL, приватні ключі та гігантські `base64`-блоки перед збереженням або надсиланням фрагментів.
-- **Жодних примітивів виконання коду:** у кодовій базі немає `eval`, `new Function`, `node:vm` або `shell: true`.
-- **Перевірена кросплатформність:** автоматизований набір тестів GitHub Actions (`27` тестів, включно з живим stdio MCP) на **Linux, Windows та macOS** (Node 22 і 24).
+</details>
 
 ---
 
+## 🔒 Приватність та безпека
+
+- **Лише localhost:** WebUI прив’язується строго до `127.0.0.1` із заголовком Content-Security-Policy та захистом від cross-origin CSRF.
+- **Без телеметрії та хмарних баз:** усе зберігається в `~/.crossmem/` (API-ключі у файлі `providers.json` із правами `0600`, ніколи не повертаються назовні).
+- **Вбудований редактор секретів:** маскує `AIza...`, `sk-...`, `ghp_...`, облікові дані в URL, приватні ключі та великі `base64`-фрагменти.
+- **Нуль примітивів виконання коду:** жодного `eval`, `new Function`, `node:vm` чи `shell: true`.
+- **Кросплатформна перевірка:** `38+` автоматизованих юніт-тестів + headless Chromium UI E2E на **Linux, Windows та macOS** (Node 22 і 24).
+
 ---
 
-## 💜 Підтримати проєкт (Support & Donate)
+## 💜 Підтримати проєкт
 
-Якщо **CrossMem** економить вам час у AntiGravity, Codex і Claude — поставте ⭐ **зірку на GitHub** або підтримайте розробку:
+Якщо **CrossMem** щодня економить вам час в AntiGravity, Codex і Claude — поставте репозиторію ⭐ **GitHub Star** або підтримайте розробку:
+
+[![Підтримати через Tribute Web](https://img.shields.io/badge/💳_Банківські_картки_(Світ_%26_СНД)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
+[![Підтримати через Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Зірки_та_картки-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
 
 - **💳 Банківські картки (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
 - **✈️ Telegram (картки та Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
 - **💎 Крипта (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
-
 ## 📄 Ліцензія
 
-[MIT](../LICENSE) — Yaroslav Wise ([@WiseYaroslav28](https://github.com/WiseYaroslav28))
+MIT — Yaroslav Wise ([@WiseYaroslav28](https://github.com/WiseYaroslav28))
