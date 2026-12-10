@@ -596,16 +596,16 @@
       display: inline-flex; align-items: center; justify-content: center; color: var(--cm-fg);
     }
     .cm-set-tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
       padding: 4px; border-radius: 10px;
       background: var(--cm-card); border: 1px solid var(--cm-border);
     }
     .cm-set-tab {
       appearance: none; position: relative;
       display: flex; flex-direction: column; align-items: center; gap: 3px;
-      padding: 7px 6px; border-radius: 8px; border: 1px solid transparent;
+      padding: 7px 4px; border-radius: 8px; border: 1px solid transparent;
       background: transparent; color: var(--cm-muted);
-      font: 600 11px/1.1 var(--cm-font); cursor: pointer;
+      font: 600 10.6px/1.1 var(--cm-font); cursor: pointer; white-space: nowrap;
     }
     .cm-set-tab:hover { color: var(--cm-fg); background: var(--cm-hover); }
     .cm-set-tab.active {
@@ -613,11 +613,74 @@
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
     }
     .cm-tab-dot {
-      position: absolute; top: 5px; right: 14%;
+      position: absolute; top: 5px; right: 12%;
       width: 6px; height: 6px; border-radius: 999px;
       background: var(--cm-emerald); box-shadow: 0 0 6px rgba(52, 211, 153, 0.65);
     }
     .cm-tab-dot.amber { background: var(--cm-amber); box-shadow: 0 0 6px rgba(251, 191, 36, 0.75); }
+    .cm-sub-opts {
+      display: flex; flex-direction: column; gap: 4px;
+      padding-left: 10px; margin-top: 2px;
+      border-left: 2px solid var(--cm-border);
+    }
+    .cm-sub-opts.disabled { opacity: 0.45; pointer-events: none; }
+    .cm-seg-group {
+      display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
+      padding: 3px; border-radius: 9px;
+      background: var(--cm-surface); border: 1px solid var(--cm-border);
+    }
+    .cm-seg-btn {
+      appearance: none; border: 1px solid transparent; background: transparent;
+      color: var(--cm-muted); border-radius: 7px; padding: 6px 6px;
+      font: 600 11.2px/1.1 var(--cm-font); cursor: pointer; text-align: center;
+      transition: background .13s, color .13s, border-color .13s;
+    }
+    .cm-seg-btn:hover { color: var(--cm-fg); background: var(--cm-hover); }
+    .cm-seg-btn.active {
+      background: var(--cm-card); border-color: var(--cm-border-strong); color: var(--cm-fg);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.22);
+    }
+    .cm-range {
+      width: 100%; accent-color: var(--cm-emerald-solid); cursor: pointer; margin: 2px 0;
+    }
+    .cm-export-row {
+      appearance: none; width: 100%;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--cm-border); background: var(--cm-card);
+      color: var(--cm-fg); font: 600 12.2px/1.2 var(--cm-font); cursor: pointer;
+      transition: border-color .13s, background .13s;
+    }
+    .cm-export-row:hover { border-color: var(--cm-border-strong); background: var(--cm-hover); }
+    .cm-kbd-pill {
+      font-size: 10px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      padding: 2px 7px; border-radius: 6px;
+      background: rgba(148, 163, 184, 0.14); border: 1px solid var(--cm-border); color: var(--cm-muted);
+    }
+    .cm-vec-box {
+      display: flex; flex-direction: column; gap: 8px;
+      padding: 10px; border-radius: 10px;
+      background: rgba(0, 0, 0, 0.24); border: 1px solid var(--cm-border);
+    }
+    [data-theme="light"] .cm-vec-box { background: rgba(15, 23, 42, 0.04); }
+    .cm-mod-item {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      padding: 9px 10px; border-radius: 9px;
+      border: 1px solid var(--cm-border); background: var(--cm-surface);
+    }
+    .cm-mod-req {
+      font-size: 9.8px; font-weight: 700; padding: 1.5px 6px; border-radius: 5px;
+      background: rgba(148, 163, 184, 0.14); border: 1px solid var(--cm-border); color: var(--cm-muted);
+    }
+    .cm-mod-req.ok { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald); }
+    .cm-mod-req.need { background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.42); color: var(--cm-amber); cursor: pointer; }
+    .cm-adv-details {
+      background: var(--cm-card); border: 1px solid var(--cm-border); border-radius: 10px; padding: 9px 11px;
+    }
+    .cm-adv-summary {
+      cursor: pointer; font-size: 11.8px; font-weight: 600; color: var(--cm-muted); user-select: none;
+    }
+    .cm-adv-summary:hover { color: var(--cm-fg); }
 
     /* Sliding toggle switch (exact match to AGY Features Info tab) */
     .cm-switch-row {
@@ -835,6 +898,9 @@
     clip: '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
     pip: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>',
     expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    sliders: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+    receipt: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>',
+    book: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
   };
 
   function svgIcon(name) {
@@ -1064,8 +1130,9 @@
       langManual: false,
       langMenuOpen: false,
       view: initView, // 'chronicle' | 'search' | 'compact' | 'settings'
-      settingsTab: 'models', // 'search' | 'models' | 'apps' | 'info'
+      settingsTab: 'chat', // 'chat' | 'search' | 'models' | 'modules' | 'info'
       busy: false,
+      vecPollTimer: null,
       overview: null,
       chronicle: null,
       showWhatsNew: false,
@@ -1169,6 +1236,114 @@
       }
     }
 
+    function downloadBlob(filename, content, mime = 'text/plain;charset=utf-8') {
+      try {
+        const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 1500);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function renderChatReceiptPng(data) {
+      try {
+        const cv = document.createElement('canvas');
+        cv.width = 1080;
+        cv.height = 680;
+        const ctx = cv.getContext('2d');
+        if (!ctx) return false;
+        const grad = ctx.createLinearGradient(0, 0, 1080, 680);
+        grad.addColorStop(0, '#0f1218');
+        grad.addColorStop(1, '#181d27');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 1080, 680);
+        ctx.strokeStyle = 'rgba(52,211,153,0.45)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(36, 36, 1008, 608);
+        ctx.fillStyle = '#34d399';
+        ctx.font = '700 22px "Segoe UI", sans-serif';
+        ctx.fillText(`CROSSMEM · ${String(data.source || 'CODEX').toUpperCase()} RECEIPT`, 72, 96);
+        ctx.fillStyle = '#f4f4f5';
+        ctx.font = '700 38px "Segoe UI", sans-serif';
+        const title = String(data.title || 'Active chat').slice(0, 44);
+        ctx.fillText(title, 72, 162);
+        ctx.fillStyle = '#9ca3af';
+        ctx.font = '500 22px "Segoe UI", sans-serif';
+        ctx.fillText(`${String(data.project || 'Workspace')} · ${String(data.generatedAt || '').slice(0, 10)}`, 72, 206);
+        const metrics = [
+          ['TURNS', String(data.turns || 0)],
+          ['USER / AI', `${data.userMsgs || 0} / ${data.aiMsgs || 0}`],
+          ['CONTEXT', `${Number(data.contextPct || 0)}%`],
+          ['SIZE', `${Math.round(Number(data.totalChars || 0) / 1000 * 10) / 10}k chars`],
+        ];
+        metrics.forEach(([lbl, val], i) => {
+          const x = 72 + (i % 2) * 475;
+          const y = 264 + Math.floor(i / 2) * 140;
+          ctx.fillStyle = 'rgba(255,255,255,0.04)';
+          ctx.fillRect(x, y, 445, 112);
+          ctx.strokeStyle = 'rgba(148,163,184,0.2)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x, y, 445, 112);
+          ctx.fillStyle = '#9ca3af';
+          ctx.font = '700 16px "Segoe UI", sans-serif';
+          ctx.fillText(lbl, x + 22, y + 36);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '700 36px "Segoe UI", sans-serif';
+          ctx.fillText(val, x + 22, y + 86);
+        });
+        ctx.fillStyle = '#6b7280';
+        ctx.font = '500 18px "Segoe UI", sans-serif';
+        ctx.fillText(`CrossMem v${data.version || '1.7'} · github.com/WiseYaroslav28/crossmem`, 72, 608);
+        cv.toBlob((blob) => {
+          if (blob) downloadBlob(`crossmem-receipt-${Date.now()}.png`, blob, 'image/png');
+        }, 'image/png');
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function makeSwitch(checked, onToggle, attrs = {}) {
+      return el('label', { class: 'cm-switch' },
+        el('input', {
+          type: 'checkbox',
+          checked: Boolean(checked),
+          ...attrs,
+          onchange: (e) => { void onToggle(Boolean(e.target.checked), e); },
+        }),
+        el('span', { class: 'cm-switch-slider' }),
+      );
+    }
+
+    function ensureVectorPolling() {
+      if (state.vecPollTimer) return;
+      if (typeof adapter.getVectorStatus !== 'function') return;
+      state.vecPollTimer = setInterval(async () => {
+        try {
+          const st = await adapter.getVectorStatus({ modelProfile: state.overview?.config?.search?.vectorModel });
+          if (st?.ok && state.overview) {
+            state.overview.vectorStatus = st;
+            if (state.view === 'settings' && state.settingsTab === 'search') render();
+          }
+          if (!st?.busy) {
+            clearInterval(state.vecPollTimer);
+            state.vecPollTimer = null;
+          }
+        } catch {
+          clearInterval(state.vecPollTimer);
+          state.vecPollTimer = null;
+        }
+      }, 1600);
+    }
+
     function applyUiPrefsFromOverview(ov) {
       const ui = ov?.uiPrefs || ov?.config?.ui || {};
       if (ui.lang && !state.langManual) {
@@ -1189,7 +1364,9 @@
       }
     }
 
+    let overviewReqSeq = 0;
     async function loadOverview(silent = false) {
+      const mySeq = ++overviewReqSeq;
       if (!silent) { state.busy = true; render(); }
       try {
         // In IDE-embedded panes (Codex/AGY/Claude), never pin a stale sessionUid so live chat switching & empty chats always track!
@@ -1199,6 +1376,7 @@
           projectKey: followLive ? undefined : (state.projectKey || undefined),
           hostSource: state.hostSource || undefined,
         });
+        if (mySeq !== overviewReqSeq) return;
         if (!d || !d.ok) {
           showToast(t('errPrefix') + (d?.error || 'overview failed'), true);
           return;
@@ -2814,12 +2992,14 @@
     }
 
     /* ========================================================================
-     * 1-in-1 AntiGravity Features Settings Menu `i` (Поиск | Модели | IDE | Инфо)
+     * 1-in-1 AntiGravity Features Settings Menu `i` (Чат | Поиск | Модели | Модули | Инфо)
      * ======================================================================== */
     function renderSettingsView() {
       const ov = state.overview || {};
       const cfg = ov.config || {};
       const cfgCh = cfg.chronicle || {};
+      const cfgSearch = cfg.search || ov.searchPrefs || {};
+      const cfgMods = cfg.modules || ov.modules || {};
       const uiPrefs = ov.uiPrefs || cfg.ui || {};
       const upd = ov.updateState || {};
       const cp = ov.customProvider || {};
@@ -2829,19 +3009,24 @@
       const keys = ov.keys || [];
       const curProv = String(cfgCh.provider || ov.provider?.mode || 'off');
       const hasAi = Boolean(ov.hasAiProvider || (curProv && curProv !== 'off'));
+      const hasGeminiKey = Boolean(keys.length > 0 || (Array.isArray(usage.keys) && usage.keys.length > 0));
       const verStr = 'v' + (ov.version || i18nBundle.version || '1.7.0');
 
+      // Backwards compatibility if anything sets 'apps'
+      if (state.settingsTab === 'apps') state.settingsTab = 'modules';
+
       const sTabs = [
+        ['chat', 'sliders', t('setTabChat')],
         ['search', 'search', t('setTabSearch')],
         ['models', 'sparkle', t('setTabModels')],
-        ['apps', 'layers', t('setTabApps')],
+        ['modules', 'layers', t('setTabModules')],
         ['info', 'refresh', t('setTabInfo')],
       ];
-      const curTabLbl = (sTabs.find(([k]) => k === state.settingsTab) || sTabs[1])[2];
+      const curTabLbl = (sTabs.find(([k]) => k === state.settingsTab) || sTabs[0])[2];
 
       const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
 
-      // Sticky Brand header + 4-tab bar matching AntiGravity Features popup 1-in-1!
+      // Sticky Brand header + exact 5-tab bar matching AntiGravity Features 1-in-1!
       panel.append(
         el('div', { class: 'cm-sticky-hdr' },
           el('div', { class: 'cm-brand-hdr' },
@@ -2874,45 +3059,358 @@
         ),
       );
 
-      if (state.settingsTab === 'search') {
-        const enabled = new Set(Array.isArray(cfg.enabledSources) ? cfg.enabledSources : ['agy', 'codex', 'claude']);
-        const strictChk = el('input', {
-          type: 'checkbox', checked: cfg.strictWorkspace !== false,
-          onchange: async (e) => {
-            await adapter.saveConfig({ strictWorkspace: Boolean(e.target.checked) });
-            showToast(t('saved')); await loadOverview(true);
-          },
-        });
+      // ────────────────────────────────────────────────────────────────────────
+      // TAB 1: ЧАТ (Chat Context + Chat Interface + Export .md & Receipt PNG)
+      // ────────────────────────────────────────────────────────────────────────
+      if (state.settingsTab === 'chat') {
+        const ctxEnabled = uiPrefs.ctxEnabled !== false;
+        const ctxTopbarOn = uiPrefs.ctxTopbarIndicator !== false;
+        const ctxAlertOn = uiPrefs.ctxAutoAlert !== false;
+        const ctxThresh = Number(uiPrefs.ctxAlertThreshold || 80);
+        const chatWidth = String(uiPrefs.chatWidth || 'default');
+        const bmOn = uiPrefs.bookmarksEnabled !== false;
+        const quotaOn = uiPrefs.quotaEnabled !== false && cfgMods.quotaEnabled !== false;
+        const langPillOn = Boolean(uiPrefs.showLangPill);
+
+        const saveUi = async (patch) => {
+          if (state.overview) {
+            state.overview.uiPrefs = { ...(state.overview.uiPrefs || {}), ...patch };
+            if (state.overview.config) state.overview.config.ui = { ...(state.overview.config.ui || {}), ...patch };
+          }
+          render();
+          await adapter.saveUiPrefs(patch);
+          showToast(t('saved'));
+          await loadOverview(true);
+        };
+
+        const threshValEl = el('span', { class: 'cm-host-badge', text: `${ctxThresh}%` });
+        const widthOpts = [
+          ['default', t('chatWidthStd')],
+          ['wide', '960px'],
+          ['wider', '1200px'],
+          ['full', t('chatWidthFull')],
+        ];
+        const curWidthLbl = (widthOpts.find(([k]) => k === chatWidth) || widthOpts[0])[1];
+
         panel.append(
+          // Card 1: Chat Context
+          el('div', { class: 'cm-card' },
+            el('div', { class: 'cm-switch-row' },
+              el('div', { class: 'cm-row' },
+                el('span', { class: 'cm-subhdr', text: t('chatSecCtx') }),
+                makeHelpTip(t('chatSecCtx'), t('chatCtxTopbarSub')),
+              ),
+              makeSwitch(ctxEnabled, (v) => saveUi({ ctxEnabled: v }), { 'data-pref': 'ctxEnabled' }),
+            ),
+            el('div', { class: 'cm-sub-opts' + (ctxEnabled ? '' : ' disabled') },
+              el('div', { class: 'cm-switch-row' },
+                el('div', { class: 'cm-grow' },
+                  el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatCtxTopbar') }),
+                  el('div', { class: 'cm-muted', text: t('chatCtxTopbarSub') }),
+                ),
+                makeSwitch(ctxTopbarOn, (v) => saveUi({ ctxTopbarIndicator: v }), { 'data-pref': 'ctxTopbarIndicator' }),
+              ),
+              el('div', { class: 'cm-switch-row' },
+                el('div', { class: 'cm-grow' },
+                  el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatCtxAlert') }),
+                  el('div', { class: 'cm-muted', text: t('chatCtxAlertSub') }),
+                ),
+                makeSwitch(ctxAlertOn, (v) => saveUi({ ctxAutoAlert: v }), { 'data-pref': 'ctxAutoAlert' }),
+              ),
+              el('div', { style: 'padding-top:6px;border-top:1px solid var(--cm-border);display:flex;flex-direction:column;gap:4px;' },
+                el('div', { class: 'cm-panel-head' },
+                  el('span', { style: 'font-weight:600;font-size:12px;', text: t('chatCtxThreshold') }),
+                  threshValEl,
+                ),
+                el('input', {
+                  type: 'range', class: 'cm-range', min: '50', max: '95', step: '5', value: String(ctxThresh),
+                  'data-pref': 'ctxAlertThreshold',
+                  oninput: (e) => { threshValEl.textContent = `${e.target.value}%`; },
+                  onchange: (e) => saveUi({ ctxAlertThreshold: Number(e.target.value) }),
+                }),
+              ),
+            ),
+          ),
+
+          // Card 2: Chat Interface
           el('div', { class: 'cm-card' },
             el('div', { class: 'cm-row' },
-              el('label', { class: 'cm-chk' }, strictChk, el('span', { text: t('strictLbl') })),
-              makeHelpTip(t('strictLbl'), t('tipStrictWorkspace')),
+              el('span', { class: 'cm-subhdr', text: t('chatSecUx') }),
+              makeHelpTip(t('chatSecUx'), t('chatBookmarksLbl')),
+            ),
+            el('div', { style: 'display:flex;flex-direction:column;gap:6px;padding:2px 0 4px;' },
+              el('div', { class: 'cm-panel-head' },
+                el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('chatWidthLbl') }),
+                el('span', { class: 'cm-host-badge', text: curWidthLbl }),
+              ),
+              el('div', { class: 'cm-seg-group' },
+                ...widthOpts.map(([k, lbl]) => el('button', {
+                  type: 'button',
+                  class: 'cm-seg-btn' + (chatWidth === k ? ' active' : ''),
+                  'data-chat-width': k,
+                  text: lbl,
+                  onclick: () => saveUi({ chatWidth: k }),
+                })),
+              ),
+            ),
+            el('div', { class: 'cm-switch-row' },
+              el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('chatBookmarksLbl') }),
+              makeSwitch(bmOn, (v) => saveUi({ bookmarksEnabled: v }), { 'data-pref': 'bookmarksEnabled' }),
+            ),
+            el('div', { class: 'cm-switch-row' },
+              el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('chatQuotaLbl') }),
+              makeSwitch(quotaOn, async (v) => {
+                await adapter.saveConfig({ modules: { quotaEnabled: v } });
+                await saveUi({ quotaEnabled: v });
+              }, { 'data-pref': 'quotaEnabled' }),
+            ),
+            el('div', { class: 'cm-switch-row' },
+              el('div', { class: 'cm-grow' },
+                el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatLangPillLbl') }),
+                el('div', { class: 'cm-muted', text: t('chatLangPillSub') }),
+              ),
+              makeSwitch(langPillOn, (v) => saveUi({ showLangPill: v }), { 'data-pref': 'showLangPill' }),
+            ),
+          ),
+
+          // Action 1: Export chat to Markdown (.md)
+          el('button', {
+            type: 'button', class: 'cm-export-row', 'data-action': 'export-md',
+            onclick: async () => {
+              if (typeof adapter.exportChatMarkdown !== 'function') { showToast(t('errPrefix') + 'Unavailable', true); return; }
+              const r = await adapter.exportChatMarkdown({ sessionUid: state.sessionUid || undefined });
+              if (!r?.ok || !r.markdown) { showToast(t('errPrefix') + (r?.error || 'No chat'), true); return; }
+              downloadBlob(r.filename || 'chat.md', r.markdown, 'text/markdown;charset=utf-8');
+              showToast(t('chatExportDone'));
+            },
+          },
+            el('span', { class: 'cm-row' }, svgIcon('download'), el('span', { text: t('chatExportMd') })),
+            el('span', { class: 'cm-kbd-pill', text: '.md' }),
+          ),
+
+          // Action 2: Chat receipt / card (PNG)
+          el('button', {
+            type: 'button', class: 'cm-export-row', 'data-action': 'chat-receipt',
+            onclick: async () => {
+              if (typeof adapter.getChatReceiptData !== 'function') { showToast(t('errPrefix') + 'Unavailable', true); return; }
+              const r = await adapter.getChatReceiptData({ sessionUid: state.sessionUid || undefined });
+              if (!r?.ok) { showToast(t('errPrefix') + (r?.error || 'Error'), true); return; }
+              renderChatReceiptPng(r);
+              showToast(t('chatReceiptDone'));
+            },
+          },
+            el('span', { class: 'cm-row' }, svgIcon('receipt'), el('span', { text: t('chatReceiptBtn') })),
+            el('span', { class: 'cm-kbd-pill', text: 'PNG' }),
+          ),
+        );
+      }
+
+      // ────────────────────────────────────────────────────────────────────────
+      // TAB 2: ПОИСК (Exact 1-in-1 match to AntiGravity Features Search tab!)
+      // ────────────────────────────────────────────────────────────────────────
+      if (state.settingsTab === 'search') {
+        const bm25On = cfgSearch.smartSearch !== false;
+        const graphOn = cfgSearch.graphEnabled !== false;
+        const vecOn = Boolean(cfgSearch.vectorEnabled);
+        const vecModel = String(cfgSearch.vectorModel || 'e5-small');
+        const rerankOn = Boolean(cfgSearch.rerankEnabled);
+        const vecSt = ov.vectorStatus || { phase: 'idle', indexedDocs: 0, profiles: [] };
+        if (vecSt.busy) ensureVectorPolling();
+
+        const layerParts = [];
+        if (bm25On) layerParts.push('FTS5+');
+        if (graphOn) layerParts.push('Graph');
+        if (vecOn && (vecSt.phase === 'ready' || vecSt.indexedDocs > 0)) layerParts.push('AI');
+        if (rerankOn && hasGeminiKey) layerParts.push('Rerank');
+        layerParts.push('MCP');
+
+        const saveSearchPref = async (patch) => {
+          if (state.overview?.config) {
+            state.overview.config.search = { ...(state.overview.config.search || {}), ...patch };
+          }
+          render();
+          await adapter.saveConfig(patch);
+          showToast(t('saved'));
+          await loadOverview(true);
+        };
+
+        const searchCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-panel-head' },
+            el('div', { class: 'cm-row' },
+              el('span', { class: 'cm-subhdr', text: t('searchSecMem') }),
+              makeHelpTip(t('searchSecMem'), t('searchBm25Sub')),
+            ),
+            el('span', { class: 'cm-kbd-pill', text: layerParts.join(' · ') }),
+          ),
+          // 1) Smart search (BM25+)
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-grow' },
+              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchBm25Lbl') }),
+              el('div', { class: 'cm-muted', text: t('searchBm25Sub') }),
+            ),
+            makeSwitch(bm25On, (v) => saveSearchPref({ smartSearch: v }), { 'data-search-pref': 'smartSearch' }),
+          ),
+          // 2) Chat relation graph
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-grow' },
+              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchGraphLbl') }),
+              el('div', { class: 'cm-muted', text: t('searchGraphSub') }),
+            ),
+            makeSwitch(graphOn, (v) => saveSearchPref({ graphEnabled: v }), { 'data-search-pref': 'graphEnabled' }),
+          ),
+          // 3) AI semantic search (local ONNX)
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-grow' },
+              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchVecLbl') }),
+              el('div', { class: 'cm-muted', text: t('searchVecSub') }),
+            ),
+            makeSwitch(vecOn, (v) => saveSearchPref({ vectorEnabled: v }), { 'data-search-pref': 'vectorEnabled' }),
+          ),
+        );
+
+        // Recessed ONNX model picker panel (exact match to AntiGravity Features screenshot!)
+        if (vecOn) {
+          const dotCls = vecSt.phase === 'ready' ? ' ok' : (vecSt.busy || vecSt.phase === 'cached' ? ' warn' : '');
+          const statusTxt = vecSt.phase === 'installing_runtime'
+            ? t('searchVecInstalling')
+            : vecSt.phase === 'downloading_model'
+              ? t('searchVecDownloading', { pct: vecSt.downloadPct || 0 })
+              : vecSt.phase === 'indexing'
+                ? t('searchVecIndexing', { done: vecSt.indexedDocs || 0, total: vecSt.totalDocs || 0 })
+                : vecSt.phase === 'ready'
+                  ? t('searchVecReady', { n: vecSt.indexedDocs || 0 })
+                  : vecSt.phase === 'cached'
+                    ? t('searchVecCached')
+                    : (vecSt.lastError ? `${t('errPrefix')}${vecSt.lastError}` : t('searchVecIdle'));
+          const pctBar = vecSt.phase === 'indexing' ? (vecSt.indexPct || 5) : (vecSt.phase === 'downloading_model' ? (vecSt.downloadPct || 5) : 0);
+
+          const vecBox = el('div', { class: 'cm-vec-box' },
+            el('div', { class: 'cm-seg-group' },
+              el('button', {
+                type: 'button', class: 'cm-seg-btn' + (vecModel === 'e5-small' ? ' active' : ''),
+                text: t('searchVecFast'),
+                onclick: () => saveSearchPref({ vectorModel: 'e5-small' }),
+              }),
+              el('button', {
+                type: 'button', class: 'cm-seg-btn' + (vecModel === 'gemma-300m' ? ' active' : ''),
+                text: t('searchVecAcc'),
+                onclick: () => saveSearchPref({ vectorModel: 'gemma-300m' }),
+              }),
             ),
             el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-muted', text: t('sourcesLbl') }),
-              ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
-                el('input', {
-                  type: 'checkbox', checked: enabled.has(s),
-                  onchange: async (e) => {
-                    if (e.target.checked) enabled.add(s); else enabled.delete(s);
-                    if (enabled.size === 0) { e.target.checked = true; enabled.add(s); return; }
-                    await adapter.saveConfig({ enabledSources: [...enabled] });
-                    showToast(t('saved')); await loadOverview(true);
-                  },
-                }),
-                el('span', { text: lbl }),
-              )),
+              el('span', { class: 'cm-dot-sm' + dotCls }),
+              el('span', { class: 'cm-muted', style: 'font-size:11.5px;', text: statusTxt }),
             ),
-            el('button', {
-              type: 'button', class: 'cm-btn sm', style: 'align-self:flex-start;', text: t('reindexBtn'),
-              onclick: async () => {
-                const r = await adapter.reindex();
-                showToast(r?.ok ? t('reindexed') : (r?.error || 'Error'), !r?.ok);
-                await loadOverview(true);
-              },
+            vecSt.busy
+              ? el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(4, pctBar)}%` }))
+              : null,
+            el('div', { class: 'cm-row' },
+              (!vecSt.modelCached && !vecSt.busy)
+                ? el('button', {
+                    type: 'button', class: 'cm-btn sm primary', text: t('searchVecInstallBtn'),
+                    onclick: async () => {
+                      if (typeof adapter.vectorInstall !== 'function') return;
+                      const r = await adapter.vectorInstall({ modelProfile: vecModel });
+                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                      ensureVectorPolling();
+                      render();
+                    },
+                  })
+                : null,
+              (vecSt.modelCached && !vecSt.busy)
+                ? el('button', {
+                    type: 'button', class: 'cm-btn sm', text: t('searchVecSyncBtn'),
+                    onclick: async () => {
+                      if (typeof adapter.vectorSync !== 'function') return;
+                      const r = await adapter.vectorSync({ modelProfile: vecModel });
+                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                      ensureVectorPolling();
+                      render();
+                    },
+                  })
+                : null,
+              ((vecSt.runtimeInstalled && !vecSt.sharedWithAgy) || vecSt.indexedDocs > 0) && !vecSt.busy
+                ? el('button', {
+                    type: 'button', class: 'cm-link-btn muted', text: t('searchVecRemoveBtn'),
+                    onclick: async () => {
+                      if (typeof adapter.vectorUninstall !== 'function') return;
+                      const r = await adapter.vectorUninstall();
+                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                      showToast(t('saved'));
+                      await loadOverview(true);
+                    },
+                  })
+                : null,
+            ),
+          );
+          searchCard.append(vecBox);
+        }
+
+        // 4) Precision Rerank (Gemini)
+        searchCard.append(
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-grow' },
+              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchRerankLbl') }),
+              el('div', { class: 'cm-muted', text: hasGeminiKey ? t('searchRerankSub') : t('searchRerankNeedKey') }),
+            ),
+            hasGeminiKey
+              ? makeSwitch(rerankOn, (v) => saveSearchPref({ rerankEnabled: v }), { 'data-search-pref': 'rerankEnabled' })
+              : el('button', {
+                  type: 'button', class: 'cm-btn sm', text: t('searchSetupGo'),
+                  onclick: () => { state.settingsTab = 'models'; render(); },
+                }),
+          ),
+        );
+
+        // Card 2: Cross-IDE indexing & isolation
+        const enabled = new Set(Array.isArray(cfg.enabledSources) ? cfg.enabledSources : ['agy', 'codex', 'claude']);
+        const crossCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-subhdr', text: t('searchCrossIdeSec') }),
+          el('div', { class: 'cm-switch-row' },
+            el('div', { class: 'cm-row' },
+              el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('strictLbl') }),
+              makeHelpTip(t('strictLbl'), t('tipStrictWorkspace')),
+            ),
+            makeSwitch(cfg.strictWorkspace !== false, async (v) => {
+              await adapter.saveConfig({ strictWorkspace: v });
+              showToast(t('saved')); await loadOverview(true);
             }),
           ),
+          el('div', { class: 'cm-row', style: 'padding-top:4px;border-top:1px solid var(--cm-border);' },
+            el('span', { class: 'cm-muted', text: t('sourcesLbl') }),
+            ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
+              el('input', {
+                type: 'checkbox', checked: enabled.has(s),
+                onchange: async (e) => {
+                  if (e.target.checked) enabled.add(s); else enabled.delete(s);
+                  if (enabled.size === 0) { e.target.checked = true; enabled.add(s); return; }
+                  await adapter.saveConfig({ enabledSources: [...enabled] });
+                  showToast(t('saved')); await loadOverview(true);
+                },
+              }),
+              el('span', { text: lbl }),
+            )),
+          ),
+          el('button', {
+            type: 'button', class: 'cm-btn sm', style: 'align-self:flex-start;', text: t('reindexBtn'),
+            onclick: async () => {
+              const r = await adapter.reindex();
+              showToast(r?.ok ? t('reindexed') : (r?.error || 'Error'), !r?.ok);
+              await loadOverview(true);
+            },
+          }),
+        );
+
+        panel.append(
+          el('button', {
+            type: 'button', class: 'cm-export-row', 'data-action': 'open-search-from-tab',
+            onclick: () => { state.view = 'search'; render(); },
+          },
+            el('span', { class: 'cm-row' }, svgIcon('search'), el('span', { text: t('searchOpenBtn') })),
+            el('span', { class: 'cm-kbd-pill', text: 'Ctrl+Shift+F' }),
+          ),
+          searchCard,
+          crossCard,
         );
       }
 
@@ -3275,11 +3773,158 @@
           el('div', { class: 'cm-tip-callout', text: t('multiKeyTip') }),
         );
         panel.append(keyCard);
+
+        // 4. Advanced settings (Decision 1 cap, key rotation, 2-phase extraction — 1-in-1 AGY Features!)
+        const curDecCap = Number(cfgCh.decisionCap || 9500);
+        const curRot = String(cfgCh.keyRotation || 'failover');
+        const twoPhaseOn = cfgCh.twoPhase !== false;
+        panel.append(
+          el('details', { class: 'cm-adv-details' },
+            el('summary', { class: 'cm-adv-summary', text: t('advSettingsSum') }),
+            el('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:8px;' },
+              el('div', { style: 'display:flex;flex-direction:column;gap:4px;' },
+                el('div', { class: 'cm-panel-head' },
+                  el('span', { style: 'font-weight:600;font-size:12px;', text: t('advDecCapLbl') }),
+                  el('span', { class: 'cm-host-badge', text: `${fmtCompactCount(curDecCap)} / d` }),
+                ),
+                el('div', { class: 'cm-seg-group' },
+                  ...[5000, 9500, 25000, 100000].map((cap) => el('button', {
+                    type: 'button',
+                    class: 'cm-seg-btn' + (curDecCap === cap ? ' active' : ''),
+                    text: cap >= 1000 ? `${cap / 1000}k` : String(cap),
+                    onclick: async () => { await adapter.saveConfig({ decisionCap: cap }); showToast(t('saved')); await loadOverview(true); },
+                  })),
+                ),
+                el('div', { class: 'cm-muted', text: t('advDecCapSub') }),
+              ),
+              el('div', { style: 'display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:1px solid var(--cm-border);' },
+                el('span', { style: 'font-weight:600;font-size:12px;', text: t('advKeyRotLbl') }),
+                el('div', { class: 'cm-seg-group' },
+                  ...[['failover', t('advKeyRotFail')], ['round-robin', t('advKeyRotRR')]].map(([rk, rl]) => el('button', {
+                    type: 'button',
+                    class: 'cm-seg-btn' + (curRot === rk ? ' active' : ''),
+                    text: rl,
+                    onclick: async () => { await adapter.saveConfig({ keyRotation: rk }); showToast(t('saved')); await loadOverview(true); },
+                  })),
+                ),
+              ),
+              el('div', { class: 'cm-switch-row' },
+                el('div', { class: 'cm-grow' },
+                  el('div', { style: 'font-weight:600;font-size:12px;', text: t('advTwoPhaseLbl') }),
+                  el('div', { class: 'cm-muted', text: t('advTwoPhaseSub') }),
+                ),
+                makeSwitch(twoPhaseOn, async (v) => {
+                  await adapter.saveConfig({ twoPhase: v });
+                  showToast(t('saved')); await loadOverview(true);
+                }),
+              ),
+            ),
+          ),
+        );
       }
 
-      if (state.settingsTab === 'apps') {
+      // ────────────────────────────────────────────────────────────────────────
+      // TAB 4: МОДУЛИ (1-in-1 AntiGravity Features Modules + Connected IDEs!)
+      // ────────────────────────────────────────────────────────────────────────
+      if (state.settingsTab === 'modules') {
+        const tot = ov.database?.totals || {};
+        const provLabel = curProv === 'byok-gemini' ? 'Gemini API'
+          : curProv === 'anthropic' ? 'Anthropic API'
+            : curProv === 'openai-compat' ? 'OpenAI / Local'
+              : curProv === 'off' ? '—' : curProv;
+
+        const modDefs = [
+          {
+            key: 'smartSearch',
+            name: t('modSmartSearchName'),
+            desc: t('modSmartSearchDesc'),
+            requiresModel: false,
+            beta: false,
+            enabled: cfgMods.smartSearch !== false,
+          },
+          {
+            key: 'projectMemoryEnabled',
+            name: t('modProjMemName'),
+            desc: t('modProjMemDesc'),
+            requiresModel: true,
+            beta: true,
+            enabled: cfgMods.projectMemoryEnabled !== false && hasAi,
+          },
+          {
+            key: 'smartCompactEnabled',
+            name: t('modSmartCmpName'),
+            desc: t('modSmartCmpDesc'),
+            requiresModel: true,
+            beta: true,
+            enabled: cfgMods.smartCompactEnabled !== false && hasAi,
+          },
+          {
+            key: 'quotaEnabled',
+            name: t('modQuotaName'),
+            desc: t('modQuotaDesc'),
+            requiresModel: false,
+            beta: false,
+            enabled: cfgMods.quotaEnabled !== false && uiPrefs.quotaEnabled !== false,
+          },
+        ];
+
+        const modsCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-panel-head' },
+            el('span', { class: 'cm-subhdr', text: t('modSecTitle') }),
+            el('button', {
+              type: 'button', class: 'cm-btn sm', text: t('modModelPill', { m: provLabel }),
+              onclick: () => { state.settingsTab = 'models'; render(); },
+            }),
+          ),
+          el('div', { class: 'cm-muted', text: t('modStatsLine', { chats: tot.sessions || 0, cards: tot.topics || 0 }) }),
+        );
+
+        for (const m of modDefs) {
+          const reqBadge = m.requiresModel && !hasAi
+            ? el('button', {
+                type: 'button', class: 'cm-mod-req need', text: t('modReqNeed'),
+                onclick: () => { state.settingsTab = 'models'; render(); },
+              })
+            : el('span', { class: 'cm-mod-req' + (m.requiresModel ? ' ok' : ''), text: m.requiresModel ? t('modReqReady') : t('modReqBuiltin') });
+          modsCard.append(
+            el('div', { class: 'cm-mod-item' },
+              el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;' },
+                el('div', { class: 'cm-row' },
+                  el('strong', { style: 'font-size:12.4px;', text: m.name }),
+                  reqBadge,
+                  m.beta ? el('span', { class: 'cm-beta-pill', text: 'BETA' }) : null,
+                ),
+                el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: m.desc }),
+              ),
+              makeSwitch(m.enabled, async (v) => {
+                if (m.requiresModel && v && !hasAi) {
+                  showToast(t('modNeedAiFirst'), true);
+                  state.settingsTab = 'models';
+                  render();
+                  return;
+                }
+                if (state.overview?.config) {
+                  state.overview.config.modules = { ...(state.overview.config.modules || {}), [m.key]: v };
+                }
+                await adapter.saveConfig({ modules: { [m.key]: v } });
+                if (m.key === 'quotaEnabled') await adapter.saveUiPrefs({ quotaEnabled: v });
+                showToast(t('saved'));
+                await loadOverview(true);
+              }, { 'data-module-key': m.key }),
+            ),
+          );
+        }
+
         const apps = ov.desktopApps || {};
-        const appCard = el('div', { class: 'cm-card' }, el('div', { class: 'cm-subhdr', text: t('appsTitle') }));
+        const appCard = el('div', { class: 'cm-card' },
+          el('div', { class: 'cm-panel-head' },
+            el('span', { class: 'cm-subhdr', text: t('appsTitle') }),
+            el('button', {
+              type: 'button', class: 'cm-btn sm star',
+              onclick: () => openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'),
+            }, svgIcon('star'), el('span', { text: t('modStarCrossmem') + ' ↗' })),
+          ),
+        );
         for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code']]) {
           const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
           const isConfigured = Boolean(info.mcpConfigured || info.configured);
@@ -3302,11 +3947,13 @@
             ),
           );
         }
+
         panel.append(
+          modsCard,
           appCard,
-          el('div', { class: 'cm-card' },
-            el('div', { class: 'cm-subhdr', text: t('enginesTitle') }),
-            el('div', { class: 'cm-eng-grid' },
+          el('details', { class: 'cm-adv-details' },
+            el('summary', { class: 'cm-adv-summary', text: `${t('enginesTitle')} ▾` }),
+            el('div', { class: 'cm-eng-grid', style: 'margin-top:8px;' },
               el('div', { class: 'cm-eng-item' }, el('strong', { text: t('engOfflineTitle') }), el('div', { class: 'cm-muted', text: t('engOfflineDesc') })),
               el('div', { class: 'cm-eng-item best' }, el('strong', { text: t('engFreeTitle') }), el('div', { class: 'cm-muted', text: t('engFreeDesc') })),
               el('div', { class: 'cm-eng-item warn' }, el('strong', { text: t('engCliTitle') }), el('div', { class: 'cm-muted', text: t('engCliDesc') }), el('div', { style: 'color:var(--cm-amber);font-size:10.8px;', text: t('engCliWarn') })),
@@ -3531,6 +4178,8 @@
         used: fmtCompactCount(ctx.tokensUsed || 0),
         lim: fmtCompactCount(ctx.contextLimit || 258400),
       });
+      const uiPrefs = ov.uiPrefs || ov.config?.ui || {};
+      const modPrefs = ov.modules || ov.config?.modules || {};
       try {
         opts.onStateSync({
           view: state.view,
@@ -3550,6 +4199,22 @@
           version: ov.version || '',
           activeTitle: ov.activeSession?.title || '',
           isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
+          uiPrefs: {
+            ctxEnabled: uiPrefs.ctxEnabled !== false,
+            ctxTopbarIndicator: uiPrefs.ctxTopbarIndicator !== false,
+            ctxAutoAlert: uiPrefs.ctxAutoAlert !== false,
+            ctxAlertThreshold: Number(uiPrefs.ctxAlertThreshold || 80),
+            chatWidth: String(uiPrefs.chatWidth || 'default'),
+            bookmarksEnabled: uiPrefs.bookmarksEnabled !== false,
+            quotaEnabled: uiPrefs.quotaEnabled !== false,
+            showLangPill: Boolean(uiPrefs.showLangPill),
+          },
+          modules: {
+            smartSearch: modPrefs.smartSearch !== false,
+            projectMemoryEnabled: modPrefs.projectMemoryEnabled !== false,
+            smartCompactEnabled: modPrefs.smartCompactEnabled !== false,
+            quotaEnabled: modPrefs.quotaEnabled !== false,
+          },
           labels: {
             navSearch: t('navSearch'),
             navMemory: t('navMemory'),

@@ -49,7 +49,14 @@ import {
   saveNamedConnection,
   testProviderConnection,
 } from './providers.js';
-import { readSessionTurns, searchMemory } from './search.js';
+import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
+import {
+  getVectorStatus,
+  normalizeVectorProfile,
+  startVectorInstallAndIndex,
+  syncVectorIndex,
+  uninstallVectorRuntime,
+} from './vectors.js';
 import {
   configureAntigravityRadarHook,
   configureDesktopApps,
@@ -289,8 +296,42 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = body.lastSeenWhatsNewVersion.trim().slice(0, 24);
         if (typeof body.autoUpdate === 'boolean') uiPatch.autoUpdate = body.autoUpdate;
         if (body.updateChannel === 'stable' || body.updateChannel === 'beta') uiPatch.updateChannel = body.updateChannel;
+        if (typeof body.ctxEnabled === 'boolean') uiPatch.ctxEnabled = body.ctxEnabled;
+        if (typeof body.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = body.ctxTopbarIndicator;
+        if (typeof body.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = body.ctxAutoAlert;
+        if (Number.isFinite(Number(body.ctxAlertThreshold))) {
+          uiPatch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(body.ctxAlertThreshold) / 5) * 5));
+        }
+        if (['default', 'wide', 'wider', 'full'].includes(body.chatWidth)) uiPatch.chatWidth = body.chatWidth;
+        if (typeof body.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = body.bookmarksEnabled;
+        if (typeof body.quotaEnabled === 'boolean') uiPatch.quotaEnabled = body.quotaEnabled;
+        if (typeof body.showLangPill === 'boolean') uiPatch.showLangPill = body.showLangPill;
         const saved = patchConfig({ ui: uiPatch });
         return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
+      }
+
+      if (method === 'GET' && pathname === '/api/vectors/status') {
+        const cfg = getCfg();
+        const prof = urlObj.searchParams.get('model') || cfg?.search?.vectorModel;
+        return sendJson(res, 200, getVectorStatus({ modelProfile: prof }));
+      }
+      if (method === 'POST' && pathname === '/api/vectors/install') {
+        const body = await readJsonBody(req);
+        const profile = normalizeVectorProfile(body?.modelProfile || getCfg()?.search?.vectorModel);
+        patchConfig({ search: { vectorEnabled: true, vectorModel: profile } });
+        void startVectorInstallAndIndex(db, { modelProfile: profile }).catch(() => {});
+        return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) });
+      }
+      if (method === 'POST' && pathname === '/api/vectors/sync') {
+        const body = await readJsonBody(req);
+        const profile = normalizeVectorProfile(body?.modelProfile || getCfg()?.search?.vectorModel);
+        void syncVectorIndex(db, { modelProfile: profile }).catch(() => {});
+        return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) });
+      }
+      if (method === 'POST' && pathname === '/api/vectors/uninstall') {
+        const r = await uninstallVectorRuntime();
+        patchConfig({ search: { vectorEnabled: false } });
+        return sendJson(res, 200, { ...r, status: getVectorStatus({ modelProfile: getCfg()?.search?.vectorModel }) });
       }
 
       if (method === 'GET' && pathname === '/api/update/check') {
@@ -360,6 +401,9 @@ export function createWebUiServer(opts = {}) {
           keys: listMaskedGeminiKeys(),
           config: { ...cfg, ui: uiPrefs },
           uiPrefs,
+          searchPrefs: cfg.search || {},
+          modules: cfg.modules || {},
+          vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
           desktopApps: detectDesktopApps(cfg),
           hookStatus: getAntigravityRadarHookStatus(),
           activeSession,
@@ -437,28 +481,14 @@ export function createWebUiServer(opts = {}) {
         const since = String(urlObj.searchParams.get('since') || '').trim() || undefined;
         const includeSubagents = urlObj.searchParams.get('subagents') === '1';
         const limit = Math.max(1, Math.min(30, Number(urlObj.searchParams.get('limit') || 12)));
-        const doRerank = urlObj.searchParams.get('rerank') === '1';
-
-        const resSearch = searchMemory(db, cfg, {
+        const doRerank = urlObj.searchParams.get('rerank') === '1' || Boolean(cfg?.search?.rerankEnabled);
+        const resSearch = await searchMemoryEnhanced(db, cfg, {
           query, sources, scope, workspace, since, includeSubagents,
-          limit: doRerank ? Math.max(limit, 12) : limit,
+          limit,
+          rerankEnabled: doRerank,
+          fetchImpl: opts.fetchImpl,
         });
-        let rerankMeta = null;
-        if (doRerank && resSearch.ok && resSearch.hits?.length >= 2 && resolveTaskEngineChain(cfg, 'radar').chain.includes('byok-gemini')) {
-          const rr = await rerankSearchHitsWithDecisions(cfg, {
-            query,
-            hits: resSearch.hits,
-            limit,
-            fetchImpl: opts.fetchImpl,
-          });
-          if (rr.ok) {
-            resSearch.hits = rr.hits;
-            rerankMeta = { applied: true, elapsedMs: rr.elapsedMs, tokensUsed: rr.tokensUsed };
-          } else {
-            rerankMeta = { applied: false, reason: rr.skipped || rr.error };
-          }
-        }
-        return sendJson(res, 200, { ...resSearch, rerank: rerankMeta });
+        return sendJson(res, 200, { ...resSearch, rerank: resSearch.layers?.rerank ? { applied: true } : null });
       }
 
       // Trigger index refresh
@@ -829,6 +859,13 @@ export function createWebUiServer(opts = {}) {
           if (['every_turn', 'session_start', 'on_demand'].includes(body.chronicle.injectMode)) patch.chronicle.injectMode = body.chronicle.injectMode;
           if (typeof body.chronicle.radarEnabled === 'boolean') patch.chronicle.radarEnabled = body.chronicle.radarEnabled;
           if (typeof body.chronicle.decisionGate === 'boolean') patch.chronicle.decisionGate = body.chronicle.decisionGate;
+          if (Number.isFinite(Number(body.chronicle.decisionCap)) && Number(body.chronicle.decisionCap) >= 1000) {
+            patch.chronicle.decisionCap = Math.trunc(Number(body.chronicle.decisionCap));
+          }
+          if (body.chronicle.keyRotation === 'failover' || body.chronicle.keyRotation === 'round-robin') {
+            patch.chronicle.keyRotation = body.chronicle.keyRotation;
+          }
+          if (typeof body.chronicle.twoPhase === 'boolean') patch.chronicle.twoPhase = body.chronicle.twoPhase;
           if (typeof body.chronicle.realtimeStopHook === 'boolean') patch.chronicle.realtimeStopHook = body.chronicle.realtimeStopHook;
           if (typeof body.chronicle.waitForFreshMemory === 'boolean') patch.chronicle.waitForFreshMemory = body.chronicle.waitForFreshMemory;
           if (typeof body.chronicle.activeConnectionId === 'string') patch.chronicle.activeConnectionId = body.chronicle.activeConnectionId.trim();
@@ -839,7 +876,32 @@ export function createWebUiServer(opts = {}) {
             });
           }
         }
-        const saved = saveConfig({ ...current, ...patch, chronicle: { ...current.chronicle, ...(patch.chronicle || {}) } });
+        const nextSearch = { ...(current.search || {}) };
+        if (typeof body.smartSearch === 'boolean') nextSearch.smartSearch = body.smartSearch;
+        if (typeof body.graphEnabled === 'boolean') nextSearch.graphEnabled = body.graphEnabled;
+        if (typeof body.vectorEnabled === 'boolean') nextSearch.vectorEnabled = body.vectorEnabled;
+        if (typeof body.vectorModel === 'string' && body.vectorModel.trim()) nextSearch.vectorModel = normalizeVectorProfile(body.vectorModel);
+        if (typeof body.rerankEnabled === 'boolean') nextSearch.rerankEnabled = body.rerankEnabled;
+        if (body.search && typeof body.search === 'object') {
+          if (typeof body.search.smartSearch === 'boolean') nextSearch.smartSearch = body.search.smartSearch;
+          if (typeof body.search.graphEnabled === 'boolean') nextSearch.graphEnabled = body.search.graphEnabled;
+          if (typeof body.search.vectorEnabled === 'boolean') nextSearch.vectorEnabled = body.search.vectorEnabled;
+          if (typeof body.search.vectorModel === 'string') nextSearch.vectorModel = normalizeVectorProfile(body.search.vectorModel);
+          if (typeof body.search.rerankEnabled === 'boolean') nextSearch.rerankEnabled = body.search.rerankEnabled;
+        }
+        const nextModules = { ...(current.modules || {}) };
+        if (body.modules && typeof body.modules === 'object') {
+          for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
+            if (typeof body.modules[mk] === 'boolean') nextModules[mk] = body.modules[mk];
+          }
+        }
+        const saved = saveConfig({
+          ...current,
+          ...patch,
+          search: nextSearch,
+          modules: nextModules,
+          chronicle: { ...current.chronicle, ...(patch.chronicle || {}) },
+        });
         if (patch.chronicle && (patch.chronicle.injectMode !== undefined || patch.chronicle.recordEnabled !== undefined)) {
           try {
             configureAntigravityRadarHook(

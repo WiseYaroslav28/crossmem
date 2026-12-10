@@ -5666,3 +5666,106 @@ test('v1.7.0-beta.17: Codex continuation-rollout thread_history parser, 180s AI 
     cleanupTmpDir(tmp);
   }
 });
+
+test('v1.7.0-beta.18: 1-in-1 5-tab Settings backend (Chat prefs, BM25/Graph/ONNX/Rerank toggles, Modules, Export MD & Receipt)', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crossmem-v17b18-'));
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const dbPath = path.join(tmp, 'crossmem.db');
+  const db = openDatabase(dbPath);
+  const { createCrossmemHostBridge, buildInjectedTopbarBundle } = await import('../src/codex_launcher.js');
+  const { searchMemoryEnhanced } = await import('../src/search.js');
+  const { getVectorStatus } = await import('../src/vectors.js');
+
+  try {
+    db.prepare(`
+      INSERT INTO projects(project_key, label, canonical_paths_json, git_remote_norm, updated_at)
+      VALUES ('demo-proj', 'DemoProj', ?, '', ?)
+    `).run(JSON.stringify([tmp]), new Date().toISOString());
+    db.prepare(`
+      INSERT INTO sessions(session_uid, source, native_id, project_key, title, cwd, file_path, turn_count, last_activity_at)
+      VALUES ('codex:chat-18', 'codex', 'chat-18', 'demo-proj', 'Parity Audit Chat', ?, 'mem://chat-18', 2, ?)
+    `).run(tmp, new Date().toISOString());
+    db.prepare(`
+      INSERT INTO messages(session_uid, turn_index, native_step, role, text, session_title, created_at)
+      VALUES
+        ('codex:chat-18', 0, 1, 'user', 'Настраиваем локализацию и закладки интерфейса', 'Parity Audit Chat', ?),
+        ('codex:chat-18', 1, 2, 'assistant', 'Добавили 5 вкладок меню: Чат, Поиск, Модели, Модули и Инфо.', 'Parity Audit Chat', ?)
+    `).run(new Date().toISOString(), new Date().toISOString());
+
+    const bridge = createCrossmemHostBridge({ hostSource: 'codex', db, dbPath });
+
+    // 1. Save Chat UI prefs (width, threshold, bookmarks, quota, lang pill) without wiping other settings
+    const uiRes = await bridge.handle('saveUiPrefs', {
+      ctxEnabled: true,
+      ctxTopbarIndicator: false,
+      ctxAlertThreshold: 85,
+      chatWidth: 'wider',
+      bookmarksEnabled: false,
+      quotaEnabled: true,
+      showLangPill: true,
+    });
+    assert.equal(uiRes.ok, true);
+    assert.equal(uiRes.uiPrefs.chatWidth, 'wider');
+    assert.equal(uiRes.uiPrefs.ctxAlertThreshold, 85);
+    assert.equal(uiRes.uiPrefs.bookmarksEnabled, false);
+    assert.equal(uiRes.uiPrefs.showLangPill, true);
+
+    // 2. Save Search (BM25+, Graph, ONNX, Rerank) & Modules toggles
+    const cfgRes = await bridge.handle('saveConfig', {
+      smartSearch: true,
+      graphEnabled: false,
+      vectorEnabled: false,
+      vectorModel: 'gemma-300m',
+      rerankEnabled: false,
+      decisionCap: 25000,
+      keyRotation: 'round-robin',
+      modules: { smartSearch: true, projectMemoryEnabled: false, smartCompactEnabled: true, quotaEnabled: true },
+    });
+    assert.equal(cfgRes.ok, true);
+    assert.equal(cfgRes.config.search.graphEnabled, false);
+    assert.equal(cfgRes.config.search.vectorModel, 'gemma-300m');
+    assert.equal(cfgRes.config.modules.projectMemoryEnabled, false);
+    assert.equal(cfgRes.config.chronicle.decisionCap, 25000);
+    assert.equal(cfgRes.config.chronicle.keyRotation, 'round-robin');
+
+    // 3. Search honors smartSearch & graphEnabled layers
+    const sr = await searchMemoryEnhanced(db, cfgRes.config, { query: 'локализация закладки', scope: 'all' });
+    assert.equal(sr.ok, true);
+    assert.equal(sr.layers.bm25, true);
+    assert.equal(sr.layers.graph, false);
+    assert.ok(sr.hits.length >= 1);
+
+    // 4. Export Markdown & Chat Receipt PNG data work cleanly
+    const md = await bridge.handle('exportChatMarkdown', { sessionUid: 'codex:chat-18' });
+    assert.equal(md.ok, true);
+    assert.ok(md.filename.endsWith('.md'));
+    assert.ok(md.markdown.includes('Parity Audit Chat'));
+    assert.ok(md.markdown.includes('5 вкладок меню'));
+
+    const rc = await bridge.handle('getChatReceiptData', { sessionUid: 'codex:chat-18' });
+    assert.equal(rc.ok, true);
+    assert.equal(rc.turns, 2);
+    assert.equal(rc.userMsgs, 1);
+    assert.equal(rc.aiMsgs, 1);
+
+    // 5. Vector status endpoint works safely without crashing even with empty tmp vectors.db
+    const vs = getVectorStatus({ vectorsDbPath: path.join(tmp, 'vectors.db'), runtimeDir: path.join(tmp, 'empty-rt') });
+    assert.equal(vs.ok, true);
+    assert.equal(vs.phase, 'idle');
+    assert.equal(vs.profiles.length, 2);
+
+    // 6. Topbar bundle includes all 5 tabs & live width/toggle runtime controls
+    const bundle = buildInjectedTopbarBundle('codex', 'sig-v17b18');
+    assert.ok(bundle.includes('applyCodexChatWidth'));
+    assert.ok(bundle.includes("['chat', 'sliders'"));
+    assert.ok(bundle.includes("['modules', 'layers'"));
+    assert.ok(bundle.includes('data-search-pref'));
+    assert.ok(bundle.includes('data-module-key'));
+  } finally {
+    db.close();
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    cleanupTmpDir(tmp);
+  }
+});

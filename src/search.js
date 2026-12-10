@@ -1,6 +1,8 @@
 import { expandLinkedTopics } from './chronicle.js';
 import { getGraphBoostMap } from './graph.js';
 import { resolveProjectKey } from './project_key.js';
+import { rerankSearchHitsWithDecisions } from './providers.js';
+import { normalizeVectorProfile, searchVectorsLocal } from './vectors.js';
 
 const RU_SUFFIX_RE = /(?:иями|ями|ами|ого|ему|ому|ыми|ими|его|ей|ой|ий|ый|ое|ее|ые|ие|ов|ев|ом|ем|ам|ям|ах|ях|ую|юю|ия|ья|ие|ье|ть|ти|ся|сь|ет|ут|ют|ат|ят|ил|ал|ел|ла|ло|ли|а|я|о|е|у|ю|ы|и|ь)$/i;
 const EN_SUFFIX_RE = /(?:ations|ation|ments|ment|ingly|edly|iness|ness|ities|ity|ings|ing|ers|ies|ied|es|ed|ly|s)$/i;
@@ -48,11 +50,11 @@ function escapeFtsTerm(t) {
   return `"${t.replace(/"/g, '""')}"`;
 }
 
-function buildFtsExpr(tokens, joinOp = 'AND') {
+function buildFtsExpr(tokens, joinOp = 'AND', smartStem = true) {
   const parts = tokens.map((tok) => {
-    const stem = stemToken(tok);
     const hasPunct = /[._-]/.test(tok);
-    if (hasPunct) return escapeFtsTerm(tok);
+    if (!smartStem || hasPunct) return escapeFtsTerm(tok);
+    const stem = stemToken(tok);
     if (stem.length >= 3 && stem !== tok) {
       return `(${tok}* OR ${stem}*)`;
     }
@@ -199,7 +201,9 @@ export function searchMemory(db, cfg, params = {}) {
 
   const projFilter = resolveProjectFilter(db, cfg, params.workspace || params.projectKey, params.scope);
   const sessionFilter = params.sessionUid ? String(params.sessionUid).trim() : '';
-  const graphBoost = params.activeSessionUid ? getGraphBoostMap(db, params.activeSessionUid) : new Map();
+  const smartSearchOn = params.smartSearch !== undefined ? Boolean(params.smartSearch) : (cfg?.search?.smartSearch !== false);
+  const graphEnabledOn = params.graphEnabled !== undefined ? Boolean(params.graphEnabled) : (cfg?.search?.graphEnabled !== false);
+  const graphBoost = (graphEnabledOn && params.activeSessionUid) ? getGraphBoostMap(db, params.activeSessionUid) : new Map();
 
   const sourceList = [...allowedSources];
   const srcPlaceholders = sourceList.map(() => '?').join(',');
@@ -250,10 +254,10 @@ export function searchMemory(db, cfg, params = {}) {
     }
   };
 
-  let mode = 'fts5_and';
-  let rows = runFts(buildFtsExpr(tokens, 'AND'), limit * 5);
-  if (rows.length < Math.min(3, limit) && tokens.length > 1) {
-    const orRows = runFts(buildFtsExpr(tokens, 'OR'), limit * 6);
+  let mode = smartSearchOn ? 'fts5_and' : 'fts5_exact';
+  let rows = runFts(buildFtsExpr(tokens, 'AND', smartSearchOn), limit * 5);
+  if (smartSearchOn && rows.length < Math.min(3, limit) && tokens.length > 1) {
+    const orRows = runFts(buildFtsExpr(tokens, 'OR', true), limit * 6);
     const seenIds = new Set(rows.map((r) => r.id));
     for (const r of orRows) {
       if (!seenIds.has(r.id)) {
@@ -424,12 +428,107 @@ export function searchMemory(db, cfg, params = {}) {
     scope: projFilter.scope,
     activeProjectKey: projFilter.activeKey,
     sources: sourceList,
+    layers: {
+      bm25: smartSearchOn,
+      graph: graphEnabledOn,
+      vector: false,
+      rerank: false,
+    },
     hits,
     chronicleHits,
     mediaHits,
     notice: hits.length === 0 && chronicleHits.length === 0 && mediaHits.length === 0
       ? `No confident matches above minScore=${minScore}. Try scope="all" or broaden query/sources.`
       : '',
+  };
+}
+
+/**
+ * Full 4-layer async search (FTS5+ BM25+, Relation Graph, optional local ONNX Vector RRF,
+ * and optional 1-call Gemini Decision precision rerank over top 12 hits).
+ */
+export async function searchMemoryEnhanced(db, cfg, params = {}) {
+  const t0 = Date.now();
+  const base = searchMemory(db, cfg, params);
+  if (!base.ok || base.mode === 'empty' || base.mode === 'blocked_sources') return base;
+
+  const query = String(params.query || '').trim();
+  const limit = Math.max(1, Math.min(30, Number(params.limit || cfg?.search?.defaultLimit || 8)));
+  const allowedSources = resolveAllowedSources(cfg, params.sources, params.excludeSources);
+  const vectorOn = params.vectorEnabled !== undefined ? Boolean(params.vectorEnabled) : Boolean(cfg?.search?.vectorEnabled);
+  const rerankOn = params.rerankEnabled !== undefined ? Boolean(params.rerankEnabled) : Boolean(cfg?.search?.rerankEnabled);
+
+  let hits = Array.isArray(base.hits) ? [...base.hits] : [];
+  let vectorUsed = false;
+  let rerankUsed = false;
+
+  // Layer 3: Local ONNX semantic vector RRF fusion
+  if (vectorOn && query.length >= 2) {
+    try {
+      const vecRes = await searchVectorsLocal({
+        query,
+        modelProfile: normalizeVectorProfile(params.vectorModel || cfg?.search?.vectorModel),
+        allowedSources,
+        includeSubagents: Boolean(params.includeSubagents || cfg?.search?.includeSubagents),
+        limit: Math.max(10, limit),
+      });
+      if (vecRes?.ok && vecRes.available && Array.isArray(vecRes.results) && vecRes.results.length) {
+        vectorUsed = true;
+        const RRF_K = 40;
+        const fused = new Map();
+        hits.forEach((h, i) => {
+          fused.set(h.sessionUid, { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
+        });
+        vecRes.results.forEach((v, i) => {
+          const prev = fused.get(v.sessionUid);
+          if (prev) {
+            prev.rrf += 1.15 / (RRF_K + i + 1);
+            prev.item.semanticBoost = true;
+            prev.item.cosine = v.cosine;
+          } else {
+            fused.set(v.sessionUid, { item: { ...v, semanticBoost: true }, rrf: 0.95 / (RRF_K + i + 1) });
+          }
+        });
+        hits = [...fused.values()]
+          .sort((a, b) => b.rrf - a.rrf)
+          .slice(0, Math.max(limit, 12))
+          .map((x) => x.item);
+      }
+    } catch {}
+  }
+
+  // Layer 4: Optional 1-call Gemini Decision precision rerank over top 12 hits (0 output tokens!)
+  if (rerankOn && hits.length >= 2) {
+    try {
+      const rr = await rerankSearchHitsWithDecisions(cfg, {
+        query,
+        hits,
+        limit,
+        maxCandidates: 12,
+        fetchImpl: params.fetchImpl,
+      });
+      if (rr?.ok && Array.isArray(rr.hits)) {
+        rerankUsed = true;
+        hits = rr.hits.map((h) => ({ ...h, reranked: true }));
+      } else {
+        hits = hits.slice(0, limit);
+      }
+    } catch {
+      hits = hits.slice(0, limit);
+    }
+  } else {
+    hits = hits.slice(0, limit);
+  }
+
+  return {
+    ...base,
+    elapsedMs: Date.now() - t0,
+    layers: {
+      ...(base.layers || {}),
+      vector: vectorUsed,
+      rerank: rerankUsed,
+    },
+    hits,
   };
 }
 

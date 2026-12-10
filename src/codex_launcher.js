@@ -54,7 +54,14 @@ import {
   saveNamedConnection,
   testProviderConnection,
 } from './providers.js';
-import { searchMemory } from './search.js';
+import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
+import {
+  getVectorStatus,
+  normalizeVectorProfile,
+  startVectorInstallAndIndex,
+  syncVectorIndex,
+  uninstallVectorRuntime,
+} from './vectors.js';
 import {
   configureAntigravityRadarHook,
   configureDesktopApps,
@@ -282,6 +289,9 @@ export function createCrossmemHostBridge(opts = {}) {
           media: getMediaStats(db),
           config: { ...cfg, ui },
           uiPrefs: ui,
+          searchPrefs: cfg.search || {},
+          modules: cfg.modules || {},
+          vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
           provider: getProviderStatus(cfg),
           usage: getGeminiUsageReport(cfg),
           cliTools: detectInstalledClis({ fetchModels: false }),
@@ -425,11 +435,13 @@ export function createCrossmemHostBridge(opts = {}) {
       case 'search': {
         const q = String(p.query || '').trim();
         if (!q) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
-        return searchMemory(db, cfg, {
+        const active = resolveActive(p.sessionUid || '', host);
+        return searchMemoryEnhanced(db, cfg, {
           query: q,
           sources: p.source ? [p.source] : undefined,
           scope: 'all',
           limit: p.limit || 18,
+          activeSessionUid: active?.sessionUid || '',
           includeChronicle: true,
           includeMedia: true,
         });
@@ -524,6 +536,8 @@ export function createCrossmemHostBridge(opts = {}) {
         if (p.model !== undefined) nextCh.model = p.model;
         if (p.activeConnectionId !== undefined) nextCh.activeConnectionId = p.activeConnectionId;
         if (typeof p.decisionGate === 'boolean') nextCh.decisionGate = p.decisionGate;
+        if (Number.isFinite(Number(p.decisionCap)) && Number(p.decisionCap) >= 1000) nextCh.decisionCap = Math.trunc(Number(p.decisionCap));
+        if (p.keyRotation === 'failover' || p.keyRotation === 'round-robin') nextCh.keyRotation = p.keyRotation;
         if (typeof p.recordEnabled === 'boolean') nextCh.recordEnabled = p.recordEnabled;
         if (p.injectMode !== undefined) nextCh.injectMode = p.injectMode;
         if (typeof p.twoPhase === 'boolean') nextCh.twoPhase = p.twoPhase;
@@ -532,10 +546,24 @@ export function createCrossmemHostBridge(opts = {}) {
         if (p.routing && typeof p.routing === 'object') {
           nextCh.routing = normalizeRoutingConfig({ ...(cfg.chronicle?.routing || {}), ...p.routing });
         }
+        const nextSearch = { ...(cfg.search || {}) };
+        if (typeof p.smartSearch === 'boolean') nextSearch.smartSearch = p.smartSearch;
+        if (typeof p.graphEnabled === 'boolean') nextSearch.graphEnabled = p.graphEnabled;
+        if (typeof p.vectorEnabled === 'boolean') nextSearch.vectorEnabled = p.vectorEnabled;
+        if (typeof p.vectorModel === 'string' && p.vectorModel.trim()) nextSearch.vectorModel = normalizeVectorProfile(p.vectorModel);
+        if (typeof p.rerankEnabled === 'boolean') nextSearch.rerankEnabled = p.rerankEnabled;
+        const nextModules = { ...(cfg.modules || {}) };
+        if (p.modules && typeof p.modules === 'object') {
+          for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
+            if (typeof p.modules[mk] === 'boolean') nextModules[mk] = p.modules[mk];
+          }
+        }
         const saved = saveConfig({
           ...cfg,
           ...(Array.isArray(p.enabledSources) ? { enabledSources: p.enabledSources } : {}),
           ...(typeof p.strictWorkspace === 'boolean' ? { strictWorkspace: p.strictWorkspace } : {}),
+          search: nextSearch,
+          modules: nextModules,
           chronicle: nextCh,
         });
         if (p.injectMode !== undefined || p.recordEnabled !== undefined) {
@@ -630,8 +658,101 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = p.lastSeenWhatsNewVersion.trim().slice(0, 24);
         if (typeof p.autoUpdate === 'boolean') uiPatch.autoUpdate = p.autoUpdate;
         if (p.updateChannel === 'stable' || p.updateChannel === 'beta') uiPatch.updateChannel = p.updateChannel;
+        if (typeof p.ctxEnabled === 'boolean') uiPatch.ctxEnabled = p.ctxEnabled;
+        if (typeof p.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = p.ctxTopbarIndicator;
+        if (typeof p.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = p.ctxAutoAlert;
+        if (Number.isFinite(Number(p.ctxAlertThreshold))) {
+          uiPatch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(p.ctxAlertThreshold) / 5) * 5));
+        }
+        if (['default', 'wide', 'wider', 'full'].includes(p.chatWidth)) uiPatch.chatWidth = p.chatWidth;
+        if (typeof p.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = p.bookmarksEnabled;
+        if (typeof p.quotaEnabled === 'boolean') uiPatch.quotaEnabled = p.quotaEnabled;
+        if (typeof p.showLangPill === 'boolean') uiPatch.showLangPill = p.showLangPill;
         const saved = patchConfig({ ui: uiPatch });
         return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
+      }
+
+      case 'getVectorStatus': {
+        return getVectorStatus({ modelProfile: p.modelProfile || cfg?.search?.vectorModel });
+      }
+
+      case 'vectorInstall': {
+        const profile = normalizeVectorProfile(p.modelProfile || cfg?.search?.vectorModel);
+        patchConfig({ search: { vectorEnabled: true, vectorModel: profile } });
+        void startVectorInstallAndIndex(db, { modelProfile: profile }).catch(() => {});
+        return { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) };
+      }
+
+      case 'vectorSync': {
+        const profile = normalizeVectorProfile(p.modelProfile || cfg?.search?.vectorModel);
+        void syncVectorIndex(db, { modelProfile: profile }).catch(() => {});
+        return { ok: true, started: true, status: getVectorStatus({ modelProfile: profile }) };
+      }
+
+      case 'vectorUninstall': {
+        const r = await uninstallVectorRuntime();
+        patchConfig({ search: { vectorEnabled: false } });
+        return { ...r, status: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }) };
+      }
+
+      case 'exportChatMarkdown': {
+        try { indexAllSources(db, cfg, { sources: [host], skipGit: true }); } catch {}
+        const active = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
+        if (!sessUid) return { ok: false, error: 'No active chat to export.' };
+        const data = readSessionTurns(db, cfg, { sessionUid: sessUid, turnFrom: 0, turnTo: 500, maxChars: 240000 });
+        if (!data?.ok) return data;
+        const title = data.session?.title || sessUid;
+        const lines = [
+          `# ${title}`,
+          '',
+          `- **IDE:** ${data.session?.source || host}`,
+          data.session?.projectLabel ? `- **Project:** ${data.session.projectLabel}` : '',
+          `- **Turns:** ${data.session?.totalTurns || data.turns.length}`,
+          `- **Exported:** ${new Date().toISOString()}`,
+          '',
+          '---',
+          '',
+        ].filter((x) => x !== '');
+        for (const tr of data.turns) {
+          const who = tr.role === 'user' ? 'User' : 'Assistant';
+          lines.push(`## ${who} (#${tr.turnIndex + 1})`, '', tr.text || '', '');
+        }
+        const safeName = String(title).replace(/[^a-zA-Z0-9а-яА-ЯёЁ_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'chat';
+        return { ok: true, filename: `${safeName}.md`, markdown: lines.join('\n'), turns: data.turns.length };
+      }
+
+      case 'getChatReceiptData': {
+        try { indexAllSources(db, cfg, { sources: [host], skipGit: true }); } catch {}
+        const active = resolveActive(p.sessionUid || '', host);
+        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
+        const usage = readSessionContextUsage(db, cfg, active);
+        const rows = sessUid
+          ? db.prepare('SELECT role, LENGTH(text) AS len FROM messages WHERE session_uid = ?').all(sessUid)
+          : [];
+        let userMsgs = 0;
+        let aiMsgs = 0;
+        let totalChars = 0;
+        for (const r of rows) {
+          if (r.role === 'user') userMsgs++;
+          else aiMsgs++;
+          totalChars += Number(r.len || 0);
+        }
+        return {
+          ok: true,
+          title: active?.title || 'Active chat',
+          source: active?.source || host,
+          project: active?.projectLabel || active?.projectKey || 'Workspace',
+          turns: rows.length || Number(active?.turnCount || 0),
+          userMsgs,
+          aiMsgs,
+          totalChars,
+          contextPct: Number(usage?.pct || 0),
+          tokensUsed: Number(usage?.tokensUsed || 0),
+          modelWindow: Number(usage?.modelWindow || 0),
+          version: getCurrentCrossmemVersion(),
+          generatedAt: new Date().toISOString(),
+        };
       }
 
       case 'checkUpdate': {
@@ -786,16 +907,18 @@ function isCodexGuiRunningWindows() {
   }
 }
 
-export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '') {
-  const i18nSrc = renderBrowserI18nScript();
+export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', customI18nSrc = '') {
+  const i18nSrc = customI18nSrc || renderBrowserI18nScript();
   const uiSrc = fs.readFileSync(path.join(__dirname, 'unified_ui.js'), 'utf8');
   const runtimeSrc = fs.readFileSync(path.join(__dirname, 'codex_topbar_runtime.js'), 'utf8');
+  const corePayload = `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}`;
+  const effectiveSig = String(bundleSig || '') || crypto.createHash('sha1').update(corePayload).digest('hex').slice(0, 16);
   const adapterSrc = `
 (function bootstrapCrossmemCdpTopbar() {
   'use strict';
   const PENDING = new Map();
   let SEQ = 1;
-  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider']);
+  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown']);
   window.__crossmemCdpResolve = function(id, ok, payload) {
     const h = PENDING.get(id);
     if (!h) return;
@@ -845,16 +968,22 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '') 
     saveBookmark: (d) => callBridge('saveBookmark', d),
     deleteBookmark: (d) => callBridge('deleteBookmark', d),
     getQuota: (d) => callBridge('getQuota', d),
+    getVectorStatus: (d) => callBridge('getVectorStatus', d),
+    vectorInstall: (d) => callBridge('vectorInstall', d),
+    vectorSync: (d) => callBridge('vectorSync', d),
+    vectorUninstall: () => callBridge('vectorUninstall', {}),
+    exportChatMarkdown: (d) => callBridge('exportChatMarkdown', d),
+    getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
     openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
   };
   window.__crossmemCodexInstance = window.mountCrossmemCodexTopbar(adapter, { hostSource: ${JSON.stringify(hostSource)} });
   window.__crossmemCodexTopbarAlive = true;
-  window.__crossmemCodexBundleSig = ${JSON.stringify(String(bundleSig || ''))};
+  window.__crossmemCodexBundleSig = ${JSON.stringify(effectiveSig)};
 })();
 `;
-  return `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}\n;\n${adapterSrc}`;
+  return `${corePayload}\n;\n${adapterSrc}`;
 }
 
 /**
@@ -870,12 +999,14 @@ export async function attachCodexCdpTopbar(opts = {}) {
     path.join(__dirname, 'unified_ui.js'),
     path.join(__dirname, 'codex_topbar_runtime.js'),
   ];
-  const readBundleSig = () => watchedBundleFiles.map((f) => {
+  const readFileSig = () => watchedBundleFiles.map((f) => {
     try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
   }).join('|');
 
-  let lastBundleSig = readBundleSig();
-  let bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleSig);
+  let lastFileSig = readFileSig();
+  let bundleCode = buildInjectedTopbarBundle(hostSource);
+  let lastBundleHash = crypto.createHash('sha1').update(bundleCode).digest('hex').slice(0, 16);
+  bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleHash);
   let ws = null;
   let stopped = false;
   let reqId = 1;
@@ -898,7 +1029,7 @@ export async function attachCodexCdpTopbar(opts = {}) {
     if (!force) {
       const check = await sendCdp('Runtime.evaluate', {
         returnByValue: true,
-        expression: `Boolean(window.__crossmemCodexTopbarAlive && window.__crossmemCodexBundleSig === ${JSON.stringify(lastBundleSig)} && document.getElementById("crossmem-codex-topbar-host"))`,
+        expression: `Boolean(window.__crossmemCodexTopbarAlive && window.__crossmemCodexBundleSig === ${JSON.stringify(lastBundleHash)} && document.getElementById("crossmem-codex-topbar-host"))`,
       });
       if (check?.result?.result?.value === true) return { alreadyMounted: true };
     }
@@ -915,10 +1046,19 @@ export async function attachCodexCdpTopbar(opts = {}) {
 
   async function hotReloadIfBundleChanged(forceReload = false) {
     if (stopped || !ws || ws.readyState !== WebSocket.OPEN) return;
-    const curSig = readBundleSig();
-    if (!forceReload && curSig === lastBundleSig) return;
-    lastBundleSig = curSig;
-    bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleSig);
+    const curSig = readFileSig();
+    if (!forceReload && curSig === lastFileSig) return;
+    lastFileSig = curSig;
+    let freshI18nSrc = '';
+    try {
+      const freshMod = await import(`./ui_i18n.js?hot=${Date.now()}`);
+      if (typeof freshMod.renderBrowserI18nScript === 'function') {
+        freshI18nSrc = freshMod.renderBrowserI18nScript();
+      }
+    } catch {}
+    const tmpBundle = buildInjectedTopbarBundle(hostSource, '', freshI18nSrc);
+    lastBundleHash = crypto.createHash('sha1').update(tmpBundle).digest('hex').slice(0, 16);
+    bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleHash, freshI18nSrc);
     try {
       await injectIntoCurrentPage({ force: true });
     } catch {}
@@ -998,8 +1138,8 @@ export async function attachCodexCdpTopbar(opts = {}) {
           if (typeof opts.onExit === 'function') opts.onExit();
         }
       } else {
-        const curSig = readBundleSig();
-        if (curSig !== lastBundleSig) {
+        const curSig = readFileSig();
+        if (curSig !== lastFileSig) {
           await hotReloadIfBundleChanged(true);
           return;
         }

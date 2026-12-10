@@ -61,13 +61,21 @@
       const body = {};
       if (patch.enabledSources) body.enabledSources = patch.enabledSources;
       if (typeof patch.strictWorkspace === 'boolean') body.strictWorkspace = patch.strictWorkspace;
+      for (const sk of ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'rerankEnabled']) {
+        if (patch[sk] !== undefined) body[sk] = patch[sk];
+      }
+      if (patch.modules && typeof patch.modules === 'object') body.modules = patch.modules;
       const ch = {};
-      for (const k of ['provider', 'model', 'recordEnabled', 'injectMode', 'waitForFreshMemory', 'decisionGate', 'routing', 'activeConnectionId']) {
+      for (const k of ['provider', 'model', 'recordEnabled', 'injectMode', 'waitForFreshMemory', 'decisionGate', 'decisionCap', 'keyRotation', 'twoPhase', 'routing', 'activeConnectionId']) {
         if (patch[k] !== undefined) ch[k] = patch[k];
       }
       if (Object.keys(ch).length) body.chronicle = ch;
       return api('/api/config', 'POST', body);
     },
+    getVectorStatus: (d) => api('/api/vectors/status' + (d?.modelProfile ? ('?model=' + encodeURIComponent(d.modelProfile)) : '')),
+    vectorInstall: (d) => api('/api/vectors/install', 'POST', d || {}),
+    vectorSync: (d) => api('/api/vectors/sync', 'POST', d || {}),
+    vectorUninstall: () => api('/api/vectors/uninstall', 'POST', {}),
     saveConnection: (d) => api('/api/connections/save', 'POST', d),
     refreshCliStatus: () => api('/api/cli/status?force=1'),
     testProvider: (d) => api('/api/providers/test', 'POST', d),

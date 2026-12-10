@@ -31,6 +31,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     twoPhase: true,      // M05 v1.29/v1.30 2-phase Decomposer -> isolated L3 Packer
     radarEnabled: true,
     decisionGate: true, // 0-output-token gemini-decision-1 gate before crystallizer
+    decisionCap: 9500,  // soft RPD cap for gemini-decision-1 (keeps 500 reserve out of 10k free)
+    keyRotation: 'failover', // 'failover' | 'round-robin'
     realtimeStopHook: true,     // detached near-realtime crystallization on AntiGravity Stop (fullyIdle)
     waitForFreshMemory: false,  // opt-in strict wait (up to 3.2s) if Stop worker is still writing
     radarRotateSteps: 15,
@@ -67,6 +69,17 @@ export const DEFAULT_CONFIG = Object.freeze({
     minScore: 0.12,
     recencyHalfLifeDays: 30,
     includeSubagents: false,
+    smartSearch: true,    // BM25+ stemming, phrase ranking & MCP skill
+    graphEnabled: true,   // chat relation graph boost (~3 ms)
+    vectorEnabled: false, // optional local ONNX semantic search (e5-small / gemma-300m)
+    vectorModel: 'e5-small',
+    rerankEnabled: false, // precision Gemini Decision top-12 rerank (1 req/search)
+  },
+  modules: {
+    smartSearch: true,
+    projectMemoryEnabled: true,
+    smartCompactEnabled: true,
+    quotaEnabled: true,
   },
   isolatedProjects: [], // project_key values never exposed in scope="all"
   linkedProjects: {},   // { [project_key]: [other_project_key, ...] }
@@ -84,6 +97,14 @@ export const DEFAULT_CONFIG = Object.freeze({
     lastSeenWhatsNewVersion: '',
     autoUpdate: true,
     updateChannel: 'stable',
+    ctxEnabled: true,
+    ctxTopbarIndicator: true,
+    ctxAutoAlert: true,
+    ctxAlertThreshold: 80,
+    chatWidth: 'default', // 'default' | 'wide' | 'wider' | 'full'
+    bookmarksEnabled: true,
+    quotaEnabled: true,
+    showLangPill: false,
   },
 });
 
@@ -102,6 +123,7 @@ export function getPaths() {
     locksDir: path.join(home, 'locks'),
     exportsDir: path.join(home, 'exports'),
     vectorRuntimeDir: path.join(home, 'vector-runtime'),
+    vectorsDbPath: path.join(home, 'vectors.db'),
   };
 }
 

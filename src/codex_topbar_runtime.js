@@ -1081,11 +1081,8 @@
     sep.className = 'cm-sep';
     sep.setAttribute('aria-hidden', 'true');
 
-    if (showLangPill) {
-      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnInfo, langBox, sep);
-    } else {
-      strip.append(btnSearch, btnChr, btnBm, btnCtx, btnInfo, sep);
-    }
+    langBox.style.display = showLangPill ? '' : 'none';
+    strip.append(btnSearch, btnChr, btnBm, btnCtx, btnInfo, langBox, sep);
     barShadow.append(barStyle, strip);
 
     // 1b. Build 1-in-1 AntiGravity Composer Quota HUD (mounts in bottom composer next to model selector!)
@@ -1225,9 +1222,48 @@
       }
     }
 
+    function applyCodexChatWidth(widthKey) {
+      const id = 'crossmem-codex-width-override';
+      let st = document.getElementById(id);
+      const map = { wide: '960px', wider: '1200px', full: 'min(100%, 100vw - 64px)' };
+      const val = map[widthKey];
+      if (!val) {
+        if (st) { try { st.remove(); } catch {} }
+        return;
+      }
+      if (!st) {
+        st = document.createElement('style');
+        st.id = id;
+        (document.head || document.documentElement).appendChild(st);
+      }
+      st.textContent = `
+        [class*="transcriptContent"], [class*="containTurnInlineSize"], .thread-scroll-container [style*="--thread-content-max-width"] {
+          --thread-content-max-width: ${val} !important;
+          max-width: ${val} !important;
+        }
+        [class*="ComposerLayoutRoot"], [class*="FooterInput"] {
+          max-width: ${val} !important;
+        }
+      `;
+    }
+
     function updateHeaderButtons() {
       const s = lastSnap;
       const lbl = s.labels || {};
+      const up = s.uiPrefs || {};
+      const mod = s.modules || {};
+
+      // Apply live Chat & Module visibility toggles 1-in-1 with AntiGravity Features!
+      btnSearch.style.display = mod.smartSearch !== false ? '' : 'none';
+      btnChr.style.display = mod.projectMemoryEnabled !== false ? '' : 'none';
+      btnBm.style.display = up.bookmarksEnabled !== false ? '' : 'none';
+      btnCtx.style.display = (up.ctxEnabled !== false && up.ctxTopbarIndicator !== false && mod.smartCompactEnabled !== false) ? '' : 'none';
+      langBox.style.display = (showLangPill || up.showLangPill === true) ? '' : 'none';
+      applyCodexChatWidth(up.chatWidth || 'default');
+      if (up.bookmarksEnabled === false) {
+        bmStageHost.style.display = 'none';
+      }
+
       btnSearch.title = lbl.navSearch || 'Search';
       btnSearch.setAttribute('aria-label', btnSearch.title);
       btnSearch.setAttribute('aria-pressed', String(popoverOpen && s.view === 'search'));
@@ -1257,8 +1293,9 @@
       ctxPctEl.textContent = `${pct}%`;
 
       // Live Codex Quota HUD in bottom composer bar (1-in-1 AntiGravity 5h/1w dual-track bars!)
+      const quotaVisible = up.quotaEnabled !== false && mod.quotaEnabled !== false;
       const q = liveQuota || controller.state?.overview?.quota || null;
-      if (q && q.available && Array.isArray(q.windows) && q.windows.length > 0) {
+      if (quotaVisible && q && q.available && Array.isArray(q.windows) && q.windows.length > 0) {
         const ordered = [];
         if (q.fiveHour) ordered.push(q.fiveHour);
         if (q.weekly && q.weekly !== q.fiveHour) ordered.push(q.weekly);
@@ -1760,7 +1797,7 @@
         boundScroller = scroller;
         boundScroller.addEventListener('scroll', scheduleInlineBmSync, { passive: true });
       }
-      if (!sid || !scroller || !items.length) {
+      if (!sid || !scroller || !items.length || lastSnap.uiPrefs?.bookmarksEnabled === false) {
         bmStageHost.style.display = 'none';
         return;
       }
@@ -1875,6 +1912,14 @@
       }
     };
     const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || '').toLowerCase() === 'f') {
+        if (lastSnap.modules?.smartSearch !== false) {
+          e.preventDefault();
+          e.stopPropagation();
+          openOrToggleView('search', btnSearch);
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         if (inlineEdState) closeInlineBmEditor();
         else if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
@@ -2021,6 +2066,7 @@
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onResize);
+      try { document.getElementById('crossmem-codex-width-override')?.remove(); } catch {}
       try { barHost.remove(); } catch {}
       try { composerQuotaHost.remove(); } catch {}
       try { bmStageHost.remove(); } catch {}

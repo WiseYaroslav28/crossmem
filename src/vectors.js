@@ -1,0 +1,608 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+import { getPaths } from './config.js';
+import { detectAntigravityFeaturesInstalled } from './setup.js';
+
+const IDLE_DISPOSE_MS = 15 * 60 * 1000;
+
+export const VECTOR_PROFILES = Object.freeze({
+  'e5-small': {
+    id: 'e5-small',
+    label: 'Fast (E5-Small)',
+    repo: 'Xenova/multilingual-e5-small',
+    dtype: 'q8',
+    dim: 384,
+    approxMB: 130,
+    minCosine: 0.79,
+    strongCosine: 0.835,
+    maxGapFromTop: 0.065,
+    batchSize: 4,
+    formatQuery: (q) => `query: ${q}`,
+    formatDoc: (title, body) => `passage: ${title ? title + '. ' : ''}${body}`,
+  },
+  'gemma-300m': {
+    id: 'gemma-300m',
+    label: 'Accurate (EmbeddingGemma 300M)',
+    repo: 'onnx-community/embeddinggemma-300m-ONNX',
+    dtype: 'q4',
+    dim: 768,
+    approxMB: 210,
+    minCosine: 0.50,
+    strongCosine: 0.545,
+    maxGapFromTop: 0.18,
+    batchSize: 2,
+    formatQuery: (q) => `task: search result | query: ${q}`,
+    formatDoc: (title, body) => `title: ${title || 'none'} | text: ${body}`,
+  },
+});
+
+export function normalizeVectorProfile(raw) {
+  const key = String(raw || '').trim().toLowerCase();
+  return VECTOR_PROFILES[key] ? key : 'e5-small';
+}
+
+const runtimeState = {
+  phase: 'idle', // 'idle' | 'installing_runtime' | 'downloading_model' | 'indexing' | 'ready' | 'error'
+  activeProfile: 'e5-small',
+  downloadPct: 0,
+  downloadFile: '',
+  indexedDocs: 0,
+  totalDocs: 0,
+  indexPct: 0,
+  lastError: null,
+  lastSyncAt: 0,
+  abortRequested: false,
+};
+
+let __installPromise = null;
+let __indexPromise = null;
+let __loadedPipeline = null;
+let __loadedProfileId = null;
+let __loadedRuntimeDir = null;
+let __idleDisposeTimer = null;
+let __transformersMod = null;
+let __transformersDir = null;
+let __vectorCache = { dbPath: '', modelId: '', mtimeMs: 0, rows: [] };
+
+function getTransformersPkgPath(runtimeDir) {
+  return path.join(runtimeDir, 'node_modules', '@huggingface', 'transformers', 'package.json');
+}
+
+export function isVectorRuntimeInstalled(runtimeDir) {
+  try {
+    return Boolean(runtimeDir && fs.existsSync(getTransformersPkgPath(runtimeDir)));
+  } catch {
+    return false;
+  }
+}
+
+export function isModelCachedLocally(runtimeDir, profileId) {
+  const prof = VECTOR_PROFILES[normalizeVectorProfile(profileId)];
+  try {
+    const onnxDir = path.join(runtimeDir, 'models', ...prof.repo.split('/'), 'onnx');
+    if (!fs.existsSync(onnxDir)) return false;
+    return fs.readdirSync(onnxDir).some((f) => f.endsWith('.onnx'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the ONNX vector runtime directory.
+ * Prefers `~/.crossmem/vector-runtime` if installed there, otherwise automatically
+ * reuses an existing AntiGravity Features `backups/vector-runtime` on the same PC so
+ * users never download 130-210 MB twice!
+ */
+export function resolveVectorRuntimeDir(explicitDir = '') {
+  if (explicitDir) return { runtimeDir: explicitDir, sharedWithAgy: false };
+  const { vectorRuntimeDir } = getPaths();
+  if (isVectorRuntimeInstalled(vectorRuntimeDir)) {
+    return { runtimeDir: vectorRuntimeDir, sharedWithAgy: false };
+  }
+  try {
+    const agy = detectAntigravityFeaturesInstalled();
+    if (agy?.installed && agy.dir) {
+      const agyRt = path.join(agy.dir, 'backups', 'vector-runtime');
+      if (isVectorRuntimeInstalled(agyRt)) {
+        return { runtimeDir: agyRt, sharedWithAgy: true };
+      }
+    }
+  } catch {}
+  return { runtimeDir: vectorRuntimeDir, sharedWithAgy: false };
+}
+
+function openVectorsDb(vectorsDbPath, readOnly = false) {
+  fs.mkdirSync(path.dirname(vectorsDbPath), { recursive: true });
+  const vDb = new DatabaseSync(vectorsDbPath, readOnly ? { readOnly: true } : {});
+  if (!readOnly) {
+    vDb.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    vDb.exec(`
+      CREATE TABLE IF NOT EXISTS vector_docs (
+        doc_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        session_uid TEXT NOT NULL,
+        source TEXT NOT NULL,
+        project_key TEXT NOT NULL DEFAULT '',
+        turn_index INTEGER NOT NULL DEFAULT 0,
+        role TEXT NOT NULL DEFAULT 'assistant',
+        title TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT '',
+        is_subagent INTEGER NOT NULL DEFAULT 0,
+        snippet TEXT NOT NULL DEFAULT '',
+        content_hash TEXT NOT NULL DEFAULT '',
+        dim INTEGER NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY (doc_id, model_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_vdocs_model_sess ON vector_docs(model_id, session_uid);
+    `);
+  }
+  return vDb;
+}
+
+function countIndexedDocs(vectorsDbPath, profileId) {
+  if (!vectorsDbPath || !fs.existsSync(vectorsDbPath)) return 0;
+  let vDb = null;
+  try {
+    vDb = openVectorsDb(vectorsDbPath, true);
+    const r = vDb.prepare('SELECT COUNT(*) AS c FROM vector_docs WHERE model_id = ?').get(profileId);
+    return Number(r?.c || 0);
+  } catch {
+    return 0;
+  } finally {
+    try { vDb?.close(); } catch {}
+  }
+}
+
+function float32ToInt16Buf(arr) {
+  const n = arr.length;
+  const i16 = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const clamped = Math.max(-1, Math.min(1, arr[i]));
+    i16[i] = Math.round(clamped * 32767);
+  }
+  return Buffer.from(i16.buffer, i16.byteOffset, i16.byteLength);
+}
+
+function bufferToInt16Array(buf, dim) {
+  if (!buf || buf.byteLength < dim * 2) return null;
+  return new Int16Array(buf.buffer, buf.byteOffset, dim);
+}
+
+function invalidateVectorCache() {
+  __vectorCache = { dbPath: '', modelId: '', mtimeMs: 0, rows: [] };
+}
+
+async function loadTransformersModule(runtimeDir) {
+  if (__transformersMod && __transformersDir === runtimeDir) return __transformersMod;
+  const pkgPath = getTransformersPkgPath(runtimeDir);
+  if (!fs.existsSync(pkgPath)) throw new Error('Local ONNX vector runtime is not installed.');
+  let entryPath = path.join(runtimeDir, 'node_modules', '@huggingface', 'transformers', 'dist', 'transformers.node.mjs');
+  if (!fs.existsSync(entryPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const exp = pkg.exports?.['.'];
+    const rel = (typeof exp === 'string' ? exp : (exp?.node?.import || exp?.import || exp?.default)) || pkg.main || 'dist/transformers.node.mjs';
+    entryPath = path.join(runtimeDir, 'node_modules', '@huggingface', 'transformers', rel);
+  }
+  __transformersMod = await import(pathToFileURL(entryPath).href);
+  __transformersDir = runtimeDir;
+  return __transformersMod;
+}
+
+export async function disposeLoadedPipeline() {
+  if (__idleDisposeTimer) {
+    clearTimeout(__idleDisposeTimer);
+    __idleDisposeTimer = null;
+  }
+  const p = __loadedPipeline;
+  __loadedPipeline = null;
+  __loadedProfileId = null;
+  __loadedRuntimeDir = null;
+  if (p && typeof p.dispose === 'function') {
+    try { await p.dispose(); } catch {}
+  }
+}
+
+function bumpIdleDisposeTimer() {
+  if (__idleDisposeTimer) clearTimeout(__idleDisposeTimer);
+  __idleDisposeTimer = setTimeout(() => { void disposeLoadedPipeline(); }, IDLE_DISPOSE_MS);
+  __idleDisposeTimer.unref?.();
+}
+
+async function ensurePipelineLoaded(runtimeDir, profileId) {
+  const pid = normalizeVectorProfile(profileId);
+  if (__loadedPipeline && __loadedProfileId === pid && __loadedRuntimeDir === runtimeDir) {
+    bumpIdleDisposeTimer();
+    return __loadedPipeline;
+  }
+  await disposeLoadedPipeline();
+  const tf = await loadTransformersModule(runtimeDir);
+  const prof = VECTOR_PROFILES[pid];
+  const modelsDir = path.join(runtimeDir, 'models');
+  fs.mkdirSync(modelsDir, { recursive: true });
+  if (tf.env) {
+    tf.env.cacheDir = modelsDir;
+    tf.env.allowLocalModels = true;
+    tf.env.allowRemoteModels = true;
+  }
+  const pipe = await tf.pipeline('feature-extraction', prof.repo, {
+    dtype: prof.dtype,
+    progress_callback: (ev) => {
+      if (!ev) return;
+      if (ev.file) runtimeState.downloadFile = String(ev.file);
+      if (typeof ev.progress === 'number' && Number.isFinite(ev.progress)) {
+        runtimeState.downloadPct = Math.max(0, Math.min(100, Math.round(ev.progress)));
+      }
+    },
+  });
+  __loadedPipeline = pipe;
+  __loadedProfileId = pid;
+  __loadedRuntimeDir = runtimeDir;
+  bumpIdleDisposeTimer();
+  return pipe;
+}
+
+function installRuntimePackage(runtimeDir) {
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const pkgJsonPath = path.join(runtimeDir, 'package.json');
+  if (!fs.existsSync(pkgJsonPath)) {
+    fs.writeFileSync(pkgJsonPath, JSON.stringify({ name: 'crossmem-vector-runtime', private: true }, null, 2), 'utf8');
+  }
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  return new Promise((resolve, reject) => {
+    const child = spawn(npmCmd, ['install', '--no-audit', '--no-fund', '--omit=dev', '@huggingface/transformers@^3'], {
+      cwd: runtimeDir,
+      windowsHide: true,
+      shell: process.platform === 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr?.on('data', (d) => { stderr = (stderr + String(d)).slice(-1200); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0 && isVectorRuntimeInstalled(runtimeDir)) resolve(true);
+      else reject(new Error(`ONNX runtime install failed (code ${code}): ${stderr.trim().slice(0, 260)}`));
+    });
+  });
+}
+
+export function getVectorStatus(opts = {}) {
+  const { vectorsDbPath } = getPaths();
+  const vDbPath = opts.vectorsDbPath || vectorsDbPath;
+  const { runtimeDir, sharedWithAgy } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
+  const rtInstalled = isVectorRuntimeInstalled(runtimeDir);
+  const modelCached = rtInstalled && isModelCachedLocally(runtimeDir, pid);
+  const indexedDocs = countIndexedDocs(vDbPath, pid);
+  const busy = Boolean(__installPromise || __indexPromise);
+  let phase = runtimeState.phase;
+  if (!busy) {
+    if (phase === 'error' && runtimeState.lastError) {
+      // keep error visible until next action
+    } else if (modelCached && indexedDocs > 0) {
+      phase = 'ready';
+    } else if (modelCached) {
+      phase = 'cached';
+    } else {
+      phase = 'idle';
+    }
+  }
+  return {
+    ok: true,
+    phase,
+    busy,
+    modelProfile: pid,
+    runtimeInstalled: rtInstalled,
+    modelCached,
+    sharedWithAgy,
+    indexedDocs: busy ? Math.max(indexedDocs, runtimeState.indexedDocs) : indexedDocs,
+    totalDocs: runtimeState.totalDocs,
+    downloadPct: runtimeState.downloadPct,
+    downloadFile: runtimeState.downloadFile,
+    indexPct: runtimeState.indexPct,
+    lastError: runtimeState.lastError,
+    lastSyncAt: runtimeState.lastSyncAt,
+    profiles: Object.values(VECTOR_PROFILES).map((p) => ({
+      id: p.id,
+      label: p.label,
+      approxMB: p.approxMB,
+      cached: rtInstalled && isModelCachedLocally(runtimeDir, p.id),
+      indexedDocs: countIndexedDocs(vDbPath, p.id),
+    })),
+  };
+}
+
+export async function syncVectorIndex(crossmemDb, opts = {}) {
+  if (__indexPromise) return __indexPromise;
+  const { vectorsDbPath } = getPaths();
+  const vDbPath = opts.vectorsDbPath || vectorsDbPath;
+  const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
+  const prof = VECTOR_PROFILES[pid];
+  const maxSessions = Math.max(20, Math.min(2500, Number(opts.maxSessions || 900)));
+
+  runtimeState.activeProfile = pid;
+  runtimeState.abortRequested = false;
+  runtimeState.lastError = null;
+  runtimeState.phase = 'indexing';
+
+  __indexPromise = (async () => {
+    const t0 = Date.now();
+    let vDb = null;
+    try {
+      const extractor = await ensurePipelineLoaded(runtimeDir, pid);
+      vDb = openVectorsDb(vDbPath, false);
+
+      // Select newest meaningful sessions across AntiGravity, Codex, and Claude
+      const sessions = crossmemDb.prepare(`
+        SELECT session_uid, source, project_key, title, last_activity_at, is_subagent
+        FROM sessions
+        WHERE turn_count > 0
+        ORDER BY last_activity_at DESC
+        LIMIT ?
+      `).all(maxSessions);
+
+      const existingMap = new Map();
+      for (const r of vDb.prepare('SELECT doc_id, content_hash FROM vector_docs WHERE model_id = ?').all(pid)) {
+        existingMap.set(r.doc_id, r.content_hash);
+      }
+
+      const msgStmt = crossmemDb.prepare(`
+        SELECT turn_index, role, text FROM messages
+        WHERE session_uid = ?
+        ORDER BY turn_index ASC
+        LIMIT 24
+      `);
+
+      const toEmbed = [];
+      for (const s of sessions) {
+        const msgs = msgStmt.all(s.session_uid);
+        if (!msgs.length) continue;
+        // Pack up to 3 semantic chunks per session (opening + middle + latest) so every chat is searchable by meaning!
+        const chunks = [];
+        const takeChunk = (slice, idx) => {
+          const text = slice.map((m) => String(m.text || '').trim()).filter(Boolean).join('\n').replace(/\s+/g, ' ').trim();
+          if (text.length < 24) return;
+          const body = text.slice(0, 720);
+          const docId = `${s.session_uid}#c${idx}`;
+          const hash = crypto.createHash('sha1').update(`${s.title}|${body}`).digest('hex').slice(0, 16);
+          chunks.push({
+            docId,
+            sessionUid: s.session_uid,
+            source: s.source,
+            projectKey: s.project_key || '',
+            turnIndex: Number(slice[0]?.turn_index || 0),
+            role: slice[0]?.role || 'user',
+            title: String(s.title || '').slice(0, 140),
+            updatedAt: s.last_activity_at || '',
+            isSubagent: Number(s.is_subagent || 0),
+            snippet: body.slice(0, 260),
+            body,
+            hash,
+          });
+        };
+        takeChunk(msgs.slice(0, 4), 0);
+        if (msgs.length > 6) takeChunk(msgs.slice(Math.floor(msgs.length / 2) - 1, Math.floor(msgs.length / 2) + 3), 1);
+        if (msgs.length > 4) takeChunk(msgs.slice(-4), 2);
+        for (const ch of chunks) {
+          if (existingMap.get(ch.docId) !== ch.hash) toEmbed.push(ch);
+        }
+      }
+
+      const alreadyCount = existingMap.size;
+      runtimeState.totalDocs = alreadyCount + toEmbed.length;
+      runtimeState.indexedDocs = alreadyCount;
+      runtimeState.indexPct = runtimeState.totalDocs > 0 ? Math.round((alreadyCount / runtimeState.totalDocs) * 100) : 100;
+
+      const upsert = vDb.prepare(`
+        INSERT INTO vector_docs(doc_id, model_id, session_uid, source, project_key, turn_index, role, title, updated_at, is_subagent, snippet, content_hash, dim, vec)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(doc_id, model_id) DO UPDATE SET
+          project_key=excluded.project_key, turn_index=excluded.turn_index, role=excluded.role,
+          title=excluded.title, updated_at=excluded.updated_at, is_subagent=excluded.is_subagent,
+          snippet=excluded.snippet, content_hash=excluded.content_hash, dim=excluded.dim, vec=excluded.vec
+      `);
+
+      let added = 0;
+      for (let i = 0; i < toEmbed.length; i++) {
+        if (runtimeState.abortRequested) break;
+        const doc = toEmbed[i];
+        const out = await extractor(prof.formatDoc(doc.title, doc.body), { pooling: 'mean', normalize: true, truncation: true });
+        const vecBuf = float32ToInt16Buf(out.data);
+        upsert.run(
+          doc.docId, pid, doc.sessionUid, doc.source, doc.projectKey, doc.turnIndex,
+          doc.role, doc.title, doc.updatedAt, doc.isSubagent, doc.snippet, doc.hash,
+          out.data.length, vecBuf
+        );
+        added++;
+        runtimeState.indexedDocs = alreadyCount + added;
+        runtimeState.indexPct = runtimeState.totalDocs > 0 ? Math.min(100, Math.round((runtimeState.indexedDocs / runtimeState.totalDocs) * 100)) : 100;
+        if (i % 4 === 3) await new Promise((r) => setTimeout(r, Number(opts.yieldMs ?? 15)));
+      }
+
+      invalidateVectorCache();
+      runtimeState.lastSyncAt = Date.now();
+      runtimeState.phase = runtimeState.indexedDocs > 0 ? 'ready' : 'idle';
+      return { ok: true, modelProfile: pid, added, indexedDocs: runtimeState.indexedDocs, elapsedMs: Date.now() - t0 };
+    } catch (err) {
+      runtimeState.lastError = String(err?.message || err);
+      runtimeState.phase = 'error';
+      return { ok: false, error: runtimeState.lastError };
+    } finally {
+      try { vDb?.close(); } catch {}
+      __indexPromise = null;
+    }
+  })();
+
+  return __indexPromise;
+}
+
+export function startVectorInstallAndIndex(crossmemDb, opts = {}) {
+  const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
+  const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  runtimeState.lastError = null;
+  runtimeState.activeProfile = pid;
+  if (__installPromise) return __installPromise;
+
+  __installPromise = (async () => {
+    try {
+      runtimeState.abortRequested = false;
+      if (!isVectorRuntimeInstalled(runtimeDir)) {
+        runtimeState.phase = 'installing_runtime';
+        runtimeState.downloadPct = 0;
+        runtimeState.downloadFile = '@huggingface/transformers';
+        await installRuntimePackage(runtimeDir);
+      }
+      runtimeState.phase = 'downloading_model';
+      runtimeState.downloadPct = isModelCachedLocally(runtimeDir, pid) ? 100 : 0;
+      await ensurePipelineLoaded(runtimeDir, pid);
+      runtimeState.downloadPct = 100;
+      const res = await syncVectorIndex(crossmemDb, { ...opts, modelProfile: pid, runtimeDir });
+      return { ok: Boolean(res?.ok), modelProfile: pid, indexedDocs: res?.indexedDocs || 0, error: res?.error || '' };
+    } catch (err) {
+      runtimeState.lastError = String(err?.message || err);
+      runtimeState.phase = 'error';
+      return { ok: false, error: runtimeState.lastError };
+    } finally {
+      __installPromise = null;
+    }
+  })();
+  return __installPromise;
+}
+
+function loadVectorCache(vectorsDbPath, modelId) {
+  if (!vectorsDbPath || !fs.existsSync(vectorsDbPath)) return [];
+  let mtimeMs = 0;
+  try { mtimeMs = fs.statSync(vectorsDbPath).mtimeMs; } catch { return []; }
+  if (__vectorCache.dbPath === vectorsDbPath && __vectorCache.modelId === modelId && __vectorCache.mtimeMs === mtimeMs && __vectorCache.rows.length > 0) {
+    return __vectorCache.rows;
+  }
+  let vDb = null;
+  try {
+    vDb = openVectorsDb(vectorsDbPath, true);
+    const raw = vDb.prepare('SELECT doc_id, session_uid, source, project_key, turn_index, role, title, updated_at, is_subagent, snippet, dim, vec FROM vector_docs WHERE model_id = ?').all(modelId);
+    const rows = [];
+    for (const r of raw) {
+      const dim = Number(r.dim || 0);
+      const vec = bufferToInt16Array(r.vec, dim);
+      if (!vec) continue;
+      rows.push({
+        docId: r.doc_id,
+        sessionUid: r.session_uid,
+        source: r.source,
+        projectKey: r.project_key || '',
+        turnIndex: Number(r.turn_index || 0),
+        role: r.role || 'assistant',
+        title: r.title || '',
+        updatedAt: r.updated_at || '',
+        isSubagent: Number(r.is_subagent || 0),
+        snippet: r.snippet || '',
+        dim,
+        vec,
+      });
+    }
+    __vectorCache = { dbPath: vectorsDbPath, modelId, mtimeMs, rows };
+    return rows;
+  } catch {
+    return [];
+  } finally {
+    try { vDb?.close(); } catch {}
+  }
+}
+
+export async function searchVectorsLocal(opts = {}) {
+  const t0 = Date.now();
+  const query = String(opts.query || '').trim();
+  const { vectorsDbPath } = getPaths();
+  const vDbPath = opts.vectorsDbPath || vectorsDbPath;
+  const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
+  const prof = VECTOR_PROFILES[pid];
+  const limit = Math.max(1, Math.min(30, Number(opts.limit || 12)));
+
+  if (!query || !isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid) || !fs.existsSync(vDbPath)) {
+    return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
+  }
+  const rows = loadVectorCache(vDbPath, pid);
+  if (!rows.length) return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
+
+  try {
+    const extractor = await ensurePipelineLoaded(runtimeDir, pid);
+    const out = await extractor(prof.formatQuery(query), { pooling: 'mean', normalize: true, truncation: true });
+    const qFloat = out.data;
+    const dim = qFloat.length;
+    const allowedSources = opts.allowedSources instanceof Set ? opts.allowedSources : null;
+    const includeSubagents = Boolean(opts.includeSubagents);
+    const invScale = 1 / 32767;
+
+    const scored = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.dim !== dim) continue;
+      if (allowedSources && !allowedSources.has(r.source)) continue;
+      if (!includeSubagents && r.isSubagent) continue;
+      let dot = 0;
+      const v = r.vec;
+      for (let k = 0; k < dim; k++) dot += qFloat[k] * v[k];
+      const cosine = dot * invScale;
+      if (cosine >= prof.minCosine) scored.push({ cosine, row: r });
+    }
+    scored.sort((a, b) => b.cosine - a.cosine);
+    const topCos = scored[0]?.cosine || 0;
+    const floor = Math.max(prof.minCosine, topCos - prof.maxGapFromTop);
+    const seen = new Set();
+    const results = [];
+    for (const s of scored) {
+      if (s.cosine < floor) break;
+      if (seen.has(s.row.sessionUid)) continue;
+      seen.add(s.row.sessionUid);
+      results.push({
+        sessionUid: s.row.sessionUid,
+        source: s.row.source,
+        nativeId: s.row.sessionUid.split(':').slice(1).join(':'),
+        title: s.row.title || s.row.sessionUid,
+        projectKey: s.row.projectKey,
+        projectLabel: '',
+        turnIndex: s.row.turnIndex,
+        role: s.row.role,
+        createdAt: s.row.updatedAt,
+        snippet: s.row.snippet,
+        score: Number(s.cosine.toFixed(3)),
+        cosine: Number(s.cosine.toFixed(4)),
+        semanticBoost: true,
+      });
+      if (results.length >= limit) break;
+    }
+    return { ok: true, available: true, modelProfile: pid, indexedDocs: rows.length, results, elapsedMs: Date.now() - t0 };
+  } catch (err) {
+    return { ok: false, available: false, error: String(err?.message || err), results: [], elapsedMs: Date.now() - t0 };
+  }
+}
+
+export async function uninstallVectorRuntime(opts = {}) {
+  const { vectorRuntimeDir, vectorsDbPath } = getPaths();
+  const vDbPath = opts.vectorsDbPath || vectorsDbPath;
+  const rtDir = opts.runtimeDir || vectorRuntimeDir;
+  runtimeState.abortRequested = true;
+  if (__indexPromise) { try { await __indexPromise; } catch {} }
+  await disposeLoadedPipeline();
+  __transformersMod = null;
+  __transformersDir = null;
+  invalidateVectorCache();
+  // Only delete CrossMem's OWN vector-runtime + vectors.db (never touch AntiGravity Features' shared runtime!)
+  for (const p of [rtDir, vDbPath, `${vDbPath}-wal`, `${vDbPath}-shm`]) {
+    try { if (p && fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true }); } catch {}
+  }
+  runtimeState.phase = 'idle';
+  runtimeState.downloadPct = 0;
+  runtimeState.indexedDocs = 0;
+  runtimeState.totalDocs = 0;
+  runtimeState.indexPct = 0;
+  runtimeState.lastError = null;
+  runtimeState.abortRequested = false;
+  return { ok: true, freed: true };
+}
