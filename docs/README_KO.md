@@ -1,11 +1,11 @@
-# 🧠 CrossMem v1.7 — 모든 AI 코딩 앱을 위한 하나의 로컬 브레인
+# 🧠 CrossMem v1.8 — 모든 AI 코딩 앱을 위한 하나의 로컬 브레인
 
-[![Version](https://img.shields.io/badge/version-v1.7.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.8.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-빠른-설치)
-[![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-v17-핵심-기능)
+[![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-v18-핵심-기능)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-개인정보-보호-및-보안)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
@@ -32,11 +32,11 @@
 > - **모든 IDE에서 1대1 통합 UI** — [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2)와 완전히 동일한 고정 상단 바 인터페이스를 **Codex Desktop**, **Claude Desktop**, **Cursor**(SEP-1865 MCP App `ui://`), **AntiGravity Sidecar**, 로컬 WebUI(`127.0.0.1:39229`)에 네이티브로 내장했으며 **12개 언어**를 지원합니다.
 > - **엄격한 활성 채팅 바인딩** — Codex나 Claude 안에서 CrossMem을 열면 해당 IDE의 현재 활성 채팅과 프로젝트에만 엄격히 연결됩니다(AntiGravity 세션 유출 제로).
 >
-> **🚀 Google AntiGravity 2.0을 사용 중이면서 12개 언어 IDE 번역 + `5h/1w` 할당량 바도 함께 원하시나요?** CrossMem v1.7은 이미 [**AntiGravity Features v5.4**](https://github.com/WiseYaroslav28/antigravity-features-v2)에 기본 포함되어 있습니다.
+> **🚀 Google AntiGravity 2.0을 사용 중이면서 12개 언어 IDE 번역 + `5h/1w` 할당량 바도 함께 원하시나요?** CrossMem v1.8은 이미 [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2)에 기본 포함되어 있습니다.
 
 ---
 
-## 🖼️ 통합 1대1 인터페이스 미리보기 (v1.7)
+## 🖼️ 통합 1대1 인터페이스 미리보기 (v1.8)
 
 *(깨끗한 합성 데모 워크스페이스에서 실시간 렌더링됨 — 개인정보 제로.)*
 
@@ -80,7 +80,8 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 | 기능 | **API 키 0개**로 작동? | 기본값 | 사용 위치 |
 | :--- | :---: | :---: | :--- |
-| **초고속 IDE 간 검색 (`<50 ms`)** — **AntiGravity + Codex + Claude** 전반의 SQLite `FTS5 BM25+` (RU/EN 어간 추출) | ✅ **예 (100% 오프라인)** | 켜짐 | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **유연한 IDE 간 검색 (`<50 ms`)** — `전체 / 프로젝트 / 현재 채팅` + 다중 선택 `AGY · Codex · Claude` + `나 / AI` + 서브에이전트 + **Narrow-First** `SKILL.md` | ✅ **예 (100% 오프라인)** | 켜짐 | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **시맨틱 벡터 및 정밀 리랭크** — PC 공유 인덱스(**ONNX CPU / Ollama GPU / Gemini API**) + IDE별 리랭크(**Gemini Decision / Ollama 오프라인 / API LLM**) | ✅ **ONNX / Ollama 100% 오프라인** | 선택 활성 | 설정 (`🔍 검색`) · MCP · UI |
 | **IDE 간 관계 그래프** — 공동 편집한 파일, 코드 심볼 및 인용을 기준으로 세션 연결 | ✅ **예 (100% 오프라인)** | 켜짐 | MCP (`memory_related`) |
 | **정확한 턴 리더 및 시크릿 마스킹** — API 키, 비밀번호, URL 자격 증명 및 대용량 base64 자동 가림 | ✅ **예 (100% 오프라인)** | 켜짐 | MCP (`memory_read_turns`) |
 | **지연 미디어 및 문서 인덱스 (`L0/L1/L2`)** — SHA-256 중복 제거 스크린샷, PDF 및 오디오 | ✅ 메타데이터 오프라인 · Vision 선택 | 켜짐 | MCP (`memory_media`) · UI (`🖼️`) |
@@ -90,24 +91,30 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 ---
 
-## 🎯 `v1.7` 핵심 기능
+## 🎯 `v1.8` 핵심 기능
 
-### 1. 네이티브 프로젝트 엔티티 및 IDE 간 자동 연결
+### 1. 유연한 멀티 IDE 검색, IDE별 프로필 및 플러그형 임베딩 / 리랭크
+- **검색 UI에서 범위와 다중 IDE 조합을 즉시 지정:** **`전체 채팅 | 프로젝트 | 현재 채팅`** 으로 바로 필터링하고 원하는 IDE 조합(**`AGY · Codex · Claude`**)을 자유롭게 다중 선택하며, 발화자(**`전체 | 나 | AI`**) 또는 **`☑ 서브에이전트`** 로 결과를 좁힐 수 있습니다.
+- **Narrow-First 에이전트 스킬 (`SKILL.md`):** 에이전트가 좁은 범위에서 넓은 범위 순으로 자동 검색(`sessionUid` → `scope: "project"` + 대상 `sources` → `scope: "all"`)하여 관련 없는 채팅의 노이즈를 차단합니다.
+- **IDE별 검색 프로필 + PC 공유 벡터 인덱스:** `BM25+`, `그래프`, `AI 벡터`, `리랭크`를 IDE마다 독립적으로 설정(`profiles.agy | codex | claude`)하고 원클릭 **`모든 IDE에 적용`** 버튼으로 동기화할 수 있으며, 기기 전체가 단일 물리 임베딩 인덱스를 공유해 프로세스 간 락으로 중복 모델 로드와 RAM 급증을 방지합니다.
+- **3가지 임베딩 프로바이더 & 3가지 리랭크 엔진:** **`ONNX · CPU`**(`e5-small` / `EmbeddingGemma 300M`), **`Ollama · GPU`**(`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`), 또는 **`Gemini API`**(`gemini-embedding-001`, 768d) 중 선택할 수 있으며, 상위 12개 결과를 **`Gemini Decision (~0.3초)`**, **100% 오프라인 `Ollama`**, 또는 고속 **`API LLM`**으로 재정렬합니다(`5h/1w` CLI 할당량은 절대 소모하지 않음).
+
+### 2. 네이티브 프로젝트 엔티티 및 IDE 간 자동 연결
 - **AntiGravity**(`~/.gemini/config/projects/*.json`의 `agy:<uuid>`)와 **Codex**(`.codex-global-state.json`의 `codex:<uuid>`)에서 네이티브 ID로 실제 프로젝트 엔티티를 읽어옵니다.
 - **0개 폴더 프로젝트**, **다중 폴더 프로젝트**, 그리고 **같은 폴더를 공유하는 서로 다른 프로젝트**를 모두 지원합니다(같은 IDE 내부의 별개 프로젝트는 절대 병합하지 않음).
 - 임시 Codex 스크래치 디렉터리(`new-chat-*`, 원시 UUID)를 숨기고 기존 경로 중복 항목을 깔끔한 네이티브 프로젝트로 통합합니다.
 - 겹치는 폴더 경로 또는 Git remote를 기반으로 오직 **서로 다른 IDE 간에만**(`AGY ↔ Codex ↔ Claude`) 일치하는 프로젝트를 자동 연결하며, UI에서 수동 **연결 / 연결 해제** 제어도 제공합니다.
 
-### 2. 엄격한 독립 격리, 채팅 브랜치 및 «↗ 브랜치 병합»
+### 3. 엄격한 독립 격리, 채팅 브랜치 및 «↗ 브랜치 병합»
 - **프로젝트 없는 채팅 (`🔒 독립 채팅`)** 은 기본적으로 대화별로 엄격히 격리되어 다른 채팅으로 정보가 새지 않습니다. 원하는 독립 채팅을 실제 프로젝트나 사용자 지정 0개 폴더 프로젝트에 바인딩하거나(`manual_project_lock = 1`) 무손실 Handoff 요약으로 이관할 수 있습니다.
 - **채팅 브랜치**를 사용하면 공유 메모리를 오염시키지 않고 실제 프로젝트 안에서 비공개로 실험할 수 있습니다. 준비가 되면 **«↗ 브랜치 병합 (N)»** 을 클릭해 충돌을 검토하고 카드별로 동작(`프로젝트 카드 교체`, `둘 다 유지`, `프로젝트 카드 유지`, `건너뛰기`)을 선택하세요. 리비전 이력과 `supersedes` 연결이 함께 유지됩니다.
 
-### 3. 고정 상단 바 & 12개 언어 통합 1대1 UI
+### 4. 고정 상단 바 & 12개 언어 통합 1대1 UI
 - 단일 공유 UI 엔진(`src/unified_ui.js`)이 **MCP App(Codex/Claude/Cursor)**, **AntiGravity Sidecar**, **로컬 WebUI**를 모두 구동하며 AntiGravity Features와 1대1로 일치합니다.
 - 스크롤해도 사라지지 않는 고정 상단 바 (`🔍 검색 · 📝 메모리 · ✂️ /compact · 🖼️ 미디어 · ⚙️ 메뉴 (검색 / 모델 / IDE / 정보) · ✨ · 12개 언어`).
 - 모든 Chronicle 및 CLI 옵션에 기능, 할당량 영향, 요구 조건을 설명하는 호버/포커스 **`?` 툴팁**이 제공됩니다.
 
-### 4. 유연한 AI 엔진, 실시간 CLI 모델 검색 및 SSE 하트비트
+### 5. 유연한 AI 엔진, 실시간 CLI 모델 검색 및 SSE 하트비트
 - **무료 Google Gemini API (`0%` IDE 할당량):** 멀티 키 풀, Pacific Time 기준 RPD/RPM 추적, `:streamGenerateContent?alt=sse` 실시간 하트비트 스트리밍, `408/503` 자동 모델 쿨다운, 출력 토큰 0개의 `gemini-decision-1` 레이더.
 - **OpenAI 호환 / Ollama / Anthropic:** OpenRouter, NVIDIA NIM, DeepSeek, 로컬 Ollama / LM Studio, Claude API 지원.
 - **구독형 CLI (`agy`, `codex`, `claude`, `gemini`):** 실시간 동적 모델 검색 + 상주 웜 브로커 풀 + **콤보 탠덤(Combo Tandem)**(무료 Gemini Decision 레이더 + 핵심 턴에서만 강력한 CLI/API 호출).
@@ -177,7 +184,7 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **텔레메트리 없음, 클라우드 DB 없음:** 모든 데이터는 `~/.crossmem/`에 유지됩니다(API 키는 `0600` 권한의 `providers.json`에 저장되며 절대 외부로 반환되지 않음).
 - **내장 시크릿 마스킹:** `AIza...`, `sk-...`, `ghp_...`, URL 자격 증명, 개인 키 및 대용량 `base64` 페이로드를 마스킹합니다.
 - **코드 실행 프리미티브 제로:** `eval`, `new Function`, `node:vm`, `shell: true`를 사용하지 않습니다.
-- **크로스 플랫폼 검증 완료:** **Linux, Windows, macOS**(Node 22 및 24)에서 `38+`개 자동 단위 테스트 및 헤드리스 Chromium UI E2E 테스트 통과.
+- **크로스 플랫폼 검증 완료:** **Linux, Windows, macOS**(Node 22 및 24)에서 `55+`개 자동 단위 테스트, 헤드리스 Chromium UI E2E 테스트 및 리소스 누수 감사 통과.
 
 ---
 

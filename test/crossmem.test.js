@@ -6585,6 +6585,16 @@ test('v1.8.0 Flexible Multi-IDE Search, Per-IDE Search Profiles, Ollama/Gemini E
     const cmSkill = fs.readFileSync(path.resolve(__dirname, '..', 'skills', 'crossmem', 'SKILL.md'), 'utf8');
     assert.ok(cmSkill.includes('Narrow-First'), 'CrossMem SKILL.md must document Narrow-First search strategy');
     assert.ok(cmSkill.includes('sessionUid'), 'CrossMem SKILL.md must document single-chat sessionUid filter');
+
+    // 7. startWebUiServer().close() closes keep-alive connections promptly without hanging Node.js
+    const srv = await startWebUiServer({ db, port: 0, disableCliBroker: true });
+    assert.equal(typeof srv.close, 'function');
+    const resp = await fetch(`${srv.url}/api/status`);
+    assert.equal(resp.status, 200);
+    await resp.text();
+    const closeT0 = Date.now();
+    await srv.close();
+    assert.ok(Date.now() - closeT0 < 1200, 'startWebUiServer().close() must shut down cleanly without hanging on keep-alive');
   } finally {
     try { db.close(); } catch {}
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;

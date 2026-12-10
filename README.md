@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.7 — One Local Brain for All Your AI Coding Apps
+# 🧠 CrossMem v1.8 — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.7.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-45%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.8.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-quick-install)
@@ -33,11 +33,11 @@
 > - **Strict active chat binding** — opening CrossMem inside Codex or Claude binds strictly to that IDE's active chat & project (never leaking AntiGravity sessions).
 >
 > **🇷🇺 Нужна инструкция на русском?** 👉 [**Читать полный README на русском**](docs/README_RU.md).  
-> **🚀 Using Google AntiGravity 2.0 and also want 12-language IDE translation + `5h/1w` quota bars?** CrossMem v1.7 is already bundled inside [**AntiGravity Features v5.4**](https://github.com/WiseYaroslav28/antigravity-features-v2).
+> **🚀 Using Google AntiGravity 2.0 and also want 12-language IDE translation + `5h/1w` quota bars?** CrossMem v1.8 is already bundled inside [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2).
 
 ---
 
-## 🖼️ Unified 1-in-1 Interface Previews (v1.7)
+## 🖼️ Unified 1-in-1 Interface Previews (v1.8)
 
 *(Rendered live on clean synthetic demo workspaces — zero personal data.)*
 
@@ -82,7 +82,8 @@ Everything lives in one local SQLite database (`~/.crossmem/memory.db`, WAL mode
 
 | Capability | Works with **0 API keys**? | Default | Where you use it |
 | :--- | :---: | :---: | :--- |
-| **Fast Cross-IDE Search (`<50 ms`)** — SQLite `FTS5 BM25+` (RU/EN stemming) across **AntiGravity + Codex + Claude** | ✅ **Yes (100% offline)** | On | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **Flexible Cross-IDE Search (`<50 ms`)** — `All / Project / Current chat` + multi-select `AGY · Codex · Claude` + `You / AI` + Subagents + **Narrow-First** `SKILL.md` | ✅ **Yes (100% offline)** | On | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **Semantic Vectors & Precision Rerank** — shared PC index (**ONNX CPU / Ollama GPU / Gemini API**) + per-IDE Rerank (**Gemini Decision / Ollama offline / API LLM**) | ✅ **ONNX / Ollama 100% offline** | Opt-in | Settings (`🔍 Search`) · MCP · UI |
 | **Cross-IDE Relation Graph** — links sessions via shared edited files, code symbols & citations | ✅ **Yes (100% offline)** | On | MCP (`memory_related`) |
 | **Exact Turn Reader & Secret Redactor** — masks keys, passwords, URL creds & base64 blobs | ✅ **Yes (100% offline)** | On | MCP (`memory_read_turns`) |
 | **Lazy Media & Docs Index (`L0/L1/L2`)** — SHA-256 deduplicated screenshots, PDFs & audio | ✅ Metadata offline · Vision optional | On | MCP (`memory_media`) · UI (`🖼️`) |
@@ -92,24 +93,30 @@ Everything lives in one local SQLite database (`~/.crossmem/memory.db`, WAL mode
 
 ---
 
-## 🎯 Key Capabilities in `v1.7`
+## 🎯 Key Capabilities in `v1.8`
 
-### 1. Native Project Entities & Cross-IDE Auto-Linking
+### 1. Flexible Multi-IDE Search, Per-IDE Profiles & Pluggable Embeddings / Rerank
+- **Exact Scope & Multi-IDE Combinations right in the Search UI:** filter instantly by **`All chats | Project | Current chat`**, toggle any combination of IDEs (**`AGY · Codex · Claude`**), and narrow by speaker (**`All | You | AI`**) or **`☑ Subagents`**.
+- **Narrow-First Agent Skill (`SKILL.md`):** agents automatically search narrow → wide (`sessionUid` → `scope: "project"` + targeted `sources` → `scope: "all"`), preventing noise from unrelated chats.
+- **Per-IDE Search Profiles + Shared PC Vector Index:** toggle `BM25+`, `Graph`, `AI Vectors`, and `Rerank` independently per IDE (`profiles.agy | codex | claude`) with a 1-click **`Apply to all IDEs`** button, while sharing a single physical embedding index across the entire machine (zero duplicate models or RAM spikes via cross-process lock).
+- **3 Embedding Providers & 3 Rerank Engines:** choose **`ONNX · CPU`** (`e5-small` / `EmbeddingGemma 300M`), **`Ollama · GPU`** (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`), or **`Gemini API`** (`gemini-embedding-001`, 768d); re-rank top-12 hits via **`Gemini Decision (~0.3s)`**, **100% offline `Ollama`**, or fast **`API LLM`** (strictly never burning `5h/1w` CLI quotas).
+
+### 2. Native Project Entities & Cross-IDE Auto-Linking
 - Reads real project entities by native ID from **AntiGravity** (`agy:<uuid>` via `~/.gemini/config/projects/*.json`) and **Codex** (`codex:<uuid>` via `.codex-global-state.json`).
 - Supports **0-folder projects**, **multi-folder projects**, and **distinct projects sharing the same folder** (never merges two separate projects within the same IDE).
 - Hides ephemeral Codex scratch directories (`new-chat-*`, bare UUIDs) and folds legacy path duplicates into clean native project entries.
 - Auto-links matching projects strictly **across different IDEs** (`AGY ↔ Codex ↔ Claude`) via overlapping paths or Git remote — plus manual **Link / Unlink** controls in the UI.
 
-### 2. Strict Standalone Isolation, Chat Branches & «↗ Merge branch»
+### 3. Strict Standalone Isolation, Chat Branches & «↗ Merge branch»
 - **Projectless chats (`🔒 Standalone chat`)** are strictly isolated per conversation by default — zero cross-chat leaks. Bind any standalone chat to a real or custom 0-folder project (`manual_project_lock = 1`) or migrate it via lossless Handoff brief.
 - **Chat branch (`Ветка чата`)** lets you experiment privately inside any real project without polluting shared memory; when ready, click **«↗ Merge branch (N)»** to inspect conflicts and choose per card (`Replace project card`, `Keep both`, `Keep project card`, `Skip`) with revision history and `supersedes` links.
 
-### 3. Unified 1-in-1 UI with Sticky Topbar & 12 Languages
+### 4. Unified 1-in-1 UI with Sticky Topbar & 12 Languages
 - One shared UI engine (`src/unified_ui.js`) drives **MCP App (Codex/Claude/Cursor)**, **AntiGravity Sidecar**, and **Localhost WebUI** — matching AntiGravity Features 1-in-1.
 - Sticky topbar never scrolls away (`🔍 Search · 📝 Memory · ✂️ /compact · 🖼️ Media · ⚙️ Menu (Search / Models / IDEs / Info) · ✨ · 12 langs`).
 - Every Chronicle & CLI option includes a hover/focus **`?` tooltip** explaining what it does, quota impact, and requirements.
 
-### 4. Flexible AI Engines, Live CLI Discovery & SSE Heartbeat
+### 5. Flexible AI Engines, Live CLI Discovery & SSE Heartbeat
 - **Free Google Gemini API (`0%` IDE quota):** multi-key pool, Pacific Time RPD/RPM tracking, `:streamGenerateContent?alt=sse` live heartbeat streaming, automatic `408/503` model cooldown, and 0-output-token `gemini-decision-1` radar.
 - **OpenAI-compatible / Ollama / Anthropic:** OpenRouter, NVIDIA NIM, DeepSeek, local Ollama/LM Studio, Claude API.
 - **Subscription CLIs (`agy`, `codex`, `claude`, `gemini`):** live dynamic model discovery + warm broker pool + **Combo Tandem** (free Gemini Decision radar + strong CLI/API only on key turns).
@@ -179,7 +186,7 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **No telemetry, no cloud database:** everything stays in `~/.crossmem/` (API keys in `0600` `providers.json`, never echoed back).
 - **Built-in secret redactor:** masks `AIza...`, `sk-...`, `ghp_...`, URL credentials, private keys, and giant `base64` payloads.
 - **Zero code execution primitives:** no `eval`, `new Function`, `node:vm`, or `shell: true`.
-- **Verified cross-platform:** `38+` automated unit tests + headless Chromium UI E2E across **Linux, Windows, and macOS** (Node 22 & 24).
+- **Verified cross-platform:** `55+` automated unit tests + headless Chromium UI E2E + resource leak audit across **Linux, Windows, and macOS** (Node 22 & 24).
 
 ---
 

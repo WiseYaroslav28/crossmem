@@ -1,11 +1,11 @@
-# 🧠 CrossMem v1.7 — Tüm Yapay Zekâ Kodlama Uygulamalarınız İçin Tek Yerel Bellek
+# 🧠 CrossMem v1.8 — Tüm Yapay Zekâ Kodlama Uygulamalarınız İçin Tek Yerel Bellek
 
-[![Version](https://img.shields.io/badge/version-v1.7.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-38%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.8.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-hızlı-kurulum)
-[![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-v17-temel-özellikleri)
+[![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-v18-temel-özellikleri)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-gizlilik-ve-güvenlik)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
 
@@ -32,11 +32,11 @@
 > - **Her IDE'de 1'e 1 Birleşik Arayüz** — [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) ile birebir aynı yapışkan üst çubuk arayüzü; **Codex Desktop**, **Claude Desktop**, **Cursor** (SEP-1865 MCP App `ui://`), **AntiGravity Sidecar** ve yerel WebUI (`127.0.0.1:39229`) içine doğal olarak gömülü, **12 dilde**.
 > - **Sıkı aktif sohbet bağlama** — Codex veya Claude içinde CrossMem açıldığında kesin olarak o IDE'nin aktif sohbetine ve projesine bağlanır (AntiGravity oturumları asla sızmaz).
 >
-> **🚀 Google AntiGravity 2.0 kullanıyor ve ayrıca 12 dilde IDE çevirisi + `5h/1w` kota çubukları mı istiyorsunuz?** CrossMem v1.7, [**AntiGravity Features v5.4**](https://github.com/WiseYaroslav28/antigravity-features-v2) içinde hazır olarak gelir.
+> **🚀 Google AntiGravity 2.0 kullanıyor ve ayrıca 12 dilde IDE çevirisi + `5h/1w` kota çubukları mı istiyorsunuz?** CrossMem v1.8, [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2) içinde hazır olarak gelir.
 
 ---
 
-## 🖼️ 1'e 1 Birleşik Arayüz Önizlemeleri (v1.7)
+## 🖼️ 1'e 1 Birleşik Arayüz Önizlemeleri (v1.8)
 
 *(Temiz sentetik demo çalışma alanlarında canlı olarak oluşturulmuştur — sıfır kişisel veri.)*
 
@@ -80,7 +80,8 @@ Her şey tek bir yerel SQLite veritabanında tutulur (`~/.crossmem/memory.db`, W
 
 | Özellik | **0 API anahtarı** ile çalışır mı? | Varsayılan | Kullanım yeri |
 | :--- | :---: | :---: | :--- |
-| **Hızlı IDE'ler Arası Arama (`<50 ms`)** — **AntiGravity + Codex + Claude** genelinde SQLite `FTS5 BM25+` (RU/EN kök bulma) | ✅ **Evet (%100 çevrimdışı)** | Açık | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **Esnek IDE'ler Arası Arama (`<50 ms`)** — `Tümü / Proje / Mevcut sohbet` + çoklu seçim `AGY · Codex · Claude` + `Sen / YZ` + Alt ajanlar + **Narrow-First** `SKILL.md` | ✅ **Evet (%100 çevrimdışı)** | Açık | MCP (`memory_search`) · UI (`🔍`) · CLI |
+| **Anlamsal Vektörler ve Hassas Rerank** — ortak PC indeksi (**ONNX CPU / Ollama GPU / Gemini API**) + IDE bazında Rerank (**Gemini Decision / çevrimdışı Ollama / API LLM**) | ✅ **ONNX / Ollama %100 çevrimdışı** | İsteğe bağlı | Ayarlar (`🔍 Ara`) · MCP · UI |
 | **IDE'ler Arası İlişki Grafiği** — oturumları ortak düzenlenen dosyalar, kod sembolleri ve atıflar üzerinden bağlar | ✅ **Evet (%100 çevrimdışı)** | Açık | MCP (`memory_related`) |
 | **Tam Tur Okuyucu ve Gizli Bilgi Maskeleyici** — anahtarları, parolaları, URL kimlik bilgilerini ve base64 bloklarını maskeler | ✅ **Evet (%100 çevrimdışı)** | Açık | MCP (`memory_read_turns`) |
 | **Tembel Medya ve Belge İndeksi (`L0/L1/L2`)** — SHA-256 ile tekilleştirilmiş ekran görüntüleri, PDF'ler ve ses dosyaları | ✅ Meta veriler çevrimdışı · Vision isteğe bağlı | Açık | MCP (`memory_media`) · UI (`🖼️`) |
@@ -90,24 +91,30 @@ Her şey tek bir yerel SQLite veritabanında tutulur (`~/.crossmem/memory.db`, W
 
 ---
 
-## 🎯 `v1.7` Temel Özellikleri
+## 🎯 `v1.8` Temel Özellikleri
 
-### 1. Yerel Proje Varlıkları ve IDE'ler Arası Otomatik Bağlama
+### 1. Esnek Çoklu IDE Araması, IDE Bazlı Profiller ve Tak-Çalıştır Embedding / Rerank
+- **Arama Arayüzünde Kesin Kapsam ve Çoklu IDE Kombinasyonları:** **`Tüm sohbetler | Proje | Mevcut sohbet`** arasında anında filtreleyin, dilediğiniz IDE kombinasyonunu (**`AGY · Codex · Claude`**) seçin ve konuşmacıya (**`Tümü | Sen | YZ`**) ya da **`☑ Alt ajanlar`** seçeneğine göre daraltın.
+- **Narrow-First Ajan Becerisi (`SKILL.md`):** ajanlar otomatik olarak dardan genişe doğru arama yapar (`sessionUid` → `scope: "project"` + hedefli `sources` → `scope: "all"`), böylece ilgisiz sohbetlerden gelen gürültü önlenir.
+- **IDE Bazlı Arama Profilleri + Ortak PC Vektör İndeksi:** `BM25+`, `Grafik`, `YZ Vektörleri` ve `Rerank` seçeneklerini her IDE için bağımsız açıp kapatın (`profiles.agy | codex | claude`), tek tıkla **`Tüm IDE'lere uygula`** düğmesini kullanın ve makine genelinde tek bir fiziksel embedding indeksini paylaşın (süreçler arası kilitle sıfır yinelenen model veya RAM sıçraması).
+- **3 Embedding Sağlayıcısı ve 3 Rerank Motoru:** **`ONNX · CPU`** (`e5-small` / `EmbeddingGemma 300M`), **`Ollama · GPU`** (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`) veya **`Gemini API`** (`gemini-embedding-001`, 768d) seçin; ilk 12 sonucu **`Gemini Decision (~0.3s)`**, **%100 çevrimdışı `Ollama`** veya hızlı **`API LLM`** ile yeniden sıralayın (`5h/1w` CLI kotalarını asla tüketmez).
+
+### 2. Yerel Proje Varlıkları ve IDE'ler Arası Otomatik Bağlama
 - **AntiGravity** (`~/.gemini/config/projects/*.json` üzerinden `agy:<uuid>`) ve **Codex** (`.codex-global-state.json` üzerinden `codex:<uuid>`) kaynaklarından gerçek proje varlıklarını yerel ID ile okur.
 - **0 klasörlü projeleri**, **çok klasörlü projeleri** ve **aynı klasörü paylaşan farklı projeleri** destekler (aynı IDE içindeki iki ayrı projeyi asla birleştirmez).
 - Geçici Codex çalışma dizinlerini (`new-chat-*`, çıplak UUID'ler) gizler ve eski yol kopyalarını temiz yerel proje kayıtlarına indirger.
 - Eşleşen projeleri yalnızca **farklı IDE'ler arasında** (`AGY ↔ Codex ↔ Claude`) ortak klasör yolları veya Git remote üzerinden otomatik bağlar — ayrıca arayüzde manuel **Bağla / Bağlantıyı Kaldır** kontrolleri sunar.
 
-### 2. Sıkı Bağımsız İzolasyon, Sohbet Dalları ve «↗ Dalı birleştir»
+### 3. Sıkı Bağımsız İzolasyon, Sohbet Dalları ve «↗ Dalı birleştir»
 - **Projesiz sohbetler (`🔒 Bağımsız sohbet`)** varsayılan olarak konuşma bazında kesin biçimde izole edilir — sohbetler arası sıfır sızıntı. Herhangi bir bağımsız sohbeti gerçek veya özel 0 klasörlü bir projeye bağlayabilir (`manual_project_lock = 1`) ya da kayıpsız Handoff özetiyle taşıyabilirsiniz.
 - **Sohbet dalı** herhangi bir gerçek projenin içinde ortak belleği kirletmeden özel denemeler yapmanızı sağlar; hazır olduğunuzda **«↗ Dalı birleştir (N)»** düğmesine tıklayarak çakışmaları inceleyin ve her kart için işlem seçin (`Proje kartını değiştir`, `İkisini de tut`, `Proje kartını koru`, `Atla`) — tam revizyon geçmişi ve `supersedes` bağlantılarıyla birlikte.
 
-### 3. Yapışkan Üst Çubuklu ve 12 Dilli 1'e 1 Birleşik Arayüz
+### 4. Yapışkan Üst Çubuklu ve 12 Dilli 1'e 1 Birleşik Arayüz
 - Tek bir ortak arayüz motoru (`src/unified_ui.js`) **MCP App (Codex/Claude/Cursor)**, **AntiGravity Sidecar** ve **Yerel WebUI** yüzeylerini çalıştırır — AntiGravity Features ile 1'e 1 uyumludur.
 - Yapışkan üst çubuk kaydırma sırasında hiç kaybolmaz (`🔍 Ara · 📝 Bellek · ✂️ /compact · 🖼️ Medya · ⚙️ Menü (Ara / Modeller / IDE’ler / Bilgi) · ✨ · 12 dil`).
 - Her Chronicle ve CLI seçeneğinde ne işe yaradığını, kota etkisini ve gereksinimlerini açıklayan üzerine gelme/odak **`?` ipucu** bulunur.
 
-### 4. Esnek Yapay Zekâ Motorları, Canlı CLI Keşfi ve SSE Heartbeat
+### 5. Esnek Yapay Zekâ Motorları, Canlı CLI Keşfi ve SSE Heartbeat
 - **Ücretsiz Google Gemini API (`%0` IDE kotası):** çoklu anahtar havuzu, Pacific Time tabanlı RPD/RPM takibi, `:streamGenerateContent?alt=sse` canlı heartbeat akışı, `408/503` için otomatik model bekleme süresi ve 0 çıkış token'lı `gemini-decision-1` radarı.
 - **OpenAI uyumlu / Ollama / Anthropic:** OpenRouter, NVIDIA NIM, DeepSeek, yerel Ollama / LM Studio, Claude API.
 - **Abonelik CLI'ları (`agy`, `codex`, `claude`, `gemini`):** canlı dinamik model keşfi + sıcak aracı havuzu + **Kombo Tandem** (ücretsiz Gemini Decision radarı + yalnızca kritik turlarda güçlü CLI/API).
@@ -177,7 +184,7 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Telemetri yok, bulut veritabanı yok:** her şey `~/.crossmem/` içinde kalır (API anahtarları `0600` izinli `providers.json` dosyasında tutulur, asla dışarı yansıtılmaz).
 - **Yerleşik gizli bilgi maskeleyici:** `AIza...`, `sk-...`, `ghp_...`, URL kimlik bilgilerini, özel anahtarları ve dev `base64` yüklerini maskeler.
 - **Sıfır kod çalıştırma ilkeli:** `eval`, `new Function`, `node:vm` veya `shell: true` kullanılmaz.
-- **Çapraz platform doğrulamalı:** **Linux, Windows ve macOS** (Node 22 ve 24) üzerinde `38+` otomatik birim testi + başsız Chromium UI E2E testleri.
+- **Çapraz platform doğrulamalı:** **Linux, Windows ve macOS** (Node 22 ve 24) üzerinde `55+` otomatik birim testi + başsız Chromium UI E2E testleri + kaynak sızıntısı denetimi.
 
 ---
 

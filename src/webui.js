@@ -1158,5 +1158,28 @@ export async function startWebUiServer(opts = {}) {
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;
-  return { server, db, dbPath, host, port: actualPort, url };
+  let closingPromise = null;
+  const close = () => {
+    if (closingPromise) return closingPromise;
+    closingPromise = new Promise((resolve) => {
+      if (startedBroker) {
+        try { stopHotCliBroker(); } catch {}
+      }
+      try { server.closeIdleConnections?.(); } catch {}
+      try { server.closeAllConnections?.(); } catch {}
+      const timer = setTimeout(() => resolve(), 1500);
+      timer.unref?.();
+      try {
+        server.close(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      } catch {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    return closingPromise;
+  };
+  return { server, db, dbPath, host, port: actualPort, url, close };
 }
