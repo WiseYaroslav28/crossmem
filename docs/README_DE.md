@@ -41,10 +41,13 @@
 *(Live gerendert auf sauberen synthetischen Demo-Workspaces — null persönliche Daten.)*
 
 ### Fixierte Kopfzeile + Projektspeicher, native Projekte & Chat-Branches (in Codex)
-![CrossMem v1.7 Einheitliche Oberfläche](../assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 Einheitliche Oberfläche](../assets/previews/de/unified.webp)
+
+### Flexible Multi-IDE-Suche (`Alle / Projekt / Aktueller Chat` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (de)](../assets/previews/de/search.webp)
 
 ### Modell-Hub, Live-CLI-Erkennung, Gemini-API-Pool & ausführliche `?`-Tooltips
-![CrossMem v1.7 Modelle & CLI-Tooltips](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/de/search-settings.webp" alt="CrossMem v1.8 Search Settings (de)" /></td><td width="50%"><img src="../assets/previews/de/models.webp" alt="CrossMem v1.7 Modelle & CLI-Tooltips" /></td></tr></table>
 
 ---
 

@@ -41,10 +41,13 @@
 *(基于干净的合成演示工作区实时渲染 — 零个人数据。)*
 
 ### 吸顶顶栏 + 项目记忆、原生项目与对话分支（Codex 内部）
-![CrossMem v1.7 统一界面](../assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 统一界面](../assets/previews/zh-CN/unified.webp)
+
+### 灵活跨 IDE 搜索（`全部 / 当前项目 / 当前对话` + `AGY · Codex · Claude`）
+![CrossMem v1.8 Search (zh-CN)](../assets/previews/zh-CN/search.webp)
 
 ### 模型中心、实时 CLI 发现、Gemini API 密钥池与详细 `?` 提示
-![CrossMem v1.7 模型与 CLI 提示](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/zh-CN/search-settings.webp" alt="CrossMem v1.8 Search Settings (zh-CN)" /></td><td width="50%"><img src="../assets/previews/zh-CN/models.webp" alt="CrossMem v1.7 模型与 CLI 提示" /></td></tr></table>
 
 ---
 

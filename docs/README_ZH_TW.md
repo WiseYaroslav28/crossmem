@@ -41,10 +41,13 @@
 *(於乾淨的合成示範工作區即時算繪 — 零個人資料。)*
 
 ### 置頂導覽列 + 專案記憶、原生專案與對話分支（Codex 內部）
-![CrossMem v1.7 統一介面](../assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 統一介面](../assets/previews/zh-TW/unified.webp)
+
+### 靈活跨 IDE 搜尋（`全部 / 目前專案 / 目前對話` + `AGY · Codex · Claude`）
+![CrossMem v1.8 Search (zh-TW)](../assets/previews/zh-TW/search.webp)
 
 ### 模型中心、即時 CLI 探索、Gemini API 金鑰池與詳細 `?` 提示
-![CrossMem v1.7 模型與 CLI 提示](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/zh-TW/search-settings.webp" alt="CrossMem v1.8 Search Settings (zh-TW)" /></td><td width="50%"><img src="../assets/previews/zh-TW/models.webp" alt="CrossMem v1.7 模型與 CLI 提示" /></td></tr></table>
 
 ---
 

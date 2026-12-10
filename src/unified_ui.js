@@ -2597,51 +2597,55 @@
           inp,
           el('button', { type: 'button', class: 'cm-btn primary', text: t('find'), onclick: () => void runSearch() }),
         ),
+      );
+      if (state.searchScope !== 'media') {
         // Row 1: Narrow-First scope (All | Project | Current chat) + Role (All | You | AI) + Subagents
-        state.searchScope !== 'media'
-          ? el('div', { class: 'cm-nav-row', 'data-search-filters': 'scope' },
-              el('div', { class: 'cm-pills' }, ...areaTabs.map(([ar, lbl, dis]) => el('button', {
+        panel.append(
+          el('div', { class: 'cm-nav-row', 'data-search-filters': 'scope' },
+            el('div', { class: 'cm-pills' }, ...areaTabs.map(([ar, lbl, dis]) => el('button', {
+              type: 'button',
+              class: 'cm-pill' + (state.searchArea === ar ? ' on' : ''),
+              'data-search-area': ar,
+              disabled: dis ? 'disabled' : null,
+              text: lbl,
+              onclick: () => {
+                if (dis) return;
+                state.searchArea = ar;
+                if (state.searchQuery.trim()) void runSearch();
+                else render();
+              },
+            }))),
+            el('div', { class: 'cm-row', style: 'gap:6px;' },
+              el('div', { class: 'cm-pills' }, ...roleTabs.map(([rk, lbl]) => el('button', {
                 type: 'button',
-                class: 'cm-pill' + (state.searchArea === ar ? ' on' : ''),
-                'data-search-area': ar,
-                disabled: dis ? 'disabled' : null,
+                class: 'cm-pill' + (state.searchRole === rk ? ' on' : ''),
+                'data-search-role': rk,
                 text: lbl,
                 onclick: () => {
-                  if (dis) return;
-                  state.searchArea = ar;
+                  state.searchRole = rk;
                   if (state.searchQuery.trim()) void runSearch();
                   else render();
                 },
               }))),
-              el('div', { class: 'cm-row', style: 'gap:6px;' },
-                el('div', { class: 'cm-pills' }, ...roleTabs.map(([rk, lbl]) => el('button', {
-                  type: 'button',
-                  class: 'cm-pill' + (state.searchRole === rk ? ' on' : ''),
-                  'data-search-role': rk,
-                  text: lbl,
-                  onclick: () => {
-                    state.searchRole = rk;
-                    if (state.searchQuery.trim()) void runSearch();
-                    else render();
-                  },
-                }))),
-                state.searchArea !== 'chat'
-                  ? el('label', { class: 'cm-chk', style: 'font-size:11px;' },
-                      el('input', {
-                        type: 'checkbox',
-                        checked: Boolean(state.searchSubagents),
-                        onchange: (e) => {
-                          state.searchSubagents = Boolean(e.target.checked);
-                          if (state.searchQuery.trim()) void runSearch();
-                          else render();
-                        },
-                      }),
-                      el('span', { text: t('searchSubagents') }),
-                    )
-                  : null,
-              ),
-            )
-          : null,
+              state.searchArea !== 'chat'
+                ? el('label', { class: 'cm-chk', style: 'font-size:11px;' },
+                    el('input', {
+                      type: 'checkbox',
+                      checked: Boolean(state.searchSubagents),
+                      onchange: (e) => {
+                        state.searchSubagents = Boolean(e.target.checked);
+                        if (state.searchQuery.trim()) void runSearch();
+                        else render();
+                      },
+                    }),
+                    el('span', { text: t('searchSubagents') }),
+                  )
+                : null,
+            ),
+          ),
+        );
+      }
+      panel.append(
         // Row 2: Content type (All | Chats | Memory | Media) + Multi-select IDE combination (AGY + Codex + Claude)
         el('div', { class: 'cm-nav-row' },
           el('div', { class: 'cm-pills' }, ...scopeTabs.map(([sc, lbl]) => el('button', {
@@ -3517,9 +3521,13 @@
               el('span', { class: 'cm-dot-sm' + dotCls }),
               el('span', { class: 'cm-muted', style: 'font-size:11.5px;', text: statusTxt }),
             ),
-            vecSt.busy
-              ? el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(4, pctBar)}%` }))
-              : null,
+          );
+          if (vecSt.busy) {
+            vecBox.append(
+              el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(4, pctBar)}%` })),
+            );
+          }
+          vecBox.append(
             el('div', { class: 'cm-row' },
               (embProv === 'gemini' && !hasGeminiKey)
                 ? el('button', {

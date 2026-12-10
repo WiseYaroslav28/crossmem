@@ -41,10 +41,13 @@
 *(Rendus en direct sur des espaces de démonstration synthétiques propres — zéro donnée personnelle.)*
 
 ### Barre supérieure fixe + Mémoire projet, projets natifs et branches de chat (dans Codex)
-![Interface unifiée CrossMem v1.7](../assets/preview-crossmem-unified-v17.png)
+![Interface unifiée CrossMem v1.7](../assets/previews/fr/unified.webp)
+
+### Recherche multi-IDE flexible (`Tous / Projet / Chat actuel` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (fr)](../assets/previews/fr/search.webp)
 
 ### Centre des modèles, découverte CLI en direct, pool Gemini API et infobulles riches `?`
-![Modèles et infobulles CrossMem v1.7](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/fr/search-settings.webp" alt="CrossMem v1.8 Search Settings (fr)" /></td><td width="50%"><img src="../assets/previews/fr/models.webp" alt="Modèles et infobulles CrossMem v1.7" /></td></tr></table>
 
 ---
 

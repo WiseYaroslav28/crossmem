@@ -41,10 +41,13 @@
 *(Усі скриншоти відрендерено наживо на чистих синтетичних демо-проєктах — 0 особистих даних.)*
 
 ### Липка верхня панель + Пам’ять проєкту, нативні проєкти та гілки чатів (усередині Codex)
-![Єдиний UI CrossMem v1.7](../assets/preview-crossmem-unified-v17.png)
+![Єдиний UI CrossMem v1.7](../assets/previews/uk/unified.webp)
+
+### Гнучкий крос-IDE пошук (`Усі / Проєкт / Поточний чат` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (uk)](../assets/previews/uk/search.webp)
 
 ### Центр моделей, живе виявлення CLI-моделей, пул ключів Gemini API та докладні підказки `?`
-![Моделі та підказки CrossMem v1.7](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/uk/search-settings.webp" alt="CrossMem v1.8 Search Settings (uk)" /></td><td width="50%"><img src="../assets/previews/uk/models.webp" alt="Моделі та підказки CrossMem v1.7" /></td></tr></table>
 
 ---
 

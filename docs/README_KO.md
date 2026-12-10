@@ -41,10 +41,13 @@
 *(깨끗한 합성 데모 워크스페이스에서 실시간 렌더링됨 — 개인정보 제로.)*
 
 ### 고정 상단 바 + 프로젝트 메모리, 네이티브 프로젝트 및 채팅 브랜치 (Codex 내부)
-![CrossMem v1.7 통합 UI](../assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 통합 UI](../assets/previews/ko/unified.webp)
+
+### 유연한 크로스-IDE 검색 (`전체 / 프로젝트 / 현재 채팅` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (ko)](../assets/previews/ko/search.webp)
 
 ### 모델 허브, 실시간 CLI 검색, Gemini API 풀 및 상세 `?` 툴팁
-![CrossMem v1.7 모델 및 CLI 툴팁](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/ko/search-settings.webp" alt="CrossMem v1.8 Search Settings (ko)" /></td><td width="50%"><img src="../assets/previews/ko/models.webp" alt="CrossMem v1.7 모델 및 CLI 툴팁" /></td></tr></table>
 
 ---
 

@@ -41,10 +41,13 @@
 *(クリーンな合成デモワークスペース上でライブレンダリング済み — 個人データゼロ。)*
 
 ### 固定トップバー + プロジェクトメモリ、ネイティブプロジェクト、チャットブランチ（Codex 内）
-![CrossMem v1.7 統一 UI](../assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 統一 UI](../assets/previews/ja/unified.webp)
+
+### 柔軟なクロス IDE 検索（`すべて / プロジェクト / 現在のチャット` + `AGY · Codex · Claude`）
+![CrossMem v1.8 Search (ja)](../assets/previews/ja/search.webp)
 
 ### モデルハブ、ライブ CLI 検出、Gemini API プール、詳細な `?` ツールチップ
-![CrossMem v1.7 モデルと CLI ツールチップ](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/ja/search-settings.webp" alt="CrossMem v1.8 Search Settings (ja)" /></td><td width="50%"><img src="../assets/previews/ja/models.webp" alt="CrossMem v1.7 モデルと CLI ツールチップ" /></td></tr></table>
 
 ---
 

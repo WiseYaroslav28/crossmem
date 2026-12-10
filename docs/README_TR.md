@@ -41,10 +41,13 @@
 *(Temiz sentetik demo çalışma alanlarında canlı olarak oluşturulmuştur — sıfır kişisel veri.)*
 
 ### Yapışkan Üst Çubuk + Proje Belleği, Yerel Projeler ve Sohbet Dalları (Codex İçinde)
-![CrossMem v1.7 Birleşik Arayüz](../assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 Birleşik Arayüz](../assets/previews/tr/unified.webp)
+
+### Esnek Çoklu-IDE Arama (`Tümü / Proje / Mevcut sohbet` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (tr)](../assets/previews/tr/search.webp)
 
 ### Modeller Merkezi, Canlı CLI Keşfi, Gemini API Havuzu ve Zengin `?` İpuçları
-![CrossMem v1.7 Modeller ve CLI İpuçları](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/tr/search-settings.webp" alt="CrossMem v1.8 Search Settings (tr)" /></td><td width="50%"><img src="../assets/previews/tr/models.webp" alt="CrossMem v1.7 Modeller ve CLI İpuçları" /></td></tr></table>
 
 ---
 

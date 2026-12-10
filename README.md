@@ -42,10 +42,13 @@
 *(Rendered live on clean synthetic demo workspaces — zero personal data.)*
 
 ### Sticky Topbar + Project Memory, Native Projects & Chat Branches (Inside Codex)
-![CrossMem v1.7 Unified UI](assets/preview-crossmem-unified-v17.png)
+![CrossMem v1.7 Unified UI](assets/previews/en/unified.webp)
+
+### Flexible Multi-IDE Search (`All / Project / Current` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (en)](assets/previews/en/search.webp)
 
 ### Models Hub, Live CLI Discovery, Gemini API Pool & Rich `?` Tooltips
-![CrossMem v1.7 Models & CLI Tooltips](assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="assets/previews/en/search-settings.webp" alt="CrossMem v1.8 Search Settings (en)" /></td><td width="50%"><img src="assets/previews/en/models.webp" alt="CrossMem v1.7 Models & CLI Tooltips" /></td></tr></table>
 
 ---
 

@@ -41,10 +41,13 @@
 *(Все скриншоты отрендерены в реальном Chromium на чистых демо-проектах — 0 личных данных.)*
 
 ### Липкая верхняя панель + Память проекта, нативные проекты и ветки чатов (внутри Codex)
-![Единый UI CrossMem v1.7](../assets/preview-crossmem-unified-v17.png)
+![Единый UI CrossMem v1.7](../assets/previews/ru/unified.webp)
+
+### Гибкий кросс-IDE поиск (`Все / Проект / Текущий чат` + `AGY · Codex · Claude`)
+![CrossMem v1.8 Search (ru)](../assets/previews/ru/search.webp)
 
 ### Центр моделей, живые CLI-подписки, ключи Gemini API и подробные подсказки `?`
-![Модели и подсказки CrossMem v1.7](../assets/preview-crossmem-models-v17.png)
+<table><tr><td width="50%"><img src="../assets/previews/ru/search-settings.webp" alt="CrossMem v1.8 Search Settings (ru)" /></td><td width="50%"><img src="../assets/previews/ru/models.webp" alt="Модели и подсказки CrossMem v1.7" /></td></tr></table>
 
 ---
 
