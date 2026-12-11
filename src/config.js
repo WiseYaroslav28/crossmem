@@ -831,6 +831,9 @@ export function discoverSourceLocations(cfg = loadConfig()) {
       configDir: claudeConfigDir,
       projectsDir: claudeProjectsDir,
       projectsExist: fs.existsSync(claudeProjectsDir),
+      codeMcpConfig: path.join(home, '.claude.json'),
+      settingsJson: path.join(claudeConfigDir, 'settings.json'),
+      codeInstalled: fs.existsSync(claudeConfigDir) || fs.existsSync(path.join(home, '.claude.json')),
       desktopConfigCandidates: claudeDesktopConfigCandidates,
       desktopConfig: claudeDesktopConfigCandidates.find((p) => fs.existsSync(p))
         || claudeDesktopConfigCandidates.find((p) => fs.existsSync(path.dirname(p)))

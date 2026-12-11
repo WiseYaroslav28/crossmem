@@ -83,6 +83,7 @@
     }
     .cm-chr {
       appearance: none;
+      position: relative;
       display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       height: 26px; padding: 0 9px 0 7px; border-radius: 9999px;
       border: 1px solid var(--cm-pill-bd);
@@ -99,6 +100,28 @@
     .cm-dossier .cm-nib { stroke: var(--cm-emerald); transition: stroke .15s; }
     .cm-chr.mode-rec .cm-dossier .cm-nib { stroke: #e2e8f0; }
     .cm-chr.mode-pause .cm-dossier .cm-nib { stroke: var(--cm-muted); }
+    .cm-chr.rec-sync .cm-dossier .cm-nib { stroke: var(--cm-amber); animation: cm-chr-pulse 1s ease-in-out infinite; }
+    .cm-chr.rec-pulse { animation: cm-chr-halo 1.8s ease-out 2; }
+    .cm-chr-busy-spin {
+      display: none;
+      position: absolute; top: -3px; right: -3px;
+      width: 13px; height: 13px; border-radius: 9999px;
+      background: #14161c; border: 1px solid rgba(251, 191, 36, 0.72);
+      color: var(--cm-amber);
+      align-items: center; justify-content: center;
+      pointer-events: none;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+    :host([data-theme="light"]) .cm-chr-busy-spin { background: #ffffff; }
+    .cm-chr.rec-sync .cm-chr-busy-spin { display: inline-flex; }
+    .cm-chr.rec-sync .cm-chr-busy-spin svg { animation: cm-chr-flip 1.6s ease-in-out infinite; }
+    @keyframes cm-chr-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+    @keyframes cm-chr-flip { 0%, 15% { transform: rotate(0deg); } 45%, 65% { transform: rotate(180deg); } 95%, 100% { transform: rotate(360deg); } }
+    @keyframes cm-chr-halo {
+      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.52); }
+      70% { box-shadow: 0 0 0 6px rgba(52, 211, 153, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+    }
 
     .cm-bm {
       appearance: none;
@@ -129,7 +152,7 @@
     .cm-ctx:hover { border-color: rgba(255,255,255,0.28); color: var(--cm-fg); }
     .cm-ctx[aria-pressed="true"] { border-color: var(--cm-emerald-bd); background: var(--cm-emerald-bg); }
     .cm-ctx-track {
-      display: block; width: 32px; height: 5px; border-radius: 9999px;
+      display: block; width: 24px; height: 5px; border-radius: 9999px;
       background: rgba(148, 163, 184, 0.24); overflow: hidden; flex-shrink: 0;
     }
     .cm-ctx-fill {
@@ -172,21 +195,27 @@
 
     .cm-info {
       appearance: none;
-      display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5px;
-      width: 24px; height: 26px; padding: 0; border-radius: 9999px;
-      border: 1px solid transparent; background: transparent;
-      cursor: pointer; flex-shrink: 0; transition: background .14s, border-color .14s;
+      position: relative;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 26px; height: 26px; padding: 0; border-radius: 9999px;
+      border: 1px solid var(--cm-pill-bd); background: var(--cm-pill-bg);
+      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
+      transition: background .14s, border-color .14s, color .14s;
     }
-    .cm-info:hover { background: var(--cm-pill-hover); }
-    .cm-info[aria-pressed="true"] { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); }
-    .cm-idot { width: 2.5px; height: 2.5px; border-radius: 9999px; background: var(--cm-info-fg); }
-    .cm-istem { width: 2px; height: 7px; border-radius: 9999px; background: var(--cm-info-fg); }
-    .cm-info[aria-pressed="true"] .cm-idot,
-    .cm-info[aria-pressed="true"] .cm-istem { background: var(--cm-emerald); }
-    .cm-info.has-upd .cm-idot {
-      width: 5px; height: 5px; background: var(--cm-amber);
-      box-shadow: 0 0 7px rgba(251, 191, 36, 0.85);
+    .cm-info:hover { background: var(--cm-pill-hover); border-color: rgba(255,255,255,0.26); }
+    .cm-info[aria-pressed="true"] {
+      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
     }
+    .cm-info.has-upd { border-color: rgba(251, 191, 36, 0.48); }
+    .cm-idot {
+      display: none;
+      position: absolute; top: 2.5px; right: 2.5px;
+      width: 6px; height: 6px; border-radius: 9999px;
+      background: var(--cm-amber);
+      box-shadow: 0 0 6px rgba(251, 191, 36, 0.9);
+      pointer-events: none;
+    }
+    .cm-info.has-upd .cm-idot { display: block; }
 
     .cm-lang {
       display: inline-flex; align-items: center; gap: 1px;
@@ -471,6 +500,54 @@
       color: #b45309;
     }
     .cm-cst-btn.star:hover { background: rgba(251, 191, 36, 0.24); }
+    .cm-ctx-alert-toast {
+      position: fixed;
+      top: 44px;
+      right: 18px;
+      pointer-events: auto !important;
+      z-index: 2147483630;
+      width: min(334px, calc(100vw - 28px));
+      padding: 12px 13px;
+      border-radius: 13px;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(17, 19, 25, 0.96);
+      color: #e4e4e7;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    :host([data-theme="light"]) .cm-ctx-alert-toast {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(220, 38, 38, 0.35);
+      box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
+    }
+    .cm-ctx-alert-toast.open { display: flex; }
+    .cm-ctx-alert-dot {
+      display: inline-block;
+      width: 8px; height: 8px; border-radius: 9999px;
+      background: #f87171; flex-shrink: 0;
+    }
+    .cm-ctx-alert-bar {
+      width: 100%; height: 6px; border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.22); overflow: hidden;
+    }
+    .cm-ctx-alert-fill {
+      height: 100%; border-radius: 9999px; background: #f87171;
+      transition: width .25s ease;
+    }
+    .cm-cst-btn.primary {
+      border-color: rgba(52, 211, 153, 0.48);
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+    }
+    :host([data-theme="light"]) .cm-cst-btn.primary {
+      background: rgba(16, 185, 129, 0.14);
+      color: #047857;
+    }
+    .cm-cst-btn.primary:hover { background: rgba(16, 185, 129, 0.28); }
   `;
 
   // 1-in-1 AntiGravity Features bottom-composer 5h/1w Quota HUD (mounts next to Codex's model selector!)
@@ -542,7 +619,7 @@
       flex-direction: column;
       justify-content: center;
       gap: 1px;
-      width: 38px;
+      width: 26px;
       height: 7px;
       flex-shrink: 0;
     }
@@ -739,6 +816,37 @@
       const p = document.createElementNS(ns, 'path');
       p.setAttribute('d', 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z');
       svg.append(p);
+    } else if (kind === 'sliders') {
+      svg.setAttribute('width', '13.5');
+      svg.setAttribute('height', '13.5');
+      const segs = [
+        ['4', '8.5', '7.1', '8.5'],
+        ['11.9', '8.5', '20', '8.5'],
+        ['4', '15.5', '12.1', '15.5'],
+        ['16.9', '15.5', '20', '15.5'],
+      ];
+      for (const [x1, y1, x2, y2] of segs) {
+        const l = document.createElementNS(ns, 'line');
+        l.setAttribute('x1', x1); l.setAttribute('y1', y1);
+        l.setAttribute('x2', x2); l.setAttribute('y2', y2);
+        svg.append(l);
+      }
+      const c1 = document.createElementNS(ns, 'circle');
+      c1.setAttribute('cx', '9.5'); c1.setAttribute('cy', '8.5'); c1.setAttribute('r', '2.4');
+      const c2 = document.createElementNS(ns, 'circle');
+      c2.setAttribute('cx', '14.5'); c2.setAttribute('cy', '15.5'); c2.setAttribute('r', '2.4');
+      svg.append(c1, c2);
+    } else if (kind === 'hourglass') {
+      svg.setAttribute('width', '9.5');
+      svg.setAttribute('height', '9.5');
+      svg.setAttribute('stroke-width', '2.4');
+      const p1 = document.createElementNS(ns, 'path');
+      p1.setAttribute('d', 'M5 22h14M5 2h14');
+      const p2 = document.createElementNS(ns, 'path');
+      p2.setAttribute('d', 'M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22');
+      const p3 = document.createElementNS(ns, 'path');
+      p3.setAttribute('d', 'M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2');
+      svg.append(p1, p2, p3);
     }
     return svg;
   }
@@ -1125,6 +1233,11 @@
     let liveQuota = null;
     let chatSwitching = false;
     let chatSwitchSafetyTimer = null;
+    const dismissedCtxAlerts = new Set();
+    let activeCtxAlertKey = '';
+    let lastHookInjectSeenTs = 0;
+    let chrPulseActive = false;
+    let chrPulseTimer = null;
     let lastSnap = {
       view: 'chronicle',
       lang: 'en',
@@ -1174,7 +1287,11 @@
     btnChr.setAttribute('data-cm-btn', 'chronicle');
     const chrCountEl = document.createElement('span');
     chrCountEl.textContent = '0';
-    btnChr.append(createSvg('dossier'), chrCountEl);
+    const chrBusySpin = document.createElement('span');
+    chrBusySpin.className = 'cm-chr-busy-spin';
+    chrBusySpin.setAttribute('aria-hidden', 'true');
+    chrBusySpin.appendChild(createSvg('hourglass'));
+    btnChr.append(createSvg('dossier'), chrCountEl, chrBusySpin);
 
     const btnBm = document.createElement('button');
     btnBm.type = 'button';
@@ -1204,9 +1321,8 @@
     btnInfo.setAttribute('data-cm-btn', 'settings');
     const idot = document.createElement('span');
     idot.className = 'cm-idot';
-    const istem = document.createElement('span');
-    istem.className = 'cm-istem';
-    btnInfo.append(idot, istem);
+    idot.setAttribute('aria-hidden', 'true');
+    btnInfo.append(createSvg('sliders'), idot);
 
     const langBox = document.createElement('div');
     langBox.className = 'cm-lang';
@@ -1333,7 +1449,44 @@
     cstActions.append(cstStarBtn, cstAlreadyBtn);
     starToastEl.append(cstHead, cstBody, cstActions);
 
-    popShadow.append(popShellStyle, popCard, subPop, langPop, bmInlineEditor, starToastEl);
+    // 1-in-1 AntiGravity Context Auto-Alert Toast (fires when chat context hits user's ctxAlertThreshold)
+    const ctxAlertEl = document.createElement('div');
+    ctxAlertEl.className = 'cm-ctx-alert-toast';
+    ctxAlertEl.setAttribute('role', 'alert');
+    ctxAlertEl.setAttribute('data-cm-ctx-alert-toast', '1');
+    const caHead = document.createElement('div');
+    caHead.className = 'cm-cst-head';
+    const caTitle = document.createElement('span');
+    caTitle.className = 'cm-cst-title';
+    const caDot = document.createElement('span');
+    caDot.className = 'cm-ctx-alert-dot';
+    const caTitleTxt = document.createElement('span');
+    caTitle.append(caDot, caTitleTxt);
+    const caX = document.createElement('button');
+    caX.type = 'button';
+    caX.className = 'cm-cst-x';
+    caX.setAttribute('aria-label', 'Close');
+    caX.textContent = '✕';
+    caHead.append(caTitle, caX);
+    const caBar = document.createElement('div');
+    caBar.className = 'cm-ctx-alert-bar';
+    const caFill = document.createElement('div');
+    caFill.className = 'cm-ctx-alert-fill';
+    caBar.appendChild(caFill);
+    const caBody = document.createElement('div');
+    caBody.className = 'cm-cst-body';
+    const caActions = document.createElement('div');
+    caActions.className = 'cm-cst-actions';
+    const caCompactBtn = document.createElement('button');
+    caCompactBtn.type = 'button';
+    caCompactBtn.className = 'cm-cst-btn primary';
+    const caDismissBtn = document.createElement('button');
+    caDismissBtn.type = 'button';
+    caDismissBtn.className = 'cm-cst-btn';
+    caActions.append(caCompactBtn, caDismissBtn);
+    ctxAlertEl.append(caHead, caBar, caBody, caActions);
+
+    popShadow.append(popShellStyle, popCard, subPop, langPop, bmInlineEditor, starToastEl, ctxAlertEl);
 
     function syncTheme() {
       const th = detectCodexTheme();
@@ -1481,8 +1634,11 @@
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
           chrCountEl.textContent = '…';
         } else {
-          btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '');
-          btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}`;
+          const isBusy = Boolean(s.chronicleBusy);
+          const pulseNow = Boolean(chrPulseActive);
+          btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '') + (isBusy ? ' rec-sync' : '') + (pulseNow ? ' rec-pulse' : '');
+          const busyNote = isBusy ? (isRu ? ' · идёт разбор…' : ' · analyzing…') : '';
+          btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}${busyNote}`;
           btnChr.setAttribute('aria-label', btnChr.title);
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
           chrCountEl.textContent = String(s.focusCount || 0);
@@ -1497,7 +1653,9 @@
         bmCountEl.style.display = bmCnt > 0 ? 'inline' : 'none';
 
         const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
-        const lvl = pct >= 82 ? ' lvl-crit' : (pct >= 65 ? ' lvl-warn' : '');
+        const thresh = Math.max(50, Math.min(95, Number(up.ctxAlertThreshold || 80)));
+        const warnAt = Math.max(45, thresh - 15);
+        const lvl = pct >= thresh ? ' lvl-crit' : (pct >= warnAt ? ' lvl-warn' : '');
         btnCtx.className = 'cm-ctx' + lvl;
         btnCtx.title = s.ctxTooltip || `Context: ${pct}%`;
         btnCtx.setAttribute('aria-label', btnCtx.title);
@@ -1882,6 +2040,64 @@
       },
     };
 
+    const fmtTok = (n) => {
+      const v = Number(n || 0);
+      if (v >= 100000) return `${Math.round(v / 1000)}k`;
+      if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+      return String(Math.round(v));
+    };
+
+    const syncCtxAlertToast = () => {
+      const s = lastSnap || {};
+      const up = s.uiPrefs || {};
+      const mod = s.modules || {};
+      const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
+      const thresh = Math.max(50, Math.min(95, Number(up.ctxAlertThreshold || 80)));
+      const isSwitching = chatSwitching || Boolean(s.switchingChat);
+      const shouldShow = (
+        up.ctxEnabled !== false
+        && up.ctxAutoAlert !== false
+        && mod.smartCompactEnabled !== false
+        && !isSwitching
+        && !s.isNewEmptyChat
+        && !popoverOpen
+        && pct >= thresh
+      );
+      if (!shouldShow) {
+        ctxAlertEl.classList.remove('open');
+        return;
+      }
+      const key = `${s.sessionUid || 'chat'}:${thresh}:${Math.floor(pct / 10)}`;
+      if (dismissedCtxAlerts.has(key)) {
+        ctxAlertEl.classList.remove('open');
+        return;
+      }
+      activeCtxAlertKey = key;
+      const lbl = s.labels || {};
+      const color = pct >= Math.min(95, thresh + 8) ? '#f87171' : '#fbbf24';
+      caDot.style.background = color;
+      caFill.style.background = color;
+      caFill.style.width = `${pct}%`;
+      caTitleTxt.textContent = String(lbl.ctxAlertTitle || 'Chat context at {pct}%').replace(/\{pct\}/g, String(pct));
+      caBody.textContent = String(lbl.ctxAlertBody || '{used} / {limit} tokens used. Run Smart /compact to keep replies sharp.')
+        .replace(/\{used\}/g, fmtTok(s.ctxTokensUsed))
+        .replace(/\{limit\}/g, fmtTok(s.ctxLimit || 258400));
+      caCompactBtn.textContent = `✂ ${lbl.ctxAlertCompact || 'Smart /compact'}`;
+      caDismissBtn.textContent = lbl.ctxAlertDismiss || 'Later';
+      ctxAlertEl.classList.add('open');
+    };
+    const dismissCtxAlert = () => {
+      if (activeCtxAlertKey) dismissedCtxAlerts.add(activeCtxAlertKey);
+      ctxAlertEl.classList.remove('open');
+    };
+    caX.addEventListener('click', (e) => { e.stopPropagation(); dismissCtxAlert(); });
+    caDismissBtn.addEventListener('click', (e) => { e.stopPropagation(); dismissCtxAlert(); });
+    caCompactBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissCtxAlert();
+      openOrToggleView('compact', btnCtx);
+    });
+
     const syncStarToast = () => {
       const due = Boolean(lastSnap?.starPromptDue);
       if (!due) {
@@ -1909,12 +2125,24 @@
       onClose: closePopover,
       onStateSync: (snap) => {
         lastSnap = snap;
+        const hookTs = Number(snap?.lastHookInjectionTs || 0);
+        if (hookTs > 0 && lastHookInjectSeenTs > 0 && hookTs > lastHookInjectSeenTs) {
+          chrPulseActive = true;
+          if (chrPulseTimer) clearTimeout(chrPulseTimer);
+          chrPulseTimer = setTimeout(() => {
+            chrPulseActive = false;
+            chrPulseTimer = null;
+            updateHeaderButtons();
+          }, 3600);
+        }
+        if (hookTs > 0) lastHookInjectSeenTs = hookTs;
         if (snap && snap.switchingChat === false && chatSwitching) {
           chatSwitching = false;
           if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
         }
         updateHeaderButtons();
         syncStarToast();
+        syncCtxAlertToast();
       },
     });
 
@@ -2090,11 +2318,27 @@
           btn.appendChild(nt);
         }
 
-        // Position cleanly at the top-right edge of the message inside the clipped scroller viewport
-        const relTop = Math.max(6, Math.min(vp.height - 30, Math.round(r.top - vp.top + 6)));
-        const relRight = Math.max(10, Math.round(vp.right - r.right + 6));
-        btn.style.top = `${relTop}px`;
-        btn.style.right = `${relRight}px`;
+        // 1-in-1 AntiGravity smart placement (NEVER overlaps message text!):
+        // - Wide right gutter (>= btnW + 14px): sits cleanly outside the message in the right margin
+        // - Narrow Codex window / full-width block: tucks cleanly right BELOW the message in the action bar row
+        const estBtnW = (bm && bm.note) ? Math.min(168, 34 + bm.note.length * 6.5) : 28;
+        const estBtnH = 24;
+        const rightGutter = vp.right - r.right;
+        if (rightGutter >= estBtnW + 14) {
+          const relLeft = Math.max(6, Math.min(Math.round(r.right - vp.left + 8), Math.round(vp.width - estBtnW - 10)));
+          const relTop = r.height <= estBtnH + 14
+            ? Math.max(4, Math.min(vp.height - estBtnH - 4, Math.round((r.top + r.bottom) / 2 - estBtnH / 2 - vp.top)))
+            : Math.max(6, Math.min(vp.height - estBtnH - 6, Math.round(r.top - vp.top + 6)));
+          btn.style.left = `${relLeft}px`;
+          btn.style.top = `${relTop}px`;
+        } else {
+          // Narrow layout: sit neatly below the message (aligned with Copy / feedback action row)
+          const relRight = Math.max(10, Math.round(vp.right - r.right));
+          const belowTop = Math.round(r.bottom - vp.top + 3);
+          const relTop = Math.max(6, Math.min(vp.height - estBtnH - 4, belowTop));
+          btn.style.right = `${relRight}px`;
+          btn.style.top = `${relTop}px`;
+        }
 
         btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
@@ -2128,17 +2372,30 @@
       bmSyncRaf = requestAnimationFrame(renderInlineBmStageNow);
     }
 
+    let bmHoverHideTimer = null;
     const onChatMouseMove = (e) => {
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      if (path.includes(bmStageHost)) return; // keep hover active while moving cursor onto the [🔖] badge!
+      if (path.includes(bmStageHost)) {
+        if (bmHoverHideTimer) { clearTimeout(bmHoverHideTimer); bmHoverHideTimer = null; }
+        return; // keep hover active while moving cursor onto the [🔖] badge!
+      }
       const tgt = e.target;
       const msgEl = tgt && typeof tgt.closest === 'function'
         ? (tgt.closest('[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]')
           || tgt.closest('[data-final-response="true"]'))
         : null;
-      if (msgEl !== hoveredMsgEl) {
-        hoveredMsgEl = msgEl || null;
-        scheduleInlineBmSync();
+      if (msgEl) {
+        if (bmHoverHideTimer) { clearTimeout(bmHoverHideTimer); bmHoverHideTimer = null; }
+        if (msgEl !== hoveredMsgEl) {
+          hoveredMsgEl = msgEl;
+          scheduleInlineBmSync();
+        }
+      } else if (hoveredMsgEl && !bmHoverHideTimer) {
+        bmHoverHideTimer = setTimeout(() => {
+          bmHoverHideTimer = null;
+          hoveredMsgEl = null;
+          scheduleInlineBmSync();
+        }, 260);
       }
     };
     document.addEventListener('mousemove', onChatMouseMove, { passive: true });
@@ -2374,9 +2631,11 @@
     const cleanup = () => {
       clearTimeout(initTimer);
       if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
+      if (chrPulseTimer) { clearTimeout(chrPulseTimer); chrPulseTimer = null; }
       clearInterval(routeTimer);
       clearInterval(quotaPollTimer);
       if (bmSyncRaf) cancelAnimationFrame(bmSyncRaf);
+      if (bmHoverHideTimer) { clearTimeout(bmHoverHideTimer); bmHoverHideTimer = null; }
       if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }
       try { mutObs?.disconnect(); } catch {}
       document.removeEventListener('mousemove', onChatMouseMove);

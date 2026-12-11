@@ -16,7 +16,7 @@ import { indexAllSources } from '../src/parsers/index.js';
 import { lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
 import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
-import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension } from '../src/setup.js';
+import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
 import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar } from '../src/codex_launcher.js';
 import {
   DEFAULT_CORE_DAEMON_PORT,
@@ -98,6 +98,7 @@ Usage:
   crossmem import-keys --from <path/to/byok-secrets.json> [--dry-run]
   crossmem status                  Show DB stats, detected Desktop apps & provider status
   crossmem setup [--dry-run] [--npx] [--targets antigravity,codex,claude] [--codexpp]
+  crossmem uninstall [--target <codex|claude|antigravity> | --all] [--dry-run]   Cleanly remove CrossMem from one IDE or all IDEs
   crossmem hook --event <UserPromptSubmit|Stop>   Lightweight non-blocking IDE hook router
 `);
     return;
@@ -119,6 +120,16 @@ Usage:
           ...configureDesktopApps({ dryRun, useNpx, targets: appTargets, binScript: path.resolve(__filename) }),
           ...(wantCodexPp ? { codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) } : {}),
         };
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === 'uninstall') {
+    const dryRun = hasFlag('--dry-run');
+    const wantAll = hasFlag('--all');
+    const rawTarget = getFlag('--target') || getFlag('--targets') || '';
+    const targets = wantAll ? ['antigravity', 'codex', 'claude'] : (rawTarget ? rawTarget.split(',').map((s) => s.trim()).filter(Boolean) : []);
+    const res = uninstallCrossmemIntegrations({ dryRun, targets });
     console.log(JSON.stringify(res, null, 2));
     return;
   }
@@ -893,7 +904,15 @@ Usage:
             policySig: String(sc.policySig || ''),
             deltaMode: false,
           });
-          emitAgyInject(sc.rendered);
+          const isClaudeHook = hasFlag('--claude') || Boolean(payload.hook_event_name) || payload.source === 'claude' || (sessionUid && sessionUid.startsWith('claude:'));
+          if (isClaudeHook) {
+            console.log(JSON.stringify({
+              hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sc.rendered },
+              additionalContext: sc.rendered,
+            }));
+          } else {
+            emitAgyInject(sc.rendered);
+          }
         } else {
           console.log('{}');
         }
@@ -1170,7 +1189,10 @@ Usage:
         });
 
         if (event === 'UserPromptSubmit') {
-          console.log(JSON.stringify({ additionalContext: outRendered }));
+          console.log(JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: outRendered },
+            additionalContext: outRendered,
+          }));
         } else {
           emitAgyInject(outRendered);
         }

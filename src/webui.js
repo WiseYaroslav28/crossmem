@@ -59,11 +59,13 @@ import {
 } from './vectors.js';
 import {
   configureAntigravityRadarHook,
+  configureClaudeCodeHooks,
   configureDesktopApps,
   detectDesktopApps,
   getAntigravityRadarHookStatus,
   getLastHookContextSnapshot,
   getLastHookInjectionState,
+  isAnyCrystallizerLockActive,
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
@@ -493,6 +495,7 @@ export function createWebUiServer(opts = {}) {
           vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
           desktopApps: detectDesktopApps(cfg),
           hookStatus: getAntigravityRadarHookStatus(),
+          chronicleBusy: isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
           recentSessions,
           projects: listCleanProjects(db, { includeUnassigned: false, activeProjectKey: activeSession?.projectKey || '', limit: 80 }),
@@ -1028,6 +1031,12 @@ export function createWebUiServer(opts = {}) {
               { recordEnabled: saved?.chronicle?.recordEnabled !== false }
             );
           } catch {}
+          try {
+            configureClaudeCodeHooks(
+              String(saved?.chronicle?.injectMode || 'on_demand'),
+              { recordEnabled: saved?.chronicle?.recordEnabled !== false }
+            );
+          } catch {}
         }
         let customProvider = getCustomProviderSettings(saved);
         if (body.customProvider && typeof body.customProvider === 'object') {
@@ -1160,6 +1169,11 @@ export function createWebUiServer(opts = {}) {
         if (r?.ok && r.appliedSections?.includes('chronicle')) {
           try {
             configureAntigravityRadarHook(r.config?.chronicle?.injectMode || 'on_demand', {
+              recordEnabled: r.config?.chronicle?.recordEnabled !== false,
+            });
+          } catch {}
+          try {
+            configureClaudeCodeHooks(r.config?.chronicle?.injectMode || 'on_demand', {
               recordEnabled: r.config?.chronicle?.recordEnabled !== false,
             });
           } catch {}

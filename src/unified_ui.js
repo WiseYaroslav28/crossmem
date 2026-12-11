@@ -136,6 +136,7 @@
     /* 2) Project Memory dossier capsule [📝 9] */
     .cm-agy-chr-btn {
       appearance: none;
+      position: relative;
       display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       height: 28px; padding: 0 10px 0 8px; border-radius: 9999px;
       border: 1px solid rgba(255, 255, 255, 0.12);
@@ -157,6 +158,18 @@
     .cm-dossier-svg .cm-nib { stroke: var(--cm-emerald); transition: stroke .15s; }
     .cm-agy-chr-btn.mode-rec .cm-dossier-svg .cm-nib { stroke: #e2e8f0; }
     .cm-agy-chr-btn.mode-pause .cm-dossier-svg .cm-nib { stroke: var(--cm-muted); }
+    .cm-agy-chr-btn.rec-sync .cm-dossier-svg .cm-nib { stroke: var(--cm-amber); }
+    .cm-chr-busy-spin {
+      display: none;
+      position: absolute; top: -3px; right: -3px;
+      width: 13px; height: 13px; border-radius: 9999px;
+      background: var(--cm-bg, #14161c); border: 1px solid rgba(251, 191, 36, 0.72);
+      color: var(--cm-amber); align-items: center; justify-content: center;
+      pointer-events: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+    .cm-agy-chr-btn.rec-sync .cm-chr-busy-spin { display: inline-flex; }
+    .cm-agy-chr-btn.rec-sync .cm-chr-busy-spin svg { animation: cm-chr-flip 1.6s ease-in-out infinite; }
+    @keyframes cm-chr-flip { 0%, 15% { transform: rotate(0deg); } 45%, 65% { transform: rotate(180deg); } 95%, 100% { transform: rotate(360deg); } }
 
     /* 3) Context window live capsule [▓▓▓ 84%] */
     .cm-ctx-mini-bar {
@@ -177,7 +190,7 @@
     .cm-ctx-mini-bar:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
     .cm-ctx-mini-track {
       display: block;
-      width: 34px; height: 5px; border-radius: 9999px;
+      width: 24px; height: 5px; border-radius: 9999px;
       background: rgba(148, 163, 184, 0.22); overflow: hidden; flex-shrink: 0;
     }
     .cm-ctx-mini-fill {
@@ -200,32 +213,36 @@
       50% { box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.28); }
     }
 
-    /* 4) Minimalist AntiGravity 'i' Settings button */
+    /* 4) Settings Sliders button (2-line Control Center style, 1-in-1 with AntiGravity & Codex) */
     .cm-ver-btn {
       appearance: none;
-      display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5px;
-      width: 26px; height: 28px; padding: 0; border-radius: 9999px;
-      border: 1px solid transparent; background: transparent;
-      cursor: pointer; flex-shrink: 0;
-      transition: background .14s, border-color .14s;
+      position: relative;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px; padding: 0; border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #d4d4d8; cursor: pointer; flex-shrink: 0;
+      transition: background .14s, border-color .14s, color .14s;
     }
-    .cm-ver-btn:hover { background: rgba(255, 255, 255, 0.08); }
-    .cm-ver-btn[aria-pressed="true"] { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); }
+    [data-theme="light"] .cm-ver-btn {
+      border-color: rgba(15, 23, 42, 0.16);
+      background: rgba(15, 23, 42, 0.04); color: #334155;
+    }
+    .cm-ver-btn:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.24); color: var(--cm-fg); }
+    .cm-ver-btn[aria-pressed="true"] {
+      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
+    }
+    .cm-ver-btn.has-update { border-color: rgba(251, 191, 36, 0.48); }
     .cm-ver-btn:focus-visible { outline: 2px solid var(--cm-emerald); outline-offset: 2px; }
     .cm-info-dot {
-      width: 2.5px; height: 2.5px; border-radius: 9999px; background: #cbd5e1;
-      transition: background .15s, box-shadow .15s;
-    }
-    .cm-info-stem {
-      width: 2px; height: 7.5px; border-radius: 9999px; background: #cbd5e1;
-    }
-    [data-theme="light"] .cm-info-dot, [data-theme="light"] .cm-info-stem { background: #475569; }
-    .cm-ver-btn[aria-pressed="true"] .cm-info-dot,
-    .cm-ver-btn[aria-pressed="true"] .cm-info-stem { background: var(--cm-emerald); }
-    .cm-ver-btn.has-update .cm-info-dot {
-      width: 5px; height: 5px; background: var(--cm-amber);
+      display: none;
+      position: absolute; top: 3px; right: 3px;
+      width: 6px; height: 6px; border-radius: 9999px;
+      background: var(--cm-amber);
       box-shadow: 0 0 8px rgba(251, 191, 36, 0.85);
+      pointer-events: none;
     }
+    .cm-ver-btn.has-update .cm-info-dot { display: block; }
 
     /* 5) 1-in-1 AntiGravity Language Switcher [ EN | RU ▾ ] + Floating 12-lang popover */
     .cm-lang-wrap { position: relative; flex-shrink: 0; }
@@ -936,6 +953,44 @@
       padding: 1px 5px; border-radius: 4px;
       background: rgba(148, 163, 184, 0.14); color: var(--cm-muted); flex-shrink: 0;
     }
+    .cm-tour-dots { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+    .cm-tour-dot {
+      appearance: none; border: 0; padding: 0; cursor: pointer;
+      width: 7px; height: 7px; border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.32); transition: width .16s, background .16s;
+    }
+    .cm-tour-dot.active { width: 18px; background: var(--cm-emerald); }
+    .cm-tour-icon-badge {
+      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--cm-emerald-bg); border: 1px solid var(--cm-emerald-bd); color: var(--cm-emerald);
+      font-size: 16px;
+    }
+    .cm-uninstall-foot {
+      margin-top: 4px; padding-top: 8px;
+      border-top: 1px solid var(--cm-border);
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .cm-uninstall-link {
+      appearance: none; border: 0; background: transparent; padding: 4px 2px;
+      display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+      color: var(--cm-muted); font: 500 11.4px/1 var(--cm-font); cursor: pointer;
+      transition: color .14s;
+    }
+    .cm-uninstall-link:hover { color: var(--cm-danger); }
+    .cm-uninstall-box {
+      padding: 10px 11px; border-radius: 10px;
+      border: 1px solid rgba(248, 113, 113, 0.38);
+      background: rgba(248, 113, 113, 0.08);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .cm-uninstall-cmd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.6px; padding: 6px 8px; border-radius: 7px;
+      background: rgba(0, 0, 0, 0.25); border: 1px solid var(--cm-border);
+      color: var(--cm-fg); word-break: break-all; user-select: all;
+    }
+    [data-theme="light"] .cm-uninstall-cmd { background: rgba(15, 23, 42, 0.06); }
   `;
 
   const SVG_ICONS = {
@@ -956,8 +1011,12 @@
     pip: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>',
     expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
     sliders: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+    sliders2: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="8.5" x2="7.1" y2="8.5"/><circle cx="9.5" cy="8.5" r="2.4"/><line x1="11.9" y1="8.5" x2="20" y2="8.5"/><line x1="4" y1="15.5" x2="12.1" y2="15.5"/><circle cx="14.5" cy="15.5" r="2.4"/><line x1="16.9" y1="15.5" x2="20" y2="15.5"/></svg>',
     receipt: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>',
     book: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+    compass: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    trash: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+    hourglass: '<svg width="9.5" height="9.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg>',
   };
 
   function svgIcon(name) {
@@ -1195,6 +1254,11 @@
       chronicleLoading: false,
       showWhatsNew: false,
       whatsNewChecked: false,
+      showTour: false,
+      tourStep: 0,
+      showUninstallConfirm: false,
+      uninstallScope: (opts.hostSource === 'codex' || opts.hostSource === 'claude' || opts.hostSource === 'agy') ? 'ide' : 'all',
+      extractBusy: false,
       showStarPrompt: false,
       starPromptChecked: false,
       // Active context
@@ -1912,7 +1976,7 @@
           // 2) [ 📝 9 ] Project Memory
           el('button', {
             type: 'button',
-            class: 'cm-agy-chr-btn' + chrModeCls,
+            class: 'cm-agy-chr-btn' + chrModeCls + ((state.extractBusy || ov.chronicleBusy) ? ' rec-sync' : ''),
             'data-nav': 'chronicle',
             'aria-pressed': String(state.view === 'chronicle'),
             'aria-label': t('navMemory'),
@@ -1926,6 +1990,7 @@
           },
             svgIcon('dossierPen'),
             el('span', { class: 'cm-chr-cnt', text: String(focusCount) }),
+            el('span', { class: 'cm-chr-busy-spin', 'aria-hidden': 'true' }, svgIcon('hourglass')),
           ),
           // 3) [ ▓▓▓ 84% ] Context Window -> Smart Chat Compact
           el('button', {
@@ -1942,7 +2007,7 @@
             ),
             el('span', { class: 'cm-ctx-mini-pct', text: `${ctxPct}%` }),
           ),
-          // 4) [ i ] Settings Menu
+          // 4) [ 🎛 ] Settings Sliders Menu
           el('button', {
             type: 'button',
             class: 'cm-ver-btn' + (hasUpd ? ' has-update' : ''),
@@ -1956,8 +2021,8 @@
               render();
             },
           },
-            el('span', { class: 'cm-info-dot' }),
-            el('span', { class: 'cm-info-stem' }),
+            svgIcon('sliders2'),
+            el('span', { class: 'cm-info-dot', 'aria-hidden': 'true' }),
           ),
           // 5) [ EN | RU ▾ ] Language Switcher
           langWrap,
@@ -1974,6 +2039,116 @@
         void adapter.saveUiPrefs({ lastSeenWhatsNewVersion: i18nBundle.spotlightId || i18nBundle.version || '1.7.0' });
       }
       render();
+    }
+
+    function guideUrlForLang(langCode) {
+      const repo = LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem';
+      const map = {
+        ru: 'README_RU.md',
+        uk: 'README_UK.md',
+        de: 'README_DE.md',
+        es: 'README_ES.md',
+        fr: 'README_FR.md',
+        'pt-BR': 'README_PT_BR.md',
+        tr: 'README_TR.md',
+        'zh-CN': 'README_ZH_CN.md',
+        'zh-TW': 'README_ZH_TW.md',
+        ja: 'README_JA.md',
+        ko: 'README_KO.md',
+      };
+      const file = map[langCode] || 'README.md';
+      return `${repo}/blob/main/${file}`;
+    }
+
+    function getCurrentHostUninstallMeta() {
+      const h = String(state.hostSource || state.overview?.hostSource || '').toLowerCase();
+      if (h === 'codex') return { target: 'codex', label: 'Codex' };
+      if (h === 'claude') return { target: 'claude', label: 'Claude' };
+      if (h === 'agy' || h === 'antigravity') return { target: 'antigravity', label: 'AntiGravity' };
+      return null;
+    }
+
+    function getUninstallCommand(scope = state.uninstallScope) {
+      const isWin = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent || '');
+      const base = isWin
+        ? 'node "$env:USERPROFILE\\.crossmem\\app\\bin\\crossmem.js" uninstall'
+        : 'node "$HOME/.crossmem/app/bin/crossmem.js" uninstall';
+      const meta = getCurrentHostUninstallMeta();
+      if (scope === 'ide' && meta) return `${base} --target ${meta.target}`;
+      return `${base} --all`;
+    }
+
+    function renderTourModal() {
+      if (!state.showTour) return null;
+      const steps = [
+        { icon: '🔍', title: t('tourS1Title'), desc: t('tourS1Desc') },
+        { icon: '📝', title: t('tourS2Title'), desc: t('tourS2Desc') },
+        { icon: '🔖', title: t('tourS3Title'), desc: t('tourS3Desc') },
+        { icon: '⚡', title: t('tourS4Title'), desc: t('tourS4Desc') },
+        { icon: '📊', title: t('tourS5Title'), desc: t('tourS5Desc') },
+        { icon: '🎛', title: t('tourS6Title'), desc: t('tourS6Desc') },
+      ];
+      const idx = Math.max(0, Math.min(steps.length - 1, Number(state.tourStep || 0)));
+      const cur = steps[idx];
+      const isLast = idx >= steps.length - 1;
+      return el('div', {
+        class: 'cm-modal-backdrop',
+        onclick: (e) => { if (e.target === e.currentTarget) { state.showTour = false; render(); } },
+      },
+        el('div', { class: 'cm-modal-card', 'data-panel': 'quick-tour', role: 'dialog', 'aria-modal': 'true' },
+          el('div', { class: 'cm-panel-head' },
+            el('span', { class: 'cm-host-badge', text: t('tourStepOf', { cur: idx + 1, tot: steps.length }) }),
+            el('button', {
+              type: 'button', class: 'cm-close-x', text: '✕', 'aria-label': 'Close',
+              onclick: () => { state.showTour = false; render(); },
+            }),
+          ),
+          el('div', { class: 'cm-row', style: 'align-items:flex-start;gap:10px;margin:4px 0;' },
+            el('span', { class: 'cm-tour-icon-badge', text: cur.icon }),
+            el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;' },
+              el('strong', { style: 'font-size:13.5px;', text: cur.title }),
+              el('div', { class: 'cm-muted', style: 'font-size:12px;line-height:1.48;', text: cur.desc }),
+            ),
+          ),
+          el('div', { class: 'cm-tour-dots', role: 'tablist' },
+            ...steps.map((_, i) => el('button', {
+              type: 'button',
+              class: 'cm-tour-dot' + (i === idx ? ' active' : ''),
+              role: 'tab',
+              'aria-selected': String(i === idx),
+              'aria-label': `${i + 1}`,
+              onclick: () => { state.tourStep = i; render(); },
+            })),
+          ),
+          el('div', { class: 'cm-panel-head', style: 'margin-top:4px;' },
+            el('button', {
+              type: 'button', class: 'cm-btn sm',
+              text: idx > 0 ? t('tourPrev') : t('cancel'),
+              onclick: () => {
+                if (idx > 0) { state.tourStep = idx - 1; render(); }
+                else { state.showTour = false; render(); }
+              },
+            }),
+            el('div', { class: 'cm-row' },
+              isLast
+                ? el('button', {
+                    type: 'button', class: 'cm-btn sm',
+                    text: `${t('guideBtn')} ↗`,
+                    onclick: () => { state.showTour = false; render(); openExternal(guideUrlForLang(state.lang)); },
+                  })
+                : null,
+              el('button', {
+                type: 'button', class: 'cm-btn-solid-emerald sm',
+                text: isLast ? t('tourDone') : t('tourNext'),
+                onclick: () => {
+                  if (isLast) { state.showTour = false; render(); }
+                  else { state.tourStep = idx + 1; render(); }
+                },
+              }),
+            ),
+          ),
+        ),
+      );
     }
 
     function renderWhatsNewCard() {
@@ -2617,9 +2792,16 @@
             title: t('extractChat'),
             onclick: async () => {
               if (!state.sessionUid) { await loadChronicle(false); return; }
-              const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
-              showToast(r?.ok ? `${t('saved')} (+${r.appliedCount || 0})` : (r?.error || 'Error'), !r?.ok);
-              await loadChronicle(false);
+              state.extractBusy = true;
+              render();
+              try {
+                const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
+                showToast(r?.ok ? `${t('saved')} (+${r.appliedCount || 0})` : (r?.error || 'Error'), !r?.ok);
+                await loadChronicle(false);
+              } finally {
+                state.extractBusy = false;
+                render();
+              }
             },
           }, svgIcon('refresh'), el('span', { text: t('refresh') })),
         ),
@@ -4510,6 +4692,20 @@
             el('span', { class: 'cm-new-pill', text: 'NEW' }),
           ),
           el('button', {
+            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-guide',
+            onclick: () => openExternal(guideUrlForLang(state.lang)),
+          },
+            el('span', { class: 'cm-row' }, svgIcon('book'), el('span', { text: t('guideBtn') })),
+            el('span', { class: 'cm-muted', text: '↗' }),
+          ),
+          el('button', {
+            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-tour',
+            onclick: () => { state.showTour = true; state.tourStep = 0; render(); },
+          },
+            el('span', { class: 'cm-row' }, svgIcon('compass'), el('span', { text: t('tourBtn') })),
+            el('span', { class: 'cm-kbd-pill', text: t('tourStepsBadge') }),
+          ),
+          el('button', {
             type: 'button', class: 'cm-info-link-row', 'data-action': 'info-lang-toggle',
             onclick: () => { state.showInfoLangGrid = !state.showInfoLangGrid; render(); },
           },
@@ -4532,6 +4728,54 @@
           },
             el('span', { class: 'cm-row' }, svgIcon('chat'), el('span', { text: t('feedbackLbl') })),
             el('span', { class: 'cm-muted', text: '↗' }),
+          ),
+          el('div', { class: 'cm-uninstall-foot' },
+            el('button', {
+              type: 'button', class: 'cm-uninstall-link', 'data-action': 'info-uninstall-toggle',
+              onclick: () => { state.showUninstallConfirm = !state.showUninstallConfirm; render(); },
+            }, svgIcon('trash'), el('span', { text: t('uninstallBtn') })),
+            state.showUninstallConfirm
+              ? (() => {
+                  const hostMeta = getCurrentHostUninstallMeta();
+                  const curScope = hostMeta && state.uninstallScope === 'ide' ? 'ide' : 'all';
+                  const warnMsg = curScope === 'ide' && hostMeta
+                    ? t('uninstallWarnIde', { ide: hostMeta.label })
+                    : t('uninstallWarn');
+                  const cmdText = getUninstallCommand(curScope);
+                  return el('div', { class: 'cm-uninstall-box', 'data-panel': 'uninstall-confirm' },
+                    hostMeta
+                      ? el('div', { class: 'cm-seg-group' },
+                          el('button', {
+                            type: 'button',
+                            class: 'cm-seg-btn' + (curScope === 'ide' ? ' active' : ''),
+                            'data-uninstall-scope': 'ide',
+                            text: t('uninstallScopeIde', { ide: hostMeta.label }),
+                            onclick: () => { state.uninstallScope = 'ide'; render(); },
+                          }),
+                          el('button', {
+                            type: 'button',
+                            class: 'cm-seg-btn' + (curScope === 'all' ? ' active' : ''),
+                            'data-uninstall-scope': 'all',
+                            text: t('uninstallScopeAll'),
+                            onclick: () => { state.uninstallScope = 'all'; render(); },
+                          }),
+                        )
+                      : null,
+                    el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: warnMsg }),
+                    el('div', { class: 'cm-uninstall-cmd', text: cmdText }),
+                    el('div', { class: 'cm-row' },
+                      el('button', {
+                        type: 'button', class: 'cm-btn sm', 'data-action': 'copy-uninstall-cmd',
+                        onclick: () => copyText(cmdText, t('uninstallCopied')),
+                      }, el('span', { text: t('uninstallCopyCmd') })),
+                      el('button', {
+                        type: 'button', class: 'cm-btn sm',
+                        onclick: () => { state.showUninstallConfirm = false; render(); },
+                      }, el('span', { text: t('cancel') })),
+                    ),
+                  );
+                })()
+              : null,
           ),
         );
       }
@@ -4574,6 +4818,7 @@
           secondaryLang: state.secondaryLang,
           langs: UI_LANGS,
           focusCount,
+          sessionUid: state.sessionUid || ov.activeSession?.sessionUid || '',
           ctxPct,
           ctxTokensUsed: Number(ctx.tokensUsed || 0),
           ctxLimit: Number(ctx.contextLimit || 258400),
@@ -4581,6 +4826,8 @@
           projLabel,
           isProjectless,
           chrModeCls,
+          chronicleBusy: Boolean(state.extractBusy || ov.chronicleBusy),
+          lastHookInjectionTs: Number(ov.lastHookInjection?.ts || ch.lastHookInjection?.ts || 0),
           hasUpdate: Boolean(ov.updateState?.updateAvailable),
           version: ov.version || '',
           activeTitle: ov.activeSession?.title || '',
@@ -4613,6 +4860,10 @@
             starToastBody: t('starToastBody'),
             starCta: t('starCta'),
             starAlready: t('starAlready'),
+            ctxAlertTitle: t('ctxAlertTitle'),
+            ctxAlertBody: t('ctxAlertBody'),
+            ctxAlertCompact: t('ctxAlertCompact'),
+            ctxAlertDismiss: t('ctxAlertDismiss'),
           },
           starPromptDue: Boolean(state.showStarPrompt && !state.showWhatsNew),
         });
@@ -4668,16 +4919,19 @@
       root.append(body);
       const wn = renderWhatsNewCard();
       if (wn) root.append(wn);
+      const tour = renderTourModal();
+      if (tour) root.append(tour);
       const stToast = renderStarPromptToast();
       if (stToast) root.append(stToast);
       emitHeaderSnapshot();
     }
 
-    // Close floating language dropdown & Spotlight modal on Escape or outside click
+    // Close floating language dropdown, Tour & Spotlight modal on Escape or outside click
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
-          if (state.showWhatsNew) closeWhatsNew(true);
+          if (state.showTour) { state.showTour = false; render(); }
+          else if (state.showWhatsNew) closeWhatsNew(true);
           else if (state.langMenuOpen) { state.langMenuOpen = false; render(); }
         }
       });

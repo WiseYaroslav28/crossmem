@@ -68,9 +68,13 @@ import {
 } from './vectors.js';
 import {
   configureAntigravityRadarHook,
+  configureClaudeCodeHooks,
   configureDesktopApps,
   detectDesktopApps,
   getAntigravityRadarHookStatus,
+  getClaudeCodeHookStatus,
+  getLastHookInjectionState,
+  isAnyCrystallizerLockActive,
 } from './setup.js';
 import {
   applyCrossmemUpdate,
@@ -136,6 +140,7 @@ export function createCrossmemHostBridge(opts = {}) {
   const db = opts.db || openDatabase(dbPath);
   let lastNativeSyncMs = 0;
   let lastQuickIndexMs = 0;
+  let activeCrystallizerCount = 0;
   let cachedCliTools = null;
   let cachedCliToolsAt = 0;
 
@@ -351,8 +356,9 @@ export function createCrossmemHostBridge(opts = {}) {
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
-          hookStatus: getAntigravityRadarHookStatus(),
-          lastHookInjection: null,
+          hookStatus: host === 'claude' ? getClaudeCodeHookStatus() : getAntigravityRadarHookStatus(),
+          lastHookInjection: getLastHookInjectionState(getPaths().locksDir, activeSession?.sessionUid || '', activeSession?.projectKey || ''),
+          chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
           hasAiProvider: hasAiProviderNow(cfg),
           customProvider: getCustomProviderSettings(cfg),
@@ -385,8 +391,9 @@ export function createCrossmemHostBridge(opts = {}) {
           ...data,
           hostSource: host,
           activeSession: active,
-          lastHookInjection: null,
-          hookStatus: getAntigravityRadarHookStatus(),
+          lastHookInjection: getLastHookInjectionState(getPaths().locksDir, sessUid, pk),
+          chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
+          hookStatus: host === 'claude' ? getClaudeCodeHookStatus() : getAntigravityRadarHookStatus(),
         };
       }
 
@@ -483,11 +490,16 @@ export function createCrossmemHostBridge(opts = {}) {
       case 'extractChronicle': {
         const active = resolveActive(p.sessionUid || '', host);
         if (!active?.sessionUid) return { ok: false, error: 'No active chat to analyze.' };
-        return runAsyncCrystallizer(db, cfg, {
-          sessionUid: active.sessionUid,
-          projectKey: p.projectKey || active.projectKey || 'global-unassigned',
-          force: true,
-        });
+        activeCrystallizerCount += 1;
+        try {
+          return await runAsyncCrystallizer(db, cfg, {
+            sessionUid: active.sessionUid,
+            projectKey: p.projectKey || active.projectKey || 'global-unassigned',
+            force: true,
+          });
+        } finally {
+          activeCrystallizerCount = Math.max(0, activeCrystallizerCount - 1);
+        }
       }
 
       case 'search': {
@@ -642,10 +654,17 @@ export function createCrossmemHostBridge(opts = {}) {
           ...(Object.keys(modPatch).length ? { modules: modPatch } : {}),
           ...(Object.keys(chPatch).length ? { chronicle: chPatch } : {}),
         });
-        // Only update AntiGravity hooks when saving AntiGravity's own profile (never clobber AGY hooks from Codex/Claude!)
+        // Only update each IDE's hooks when saving that IDE's own profile (never clobber other IDEs!)
         if (host === 'agy' && (p.injectMode !== undefined || p.recordEnabled !== undefined)) {
           try {
             configureAntigravityRadarHook(saved.chronicle?.injectMode || 'on_demand', {
+              recordEnabled: saved.chronicle?.recordEnabled !== false,
+            });
+          } catch {}
+        }
+        if (host === 'claude' && (p.injectMode !== undefined || p.recordEnabled !== undefined)) {
+          try {
+            configureClaudeCodeHooks(saved.chronicle?.injectMode || 'on_demand', {
               recordEnabled: saved.chronicle?.recordEnabled !== false,
             });
           } catch {}
@@ -662,6 +681,11 @@ export function createCrossmemHostBridge(opts = {}) {
         if (res?.ok && res.appliedSections?.includes('chronicle')) {
           try {
             configureAntigravityRadarHook(res.config?.chronicle?.injectMode || 'on_demand', {
+              recordEnabled: res.config?.chronicle?.recordEnabled !== false,
+            });
+          } catch {}
+          try {
+            configureClaudeCodeHooks(res.config?.chronicle?.injectMode || 'on_demand', {
               recordEnabled: res.config?.chronicle?.recordEnabled !== false,
             });
           } catch {}
@@ -1840,9 +1864,9 @@ export function createMacCodexAppBundle(opts = {}) {
     '  <key>CFBundlePackageType</key>',
     '  <string>APPL</string>',
     '  <key>CFBundleShortVersionString</key>',
-    '  <string>1.8.2</string>',
+    '  <string>1.8.3</string>',
     '  <key>CFBundleVersion</key>',
-    '  <string>1.8.2</string>',
+    '  <string>1.8.3</string>',
     '  <key>LSMinimumSystemVersion</key>',
     '  <string>12.0</string>',
     '  <key>LSUIElement</key>',

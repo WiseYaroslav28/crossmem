@@ -319,9 +319,15 @@ export function detectDesktopApps(cfg = loadConfig()) {
       historyAvailable: loc.codex.exists,
     },
     claude: {
+      detected: Boolean(loc.claude.desktopInstalled || loc.claude.codeInstalled || loc.claude.projectsExist),
       desktopDetected: loc.claude.desktopInstalled,
       desktopConfig: loc.claude.desktopConfig,
-      mcpConfigured: hasJsonKey(loc.claude.desktopConfig, 'crossmem'),
+      desktopMcpConfigured: hasJsonKey(loc.claude.desktopConfig, 'crossmem'),
+      codeDetected: Boolean(loc.claude.codeInstalled || loc.claude.projectsExist),
+      codeMcpConfig: loc.claude.codeMcpConfig,
+      codeMcpConfigured: hasJsonKey(loc.claude.codeMcpConfig, 'crossmem'),
+      codeHooks: getClaudeCodeHookStatus(loc.claude.settingsJson),
+      mcpConfigured: hasJsonKey(loc.claude.desktopConfig, 'crossmem') || hasJsonKey(loc.claude.codeMcpConfig, 'crossmem'),
       codeHistoryDir: loc.claude.projectsDir,
       codeHistoryAvailable: loc.claude.projectsExist,
     },
@@ -387,11 +393,35 @@ export function configureDesktopApps(opts = {}) {
       results.codex.skill = syncCodexSkillBundle(loc.codex.home, dryRun);
     }
   }
-  if (targets.has('claude') && loc.claude.desktopInstalled && loc.claude.desktopConfig) {
-    results.claude = patchJsonMcpConfig(loc.claude.desktopConfig, { command, args }, dryRun);
-    if (installSkills && fs.existsSync(loc.claude.configDir)) {
-      results.claude.skill = syncSkillFile(path.join(loc.claude.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
-      results.claude.slashCommand = syncExactFile(BUNDLED_PROMPT_PATH, path.join(loc.claude.configDir, 'commands', 'crossmem.md'), dryRun);
+  if (targets.has('claude')) {
+    const hasDesktop = Boolean(loc.claude.desktopInstalled && loc.claude.desktopConfig);
+    const hasCodeCli = Boolean(loc.claude.codeInstalled || loc.claude.projectsExist || opts.forceClaudeCode);
+    if (hasDesktop || hasCodeCli) {
+      const claudeRes = { ok: true };
+      if (hasDesktop) {
+        claudeRes.desktop = patchJsonMcpConfig(loc.claude.desktopConfig, { command, args }, dryRun);
+        claudeRes.configPath = loc.claude.desktopConfig;
+        claudeRes.changed = Boolean(claudeRes.desktop?.changed);
+      }
+      if (hasCodeCli) {
+        claudeRes.codeMcp = patchJsonMcpConfig(loc.claude.codeMcpConfig, { command, args }, dryRun);
+        if (!claudeRes.configPath) claudeRes.configPath = loc.claude.codeMcpConfig;
+        claudeRes.changed = Boolean(claudeRes.changed || claudeRes.codeMcp?.changed);
+        if (installSkills) {
+          claudeRes.skill = syncSkillFile(path.join(loc.claude.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+          claudeRes.slashCommand = syncExactFile(BUNDLED_PROMPT_PATH, path.join(loc.claude.configDir, 'commands', 'crossmem.md'), dryRun);
+        }
+        if (opts.hooks !== false) {
+          claudeRes.hooks = configureClaudeCodeHooks(cfg.chronicle?.injectMode || 'on_demand', {
+            recordEnabled: cfg.chronicle?.recordEnabled !== false,
+            dryRun,
+            binScript,
+            settingsPath: loc.claude.settingsJson,
+            createIfMissing: Boolean(opts.forceClaudeCode),
+          });
+        }
+      }
+      results.claude = claudeRes;
     }
   }
   return {
@@ -500,6 +530,283 @@ export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
     injectEnabled: cleanMode !== 'on_demand',
     hasStop: cleanMode !== 'on_demand' || keepStopOnly,
   };
+}
+
+function isCrossmemClaudeHookEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  const checkCmd = (c) => /crossmem\.js["']?\s+hook\b/i.test(String(c || ''));
+  if (checkCmd(entry.command)) return true;
+  if (Array.isArray(entry.hooks) && entry.hooks.some((h) => checkCmd(h?.command))) return true;
+  return false;
+}
+
+/**
+ * Returns status of CrossMem lifecycle hooks inside Claude Code's `~/.claude/settings.json`.
+ */
+export function getClaudeCodeHookStatus(customSettingsPath = '') {
+  const settingsPath = customSettingsPath
+    || path.join((process.env.CLAUDE_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.claude'), 'settings.json');
+  if (!fs.existsSync(settingsPath)) {
+    return { ok: true, settingsPath, exists: false, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false };
+  }
+  try {
+    const obj = JSON.parse(fs.readFileSync(settingsPath, 'utf8') || '{}');
+    const hooks = obj && typeof obj.hooks === 'object' ? obj.hooks : {};
+    const hasPrompt = Array.isArray(hooks.UserPromptSubmit) && hooks.UserPromptSubmit.some(isCrossmemClaudeHookEntry);
+    const hasStart = Array.isArray(hooks.SessionStart) && hooks.SessionStart.some(isCrossmemClaudeHookEntry);
+    const hasStop = Array.isArray(hooks.Stop) && hooks.Stop.some(isCrossmemClaudeHookEntry);
+    const installed = Boolean(hasPrompt || hasStart || hasStop);
+    const injectEnabled = Boolean(hasPrompt || hasStart);
+    const mode = hasPrompt ? 'every_turn' : (hasStart ? 'session_start' : 'on_demand');
+    return { ok: true, settingsPath, exists: true, installed, enabled: installed, injectEnabled, mode, hasStop };
+  } catch (err) {
+    return { ok: false, settingsPath, exists: true, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false, error: err?.message || String(err) };
+  }
+}
+
+/**
+ * Installs, updates, or cleanly removes CrossMem hooks inside Claude Code's `~/.claude/settings.json`
+ * (`SessionStart`, `UserPromptSubmit`, `Stop`) while strictly preserving all other user hooks & settings.
+ */
+export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
+  const cleanMode = ['on_demand', 'session_start', 'every_turn'].includes(mode) ? mode : 'on_demand';
+  const settingsPath = opts.settingsPath
+    || path.join((process.env.CLAUDE_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.claude'), 'settings.json');
+  const dir = path.dirname(settingsPath);
+  if (!opts.createIfMissing && !fs.existsSync(dir)) {
+    return { ok: true, skipped: true, reason: 'claude-dir-not-found', settingsPath, mode: cleanMode };
+  }
+
+  const binScript = opts.binScript
+    ? path.resolve(opts.binScript)
+    : path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+  const nodeExe = process.execPath;
+  const makeEntry = (eventName) => ({
+    hooks: [{
+      type: 'command',
+      command: `"${nodeExe}" --no-warnings "${binScript}" hook --event ${eventName} --claude`,
+      timeout: 5,
+    }],
+  });
+
+  let root = {};
+  if (fs.existsSync(settingsPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8') || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) root = parsed;
+    } catch {
+      return { ok: false, settingsPath, error: 'Existing Claude settings.json contains invalid JSON; refusing to overwrite.' };
+    }
+  }
+
+  const hooks = (root.hooks && typeof root.hooks === 'object' && !Array.isArray(root.hooks))
+    ? { ...root.hooks }
+    : {};
+  const stripOurs = (arr) => (Array.isArray(arr) ? arr.filter((e) => !isCrossmemClaudeHookEntry(e)) : []);
+
+  const nextStart = stripOurs(hooks.SessionStart);
+  const nextPrompt = stripOurs(hooks.UserPromptSubmit);
+  const nextStop = stripOurs(hooks.Stop);
+
+  const keepStopOnly = cleanMode === 'on_demand' && opts.recordEnabled === true;
+  if (cleanMode === 'every_turn') {
+    nextStart.push(makeEntry('SessionStart'));
+    nextPrompt.push(makeEntry('UserPromptSubmit'));
+    nextStop.push(makeEntry('Stop'));
+  } else if (cleanMode === 'session_start') {
+    nextStart.push(makeEntry('SessionStart'));
+    nextStop.push(makeEntry('Stop'));
+  } else if (keepStopOnly) {
+    nextStop.push(makeEntry('Stop'));
+  }
+
+  if (nextStart.length) hooks.SessionStart = nextStart; else delete hooks.SessionStart;
+  if (nextPrompt.length) hooks.UserPromptSubmit = nextPrompt; else delete hooks.UserPromptSubmit;
+  if (nextStop.length) hooks.Stop = nextStop; else delete hooks.Stop;
+
+  if (Object.keys(hooks).length) root.hooks = hooks;
+  else delete root.hooks;
+
+  if (opts.dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      mode: cleanMode,
+      settingsPath,
+      enabled: cleanMode !== 'on_demand' || keepStopOnly,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+    };
+  }
+
+  fs.mkdirSync(dir, { recursive: true });
+  let backupPath = '';
+  if (fs.existsSync(settingsPath) && opts.backup !== false) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    backupPath = `${settingsPath}.crossmem-bak-${stamp}`;
+    try { fs.copyFileSync(settingsPath, backupPath); } catch { backupPath = ''; }
+  }
+  const tmpPath = `${settingsPath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(root, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmpPath, settingsPath);
+  return {
+    ok: true,
+    mode: cleanMode,
+    settingsPath,
+    backupPath,
+    enabled: cleanMode !== 'on_demand' || keepStopOnly,
+    injectEnabled: cleanMode !== 'on_demand',
+    hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+  };
+}
+
+/**
+ * Checks whether any detached `crossmem crystallize-turn` worker currently holds a live write lock.
+ */
+export function isAnyCrystallizerLockActive(locksDir = '') {
+  try {
+    const dir = locksDir || path.join((process.env.CROSSMEM_HOME || '').trim() || path.join(os.homedir(), '.crossmem'), 'locks');
+    if (!fs.existsSync(dir)) return false;
+    const now = Date.now();
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.startsWith('write-') || !name.endsWith('.lock')) continue;
+      const fp = path.join(dir, name);
+      try {
+        const j = JSON.parse(fs.readFileSync(fp, 'utf8') || '{}');
+        const age = now - Number(j.startedAt || 0);
+        if (age < 0 || age > 25_000) continue;
+        const pid = Number(j.pid || 0);
+        if (pid > 0) {
+          try { process.kill(pid, 0); return true; } catch {}
+        } else {
+          return true;
+        }
+      } catch {}
+    }
+  } catch {}
+  return false;
+}
+
+function removeJsonMcpKey(configPath, serverName = 'crossmem', dryRun = false) {
+  if (!configPath || !fs.existsSync(configPath)) return { ok: true, removed: false, configPath };
+  let obj;
+  try { obj = JSON.parse(fs.readFileSync(configPath, 'utf8') || '{}'); } catch { return { ok: false, configPath, error: 'Invalid JSON' }; }
+  if (!obj?.mcpServers || !Object.prototype.hasOwnProperty.call(obj.mcpServers, serverName)) {
+    return { ok: true, removed: false, configPath };
+  }
+  if (dryRun) return { ok: true, dryRun: true, removed: true, configPath };
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const backupPath = `${configPath}.crossmem-bak-${stamp}`;
+  try { fs.copyFileSync(configPath, backupPath); } catch {}
+  delete obj.mcpServers[serverName];
+  fs.writeFileSync(configPath, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  return { ok: true, removed: true, configPath, backupPath };
+}
+
+function removeCodexTomlSection(tomlPath, dryRun = false) {
+  if (!tomlPath || !fs.existsSync(tomlPath)) return { ok: true, removed: false, configPath: tomlPath };
+  const raw = fs.readFileSync(tomlPath, 'utf8');
+  if (!/^\s*\[mcp_servers\.crossmem\]\s*$/m.test(raw)) return { ok: true, removed: false, configPath: tomlPath };
+  const lines = raw.split(/\r?\n/);
+  const out = [];
+  let skipping = false;
+  for (const line of lines) {
+    if (/^\s*\[mcp_servers\.crossmem\]\s*$/.test(line)) { skipping = true; continue; }
+    if (skipping && /^\s*\[/.test(line)) { skipping = false; }
+    if (!skipping) out.push(line);
+  }
+  const cleaned = out.join('\n').replace(/\n{3,}/g, '\n\n');
+  if (dryRun) return { ok: true, dryRun: true, removed: true, configPath: tomlPath };
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const backupPath = `${tomlPath}.crossmem-bak-${stamp}`;
+  try { fs.copyFileSync(tomlPath, backupPath); } catch {}
+  fs.writeFileSync(tomlPath, cleaned.trimEnd() + '\n', 'utf8');
+  return { ok: true, removed: true, configPath: tomlPath, backupPath };
+}
+
+function normalizeUninstallTargets(rawTargets) {
+  const all = ['antigravity', 'codex', 'claude'];
+  if (!rawTargets || (Array.isArray(rawTargets) && !rawTargets.length)) return all;
+  const arr = Array.isArray(rawTargets) ? rawTargets : String(rawTargets).split(',');
+  const out = new Set();
+  for (const item of arr) {
+    const s = String(item || '').trim().toLowerCase();
+    if (!s || s === 'all') return all;
+    if (s === 'agy' || s === 'antigravity') out.add('antigravity');
+    else if (s === 'codex') out.add('codex');
+    else if (s === 'claude' || s === 'claude-code' || s === 'claude-desktop') out.add('claude');
+  }
+  return out.size ? [...out] : all;
+}
+
+/**
+ * Cleanly uninstalls CrossMem MCP registrations, hooks, skills, commands, sidecar, and shortcuts
+ * for the selected IDE target(s) (`codex`, `claude`, `antigravity`, or all when omitted / `all`).
+ * Always creates timestamped backups first and never deletes user chats or memory.db.
+ */
+export function uninstallCrossmemIntegrations(opts = {}) {
+  const cfg = loadConfig();
+  const loc = opts.locations || discoverSourceLocations(cfg);
+  const dryRun = Boolean(opts.dryRun);
+  const home = opts.homeDir || os.homedir();
+  const targets = new Set(normalizeUninstallTargets(opts.targets || opts.target));
+  const removed = {
+    targets: [...targets],
+    mcp: {},
+    hooks: {},
+    paths: [],
+  };
+
+  const rmTargets = [];
+  if (targets.has('antigravity')) {
+    removed.mcp.antigravity = removeJsonMcpKey(loc.agy?.mcpConfig, 'crossmem', dryRun);
+    const agyHooksPath = opts.agyHooksPath || path.join(home, '.gemini', 'config', 'hooks.json');
+    removed.hooks.antigravity = fs.existsSync(agyHooksPath)
+      ? (dryRun ? { ok: true, dryRun: true, hooksPath: agyHooksPath } : configureAntigravityRadarHook('on_demand', { recordEnabled: false, hooksPath: agyHooksPath }))
+      : { ok: true, skipped: true };
+    rmTargets.push(
+      path.join(home, '.gemini', 'config', 'skills', 'crossmem'),
+      path.join(home, '.gemini', 'config', 'plugins', 'crossmem-sidecar'),
+    );
+  }
+  if (targets.has('codex')) {
+    removed.mcp.codex = removeCodexTomlSection(loc.codex?.configToml, dryRun);
+    if (loc.codex?.home) {
+      rmTargets.push(
+        path.join(loc.codex.home, 'skills', 'crossmem'),
+        path.join(loc.codex.home, 'prompts', 'crossmem.md'),
+      );
+    }
+    if (process.platform === 'win32') {
+      const startMenu = path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Codex (CrossMem).lnk');
+      const desktop = path.join(home, 'Desktop', 'Codex (CrossMem).lnk');
+      rmTargets.push(startMenu, desktop);
+    } else if (process.platform === 'darwin') {
+      rmTargets.push(path.join(home, 'Applications', 'Codex (CrossMem).app'));
+    }
+  }
+  if (targets.has('claude')) {
+    removed.mcp.claudeDesktop = removeJsonMcpKey(loc.claude?.desktopConfig, 'crossmem', dryRun);
+    removed.mcp.claudeCode = removeJsonMcpKey(loc.claude?.codeMcpConfig, 'crossmem', dryRun);
+    removed.hooks.claudeCode = loc.claude?.settingsJson && fs.existsSync(loc.claude.settingsJson)
+      ? configureClaudeCodeHooks('on_demand', { recordEnabled: false, dryRun, settingsPath: loc.claude.settingsJson })
+      : { ok: true, skipped: true };
+    if (loc.claude?.configDir) {
+      rmTargets.push(
+        path.join(loc.claude.configDir, 'skills', 'crossmem'),
+        path.join(loc.claude.configDir, 'commands', 'crossmem.md'),
+      );
+    }
+  }
+
+  for (const p of rmTargets) {
+    if (!p || !fs.existsSync(p)) continue;
+    removed.paths.push(p);
+    if (!dryRun) {
+      try { fs.rmSync(p, { recursive: true, force: true }); } catch {}
+    }
+  }
+  return { ok: true, dryRun, targets: [...targets], removed };
 }
 
 /**
