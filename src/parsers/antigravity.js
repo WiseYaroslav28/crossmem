@@ -11,6 +11,116 @@ import { redactText } from '../redactor.js';
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const NOISY_MEDIA_FILE_RE = /^(?:media_|step_|final_step_|screen_|image|img_|screenshot)/i;
 
+function parseWorkspaceUriField(raw) {
+  if (!raw) return '';
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(arr) && arr[0]) return String(arr[0]);
+  } catch {
+    const s = String(raw).trim();
+    if (s && !s.startsWith('[')) return s;
+  }
+  return '';
+}
+
+/**
+ * Looks up AntiGravity `/btw` side-question parent linkage directly from
+ * `conversation_summaries.db -> conversation_parents` (read-only, safe on older DBs).
+ * Returns `null` for regular main chats and autonomous subagents.
+ */
+export function lookupAntigravitySideParent(convId, summariesDbPath) {
+  const cid = String(convId || '').trim();
+  if (!UUID_RE.test(cid) || !summariesDbPath || !fs.existsSync(summariesDbPath)) return null;
+  let src = null;
+  try {
+    src = new DatabaseSync(summariesDbPath, { readOnly: true });
+    // Subagents live in `conversation_summaries` with `parent_conversation_id != ''` — never treat them as `/btw`
+    try {
+      const subRow = src.prepare(
+        "SELECT COALESCE(parent_conversation_id, '') AS pid, COALESCE(agent_name, '') AS agent FROM conversation_summaries WHERE conversation_id = ? LIMIT 1"
+      ).get(cid);
+      if (subRow && (String(subRow.pid || '').trim() || String(subRow.agent || '').trim())) {
+        return null;
+      }
+    } catch {}
+
+    const getParent = src.prepare('SELECT parent_id FROM conversation_parents WHERE conversation_id = ? LIMIT 1');
+    const first = getParent.get(cid);
+    const parentId = String(first?.parent_id || '').trim();
+    if (!UUID_RE.test(parentId) || parentId === cid) return null;
+
+    let rootParentId = parentId;
+    const seen = new Set([cid, parentId]);
+    for (let depth = 0; depth < 5; depth++) {
+      const up = getParent.get(rootParentId);
+      const nextId = String(up?.parent_id || '').trim();
+      if (!UUID_RE.test(nextId) || seen.has(nextId)) break;
+      seen.add(nextId);
+      rootParentId = nextId;
+    }
+
+    let parentMeta = null;
+    try {
+      parentMeta = src.prepare(`
+        SELECT title, workspace_uris, COALESCE(project_id, '') AS project_id
+        FROM conversation_summaries WHERE conversation_id = ? LIMIT 1
+      `).get(rootParentId);
+    } catch {
+      try {
+        parentMeta = src.prepare(`
+          SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1
+        `).get(rootParentId);
+      } catch {}
+    }
+
+    return {
+      convId: cid,
+      parentId,
+      rootParentId,
+      parentTitle: String(parentMeta?.title || '').trim(),
+      parentProjectId: String(parentMeta?.project_id || '').trim(),
+      parentWorkspaceUri: parseWorkspaceUriField(parentMeta?.workspace_uris),
+    };
+  } catch {
+    return null;
+  } finally {
+    try { src?.close(); } catch {}
+  }
+}
+
+/**
+ * Lists all `/btw` side-question conversation IDs branched from `parentConvId`
+ * (strictly excluding autonomous subagents).
+ */
+export function listAntigravitySideChats(parentConvId, summariesDbPath) {
+  const pid = String(parentConvId || '').trim();
+  if (!UUID_RE.test(pid) || !summariesDbPath || !fs.existsSync(summariesDbPath)) return [];
+  let src = null;
+  try {
+    src = new DatabaseSync(summariesDbPath, { readOnly: true });
+    let rows = [];
+    try {
+      rows = src.prepare(`
+        SELECT cp.conversation_id
+        FROM conversation_parents cp
+        LEFT JOIN conversation_summaries cs ON cs.conversation_id = cp.conversation_id
+        WHERE cp.parent_id = ?
+          AND COALESCE(cs.agent_name, '') = ''
+          AND COALESCE(cs.nesting_depth, 0) = 0
+      `).all(pid);
+    } catch {
+      rows = src.prepare('SELECT conversation_id FROM conversation_parents WHERE parent_id = ?').all(pid);
+    }
+    return rows
+      .map((r) => String(r.conversation_id || '').trim())
+      .filter((id) => UUID_RE.test(id) && id !== pid);
+  } catch {
+    return [];
+  } finally {
+    try { src?.close(); } catch {}
+  }
+}
+
 function loadSummariesMap(summariesDbPath) {
   const map = new Map();
   if (!summariesDbPath || !fs.existsSync(summariesDbPath)) return map;
@@ -35,16 +145,7 @@ function loadSummariesMap(summariesDbPath) {
     for (const r of rows) {
       const cid = String(r.conversation_id || '');
       if (!UUID_RE.test(cid)) continue;
-      let wsPath = '';
-      if (r.workspace_uris) {
-        try {
-          const arr = typeof r.workspace_uris === 'string' ? JSON.parse(r.workspace_uris) : r.workspace_uris;
-          if (Array.isArray(arr) && arr[0]) wsPath = String(arr[0]);
-        } catch {
-          const s = String(r.workspace_uris).trim();
-          if (s && !s.startsWith('[')) wsPath = s;
-        }
-      }
+      const wsPath = parseWorkspaceUriField(r.workspace_uris);
       const rawLm = r.last_modified_time ? String(r.last_modified_time).trim().replace(' ', 'T') : '';
       const lastModified = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(rawLm) ? `${rawLm}Z` : rawLm;
       map.set(cid, {
@@ -53,7 +154,59 @@ function loadSummariesMap(summariesDbPath) {
         lastModified,
         projectId: String(r.project_id || '').trim(),
         isSubagent: Boolean(r.parent_id && String(r.parent_id).trim() !== ''),
+        parentConvId: '',
+        rootParentConvId: '',
+        isSideQuestion: false,
       });
+    }
+
+    // Load `/btw` side-question parent relationships from `conversation_parents`
+    // so `/btw` branches automatically inherit their parent chat's project & workspace!
+    try {
+      const parentRows = src.prepare('SELECT conversation_id, parent_id FROM conversation_parents').all();
+      const parentEdge = new Map();
+      for (const pr of parentRows) {
+        const cid = String(pr.conversation_id || '').trim();
+        const pid = String(pr.parent_id || '').trim();
+        if (UUID_RE.test(cid) && UUID_RE.test(pid) && cid !== pid) {
+          parentEdge.set(cid, pid);
+        }
+      }
+      for (const [cid, pid] of parentEdge.entries()) {
+        const existing = map.get(cid);
+        if (existing?.isSubagent) continue; // Keep autonomous subagents distinct from `/btw`
+        let rootPid = pid;
+        const seen = new Set([cid, pid]);
+        for (let depth = 0; depth < 5; depth++) {
+          const up = parentEdge.get(rootPid);
+          if (!up || seen.has(up)) break;
+          seen.add(up);
+          rootPid = up;
+        }
+        const parentMeta = map.get(rootPid) || map.get(pid) || null;
+        if (existing) {
+          existing.parentConvId = pid;
+          existing.rootParentConvId = rootPid;
+          existing.isSideQuestion = true;
+          if (!existing.workspaceUri && parentMeta?.workspaceUri) existing.workspaceUri = parentMeta.workspaceUri;
+          if ((!existing.projectId || existing.projectId === 'outside-of-project') && parentMeta?.projectId && parentMeta.projectId !== 'outside-of-project') {
+            existing.projectId = parentMeta.projectId;
+          }
+        } else {
+          map.set(cid, {
+            title: '',
+            workspaceUri: parentMeta?.workspaceUri || '',
+            lastModified: '',
+            projectId: parentMeta?.projectId || '',
+            isSubagent: false,
+            parentConvId: pid,
+            rootParentConvId: rootPid,
+            isSideQuestion: true,
+          });
+        }
+      }
+    } catch {
+      // Table may not exist in legacy AntiGravity DB versions
     }
   } catch {
     // Graceful fallback when running outside desktop IDE or locked DB
@@ -163,25 +316,32 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
   let dirs;
   try {
     dirs = fs.readdirSync(location.brainDir, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && UUID_RE.test(d.name));
+      .filter((d) => d.isDirectory() && UUID_RE.test(d.name))
+      // Index parent chats BEFORE their `/btw` side-question branches so manual/native project links inherit in one pass
+      .sort((a, b) => (summaries.get(a.name)?.isSideQuestion ? 1 : 0) - (summaries.get(b.name)?.isSideQuestion ? 1 : 0));
   } catch {
     return stats;
   }
 
   const maxChats = opts.maxChats ? Number(opts.maxChats) : 0;
   const getExisting = db.prepare(
-    'SELECT session_uid, project_key, title, cwd, file_size, mtime_ms, byte_offset, turn_count, is_subagent, manual_project_lock, started_at, last_activity_at FROM sessions WHERE session_uid = ?'
+    'SELECT session_uid, project_key, parent_session_uid, title, cwd, file_size, mtime_ms, byte_offset, turn_count, is_subagent, manual_project_lock, started_at, last_activity_at FROM sessions WHERE session_uid = ?'
+  );
+  const getParentProj = db.prepare('SELECT project_key, cwd FROM sessions WHERE session_uid = ? LIMIT 1');
+  const updateParentInherit = db.prepare(
+    'UPDATE sessions SET parent_session_uid = ?, project_key = CASE WHEN manual_project_lock = 1 THEN project_key ELSE ? END WHERE session_uid = ?'
   );
   const deleteMsgs = db.prepare('DELETE FROM messages WHERE session_uid = ?');
   const deleteSigs = db.prepare('DELETE FROM session_signals WHERE session_uid = ?');
   const upsertSess = db.prepare(`
     INSERT INTO sessions(
-      session_uid, source, native_id, project_key, title, cwd, git_branch, originator,
+      session_uid, source, native_id, project_key, parent_session_uid, title, cwd, git_branch, originator,
       model_hint, file_path, file_size, mtime_ms, byte_offset, turn_count, is_subagent,
       started_at, last_activity_at
-    ) VALUES (?, 'agy', ?, ?, ?, ?, ?, 'AntiGravity 2.0 Desktop', '', ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, 'agy', ?, ?, ?, ?, ?, ?, 'AntiGravity 2.0 Desktop', '', ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(session_uid) DO UPDATE SET
       project_key = CASE WHEN sessions.manual_project_lock = 1 THEN sessions.project_key ELSE excluded.project_key END,
+      parent_session_uid = CASE WHEN excluded.parent_session_uid != '' THEN excluded.parent_session_uid ELSE sessions.parent_session_uid END,
       title = excluded.title,
       cwd = excluded.cwd,
       git_branch = excluded.git_branch,
@@ -198,6 +358,18 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const resolveInheritedParentProject = (meta) => {
+    if (!meta?.parentConvId) return null;
+    for (const candPid of [meta.parentConvId, meta.rootParentConvId]) {
+      if (!candPid) continue;
+      const pRow = getParentProj.get(`agy:${candPid}`);
+      if (pRow?.project_key && pRow.project_key !== 'global-unassigned') {
+        return { projectKey: pRow.project_key, cwd: pRow.cwd || '' };
+      }
+    }
+    return null;
+  };
+
   for (const ent of dirs) {
     if (maxChats > 0 && stats.scanned >= maxChats) break;
     const convId = ent.name;
@@ -212,8 +384,31 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       const sessionUid = `agy:${convId}`;
       const prev = getExisting.get(sessionUid);
       const meta = summaries.get(convId);
+      const parentSessionUid = meta?.parentConvId ? `agy:${meta.parentConvId}` : String(prev?.parent_session_uid || '');
 
       if (!opts.force && prev && prev.file_size === fstat.size && prev.mtime_ms === mtimeMs) {
+        // Even when transcript bytes didn't change, backfill `/btw` parent linkage & inherited project!
+        if (parentSessionUid) {
+          const inherited = Number(prev.manual_project_lock || 0) === 1 ? null : resolveInheritedParentProject(meta);
+          let nextPk = prev.project_key || 'global-unassigned';
+          if (inherited?.projectKey) {
+            nextPk = inherited.projectKey;
+          } else if (Number(prev.manual_project_lock || 0) !== 1 && nextPk === 'global-unassigned' && meta?.projectId && meta.projectId !== 'outside-of-project') {
+            const nativeProj = agyNativeProjects.get(meta.projectId);
+            const pathInfo = meta.workspaceUri ? resolveProjectKey(meta.workspaceUri, { skipGit: Boolean(opts.skipGit) }) : null;
+            nextPk = upsertProject(db, nativeProj || {
+              projectKey: `agy:${meta.projectId}`,
+              label: pathInfo?.label || meta.projectId,
+              nativeSource: 'agy',
+              nativeProjectId: meta.projectId,
+              canonicalPath: pathInfo?.canonicalPath || '',
+              gitRemoteNorm: pathInfo?.gitRemoteNorm || '',
+            }, cfg);
+          }
+          if (String(prev.parent_session_uid || '') !== parentSessionUid || nextPk !== prev.project_key) {
+            updateParentInherit.run(parentSessionUid, nextPk, sessionUid);
+          }
+        }
         stats.skipped++;
         continue;
       }
@@ -331,11 +526,18 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
         }
       }
 
-      const cwd = meta?.workspaceUri || prev?.cwd || '';
+      const inheritedParent = (prev && Number(prev.manual_project_lock || 0) === 1)
+        ? null
+        : resolveInheritedParentProject(meta);
+      const cwd = meta?.workspaceUri || inheritedParent?.cwd || prev?.cwd || '';
       const nativePid = String(meta?.projectId || '').trim();
       let projInfo;
+      let directInheritedKey = '';
       if (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key) {
         projInfo = { projectKey: prev.project_key, branch: '' };
+      } else if (inheritedParent?.projectKey) {
+        directInheritedKey = inheritedParent.projectKey;
+        projInfo = { projectKey: directInheritedKey, branch: '' };
       } else if (nativePid && nativePid !== 'outside-of-project') {
         const nativeProj = agyNativeProjects.get(nativePid);
         const pathInfo = cwd ? resolveProjectKey(cwd, { skipGit: Boolean(opts.skipGit) }) : null;
@@ -357,7 +559,7 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       }
       const projectKey = (prev && Number(prev.manual_project_lock || 0) === 1 && prev.project_key)
         ? prev.project_key
-        : upsertProject(db, projInfo, cfg);
+        : (directInheritedKey || upsertProject(db, projInfo, cfg));
 
       let title = meta?.title || prev?.title || '';
       if (!title) {
@@ -373,7 +575,7 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       }
 
       upsertSess.run(
-        sessionUid, convId, projectKey, title, cwd, projInfo.branch || '',
+        sessionUid, convId, projectKey, parentSessionUid, title, cwd, projInfo.branch || '',
         filePath, fstat.size, mtimeMs, offset, turnIdx, isSubagent,
         startedAt || lastActivityAt, lastActivityAt
       );

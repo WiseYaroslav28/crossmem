@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, setEphemeralRadarState } from '../src/chronicle.js';
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
-import { getPaths, loadConfig, resolveEffectiveConfig } from '../src/config.js';
+import { discoverSourceLocations, getPaths, loadConfig, resolveEffectiveConfig } from '../src/config.js';
 import { getDatabaseStats, openDatabase } from '../src/db.js';
 import { CROSSMEM_VERSION, startStdioMcpServer } from '../src/mcp_server.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/media_indexer.js';
 import { indexAllSources } from '../src/parsers/index.js';
+import { lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
 import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension } from '../src/setup.js';
@@ -27,6 +28,7 @@ import {
 import { readCodexLiveQuota } from '../src/quota.js';
 import { DEFAULT_WEBUI_PORT } from '../src/webui.js';
 import { DEFAULT_HUD_PORT, getHudStatus, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from '../src/hud.js';
+import { collectDetectedIdeKeys, getOsChannelKey, isAgyBundledInstall, recordReleaseChannelMarkers } from '../src/updater.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const args = process.argv.slice(2);
@@ -58,6 +60,23 @@ async function main() {
 
   if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
     console.log(`crossmem v${CROSSMEM_VERSION}`);
+    return;
+  }
+
+  if (cmd === 'channel-ping') {
+    const tag = getFlag('--tag', `v${CROSSMEM_VERSION}`);
+    const onlyAgyViaCrossmem = hasFlag('--agy-via-crossmem');
+    const bundled = hasFlag('--bundled') ? true : (hasFlag('--direct') ? false : isAgyBundledInstall());
+    const ides = onlyAgyViaCrossmem ? [] : collectDetectedIdeKeys(detectDesktopApps());
+    const res = await recordReleaseChannelMarkers({
+      tag,
+      osKey: getOsChannelKey(),
+      bundled,
+      ides,
+      onlyAgyViaCrossmem,
+      installedAgyFeatures: onlyAgyViaCrossmem,
+    });
+    if (hasFlag('--json')) console.log(JSON.stringify(res));
     return;
   }
 
@@ -554,11 +573,57 @@ Usage:
         ? String(payload.workspacePaths[0])
         : String(payload.projectKey || payload.workspace || payload.cwd || '').trim();
       let projectKey = '';
+      let isChildManuallyLocked = false;
       if (sessionUid) {
-        const sr = db.prepare('SELECT project_key, manual_project_lock FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-        if (sr?.project_key && (sr.project_key !== 'global-unassigned' || Number(sr.manual_project_lock || 0) === 1)) {
+        const sr = db.prepare('SELECT project_key, manual_project_lock, parent_session_uid FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+        isChildManuallyLocked = Number(sr?.manual_project_lock || 0) === 1;
+        if (sr?.project_key && (sr.project_key !== 'global-unassigned' || isChildManuallyLocked)) {
           projectKey = sr.project_key;
         }
+        // If this is a `/btw` side-question branch without its own project lock, inherit its parent chat's project!
+        if (!projectKey && !isChildManuallyLocked && sr?.parent_session_uid) {
+          const pr = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ? LIMIT 1').get(sr.parent_session_uid);
+          if (pr?.project_key && pr.project_key !== 'global-unassigned') {
+            projectKey = pr.project_key;
+          }
+        }
+      }
+      // On Turn 1 (before incremental indexer runs), look up `/btw` parent directly in AntiGravity's `conversation_parents` table!
+      let sideParentInfo = null;
+      if (!projectKey && !isChildManuallyLocked && hookHost === 'agy' && convId) {
+        try {
+          const agyLoc = discoverSourceLocations(cfg).agy;
+          sideParentInfo = lookupAntigravitySideParent(convId, agyLoc?.summariesDb);
+          if (sideParentInfo) {
+            for (const candPid of [sideParentInfo.parentId, sideParentInfo.rootParentId]) {
+              if (!candPid) continue;
+              const pr = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ? LIMIT 1').get(`agy:${candPid}`);
+              if (pr?.project_key && pr.project_key !== 'global-unassigned') {
+                projectKey = pr.project_key;
+                break;
+              }
+            }
+            if (!projectKey && sideParentInfo.parentProjectId && sideParentInfo.parentProjectId !== 'outside-of-project') {
+              const agyKey = `agy:${sideParentInfo.parentProjectId}`;
+              const hit = db.prepare('SELECT project_key FROM projects WHERE project_key = ? LIMIT 1').get(agyKey);
+              if (hit?.project_key) projectKey = hit.project_key;
+            }
+            if (!projectKey && sideParentInfo.parentWorkspaceUri) {
+              try {
+                projectKey = resolveProjectKey(sideParentInfo.parentWorkspaceUri).projectKey;
+              } catch {
+                projectKey = resolveProjectKey(sideParentInfo.parentWorkspaceUri, { skipGit: true }).projectKey;
+              }
+            }
+            if (sessionUid && sideParentInfo.parentId) {
+              try {
+                db.prepare(
+                  'UPDATE sessions SET parent_session_uid = ?, project_key = CASE WHEN manual_project_lock = 1 THEN project_key WHEN ? != \'\' THEN ? ELSE project_key END WHERE session_uid = ?'
+                ).run(`agy:${sideParentInfo.parentId}`, projectKey, projectKey, sessionUid);
+              } catch {}
+            }
+          }
+        } catch {}
       }
       const rawNativeProjId = String(payload.projectId || payload.project_id || process.env.ANTIGRAVITY_PROJECT_ID || '').trim();
       if (!projectKey && rawNativeProjId && rawNativeProjId !== 'outside-of-project') {

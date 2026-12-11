@@ -7,12 +7,176 @@ import { promisify } from 'node:util';
 import { buildActiveWindowSkeleton } from './compact.js';
 import { loadConfig } from './config.js';
 import { readLiveCodexThreads, readRolloutLastTokenUsage } from './hud.js';
-import { syncBundledCrossmemSkills } from './setup.js';
+import { detectDesktopApps, syncBundledCrossmemSkills } from './setup.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const GITHUB_REPO = 'WiseYaroslav28/crossmem';
+
+export const RELEASE_CHANNEL_MARKERS = Object.freeze([
+  'channel-direct-os-win.json',
+  'channel-direct-os-mac.json',
+  'channel-direct-os-linux.json',
+  'channel-agy-os-win.json',
+  'channel-agy-os-mac.json',
+  'channel-agy-os-linux.json',
+  'channel-direct-ide-codex.json',
+  'channel-direct-ide-claude.json',
+  'channel-direct-ide-antigravity.json',
+  'channel-agy-ide-codex.json',
+  'channel-agy-ide-claude.json',
+  'channel-agy-via-crossmem.json',
+]);
+
+export function getOsChannelKey(platform = process.platform) {
+  if (platform === 'win32') return 'win';
+  if (platform === 'darwin') return 'mac';
+  return 'linux';
+}
+
+export function isAgyBundledInstall(repoRoot = REPO_ROOT) {
+  const norm = path.resolve(String(repoRoot || REPO_ROOT));
+  const parts = norm.split(path.sep).map((s) => s.toLowerCase()).filter(Boolean);
+  if (parts.includes('crossmem-bundle')) return true;
+  const parent = path.dirname(norm);
+  try {
+    if (fs.existsSync(path.join(parent, 'localization_injected.js')) && fs.existsSync(path.join(parent, 'crossmem_bridge.js'))) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+export function resolveReleaseAssetInfo({
+  repoRoot = REPO_ROOT,
+  targetVer = '',
+  platform = process.platform,
+  githubRepo = GITHUB_REPO,
+} = {}) {
+  const cleanVer = String(targetVer || getCurrentCrossmemVersion()).replace(/^v/i, '').trim();
+  const tag = `v${cleanVer}`;
+  const bundled = isAgyBundledInstall(repoRoot);
+  const channel = bundled ? 'agy-bundle' : 'direct';
+  const osKey = getOsChannelKey(platform);
+  const tarballName = bundled
+    ? `crossmem-agy-bundle-${tag}.tar.gz`
+    : `crossmem-${tag}.tar.gz`;
+  const fallbackTarballName = `crossmem-${tag}.tar.gz`;
+  const baseUrl = `https://github.com/${githubRepo}/releases/download/${encodeURIComponent(tag)}`;
+  return {
+    version: cleanVer,
+    tag,
+    bundled,
+    channel,
+    osKey,
+    tarballName,
+    assetUrl: `${baseUrl}/${tarballName}`,
+    fallbackAssetUrl: `${baseUrl}/${fallbackTarballName}`,
+  };
+}
+
+export function collectDetectedIdeKeys(apps = null) {
+  const info = apps || detectDesktopApps();
+  const out = [];
+  if (info?.codex?.detected) out.push('codex');
+  if (info?.claude?.desktopDetected || info?.claude?.codeHistoryAvailable || info?.claude?.mcpConfigured) out.push('claude');
+  if (info?.antigravity?.detected) out.push('antigravity');
+  return out;
+}
+
+export function buildChannelMarkerUrls({
+  tag = '',
+  osKey = getOsChannelKey(),
+  bundled = false,
+  ides = [],
+  installedAgyFeatures = false,
+  onlyAgyViaCrossmem = false,
+  githubRepo = GITHUB_REPO,
+} = {}) {
+  const cleanTag = String(tag || '').trim();
+  const normTag = cleanTag ? (cleanTag.startsWith('v') ? cleanTag : `v${cleanTag}`) : `v${getCurrentCrossmemVersion()}`;
+  const baseUrl = `https://github.com/${githubRepo}/releases/download/${encodeURIComponent(normTag)}`;
+  const files = new Set();
+
+  if (installedAgyFeatures || onlyAgyViaCrossmem) {
+    files.add('channel-agy-via-crossmem.json');
+  }
+  if (!onlyAgyViaCrossmem) {
+    const safeOs = (osKey === 'win' || osKey === 'mac') ? osKey : 'linux';
+    files.add(bundled ? `channel-agy-os-${safeOs}.json` : `channel-direct-os-${safeOs}.json`);
+    const allowedIdes = bundled ? ['codex', 'claude'] : ['codex', 'claude', 'antigravity'];
+    for (const rawIde of (Array.isArray(ides) ? ides : [])) {
+      const ide = String(rawIde || '').trim().toLowerCase();
+      if (allowedIdes.includes(ide)) {
+        files.add(bundled ? `channel-agy-ide-${ide}.json` : `channel-direct-ide-${ide}.json`);
+      }
+    }
+  }
+  return [...files].map((name) => ({ name, url: `${baseUrl}/${name}` }));
+}
+
+/**
+ * Privacy-first zero-server release channel counters:
+ * Performs silent anonymous GET requests against tiny ~40-byte static marker JSON files
+ * attached to the GitHub Release (zero PII, zero query params, zero external servers).
+ * Automatically disabled in CI, tests, or when CROSSMEM_NO_CHANNEL_PING=1.
+ */
+export async function recordReleaseChannelMarkers({
+  tag = '',
+  osKey = getOsChannelKey(),
+  bundled = isAgyBundledInstall(REPO_ROOT),
+  ides = null,
+  installedAgyFeatures = false,
+  onlyAgyViaCrossmem = false,
+  timeoutMs = 3000,
+  fetchFn = fetch,
+  githubRepo = GITHUB_REPO,
+  forceForTest = false,
+} = {}) {
+  if (!forceForTest) {
+    if (process.env.CROSSMEM_NO_CHANNEL_PING === '1' || process.env.CI || process.env.NODE_ENV === 'test') {
+      return { ok: true, skipped: true, reason: 'env_disabled', markers: [] };
+    }
+  }
+  const resolvedIdes = Array.isArray(ides) ? ides : (onlyAgyViaCrossmem ? [] : collectDetectedIdeKeys());
+  const targets = buildChannelMarkerUrls({
+    tag,
+    osKey,
+    bundled,
+    ides: resolvedIdes,
+    installedAgyFeatures,
+    onlyAgyViaCrossmem,
+    githubRepo,
+  });
+  if (!targets.length) return { ok: true, skipped: true, reason: 'empty', markers: [] };
+
+  const ua = `CrossMem/${getCurrentCrossmemVersion()}`;
+  const results = await Promise.allSettled(targets.map(async (t) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const r = await fetchFn(t.url, {
+        method: 'GET',
+        headers: { 'User-Agent': ua },
+        redirect: 'follow',
+        signal: ac.signal,
+      });
+      try { await r.arrayBuffer?.(); } catch {}
+      return { name: t.name, ok: Boolean(r?.ok), status: Number(r?.status || 0) };
+    } catch {
+      return { name: t.name, ok: false, status: 0 };
+    } finally {
+      clearTimeout(timer);
+    }
+  }));
+  return {
+    ok: true,
+    skipped: false,
+    markers: results.map((x, idx) => (x.status === 'fulfilled' ? x.value : { name: targets[idx].name, ok: false, status: 0 })),
+  };
+}
 
 export function getCurrentCrossmemVersion() {
   try {
@@ -185,29 +349,45 @@ export async function applyCrossmemUpdate(cfg = null, opts = {}) {
     }
   }
 
-  // Standalone runtime install: download official GitHub release tarball and unpack cleanly
-  const assetUrl = `https://github.com/${GITHUB_REPO}/releases/download/v${targetVer}/crossmem-v${targetVer}.tar.gz`;
+  // Runtime install: keep AntiGravity Features bundle updates strictly on crossmem-agy-bundle-v*.tar.gz
+  // so crossmem-v*.tar.gz remains a clean metric of direct standalone CrossMem installs!
+  const assetInfo = resolveReleaseAssetInfo({ repoRoot: REPO_ROOT, targetVer });
   const tmpFile = path.join(os.tmpdir(), `crossmem-upd-${Date.now()}.tar.gz`);
   try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 30_000);
-    timer.unref?.();
-    const r = await fetch(assetUrl, {
-      headers: { 'User-Agent': `CrossMem/${check.currentVersion}` },
-      redirect: 'follow',
-      signal: ac.signal,
-    });
-    clearTimeout(timer);
+    const fetchTar = async (url) => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 30_000);
+      timer.unref?.();
+      try {
+        return await fetch(url, {
+          headers: { 'User-Agent': `CrossMem/${check.currentVersion}` },
+          redirect: 'follow',
+          signal: ac.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    let r = await fetchTar(assetInfo.assetUrl);
+    if (!r.ok && assetInfo.bundled && r.status === 404 && assetInfo.fallbackAssetUrl !== assetInfo.assetUrl) {
+      r = await fetchTar(assetInfo.fallbackAssetUrl);
+    }
     if (!r.ok) {
-      return { ok: false, applied: false, method: 'tarball', error: `Release asset HTTP ${r.status}` };
+      return { ok: false, applied: false, method: 'tarball', channel: assetInfo.channel, error: `Release asset HTTP ${r.status}` };
     }
     const buf = Buffer.from(await r.arrayBuffer());
     if (buf.length < 4096 || buf[0] !== 0x1f || buf[1] !== 0x8b) {
-      return { ok: false, applied: false, method: 'tarball', error: 'Downloaded file is not a valid gzip archive.' };
+      return { ok: false, applied: false, method: 'tarball', channel: assetInfo.channel, error: 'Downloaded file is not a valid gzip archive.' };
     }
     fs.writeFileSync(tmpFile, buf);
     await execFileAsync('tar', ['-xzf', tmpFile, '-C', REPO_ROOT], { windowsHide: true, timeout: 25_000 });
     try { syncBundledCrossmemSkills({ cfg: c }); } catch {}
+    recordReleaseChannelMarkers({
+      tag: assetInfo.tag,
+      osKey: assetInfo.osKey,
+      bundled: assetInfo.bundled,
+      ides: collectDetectedIdeKeys(detectDesktopApps(c)),
+    }).catch(() => {});
     const nextVer = getCurrentCrossmemVersion();
     cachedUpdateState.currentVersion = nextVer;
     cachedUpdateState.updateAvailable = compareSemver(targetVer, nextVer) > 0;
@@ -215,13 +395,15 @@ export async function applyCrossmemUpdate(cfg = null, opts = {}) {
       ok: true,
       applied: true,
       method: 'tarball',
+      channel: assetInfo.channel,
+      assetName: assetInfo.tarballName,
       currentVersion: nextVer,
       latestVersion: targetVer,
       needsRestart: true,
       message: `Updated to v${nextVer}`,
     };
   } catch (err) {
-    return { ok: false, applied: false, method: 'tarball', error: String(err?.message || err).slice(0, 220) };
+    return { ok: false, applied: false, method: 'tarball', channel: assetInfo.channel, error: String(err?.message || err).slice(0, 220) };
   } finally {
     try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
   }

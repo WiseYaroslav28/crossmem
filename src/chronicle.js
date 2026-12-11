@@ -1596,6 +1596,39 @@ export function reassignSessionProject(db, cfg, opts = {}) {
     movedCards = Number(cRes?.changes || 0);
   }
 
+  // Propagate manual project attachment to `/btw` side-question child sessions
+  // that do NOT have their own explicit manual lock, so parent + `/btw` share one project card pool
+  // while keeping independent per-chat Plane 1 focus via Pre-Turn Radar!
+  let propagatedSideChats = 0;
+  if (!isDetach && opts.propagateSideChats !== false) {
+    try {
+      const childRows = db.prepare(
+        'SELECT session_uid FROM sessions WHERE parent_session_uid = ? AND coalesce(manual_project_lock, 0) = 0'
+      ).all(sessionUid);
+      const updChild = db.prepare('UPDATE sessions SET project_key = ? WHERE session_uid = ?');
+      const updChildCards = db.prepare(
+        'UPDATE chronicle_topics SET project_key = ?, scope_session_uid = ? WHERE (last_session_uid = ? OR scope_session_uid = ?) AND (project_key = ? OR scope_session_uid = ?)'
+      );
+      for (const ch of childRows) {
+        const childUid = String(ch.session_uid || '').trim();
+        if (!childUid || childUid === sessionUid) continue;
+        updChild.run(targetKey, childUid);
+        propagatedSideChats++;
+        if (opts.moveSessionCards !== false) {
+          const cc = updChildCards.run(targetKey, keepIsolated ? childUid : '', childUid, childUid, 'global-unassigned', childUid);
+          movedCards += Number(cc?.changes || 0);
+        }
+        try {
+          setChronicleMemoryPolicy({
+            projectKey: targetKey,
+            sessionUid: childUid,
+            scope: keepIsolated ? 'chat' : 'project',
+          }, { configPath: opts.configPath });
+        } catch {}
+      }
+    } catch {}
+  }
+
   // Persist matching session scope so attaching to a real project immediately enables shared project memory
   try {
     setChronicleMemoryPolicy({
@@ -1614,6 +1647,7 @@ export function reassignSessionProject(db, cfg, opts = {}) {
     nativeProjectId: String(pRow?.native_project_id || ''),
     sessionUpdated: Number(sRes?.changes || 0) > 0,
     movedCards,
+    propagatedSideChats,
     isolated: keepIsolated,
   };
 }
@@ -2295,7 +2329,11 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
     } else if (
       !radar.shiftedAway.has(c.topicId)
       && (c.state === 'foreground_active' || c.state === 'active_defect_subtask')
-      && (directDelta <= p1Max || (c.openDefectsCount > 0 && directDelta <= p1Max + 2))
+      && (
+        directDelta <= p1Max
+        || (c.openDefectsCount > 0 && directDelta <= p1Max + 2)
+        || (Boolean(opts.sessionUid) && c.lastSessionUid === opts.sessionUid && directDelta <= p2Max)
+      )
     ) {
       plane1.push({ card: enriched, revived: '' });
     } else if (directDelta <= p2Max) {
@@ -2330,15 +2368,24 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
     moveToP2(plane3);
   }
 
-  // Strict-weak-order (transitive) sort: pinned -> 6-step recency bucket -> trust (`user_canon > verified > unverified`) -> exact step -> density
+  // Strict-weak-order (transitive) sort: radar-active -> pinned -> current-session focus -> 6-step recency bucket -> trust -> exact step -> density
   const epistemicRank = (ep) => (
     ep === 'user_canon' ? 0 : ep === 'verified' ? 1 : ep === 'unverified' ? 2 : ep === 'disputed' ? 3 : 4
   );
   const stepBucket = (s) => Math.floor(Math.max(0, Number(s ?? 99)) / 6);
+  const focusSessionUid = String(opts.sessionUid || '').trim();
   const byPriority = (a, b) => {
     const ca = a.card || a;
     const cb = b.card || b;
+    const ra = radar.activated.has(ca.topicId) ? 0 : 1;
+    const rb = radar.activated.has(cb.topicId) ? 0 : 1;
+    if (ra !== rb) return ra - rb;
     if (Boolean(cb.pinned) !== Boolean(ca.pinned)) return cb.pinned ? 1 : -1;
+    if (focusSessionUid) {
+      const sa = ca.lastSessionUid === focusSessionUid ? 0 : 1;
+      const sb = cb.lastSessionUid === focusSessionUid ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+    }
     const bDiff = stepBucket(ca.directStepsAgo) - stepBucket(cb.directStepsAgo);
     if (bDiff !== 0) return bDiff;
     const epDiff = epistemicRank(ca.epistemicStatus) - epistemicRank(cb.epistemicStatus);

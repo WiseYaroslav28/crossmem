@@ -93,6 +93,13 @@ node "$APP_DIR/bin/crossmem.js" status
 # 6. Start unified CrossMem Core Daemon (127.0.0.1:39229)
 node "$APP_DIR/bin/crossmem.js" daemon start >/dev/null 2>&1 || true
 
+# Anonymous GitHub Release OS + IDE channel counter (zero PII, skipped when CI or CROSSMEM_NO_CHANNEL_PING=1)
+if [ -n "${LATEST_TAG:-}" ]; then
+  node "$APP_DIR/bin/crossmem.js" channel-ping --tag "$LATEST_TAG" --direct >/dev/null 2>&1 || true
+else
+  node "$APP_DIR/bin/crossmem.js" channel-ping --direct >/dev/null 2>&1 || true
+fi
+
 echo ""
 echo "=== CrossMem is installed and ready! ==="
 echo "  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools."
@@ -110,25 +117,44 @@ AGY_TIP="$(node -e "import('$APP_DIR/src/setup.js').then(m=>{const a=m.detectDes
 if [[ "$AGY_TIP" == AGY_FEATURES:* ]]; then
   echo "  [AntiGravity Features ${AGY_TIP#AGY_FEATURES:} detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added."
 elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
-  echo "  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE patching)."
-  echo "  Optional companion: AntiGravity Features adds 12-language IDE translation, native topbar buttons & 5h/1w quota gauges (modifies AntiGravity UI bundle)."
-  if [ -t 1 ] && [ -r /dev/tty ] && [ -z "${CI:-}" ] && [ -z "${CROSSMEM_NON_INTERACTIVE:-}" ]; then
-    printf "  Install AntiGravity Features now too? [y/N] " > /dev/tty
+  echo ""
+  echo "  [Google AntiGravity detected — Unified Full UI Integration available]"
+  echo "    CrossMem installed the zero-patch side panel (Overview -> Plugins -> CrossMem)."
+  echo "    Enable full native AntiGravity UI (AntiGravity Features) for:"
+  echo "      • Native topbar buttons (Search, Chronicle Memory, Bookmarks, Context % & Settings)"
+  echo "      • 12-language UI translation (10,000+ strings), 5h/1w quota gauges & Multi-IDE Wrapped"
+  echo "      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & Claude"
+  echo "    (Modifies AntiGravity UI bundle; answer 'n' to keep zero-patch side panel only.)"
+  SHOULD_INSTALL_AGY=0
+  if [ "${CROSSMEM_INSTALL_AGY_UI:-}" = "1" ]; then
+    SHOULD_INSTALL_AGY=1
+  elif [ "${CROSSMEM_INSTALL_AGY_UI:-}" = "0" ]; then
+    SHOULD_INSTALL_AGY=0
+  elif [ -t 1 ] && [ -r /dev/tty ] && [ -z "${CI:-}" ] && [ -z "${CROSSMEM_NON_INTERACTIVE:-}" ]; then
+    printf "  Enable full native AntiGravity UI now? [Y/n] " > /dev/tty
     IFS= read -r AGY_ANS < /dev/tty || AGY_ANS=""
     case "$AGY_ANS" in
-      y|Y|yes|YES|д|Д|да|ДА)
-        echo "  Installing AntiGravity Features..."
-        if curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash; then
-          node "$APP_DIR/bin/crossmem.js" setup >/dev/null 2>&1 || true
-          echo "  AntiGravity Features installed; duplicate side panel removed automatically."
-        else
-          echo "  Could not auto-install AntiGravity Features. Manual install:"
-          echo "    curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash"
-        fi
-        ;;
+      n|N|no|NO|No|н|Н|нет|НЕТ|Нет) SHOULD_INSTALL_AGY=0 ;;
+      *) SHOULD_INSTALL_AGY=1 ;;
     esac
   else
-    echo "  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2"
+    echo "  Non-interactive mode: run with CROSSMEM_INSTALL_AGY_UI=1 or install directly:"
+    echo "    curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash"
+  fi
+  if [ "$SHOULD_INSTALL_AGY" -eq 1 ]; then
+    echo "  Activating full native AntiGravity UI (AntiGravity Features)..."
+    if curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash; then
+      node "$APP_DIR/bin/crossmem.js" setup >/dev/null 2>&1 || true
+      if [ -n "${LATEST_TAG:-}" ]; then
+        node "$APP_DIR/bin/crossmem.js" channel-ping --tag "$LATEST_TAG" --agy-via-crossmem >/dev/null 2>&1 || true
+      else
+        node "$APP_DIR/bin/crossmem.js" channel-ping --agy-via-crossmem >/dev/null 2>&1 || true
+      fi
+      echo "  Full native AntiGravity UI activated; duplicate side panel removed automatically."
+    else
+      echo "  Could not auto-install AntiGravity Features. Manual install:"
+      echo "    curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash"
+    fi
   fi
 fi
 echo ""

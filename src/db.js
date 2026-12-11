@@ -250,6 +250,7 @@ export function openDatabase(customDbPath) {
   ensureColumn('projects', 'native_project_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('projects', 'is_ephemeral', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('sessions', 'manual_project_lock', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('sessions', 'parent_session_uid', "TEXT NOT NULL DEFAULT ''");
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_links_to ON chronicle_links(to_topic_id);
     CREATE INDEX IF NOT EXISTS idx_topics_proj_turn ON chronicle_topics(project_key, last_touched_turn DESC);
@@ -257,6 +258,7 @@ export function openDatabase(customDbPath) {
     CREATE INDEX IF NOT EXISTS idx_topics_session ON chronicle_topics(last_session_uid);
     CREATE INDEX IF NOT EXISTS idx_topics_scope_session ON chronicle_topics(project_key, scope_session_uid);
     CREATE INDEX IF NOT EXISTS idx_sessions_native ON sessions(native_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_uid);
     CREATE INDEX IF NOT EXISTS idx_projects_native ON projects(native_source, native_project_id);
   `);
 

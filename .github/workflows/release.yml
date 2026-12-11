@@ -42,7 +42,7 @@ jobs:
           npm ci
           npm test
 
-      - name: Package dual channel tarballs (Direct vs AntiGravity Features)
+      - name: Package dual channel tarballs & anonymous OS/IDE channel markers
         shell: bash
         run: |
           TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
@@ -54,6 +54,21 @@ jobs:
           # Remove dev-only client source map / script not needed at runtime if present
           tar -czf "dist_assets/crossmem-${TAG_NAME}.tar.gz" -C "$STAGE" .
           cp "dist_assets/crossmem-${TAG_NAME}.tar.gz" "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz"
+          for m in \
+            channel-direct-os-win.json \
+            channel-direct-os-mac.json \
+            channel-direct-os-linux.json \
+            channel-agy-os-win.json \
+            channel-agy-os-mac.json \
+            channel-agy-os-linux.json \
+            channel-direct-ide-codex.json \
+            channel-direct-ide-claude.json \
+            channel-direct-ide-antigravity.json \
+            channel-agy-ide-codex.json \
+            channel-agy-ide-claude.json \
+            channel-agy-via-crossmem.json; do
+            printf '{"channel":"%s","tag":"%s"}\n' "${m%.json}" "$TAG_NAME" > "dist_assets/$m"
+          done
           ls -lh dist_assets/
 
       - name: Publish or update GitHub Release with dual assets
@@ -65,19 +80,17 @@ jobs:
           if [[ "$TAG_NAME" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
+          ASSETS=(
+            "dist_assets/crossmem-${TAG_NAME}.tar.gz"
+            "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz"
+            install.ps1
+            install.sh
+            dist_assets/channel-*.json
+          )
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" \
-              "dist_assets/crossmem-${TAG_NAME}.tar.gz" \
-              "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz" \
-              install.ps1 \
-              install.sh \
-              --clobber
+            gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG_NAME" \
-              "dist_assets/crossmem-${TAG_NAME}.tar.gz" \
-              "dist_assets/crossmem-agy-bundle-${TAG_NAME}.tar.gz" \
-              install.ps1 \
-              install.sh \
+            gh release create "$TAG_NAME" "${ASSETS[@]}" \
               --title "CrossMem ${TAG_NAME}" \
               --generate-notes \
               $PRERELEASE_FLAG

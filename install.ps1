@@ -129,6 +129,15 @@ try {
   & node (Join-Path $AppDir 'bin\crossmem.js') daemon start | Out-Null
 } catch {}
 
+$pingTag = if ($tag) { $tag } else { '' }
+try {
+  if ($pingTag) {
+    & node (Join-Path $AppDir 'bin\crossmem.js') channel-ping --tag $pingTag --direct | Out-Null
+  } else {
+    & node (Join-Path $AppDir 'bin\crossmem.js') channel-ping --direct | Out-Null
+  }
+} catch {}
+
 $cmdPath = Join-Path $CmHome 'Start-CrossMem-UI.cmd'
 $cmdBody = @"
 @echo off
@@ -173,23 +182,45 @@ if ($agyTip -like 'AGY_FEATURES:*') {
   $fv = $agyTip.Substring(13)
   Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
 } elseif ($agyTip -eq 'AGY_PLAIN') {
-  Write-Host '  [AntiGravity detected] Installed chat-bound side panel (Overview -> Plugins -> CrossMem, zero IDE binary patching).' -ForegroundColor Cyan
-  Write-Host '  Optional companion: AntiGravity Features adds 12-language IDE translation, native topbar buttons & 5h/1w quota gauges (modifies AntiGravity UI bundle).' -ForegroundColor DarkGray
-  if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI -and -not $env:CROSSMEM_NON_INTERACTIVE) {
-    $agyAns = Read-Host '  Install AntiGravity Features now too? [y/N]'
-    if ($agyAns -match '^(y|yes|д|да)$') {
-      Write-Host '  Installing AntiGravity Features...' -ForegroundColor Cyan
-      try {
-        irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex
-        & node "$AppDir\bin\crossmem.js" setup | Out-Null
-        Write-Host '  AntiGravity Features installed; duplicate side panel removed automatically.' -ForegroundColor Green
-      } catch {
-        Write-Host "  Could not auto-install AntiGravity Features: $($_.Exception.Message)" -ForegroundColor Yellow
-        Write-Host '  Manual install: irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex' -ForegroundColor DarkGray
-      }
+  Write-Host ''
+  Write-Host '  [Google AntiGravity detected — Unified Full UI Integration available]' -ForegroundColor Cyan
+  Write-Host '    CrossMem installed the zero-patch side panel (Overview -> Plugins -> CrossMem).' -ForegroundColor White
+  Write-Host '    Enable full native AntiGravity UI (AntiGravity Features) for:' -ForegroundColor White
+  Write-Host '      • Native topbar buttons (Search, Chronicle Memory, Bookmarks, Context % & Settings)' -ForegroundColor White
+  Write-Host '      • 12-language UI translation (10,000+ strings), 5h/1w quota gauges & Multi-IDE Wrapped' -ForegroundColor White
+  Write-Host '      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & Claude' -ForegroundColor White
+  Write-Host '    (Modifies AntiGravity UI bundle; answer "n" to keep zero-patch side panel only.)' -ForegroundColor DarkGray
+  $shouldInstallAgy = $false
+  if ($env:CROSSMEM_INSTALL_AGY_UI -eq '1') {
+    $shouldInstallAgy = $true
+  } elseif ($env:CROSSMEM_INSTALL_AGY_UI -eq '0') {
+    $shouldInstallAgy = $false
+  } elseif ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI -and -not $env:CROSSMEM_NON_INTERACTIVE) {
+    $agyAns = Read-Host '  Enable full native AntiGravity UI now? [Y/n]'
+    if ([string]::IsNullOrWhiteSpace($agyAns) -or ($agyAns.Trim() -notmatch '^(n|no|н|нет)$')) {
+      $shouldInstallAgy = $true
     }
   } else {
-    Write-Host '  Want topbar buttons, 12 languages & 5h/1w quota gauges too? Optional companion: https://github.com/WiseYaroslav28/antigravity-features-v2' -ForegroundColor DarkGray
+    Write-Host '  Non-interactive mode: run with CROSSMEM_INSTALL_AGY_UI=1 or install directly:' -ForegroundColor DarkGray
+    Write-Host '    irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex' -ForegroundColor DarkGray
+  }
+  if ($shouldInstallAgy) {
+    Write-Host '  Activating full native AntiGravity UI (AntiGravity Features)...' -ForegroundColor Cyan
+    try {
+      irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex
+      & node "$AppDir\bin\crossmem.js" setup | Out-Null
+      try {
+        if ($pingTag) {
+          & node "$AppDir\bin\crossmem.js" channel-ping --tag $pingTag --agy-via-crossmem | Out-Null
+        } else {
+          & node "$AppDir\bin\crossmem.js" channel-ping --agy-via-crossmem | Out-Null
+        }
+      } catch {}
+      Write-Host '  Full native AntiGravity UI activated; duplicate side panel removed automatically.' -ForegroundColor Green
+    } catch {
+      Write-Host "  Could not auto-install AntiGravity Features: $($_.Exception.Message)" -ForegroundColor Yellow
+      Write-Host '  Manual install: irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex' -ForegroundColor DarkGray
+    }
   }
 }
 Write-Host "  4) Local Web UI & Core Daemon dashboard: http://127.0.0.1:39229 (or double-click $cmdPath)" -ForegroundColor White
