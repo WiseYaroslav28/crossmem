@@ -67,6 +67,7 @@ import {
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
+import { buildWrappedStats, getWrappedProgress, listWrappedChats } from './wrapped.js';
 import {
   applyCrossmemUpdate,
   checkCrossmemUpdate,
@@ -79,6 +80,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.join(__dirname, 'webui.html');
 const UNIFIED_UI_JS_PATH = path.join(__dirname, 'unified_ui.js');
+const WRAPPED_HTML_PATH = path.join(__dirname, 'wrapped_ui.html');
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
 export const DEFAULT_WEBUI_PORT = 39229;
@@ -276,6 +278,72 @@ export function createWebUiServer(opts = {}) {
         });
         res.end(fs.readFileSync(UNIFIED_UI_JS_PATH, 'utf8'));
         return;
+      }
+
+      // Unified Multi-IDE CrossMem Wrapped (AGY · Codex · Claude)
+      if (method === 'GET' && pathname === '/wrapped') {
+        if (!fs.existsSync(WRAPPED_HTML_PATH)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('wrapped_ui.html not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'self' 'unsafe-inline' blob: data:; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none';",
+        });
+        res.end(fs.readFileSync(WRAPPED_HTML_PATH, 'utf8'));
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/wrapped/ping') {
+        return sendJson(res, 200, { ok: true, engine: 'crossmem', version });
+      }
+
+      if (method === 'GET' && pathname === '/api/wrapped/progress') {
+        return sendJson(res, 200, getWrappedProgress());
+      }
+
+      if (method === 'GET' && pathname === '/api/wrapped/chats') {
+        const query = (urlObj.searchParams.get('q') || '').trim();
+        const project = (urlObj.searchParams.get('project') || '').trim();
+        const sources = (urlObj.searchParams.get('sources') || 'all').trim();
+        const limit = parseInt(urlObj.searchParams.get('limit') || '200', 10) || 200;
+        const data = await listWrappedChats({ db, query, project, sources, limit });
+        return sendJson(res, 200, data);
+      }
+
+      if (method === 'GET' && pathname === '/api/wrapped') {
+        const year = parseInt(urlObj.searchParams.get('year') || String(new Date().getFullYear()), 10) || new Date().getFullYear();
+        const period = (urlObj.searchParams.get('period') || 'year').trim().toLowerCase();
+        const from = (urlObj.searchParams.get('from') || '').trim();
+        const to = (urlObj.searchParams.get('to') || '').trim();
+        const scope = (urlObj.searchParams.get('scope') || 'all').trim().toLowerCase();
+        const project = (urlObj.searchParams.get('project') || '').trim();
+        const sources = (urlObj.searchParams.get('sources') || 'all').trim();
+        const chatsRaw = (urlObj.searchParams.get('chats') || '').trim();
+        const convIds = chatsRaw ? chatsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        const tzRaw = urlObj.searchParams.get('tz');
+        const tzOffsetMin = tzRaw !== null && tzRaw !== '' && Number.isFinite(Number(tzRaw))
+          ? Number(tzRaw)
+          : new Date().getTimezoneOffset();
+        const forceRefresh = urlObj.searchParams.get('refresh') === '1' || urlObj.searchParams.get('refresh') === 'true';
+        const stats = await buildWrappedStats({
+          db,
+          cfg: getCfg(),
+          year,
+          period,
+          from,
+          to,
+          scope,
+          project,
+          sources,
+          convIds,
+          tzOffsetMin,
+          forceRefresh,
+        });
+        return sendJson(res, 200, stats);
       }
 
       // Live event-driven SSE stream for instant UI updates without polling

@@ -784,6 +784,55 @@
     }
     .cm-toast.show { opacity: 1; transform: translateY(0); }
     .cm-toast.err { border-color: rgba(248, 113, 113, 0.6); color: var(--cm-danger); }
+    /* One-time polite 72h GitHub Star prompt (1-in-1 with AntiGravity Features) */
+    .cm-star-toast {
+      position: fixed; right: 18px; bottom: 18px; z-index: 9600;
+      width: min(332px, calc(100vw - 28px));
+      background: var(--cm-surface);
+      border: 1px solid rgba(251, 191, 36, 0.36);
+      border-radius: 13px; padding: 12px 13px;
+      display: flex; flex-direction: column; gap: 8px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48);
+    }
+    .cm-star-toast-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .cm-star-toast-title {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.6px; font-weight: 700; color: var(--cm-fg);
+    }
+    .cm-star-toast-body {
+      font-size: 11.5px; line-height: 1.42; color: var(--cm-muted);
+    }
+    .cm-star-toast-actions {
+      display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+    }
+    .cm-star-toast-x {
+      appearance: none; border: 0; background: transparent; color: var(--cm-muted);
+      width: 22px; height: 22px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1;
+    }
+    .cm-star-toast-x:hover { color: var(--cm-fg); background: rgba(148, 163, 184, 0.14); }
+    /* Wrapped gradient banner CTA in Info tab (1-in-1 with AntiGravity Features) */
+    .cm-wrapped-btn {
+      appearance: none; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: 11px; cursor: pointer; text-align: left;
+      border: 1px solid rgba(168, 85, 247, 0.36);
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(168, 85, 247, 0.16) 52%, rgba(163, 230, 53, 0.13));
+      color: var(--cm-fg); font-family: var(--cm-font);
+      transition: transform .13s ease, border-color .15s ease, filter .15s ease;
+    }
+    .cm-wrapped-btn:hover { border-color: rgba(192, 132, 252, 0.65); filter: brightness(1.06); }
+    .cm-wrapped-btn:active { transform: scale(0.985); }
+    .cm-wrapped-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .cm-wrapped-ico {
+      width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(168, 85, 247, 0.34));
+      color: #e9d5ff; font-size: 14px;
+    }
+    .cm-wrapped-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .cm-wrapped-title { font-size: 12.6px; font-weight: 700; color: var(--cm-fg); }
+    .cm-wrapped-sub { font-size: 10.8px; color: var(--cm-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cm-svg { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
     /* Floating Modal Spotlight (1-in-1 with #agy-wn-toast) */
@@ -1146,6 +1195,8 @@
       chronicleLoading: false,
       showWhatsNew: false,
       whatsNewChecked: false,
+      showStarPrompt: false,
+      starPromptChecked: false,
       // Active context
       hostSource: opts.hostSource || '',
       sessionUid: opts.initialSessionUid || '',
@@ -1239,6 +1290,36 @@
     function openExternal(url) {
       if (adapter.openExternal) { adapter.openExternal(url); return; }
       try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {}
+    }
+
+    function openWrappedPage(extra = {}) {
+      const yr = new Date().getFullYear();
+      const params = new URLSearchParams({ lang: state.lang || 'en', year: String(yr) });
+      if (extra.sources) params.set('sources', String(extra.sources));
+      if (extra.period) params.set('period', String(extra.period));
+      if (extra.scope) params.set('scope', String(extra.scope));
+      if (extra.project) params.set('project', String(extra.project));
+      if (extra.chats) params.set('chats', String(extra.chats));
+      if (extra.format) params.set('format', String(extra.format));
+      if (extra.slide) params.set('slide', String(extra.slide));
+      if (typeof adapter.openWrapped === 'function') {
+        void adapter.openWrapped({ query: params.toString(), lang: state.lang || 'en', year: yr, ...extra });
+        showToast(t('wrappedOpening'));
+        return;
+      }
+      openExternal(`/wrapped?${params.toString()}`);
+    }
+
+    function dismissStarPrompt({ openRepo = false, showThanks = false } = {}) {
+      state.showStarPrompt = false;
+      state.starPromptChecked = true;
+      try { localStorage.setItem('crossmem_star_prompt_done', '1'); } catch {}
+      if (state.overview?.uiPrefs) state.overview.uiPrefs.starPromptDone = true;
+      if (state.overview?.config?.ui) state.overview.config.ui.starPromptDone = true;
+      void adapter.saveUiPrefs({ starPromptDone: true });
+      if (openRepo) openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem');
+      if (showThanks) showToast(t('starThanks'));
+      render();
     }
 
     function copyText(text, okMsg) {
@@ -1380,6 +1461,17 @@
         const spotId = String(i18nBundle.spotlightId || '');
         if (i18nBundle.spotlightAutoPopup && spotId && !isPre && oldEnough && seen !== spotId && seen !== String(i18nBundle.version || '')) {
           state.showWhatsNew = true;
+        }
+      }
+      if (!state.starPromptChecked && ov?.ok) {
+        state.starPromptChecked = true;
+        let localDone = false;
+        try { localDone = localStorage.getItem('crossmem_star_prompt_done') === '1'; } catch {}
+        const firstSeen = Number(ui.firstSeenAt || 0);
+        const starMinAge = Number(i18nBundle.starMinAgeMs || (72 * 60 * 60 * 1000));
+        const starOldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= starMinAge;
+        if (!ui.starPromptDone && !localDone && starOldEnough) {
+          state.showStarPrompt = true;
         }
       }
     }
@@ -4168,7 +4260,7 @@
             el('span', { class: 'cm-subhdr', text: t('appsTitle') }),
             el('button', {
               type: 'button', class: 'cm-btn sm star',
-              onclick: () => openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'),
+              onclick: () => dismissStarPrompt({ openRepo: true, showThanks: false }),
             }, svgIcon('star'), el('span', { text: t('modStarCrossmem') + ' ↗' })),
           ),
         );
@@ -4370,10 +4462,25 @@
         panel.append(
           updCard,
           switchCard,
+          el('button', {
+            type: 'button',
+            class: 'cm-wrapped-btn',
+            'data-action': 'open-wrapped',
+            onclick: () => openWrappedPage(),
+          },
+            el('span', { class: 'cm-wrapped-left' },
+              el('span', { class: 'cm-wrapped-ico', text: '✨' }),
+              el('span', { class: 'cm-wrapped-txt' },
+                el('span', { class: 'cm-wrapped-title', text: t('wrappedBtn', { y: new Date().getFullYear() }) }),
+                el('span', { class: 'cm-wrapped-sub', text: t('wrappedSub') }),
+              ),
+            ),
+            el('span', { style: 'font-size:13px;opacity:0.8;flex-shrink:0;', text: '↗' }),
+          ),
           el('div', { class: 'cm-info-cta-grid' },
             el('button', {
               type: 'button', class: 'cm-btn star',
-              onclick: () => openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'),
+              onclick: () => dismissStarPrompt({ openRepo: true, showThanks: false }),
             }, svgIcon('star'), el('span', { text: t('starBtn') })),
             el('button', {
               type: 'button', class: 'cm-btn donate',
@@ -4502,9 +4609,47 @@
             navMemory: t('navMemory'),
             navSettings: t('navSettings'),
             langMenuTitle: t('langMenuTitle'),
+            starToastTitle: t('starToastTitle'),
+            starToastBody: t('starToastBody'),
+            starCta: t('starCta'),
+            starAlready: t('starAlready'),
           },
+          starPromptDue: Boolean(state.showStarPrompt && !state.showWhatsNew),
         });
       } catch {}
+    }
+
+    function renderStarPromptToast() {
+      if (opts.hideTopbar || !state.showStarPrompt || state.showWhatsNew) return null;
+      return el('div', { class: 'cm-star-toast', role: 'dialog', 'aria-label': t('starToastTitle'), 'data-cm-star-toast': '1' },
+        el('div', { class: 'cm-star-toast-head' },
+          el('span', { class: 'cm-star-toast-title' },
+            el('span', { style: 'color:#fbbf24;display:inline-flex;' }, svgIcon('star')),
+            el('span', { text: t('starToastTitle') }),
+          ),
+          el('button', {
+            type: 'button',
+            class: 'cm-star-toast-x',
+            'aria-label': 'Close',
+            text: '✕',
+            onclick: () => dismissStarPrompt({ openRepo: false, showThanks: false }),
+          }),
+        ),
+        el('div', { class: 'cm-star-toast-body', text: t('starToastBody') }),
+        el('div', { class: 'cm-star-toast-actions' },
+          el('button', {
+            type: 'button',
+            class: 'cm-btn sm star',
+            onclick: () => dismissStarPrompt({ openRepo: true, showThanks: true }),
+          }, svgIcon('star'), el('span', { text: t('starCta') })),
+          el('button', {
+            type: 'button',
+            class: 'cm-btn sm',
+            text: `✓ ${t('starAlready')}`,
+            onclick: () => dismissStarPrompt({ openRepo: false, showThanks: true }),
+          }),
+        ),
+      );
     }
 
     function render() {
@@ -4523,6 +4668,8 @@
       root.append(body);
       const wn = renderWhatsNewCard();
       if (wn) root.append(wn);
+      const stToast = renderStarPromptToast();
+      if (stToast) root.append(stToast);
       emitHeaderSnapshot();
     }
 
@@ -4578,6 +4725,8 @@
       loadOverview,
       loadChronicle,
       setLang,
+      dismissStarPrompt,
+      openWrappedPage,
       setView(nextView, viewOpts = {}) {
         const v = nextView === 'media' ? 'search' : String(nextView || 'chronicle');
         state.view = v;

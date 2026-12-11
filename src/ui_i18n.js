@@ -4125,6 +4125,84 @@ for (const [lc, kv] of Object.entries(AGY_COMPANION_I18N)) {
   if (UI_STRINGS[lc]) Object.assign(UI_STRINGS[lc], kv);
 }
 
+const STAR_AND_WRAPPED_I18N = {
+  en: {
+    starToastTitle: 'Enjoying CrossMem?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'Multi-IDE local recap (AGY · Codex · Claude) · 1080×1920 PNG',
+    wrappedOpening: 'Opening Wrapped…',
+  },
+  ru: {
+    starToastTitle: 'Нравится CrossMem?',
+    wrappedBtn: 'Итоги {y}',
+    wrappedSub: 'Твои итоги по IDE (AGY · Codex · Claude) · 1080×1920 PNG',
+    wrappedOpening: 'Открываю Wrapped…',
+  },
+  uk: {
+    starToastTitle: 'Подобається CrossMem?',
+    wrappedBtn: 'Підсумки {y}',
+    wrappedSub: 'Твої підсумки по IDE (AGY · Codex · Claude) · 1080×1920 PNG',
+    wrappedOpening: 'Відкриваю Wrapped…',
+  },
+  de: {
+    starToastTitle: 'Gefällt dir CrossMem?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'Lokaler Multi-IDE-Rückblick (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Öffne Wrapped…',
+  },
+  es: {
+    starToastTitle: '¿Te gusta CrossMem?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'Resumen local multi-IDE (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Abriendo Wrapped…',
+  },
+  fr: {
+    starToastTitle: 'CrossMem vous plaît ?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'Récap local multi-IDE (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Ouverture de Wrapped…',
+  },
+  'pt-BR': {
+    starToastTitle: 'Curtindo o CrossMem?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'Resumo local multi-IDE (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Abrindo Wrapped…',
+  },
+  tr: {
+    starToastTitle: 'CrossMem işine yarıyor mu?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'Çoklu IDE yerel özetin (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Wrapped açılıyor…',
+  },
+  'zh-CN': {
+    starToastTitle: '喜欢 CrossMem 吗？',
+    wrappedBtn: '年度回顾 {y}',
+    wrappedSub: '跨 IDE 本地数据回顾（AGY · Codex · Claude）· PNG',
+    wrappedOpening: '正在打开 Wrapped…',
+  },
+  'zh-TW': {
+    starToastTitle: '喜歡 CrossMem 嗎？',
+    wrappedBtn: '年度回顧 {y}',
+    wrappedSub: '跨 IDE 本機數據回顧（AGY · Codex · Claude）· PNG',
+    wrappedOpening: '正在開啟 Wrapped…',
+  },
+  ja: {
+    starToastTitle: 'CrossMem は役に立っていますか？',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: 'マルチ IDE ローカル振り返り (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Wrapped を開いています…',
+  },
+  ko: {
+    starToastTitle: 'CrossMem이 마음에 드시나요?',
+    wrappedBtn: 'Wrapped {y}',
+    wrappedSub: '멀티 IDE 로컬 결산 (AGY · Codex · Claude) · PNG',
+    wrappedOpening: 'Wrapped 여는 중…',
+  },
+};
+for (const [lc, kv] of Object.entries(STAR_AND_WRAPPED_I18N)) {
+  if (UI_STRINGS[lc]) Object.assign(UI_STRINGS[lc], kv);
+}
+
 export function getUiStrings(lang = 'en') {
   const code = resolveUiLang(lang, '');
   return { ...UI_STRINGS.en, ...(UI_STRINGS[code] || {}), _lang: code };

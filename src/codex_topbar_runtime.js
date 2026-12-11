@@ -419,6 +419,58 @@
       border: 1px solid rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.1);
       color: #f87171; font: 600 11px/1 inherit; cursor: pointer;
     }
+    .cm-codex-star-toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      pointer-events: auto !important;
+      z-index: 2147483632;
+      width: min(330px, calc(100vw - 28px));
+      padding: 12px 13px;
+      border-radius: 13px;
+      border: 1px solid rgba(251, 191, 36, 0.38);
+      background: rgba(17, 19, 25, 0.96);
+      color: #e4e4e7;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    :host([data-theme="light"]) .cm-codex-star-toast {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: rgba(217, 119, 6, 0.35);
+      box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
+    }
+    .cm-codex-star-toast.open { display: flex; }
+    .cm-cst-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .cm-cst-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12.6px; font-weight: 700; }
+    .cm-cst-body { font-size: 11.5px; line-height: 1.42; color: #94a3b8; }
+    :host([data-theme="light"]) .cm-cst-body { color: #475569; }
+    .cm-cst-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .cm-cst-x {
+      appearance: none; border: 0; background: transparent; color: #94a3b8;
+      width: 22px; height: 22px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1;
+    }
+    .cm-cst-x:hover { color: inherit; background: rgba(148, 163, 184, 0.14); }
+    .cm-cst-btn {
+      appearance: none; height: 27px; padding: 0 10px; border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(255, 255, 255, 0.04);
+      color: inherit; font: 600 11.4px/1 inherit; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .cm-cst-btn:hover { background: rgba(148, 163, 184, 0.14); }
+    .cm-cst-btn.star {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.14);
+      color: #fde68a;
+    }
+    :host([data-theme="light"]) .cm-cst-btn.star {
+      background: rgba(245, 158, 11, 0.14);
+      color: #b45309;
+    }
+    .cm-cst-btn.star:hover { background: rgba(251, 191, 36, 0.24); }
   `;
 
   // 1-in-1 AntiGravity Features bottom-composer 5h/1w Quota HUD (mounts next to Codex's model selector!)
@@ -1248,7 +1300,40 @@
     langPop.className = 'cm-lang-pop';
     langPop.setAttribute('role', 'menu');
 
-    popShadow.append(popShellStyle, popCard, subPop, langPop, bmInlineEditor);
+    // One-time polite 72h GitHub Star prompt floating cleanly in bottom-right of Codex Desktop
+    const starToastEl = document.createElement('div');
+    starToastEl.className = 'cm-codex-star-toast';
+    starToastEl.setAttribute('role', 'dialog');
+    starToastEl.setAttribute('data-cm-codex-star-toast', '1');
+    const cstHead = document.createElement('div');
+    cstHead.className = 'cm-cst-head';
+    const cstTitle = document.createElement('span');
+    cstTitle.className = 'cm-cst-title';
+    const cstTitleTxt = document.createElement('span');
+    cstTitle.append(
+      (() => { const sp = document.createElement('span'); sp.style.color = '#fbbf24'; sp.textContent = '★'; return sp; })(),
+      cstTitleTxt,
+    );
+    const cstX = document.createElement('button');
+    cstX.type = 'button';
+    cstX.className = 'cm-cst-x';
+    cstX.setAttribute('aria-label', 'Close');
+    cstX.textContent = '✕';
+    cstHead.append(cstTitle, cstX);
+    const cstBody = document.createElement('div');
+    cstBody.className = 'cm-cst-body';
+    const cstActions = document.createElement('div');
+    cstActions.className = 'cm-cst-actions';
+    const cstStarBtn = document.createElement('button');
+    cstStarBtn.type = 'button';
+    cstStarBtn.className = 'cm-cst-btn star';
+    const cstAlreadyBtn = document.createElement('button');
+    cstAlreadyBtn.type = 'button';
+    cstAlreadyBtn.className = 'cm-cst-btn';
+    cstActions.append(cstStarBtn, cstAlreadyBtn);
+    starToastEl.append(cstHead, cstBody, cstActions);
+
+    popShadow.append(popShellStyle, popCard, subPop, langPop, bmInlineEditor, starToastEl);
 
     function syncTheme() {
       const th = detectCodexTheme();
@@ -1797,6 +1882,23 @@
       },
     };
 
+    const syncStarToast = () => {
+      const due = Boolean(lastSnap?.starPromptDue);
+      if (!due) {
+        starToastEl.classList.remove('open');
+        return;
+      }
+      const lbl = lastSnap.labels || {};
+      cstTitleTxt.textContent = lbl.starToastTitle || 'Enjoying CrossMem?';
+      cstBody.textContent = lbl.starToastBody || 'If shared cross-IDE memory saves you time, a quick GitHub Star helps keep this open-source tool growing!';
+      cstStarBtn.textContent = `★ ${lbl.starCta || 'Star on GitHub'}`;
+      cstAlreadyBtn.textContent = `✓ ${lbl.starAlready || 'Already starred'}`;
+      starToastEl.classList.add('open');
+    };
+    cstX.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: false }); });
+    cstStarBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, showThanks: true }); });
+    cstAlreadyBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: true }); });
+
     const controller = globalScope.mountCrossmemUnifiedUi(wrappedAdapter, {
       root: popInner,
       styleRoot: popShadow,
@@ -1812,6 +1914,7 @@
           if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
         }
         updateHeaderButtons();
+        syncStarToast();
       },
     });
 

@@ -23,14 +23,14 @@ import {
   getCachedUpdateState,
   getCurrentCrossmemVersion,
 } from './updater.js';
-import { createWebUiServer, DEFAULT_WEBUI_PORT } from './webui.js';
+import { createWebUiServer } from './webui.js';
 import { disposeLoadedPipeline, getOnnxIndexLockStatus } from './vectors.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-export const DEFAULT_CORE_DAEMON_PORT = DEFAULT_WEBUI_PORT; // 39229 — single canonical CrossMem Core port
+export const DEFAULT_CORE_DAEMON_PORT = 39229; // Single canonical CrossMem Core & Web UI port (avoids ESM circular TDZ)
 const DEFAULT_LEASE_TTL_MS = 90_000;
 const DEFAULT_IDLE_GRACE_MS = 50_000;
 const DEFAULT_WATCHDOG_INTERVAL_MS = 10_000;
@@ -783,7 +783,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   const getHostBridge = (db, dbPath, hostSource = 'codex') => {
     const k = (hostSource === 'agy' || hostSource === 'claude') ? hostSource : 'codex';
     if (!bridgesByHost.has(k)) {
-      bridgesByHost.set(k, createCrossmemHostBridge({ hostSource: k, db, dbPath }));
+      bridgesByHost.set(k, createCrossmemHostBridge({ hostSource: k, db, dbPath, webPort: actualPort }));
     }
     return bridgesByHost.get(k);
   };

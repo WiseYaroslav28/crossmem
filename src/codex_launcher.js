@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -90,6 +90,23 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 
 export const DEFAULT_CODEX_CDP_PORT = 39235;
 const SCRUBBED_ELECTRON_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS'];
+
+function openUrlInOsBrowser(rawUrl) {
+  const safeUrl = String(rawUrl || '').trim();
+  if (!/^https?:\/\//i.test(safeUrl)) return false;
+  try {
+    if (process.platform === 'win32') {
+      execFile('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl], { windowsHide: true }, () => {});
+    } else if (process.platform === 'darwin') {
+      execFile('open', [safeUrl], () => {});
+    } else {
+      execFile('xdg-open', [safeUrl], () => {});
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function listMaskedGeminiKeysSafe() {
   const p = loadProvidersSafe();
@@ -880,6 +897,48 @@ export function createCrossmemHostBridge(opts = {}) {
         return { ...r, updateState: getCachedUpdateState(getCfg()) };
       }
 
+      case 'openExternal': {
+        const rawUrl = String(p.url || '').trim();
+        if (!/^https?:\/\//i.test(rawUrl)) return { ok: false, error: 'Only http(s) URLs are allowed.' };
+        openUrlInOsBrowser(rawUrl);
+        return { ok: true, url: rawUrl };
+      }
+
+      case 'openWrapped': {
+        const webPort = Number(opts.webPort || 39229);
+        const pingUrl = `http://127.0.0.1:${webPort}/api/wrapped/ping`;
+        let alive = false;
+        try {
+          const r = await fetch(pingUrl, { signal: AbortSignal.timeout(800) });
+          alive = r.ok;
+        } catch {}
+        if (!alive) {
+          try {
+            const binPath = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+            if (fs.existsSync(binPath)) {
+              const child = spawn(process.execPath, [binPath, 'daemon', 'start', '--port', String(webPort)], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+              });
+              child.unref();
+              for (let i = 0; i < 12; i++) {
+                await new Promise((r) => setTimeout(r, 220));
+                try {
+                  const r = await fetch(pingUrl, { signal: AbortSignal.timeout(500) });
+                  if (r.ok) { alive = true; break; }
+                } catch {}
+              }
+            }
+          } catch {}
+        }
+        const qs = String(p.query || '').replace(/^\?/, '').trim()
+          || new URLSearchParams({ lang: String(p.lang || 'en'), year: String(p.year || new Date().getFullYear()) }).toString();
+        const targetUrl = `http://127.0.0.1:${webPort}/wrapped?${qs}`;
+        openUrlInOsBrowser(targetUrl);
+        return { ok: true, url: targetUrl, daemonAlive: alive };
+      }
+
       default:
         return { ok: false, error: `Unknown bridge method: ${method}` };
     }
@@ -1370,7 +1429,8 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
     getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
-    openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
+    openWrapped: (d) => callBridge('openWrapped', d || {}),
+    openExternal: (url) => { void callBridge('openExternal', { url }).catch(() => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} }); },
   };
   window.__crossmemCodexInstance = window.mountCrossmemCodexTopbar(adapter, { hostSource: ${JSON.stringify(hostSource)} });
   window.__crossmemCodexTopbarAlive = true;
@@ -1780,9 +1840,9 @@ export function createMacCodexAppBundle(opts = {}) {
     '  <key>CFBundlePackageType</key>',
     '  <string>APPL</string>',
     '  <key>CFBundleShortVersionString</key>',
-    '  <string>1.8.0</string>',
+    '  <string>1.8.1</string>',
     '  <key>CFBundleVersion</key>',
-    '  <string>1.8.0</string>',
+    '  <string>1.8.1</string>',
     '  <key>LSMinimumSystemVersion</key>',
     '  <string>12.0</string>',
     '  <key>LSUIElement</key>',
