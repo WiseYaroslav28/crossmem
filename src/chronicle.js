@@ -2320,6 +2320,14 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
     }
 
     // 5. Open unfinished cards: NEVER lost until explicitly closed!
+    // Parallel-chat focus hygiene: an unpinned card authored in a DIFFERENT chat session
+    // that was NOT promoted by Pre-Turn Radar stays in Plane 2 (brief 1-line background)
+    // or Plane 3 (title-only ~0 tokens) instead of leaking into this chat's Plane 1 focus.
+    const isForeignSessionCard = Boolean(
+      opts.sessionUid
+      && c.lastSessionUid
+      && c.lastSessionUid !== opts.sessionUid
+    );
     if (c.state === 'deferred_backlog') {
       if (forUi && currentTurn <= p2Max) plane2.push({ card: enriched, revived: '' });
       else plane3.push({ card: enriched, revived: '' });
@@ -2328,6 +2336,7 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
       else plane3.push({ card: enriched, revived: '' });
     } else if (
       !radar.shiftedAway.has(c.topicId)
+      && !isForeignSessionCard
       && (c.state === 'foreground_active' || c.state === 'active_defect_subtask')
       && (
         directDelta <= p1Max

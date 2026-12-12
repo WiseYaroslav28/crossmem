@@ -152,8 +152,10 @@ test('/btw side-question parent detection, native & manual project inheritance, 
       const sSide2Reindexed = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ?').get(`agy:${side2}`);
       assert.equal(sSide2Reindexed.project_key, reRes.projectKey);
 
-      // 4. Add a main2 card into the same shared project and verify BOTH chats see shared project pool
-      //    while EACH chat ranks its own active card FIRST in Plane 1!
+      // 4. Add a main2 card + a pinned project rule into the shared project and verify:
+      //    - Each chat keeps ONLY its own active card + pinned rules in Plane 1 (zero unprompted leakage!)
+      //    - The other parallel chat's unpinned active card sits cleanly in Plane 2 (brief background)
+      //    - Pre-Turn Radar can lift the foreign chat's card into Plane 1 the moment it's relevant!
       saveChronicleCard(db, cfg, {
         projectKey: reRes.projectKey,
         sessionUid: `agy:${main2}`,
@@ -163,14 +165,33 @@ test('/btw side-question parent detection, native & manual project inheritance, 
         state: 'foreground_active',
         turnSeq: 11,
       });
+      saveChronicleCard(db, cfg, {
+        projectKey: reRes.projectKey,
+        sessionUid: `agy:${main2}`,
+        source: 'agy',
+        title: 'No digit 4 in version numbers',
+        kind: 'decision',
+        state: 'foreground_active',
+        pinned: true,
+        turnSeq: 11,
+      });
 
       const pMain2 = listChronicleCardsByPlanes(db, { projectKey: reRes.projectKey, sessionUid: `agy:${main2}`, cfg, scope: 'project' });
       const pSide2 = listChronicleCardsByPlanes(db, { projectKey: reRes.projectKey, sessionUid: `agy:${side2}`, cfg, scope: 'project' });
 
-      assert.equal(pMain2.plane1.length, 2, 'Main chat sees both shared project cards');
-      assert.equal(pSide2.plane1.length, 2, '/btw branch sees both shared project cards');
-      assert.equal(pMain2.plane1[0].title, 'YouTube Intro Cut & Narration', 'Main chat prioritizes its own Plane 1 focus first');
-      assert.equal(pSide2.plane1[0].title, 'Release v1.8.2 Checklist', '/btw branch prioritizes its own Plane 1 focus first');
+      assert.deepEqual(
+        pMain2.plane1.map((c) => c.title).sort(),
+        ['No digit 4 in version numbers', 'YouTube Intro Cut & Narration'].sort(),
+        'Main chat Plane 1 keeps its own active card + pinned project rule without foreign unpinned leak'
+      );
+      assert.equal(pMain2.plane2.some((c) => c.title === 'Release v1.8.2 Checklist'), true, 'Side chat unpinned card sits in Main chat Plane 2 background');
+
+      assert.deepEqual(
+        pSide2.plane1.map((c) => c.title).sort(),
+        ['No digit 4 in version numbers', 'Release v1.8.2 Checklist'].sort(),
+        '/btw branch Plane 1 keeps its own active card + pinned project rule without foreign unpinned leak'
+      );
+      assert.equal(pSide2.plane2.some((c) => c.title === 'YouTube Intro Cut & Narration'), true, 'Main chat unpinned card sits in /btw Plane 2 background');
     } finally {
       db.close();
     }
