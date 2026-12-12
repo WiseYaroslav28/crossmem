@@ -686,8 +686,8 @@ Usage:
       if (rawIn.trim()) {
         try { payload = JSON.parse(rawIn); } catch {}
       }
-      const convId = String(payload.conversationId || payload.sessionUid || '').trim();
-      const sessionUid = convId && !convId.includes(':') ? `agy:${convId}` : convId;
+      const convId = String(payload.conversationId || payload.sessionUid || (hasFlag('--claude') ? payload.session_id : '') || '').trim();
+      const sessionUid = convId && !convId.includes(':') ? `${hasFlag('--claude') ? 'claude' : 'agy'}:${convId}` : convId;
       const hookHost = sessionUid.startsWith('codex:') ? 'codex' : (sessionUid.startsWith('claude:') ? 'claude' : 'agy');
       cfg = resolveEffectiveConfig(cfg, hookHost);
       const injectMode = String(cfg.chronicle?.injectMode || 'on_demand');
@@ -1335,7 +1335,7 @@ Usage:
             try {
               const child = spawn(
                 process.execPath,
-                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--project', projectKey, '--source', String(payload.source || 'agy')],
+                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--project', projectKey, '--source', hasFlag('--claude') ? 'claude' : String(payload.source || 'agy')],
                 {
                   detached: true,
                   stdio: 'ignore',
