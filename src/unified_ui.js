@@ -1374,7 +1374,7 @@
       searchArea: 'all', // 'all' | 'project' | 'chat'
       searchRole: 'all', // 'all' | 'user' | 'assistant'
       searchSubagents: false,
-      searchSources: ['agy', 'codex', 'claude', 'opencode', 'knowledge'], // multi-select IDE & local .md combination
+      searchSources: ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge'], // multi-select IDE & local .md combination
       searchRes: null,
       mediaKind: 'all',
       mediaItems: null,
@@ -1789,7 +1789,7 @@
       try {
         const activeSrcs = Array.isArray(state.searchSources) && state.searchSources.length
           ? state.searchSources
-          : ['agy', 'codex', 'claude', 'opencode', 'knowledge'];
+          : ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge'];
         state.searchRes = await adapter.search({
           query: q,
           searchArea: state.searchArea || 'all',
@@ -2959,7 +2959,7 @@
       const hasActiveProj = Boolean(state.projectKey && state.projectKey !== 'global-unassigned');
       if (state.searchArea === 'chat' && !hasActiveChat) state.searchArea = 'all';
       if (state.searchArea === 'project' && !hasActiveProj) state.searchArea = 'all';
-      const selectedSrcs = new Set(Array.isArray(state.searchSources) && state.searchSources.length ? state.searchSources : ['agy', 'codex', 'claude', 'opencode', 'knowledge']);
+      const selectedSrcs = new Set(Array.isArray(state.searchSources) && state.searchSources.length ? state.searchSources : ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']);
 
       const areaTabs = [
         ['all', t('searchAreaAll'), false],
@@ -3048,7 +3048,7 @@
           state.searchScope !== 'media'
             ? (state.searchArea === 'chat'
                 ? el('span', { class: 'cm-kbd-pill', text: String(state.hostSource || 'codex').toUpperCase() })
-                : el('div', { class: 'cm-pills', 'data-search-ide-multi': '1' }, ...[['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude'], ['opencode', 'OpenCode'], ['knowledge', '.md']].map(([s, lbl]) => {
+                : el('div', { class: 'cm-pills', 'data-search-ide-multi': '1' }, ...[['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude'], ['opencode', 'OpenCode'], ['kiro', 'Kiro'], ['knowledge', '.md']].map(([s, lbl]) => {
                     const isOn = selectedSrcs.has(s);
                     return el('button', {
                       type: 'button',
@@ -4017,7 +4017,7 @@
           ),
           el('div', { class: 'cm-row', style: 'padding-top:4px;border-top:1px solid var(--cm-border);' },
             el('span', { class: 'cm-muted', text: t('sourcesLbl') }),
-            ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
+            ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude'], ['kiro', 'Kiro']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
               el('input', {
                 type: 'checkbox', checked: enabled.has(s),
                 onchange: async (e) => {

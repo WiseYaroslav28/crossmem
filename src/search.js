@@ -82,7 +82,7 @@ function parseSinceIso(since) {
 }
 
 export function resolveAllowedSources(cfg, sources, excludeSources) {
-  const enabled = new Set((cfg?.enabledSources || ['agy', 'codex', 'claude', 'opencode', 'knowledge']).map((s) => String(s).toLowerCase()));
+  const enabled = new Set((cfg?.enabledSources || ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']).map((s) => String(s).toLowerCase()));
   if (cfg?.knowledge?.enabled !== false) {
     enabled.add('knowledge');
   } else {
@@ -573,7 +573,7 @@ export function readSessionTurns(db, cfg, params = {}) {
 
   if (!sess) return { ok: false, error: `Session not found: ${sessionUid}` };
 
-  const enabled = new Set((cfg?.enabledSources || ['agy', 'codex', 'claude', 'opencode', 'knowledge']).map((s) => s.toLowerCase()));
+  const enabled = new Set((cfg?.enabledSources || ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']).map((s) => s.toLowerCase()));
   if (cfg?.knowledge?.enabled !== false) enabled.add('knowledge');
   if (!enabled.has(sess.source)) {
     return { ok: false, error: `Source "${sess.source}" is disabled in crossmem config.` };

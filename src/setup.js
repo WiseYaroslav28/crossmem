@@ -776,6 +776,10 @@ export function configureDesktopApps(opts = {}) {
       results.opencode = ocRes;
     }
   }
+  const kiroCfg = loadConfig();
+  if (!dryRun && loc.kiro?.exists && Array.isArray(kiroCfg.enabledSources) && !kiroCfg.enabledSources.includes('kiro')) {
+    try { patchConfig({ enabledSources: [...kiroCfg.enabledSources, 'kiro'] }); } catch {}
+  }
   return {
     ok: true,
     dryRun,

@@ -5,6 +5,7 @@ import { syncNativeProjectsAndAutoLinks } from '../projects.js';
 import { indexAntigravitySessions } from './antigravity.js';
 import { indexClaudeSessions } from './claude.js';
 import { indexCodexSessions } from './codex.js';
+import { indexKiroSessions } from './kiro.js';
 import { indexOpencodeSessions } from './opencode.js';
 
 export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
@@ -12,7 +13,7 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
   const locations = opts.locations || discoverSourceLocations(cfg);
   const defaultSources = Array.isArray(cfg.enabledSources) && cfg.enabledSources.length
     ? [...cfg.enabledSources]
-    : ['agy', 'codex', 'claude', 'opencode', 'knowledge'];
+    : ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge'];
   if (cfg?.knowledge?.enabled !== false && !defaultSources.map((s) => String(s).toLowerCase()).includes('knowledge')) {
     defaultSources.push('knowledge');
   }
@@ -35,6 +36,9 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
     }
     if (requested.has('opencode') && locations.opencode) {
       results.opencode = indexOpencodeSessions(db, locations.opencode, cfg, opts);
+    }
+    if (requested.has('kiro') && locations.kiro) {
+      results.kiro = indexKiroSessions(db, locations.kiro, cfg, opts);
     }
     if (requested.has('knowledge') && cfg?.knowledge?.enabled !== false) {
       results.knowledge = indexKnowledgeDirs(db, cfg, opts);
