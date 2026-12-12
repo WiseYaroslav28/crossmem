@@ -3480,11 +3480,11 @@ test('Chronicle memory policy: project vs isolated chat scope & external IDE sou
       canonFacts: ['Продолжить ветку'], source: 'codex', sessionUid: 'codex:cx-1', actor: 'user',
     });
 
-    // 1. Default project mode: all sources included (AGY + Codex + Claude)
+    // 1. Default project mode: all sources included (AGY + Codex + Claude + OpenCode)
     const pDefault = resolveChronicleMemoryPolicy(cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy' });
     assert.equal(pDefault.scope, 'project');
     assert.equal(pDefault.includeExternal, true);
-    assert.deepEqual(pDefault.allowedSources, ['agy', 'codex', 'claude']);
+    assert.deepEqual(pDefault.allowedSources, ['agy', 'codex', 'claude', 'opencode']);
     const scAll = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', preset: 'compact' });
     assert.match(scAll.rendered, /Решение из Codex/);
     assert.match(scAll.rendered, /Аудит из Claude/);
@@ -3515,7 +3515,7 @@ test('Chronicle memory policy: project vs isolated chat scope & external IDE sou
     // Re-enabling master toggle with empty list restores all available external sources
     const cfgEmpty = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', externalSources: [] }, { cfg, persist: false }).config;
     const reEnabled = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', includeExternal: true }, { cfg: cfgEmpty, persist: false });
-    assert.deepEqual(reEnabled.policy.externalSources, ['codex', 'claude']);
+    assert.deepEqual(reEnabled.policy.externalSources, ['codex', 'claude', 'opencode']);
 
     // 4. Isolated single-chat mode on agy:chat-a (does NOT isolate agy:chat-b!)
     cfg = setChronicleMemoryPolicy({ projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', scope: 'chat' }, { cfg: reEnabled.config, persist: false }).config;
@@ -3574,7 +3574,7 @@ test('Chronicle memory policy: project vs isolated chat scope & external IDE sou
     // (a) Default externalSources=null keeps 'agy' enabled when resolved from Codex or Claude!
     const freshCfg = structuredClone(DEFAULT_CONFIG);
     const codexHostPol = resolveChronicleMemoryPolicy(freshCfg, { projectKey: pk, sessionUid: 'codex:cx-1', hostSource: 'codex' });
-    assert.deepEqual(codexHostPol.allowedSources.sort(), ['agy', 'claude', 'codex'], 'Codex host must keep agy enabled by default!');
+    assert.deepEqual(codexHostPol.allowedSources.sort(), ['agy', 'claude', 'codex', 'opencode'], 'Codex host must keep agy enabled by default!');
     // Disabling claude from AGY writes canonical disabledSources=['claude'], keeping agy alive when Codex reads it!
     const disClaudeCfg = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', externalSources: ['codex'] }, { cfg: freshCfg, persist: false }).config;
     const codexAfterDis = resolveChronicleMemoryPolicy(disClaudeCfg, { projectKey: pk, sessionUid: 'codex:cx-1', hostSource: 'codex' });

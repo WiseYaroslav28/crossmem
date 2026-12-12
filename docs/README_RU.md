@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.8 — Единый локальный мозг для всех ваших ИИ-сред разработки
+# 🧠 CrossMem v1.9 — Единый локальный мозг для всех ваших ИИ-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.9.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-72%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-поддержка-платформ-и-ide-честный-статус)
@@ -26,14 +26,14 @@
   <a href="../INSTALL.md">🤖 Установка в 1 сообщение (без терминала)</a>
 </p>
 
-> **Одна быстрая локальная память (`~/.crossmem/memory.db`) для AntiGravity 2.0, OpenAI Codex и Claude Code — поиск по всем IDE за `<50 мс`, живая Память проекта («Летописец»), интерактивное Умное сжатие `/compact` и локальные Закладки в едином интерфейсе на 12 языках. Без облаков, без телеметрии и без модификации бинарников IDE.**
+> **Одна быстрая локальная память (`~/.crossmem/memory.db`) для AntiGravity 2.0, OpenAI Codex, OpenCode и Claude Code — поиск по всем IDE за `<50 мс`, живая Память проекта («Летописец»), интерактивное Умное сжатие `/compact` и локальные Закладки в едином интерфейсе на 12 языках. Без облаков, без телеметрии и без вендор-лока на модели.**
 
 ---
 
 ## 🧭 AntiGravity Features или CrossMem — что ставить именно вам?
 
-- **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.8 уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
-- **Работаете в OpenAI Codex Desktop / CLI, Claude Code / Desktop или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.8** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
+- **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.9 уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
+- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.9** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
 
 ## 🖥️ Поддержка платформ и IDE (честный статус)
 
@@ -44,6 +44,7 @@
 | **Linux** | 🧪 **Проверено в CI** | Автотесты проходят на `ubuntu-latest` (Node 22/24). MCP, CLI и WebUI работают нативно *(приложение Codex Desktop существует только под Win/macOS)*. |
 | **Google AntiGravity 2.0** | ✅ **Проверено вживую** | Нативные ID проектов, Sidecar UI, хуки и поиск проверены в работе (входит в AntiGravity Features). |
 | **OpenAI Codex Desktop и CLI** | ✅ **Проверено вживую** | Нативные ID проектов, скилл `$crossmem`, Zero-Patch шапка 1-в-1 и шкалы `5h/1w` проверены в работе. |
+| **OpenCode Desktop и CLI** | 🧪 **Бета (проверено вживую)** | Нативный парсер `opencode.db`, MCP в `opencode.json`, плагин-хук, единый живой виджет (панель во второй строке + закладки на сообщениях + шкала лимитов в композере) и **полное отсутствие вендор-лока** (работает с любыми из 75+ провайдеров, кастомными OpenAI-совместимыми API и локальной Ollama). |
 | **Claude Desktop / Claude Code** | 🧪 **Бета — ждём тестеров!** | Парсер JSONL-логов, MCP-сервер (`memory_*`) и скилл `/crossmem` реализованы и покрыты юнит-тестами, **но ещё не обкатаны на платной подписке Claude**. Если пользуетесь Claude Code/Desktop — напишите нам в [Issues](https://github.com/WiseYaroslav28/crossmem/issues)! |
 
 ---

@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverSourceLocations, loadConfig } from './config.js';
+import { discoverSourceLocations, loadConfig, patchConfig } from './config.js';
+import { patchOpenCodeDesktopAsar, unpatchOpenCodeDesktopAsar } from './asar_patcher.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -104,6 +105,12 @@ export function syncBundledCrossmemSkills(opts = {}) {
     const sk = syncSkillFile(path.join(claudeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
     const cmd = syncExactFile(BUNDLED_PROMPT_PATH, path.join(claudeDir, 'commands', 'crossmem.md'), dryRun);
     out.synced.claude = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
+  }
+  const opencodeDir = opts.opencodeConfigDir || loc.opencode?.configDir;
+  if (opencodeDir && (opts.forceAll || loc.opencode?.exists || fs.existsSync(opencodeDir))) {
+    const sk = syncSkillFile(path.join(opencodeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+    const cmd = syncExactFile(BUNDLED_PROMPT_PATH, path.join(opencodeDir, 'command', 'crossmem.md'), dryRun);
+    out.synced.opencode = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
   }
   return out;
 }
@@ -293,11 +300,293 @@ export function syncAntigravitySidecarPlugin(opts = {}) {
  * Inspect installed Desktop apps (AntiGravity, Codex Desktop, Claude Desktop incl. Windows MSIX)
  * and optionally register `crossmem` MCP server safely (always creates a timestamped backup first).
  */
+function stripJsoncComments(raw) {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  let inLine = false;
+  let inBlock = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    const next = raw[i + 1] || '';
+    if (inLine) {
+      if (ch === '\n') { inLine = false; out += ch; }
+      continue;
+    }
+    if (inBlock) {
+      if (ch === '*' && next === '/') { inBlock = false; i++; }
+      continue;
+    }
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; out += ch; continue; }
+    if (ch === '/' && next === '/') { inLine = true; i++; continue; }
+    if (ch === '/' && next === '*') { inBlock = true; i++; continue; }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+export function detectOpenCodeDesktopExe(homeDir = os.homedir()) {
+  const candidates = [];
+  if (process.platform === 'win32') {
+    const la = process.env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
+    candidates.push(
+      path.join(la, 'Programs', 'ai.opencode.desktop', 'OpenCode.exe'),
+      path.join(la, 'Programs', 'OpenCode', 'OpenCode.exe'),
+      path.join(la, 'Programs', 'opencode', 'OpenCode.exe'),
+      path.join(la, 'opencode', 'OpenCode.exe'),
+    );
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/OpenCode.app/Contents/MacOS/OpenCode',
+      path.join(homeDir, 'Applications', 'OpenCode.app', 'Contents', 'MacOS', 'OpenCode'),
+    );
+  } else {
+    candidates.push(
+      '/opt/OpenCode/opencode',
+      '/usr/bin/opencode-desktop',
+      path.join(homeDir, '.local', 'bin', 'opencode-desktop'),
+    );
+  }
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return '';
+}
+
+function hasOpencodeMcpKey(configPath, serverName = 'crossmem') {
+  if (!configPath || !fs.existsSync(configPath)) return false;
+  try {
+    const obj = JSON.parse(stripJsoncComments(fs.readFileSync(configPath, 'utf8') || '{}'));
+    return Boolean(obj?.mcp && obj.mcp[serverName]);
+  } catch {
+    return false;
+  }
+}
+
+function patchOpencodeJsonMcp(configPath, command, args, dryRun = false) {
+  let obj = {};
+  if (fs.existsSync(configPath)) {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    if (raw.trim()) {
+      try {
+        obj = JSON.parse(stripJsoncComments(raw));
+      } catch {
+        return { ok: false, changed: false, path: configPath, error: 'Existing opencode.json contains invalid JSON; refusing to overwrite.' };
+      }
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) obj = {};
+  if (!obj.$schema) obj.$schema = 'https://opencode.ai/config.json';
+  if (!obj.mcp || typeof obj.mcp !== 'object' || Array.isArray(obj.mcp)) obj.mcp = {};
+  const entry = {
+    type: 'local',
+    command: [command, ...args],
+    enabled: true,
+  };
+  if (JSON.stringify(obj.mcp.crossmem) === JSON.stringify(entry)) {
+    return { ok: true, changed: false, path: configPath, reason: 'already_configured' };
+  }
+  if (dryRun) return { ok: true, changed: true, dryRun: true, path: configPath };
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const backup = backupFile(configPath);
+  obj.mcp.crossmem = entry;
+  const tmp = `${configPath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, configPath);
+  return { ok: true, changed: true, path: configPath, backup };
+}
+
+function removeOpencodeJsonMcpKey(configPath, serverName = 'crossmem', dryRun = false) {
+  if (!configPath || !fs.existsSync(configPath)) return { ok: true, removed: false, skipped: true };
+  try {
+    const obj = JSON.parse(stripJsoncComments(fs.readFileSync(configPath, 'utf8') || '{}'));
+    if (!obj?.mcp || !Object.prototype.hasOwnProperty.call(obj.mcp, serverName)) {
+      return { ok: true, removed: false };
+    }
+    if (dryRun) return { ok: true, removed: true, dryRun: true, configPath };
+    const backupPath = backupFile(configPath);
+    delete obj.mcp[serverName];
+    const tmp = `${configPath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, configPath);
+    return { ok: true, removed: true, configPath, backupPath };
+  } catch (err) {
+    return { ok: false, removed: false, error: err?.message || String(err) };
+  }
+}
+
+export function getOpencodePluginHookStatus(customPluginPath = '') {
+  const pluginPath = customPluginPath || discoverSourceLocations(loadConfig()).opencode?.pluginFile || path.join(os.homedir(), '.config', 'opencode', 'plugin', 'crossmem.js');
+  if (!fs.existsSync(pluginPath)) {
+    return { ok: true, pluginPath, exists: false, installed: false, enabled: false, mode: 'on_demand', hasStop: false };
+  }
+  try {
+    const raw = fs.readFileSync(pluginPath, 'utf8');
+    const modeMatch = raw.match(/const CROSSMEM_INJECT_MODE = '([^']+)'/);
+    const recMatch = raw.match(/const CROSSMEM_RECORD_ENABLED = (true|false)/);
+    const mode = modeMatch ? modeMatch[1] : 'on_demand';
+    const recordEnabled = recMatch ? recMatch[1] === 'true' : true;
+    const enabled = mode !== 'on_demand' || recordEnabled;
+    return {
+      ok: true,
+      pluginPath,
+      exists: true,
+      installed: true,
+      enabled,
+      injectEnabled: mode === 'every_turn' || mode === 'session_start',
+      mode,
+      hasStop: recordEnabled,
+    };
+  } catch (err) {
+    return { ok: false, pluginPath, exists: true, installed: false, enabled: false, error: err?.message || String(err) };
+  }
+}
+
+/**
+ * Installs, updates, or removes the zero-dependency OpenCode lifecycle plugin
+ * (`~/.config/opencode/plugin/crossmem.js`) for Pre-Turn Radar injection & background Chronicle recording.
+ */
+export function configureOpencodePluginHook(mode = 'on_demand', opts = {}) {
+  const cleanMode = ['on_demand', 'session_start', 'every_turn'].includes(mode) ? mode : 'on_demand';
+  const recordEnabled = opts.recordEnabled !== false;
+  const pluginPath = opts.pluginPath
+    || discoverSourceLocations(loadConfig()).opencode?.pluginFile
+    || path.join(os.homedir(), '.config', 'opencode', 'plugin', 'crossmem.js');
+  const binScript = opts.binScript
+    ? path.resolve(opts.binScript)
+    : path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+  const nodeExe = process.execPath;
+  const dryRun = Boolean(opts.dryRun);
+
+  if (cleanMode === 'on_demand' && !recordEnabled) {
+    if (!fs.existsSync(pluginPath)) return { ok: true, pluginPath, removed: false, mode: 'on_demand', enabled: false };
+    if (dryRun) return { ok: true, pluginPath, removed: true, dryRun: true, mode: 'on_demand', enabled: false };
+    const backupPath = backupFile(pluginPath);
+    try { fs.unlinkSync(pluginPath); } catch {}
+    return { ok: true, pluginPath, removed: true, backupPath, mode: 'on_demand', enabled: false };
+  }
+
+  const pluginSrc = `// CrossMem OpenCode Lifecycle Plugin (auto-managed by crossmem setup --target opencode)
+import { execFileSync, spawn } from 'node:child_process';
+
+const CROSSMEM_NODE = ${JSON.stringify(nodeExe)};
+const CROSSMEM_BIN = ${JSON.stringify(binScript)};
+const CROSSMEM_INJECT_MODE = '${cleanMode}';
+const CROSSMEM_RECORD_ENABLED = ${recordEnabled ? 'true' : 'false'};
+
+const seenSessions = new Set();
+
+function runPreTurnHook(payload) {
+  try {
+    const out = execFileSync(CROSSMEM_NODE, ['--no-warnings', CROSSMEM_BIN, 'hook', '--event', 'PreInvocation', '--source', 'opencode'], {
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const parsed = JSON.parse(String(out || '').trim() || '{}');
+    return String(parsed?.hookSpecificOutput?.additionalContext || parsed?.systemMessage || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function triggerStopCrystallizer(payload) {
+  try {
+    const child = spawn(CROSSMEM_NODE, ['--no-warnings', CROSSMEM_BIN, 'hook', '--event', 'Stop', '--source', 'opencode'], {
+      detached: true,
+      windowsHide: true,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    try { child.stdin.end(JSON.stringify(payload)); } catch {}
+    child.unref();
+  } catch {}
+}
+
+function ensureCoreDaemonInBackground() {
+  try {
+    fetch('http://127.0.0.1:39229/api/daemon/health', { cache: 'no-store' })
+      .then((r) => { if (!r.ok) throw new Error('down'); })
+      .catch(() => {
+        try {
+          const child = spawn(CROSSMEM_NODE, ['--no-warnings', CROSSMEM_BIN, 'daemon', 'start'], {
+            detached: true,
+            windowsHide: true,
+            stdio: 'ignore',
+          });
+          child.unref();
+        } catch {}
+      });
+  } catch {}
+}
+
+export const CrossMemPlugin = async ({ directory }) => {
+  const cwd = String(directory || process.cwd() || '');
+  ensureCoreDaemonInBackground();
+  return {
+    'experimental.chat.messages.transform': async (input, output) => {
+      if (CROSSMEM_INJECT_MODE === 'on_demand') return;
+      const msgs = Array.isArray(output?.messages) ? output.messages : [];
+      if (!msgs.length) return;
+      const sessionId = String(input?.sessionID || input?.sessionId || msgs[0]?.info?.sessionID || '');
+      if (CROSSMEM_INJECT_MODE === 'session_start' && sessionId && seenSessions.has(sessionId)) return;
+      if (sessionId) seenSessions.add(sessionId);
+      const lastUser = [...msgs].reverse().find((m) => (m?.info?.role || m?.role) === 'user');
+      const promptText = Array.isArray(lastUser?.parts)
+        ? lastUser.parts.map((p) => (p?.type === 'text' ? p.text : '')).filter(Boolean).join('\\n')
+        : '';
+      const injected = runPreTurnHook({
+        conversation_id: sessionId ? ('opencode:' + sessionId) : '',
+        cwd,
+        workspace: cwd,
+        prompt: promptText.slice(0, 2000),
+        source: 'opencode',
+      });
+      if (injected && lastUser && Array.isArray(lastUser.parts)) {
+        lastUser.parts.unshift({ type: 'text', text: '<crossmem_context>\\n' + injected + '\\n</crossmem_context>' });
+      }
+    },
+    event: async ({ event }) => {
+      if (!CROSSMEM_RECORD_ENABLED || !event) return;
+      if (event.type === 'session.idle') {
+        const sessionId = String(event.properties?.sessionID || event.properties?.sessionId || '');
+        triggerStopCrystallizer({
+          conversation_id: sessionId ? ('opencode:' + sessionId) : '',
+          cwd,
+          workspace: cwd,
+          source: 'opencode',
+        });
+      }
+    },
+  };
+};
+
+export default CrossMemPlugin;
+`;
+
+  if (dryRun) {
+    return { ok: true, dryRun: true, pluginPath, mode: cleanMode, enabled: true, hasStop: recordEnabled };
+  }
+  fs.mkdirSync(path.dirname(pluginPath), { recursive: true });
+  const backupPath = fs.existsSync(pluginPath) ? backupFile(pluginPath) : '';
+  fs.writeFileSync(pluginPath, pluginSrc, 'utf8');
+  return { ok: true, pluginPath, backupPath, mode: cleanMode, enabled: true, hasStop: recordEnabled };
+}
+
 export function detectDesktopApps(cfg = loadConfig()) {
   const loc = discoverSourceLocations(cfg);
   const agyFeatures = detectAntigravityFeaturesInstalled(cfg);
   const sidecarDir = getAntigravitySidecarPluginDir();
   const sidecarInstalled = fs.existsSync(path.join(sidecarDir, 'plugin.json'));
+  const opencodeDesktopExe = detectOpenCodeDesktopExe();
   return {
     antigravity: {
       detected: loc.agy.exists || fs.existsSync(path.dirname(loc.agy.mcpConfig)),
@@ -331,6 +620,19 @@ export function detectDesktopApps(cfg = loadConfig()) {
       codeHistoryDir: loc.claude.projectsDir,
       codeHistoryAvailable: loc.claude.projectsExist,
     },
+    opencode: {
+      beta: true,
+      detected: Boolean(opencodeDesktopExe || loc.opencode?.exists),
+      desktopDetected: Boolean(opencodeDesktopExe),
+      desktopExe: opencodeDesktopExe,
+      configJson: loc.opencode?.configJson || '',
+      mcpConfigured: hasOpencodeMcpKey(loc.opencode?.configJson, 'crossmem'),
+      pluginFile: loc.opencode?.pluginFile || '',
+      pluginHook: getOpencodePluginHookStatus(loc.opencode?.pluginFile),
+      dbPath: loc.opencode?.dbPath || '',
+      dbExists: Boolean(loc.opencode?.dbExists),
+      historyAvailable: Boolean(loc.opencode?.dbExists),
+    },
   };
 }
 
@@ -358,7 +660,7 @@ function hasTomlSection(filePath, section) {
 export function configureDesktopApps(opts = {}) {
   const cfg = loadConfig();
   const loc = discoverSourceLocations(cfg);
-  const targets = new Set((opts.targets && opts.targets.length ? opts.targets : ['antigravity', 'codex', 'claude']).map((t) => t.toLowerCase()));
+  const targets = new Set((opts.targets && opts.targets.length ? opts.targets : ['antigravity', 'codex', 'claude', 'opencode']).map((t) => t.toLowerCase()));
   const dryRun = Boolean(opts.dryRun);
   const binScript = opts.binScript ? path.resolve(opts.binScript) : '';
   const command = opts.useNpx ? 'npx' : process.execPath;
@@ -422,6 +724,39 @@ export function configureDesktopApps(opts = {}) {
         }
       }
       results.claude = claudeRes;
+    }
+  }
+  if (targets.has('opencode')) {
+    const ocExe = detectOpenCodeDesktopExe(home);
+    const hasOpencode = Boolean(ocExe || loc.opencode?.exists || opts.forceOpencode || (opts.targets && opts.targets.map((t) => String(t).toLowerCase()).includes('opencode')));
+    if (hasOpencode && loc.opencode?.configJson) {
+      const ocRes = patchOpencodeJsonMcp(loc.opencode.configJson, command, args, dryRun);
+      ocRes.beta = true;
+      ocRes.desktopDetected = Boolean(ocExe);
+      ocRes.desktopExe = ocExe;
+      if (installSkills) {
+        ocRes.skill = syncSkillFile(path.join(loc.opencode.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+        ocRes.slashCommand = syncExactFile(BUNDLED_PROMPT_PATH, path.join(loc.opencode.configDir, 'command', 'crossmem.md'), dryRun);
+      }
+      if (opts.hooks !== false) {
+        ocRes.hooks = configureOpencodePluginHook(cfg.chronicle?.injectMode || 'on_demand', {
+          recordEnabled: cfg.chronicle?.recordEnabled !== false,
+          dryRun,
+          binScript,
+          pluginPath: loc.opencode.pluginFile,
+        });
+      }
+      if (!dryRun && opts.patchAsar !== false && ocExe) {
+        ocRes.asarPatch = patchOpenCodeDesktopAsar({
+          homeDir: home,
+          restart: Boolean(opts.restart),
+          skipProcessCheck: Boolean(opts.skipProcessCheck),
+        });
+      }
+      if (!dryRun && Array.isArray(cfg.enabledSources) && !cfg.enabledSources.includes('opencode')) {
+        try { patchConfig({ enabledSources: [...cfg.enabledSources, 'opencode'] }); } catch {}
+      }
+      results.opencode = ocRes;
     }
   }
   return {
@@ -725,7 +1060,7 @@ function removeCodexTomlSection(tomlPath, dryRun = false) {
 }
 
 function normalizeUninstallTargets(rawTargets) {
-  const all = ['antigravity', 'codex', 'claude'];
+  const all = ['antigravity', 'codex', 'claude', 'opencode'];
   if (!rawTargets || (Array.isArray(rawTargets) && !rawTargets.length)) return all;
   const arr = Array.isArray(rawTargets) ? rawTargets : String(rawTargets).split(',');
   const out = new Set();
@@ -735,6 +1070,7 @@ function normalizeUninstallTargets(rawTargets) {
     if (s === 'agy' || s === 'antigravity') out.add('antigravity');
     else if (s === 'codex') out.add('codex');
     else if (s === 'claude' || s === 'claude-code' || s === 'claude-desktop') out.add('claude');
+    else if (s === 'opencode' || s === 'open-code') out.add('opencode');
   }
   return out.size ? [...out] : all;
 }
@@ -796,6 +1132,33 @@ export function uninstallCrossmemIntegrations(opts = {}) {
         path.join(loc.claude.configDir, 'skills', 'crossmem'),
         path.join(loc.claude.configDir, 'commands', 'crossmem.md'),
       );
+    }
+  }
+  if (targets.has('opencode')) {
+    removed.mcp.opencode = removeOpencodeJsonMcpKey(loc.opencode?.configJson, 'crossmem', dryRun);
+    removed.hooks.opencode = loc.opencode?.pluginFile && fs.existsSync(loc.opencode.pluginFile)
+      ? configureOpencodePluginHook('on_demand', { recordEnabled: false, dryRun, pluginPath: loc.opencode.pluginFile })
+      : { ok: true, skipped: true };
+    if (!dryRun && opts.unpatchAsar !== false) {
+      removed.asar = removed.asar || {};
+      removed.asar.opencode = unpatchOpenCodeDesktopAsar({
+        homeDir: home,
+        restart: Boolean(opts.restart),
+        skipProcessCheck: Boolean(opts.skipProcessCheck),
+      });
+    }
+    if (loc.opencode?.configDir) {
+      rmTargets.push(
+        path.join(loc.opencode.configDir, 'skills', 'crossmem'),
+        path.join(loc.opencode.configDir, 'command', 'crossmem.md'),
+      );
+    }
+    if (process.platform === 'win32') {
+      const startMenu = path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'OpenCode (CrossMem).lnk');
+      const desktop = path.join(home, 'Desktop', 'OpenCode (CrossMem).lnk');
+      rmTargets.push(startMenu, desktop);
+    } else if (process.platform === 'darwin') {
+      rmTargets.push(path.join(home, 'Applications', 'OpenCode (CrossMem).app'));
     }
   }
 

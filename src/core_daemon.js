@@ -7,15 +7,27 @@ import { fileURLToPath } from 'node:url';
 import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 import {
   attachCodexCdpTopbar,
+  buildHttpHostTopbarBundle,
   createCrossmemHostBridge,
   DEFAULT_CODEX_CDP_PORT,
   discoverCodexDesktopApp,
+  getHostWidgetBundleMeta,
   launchCodexWithTopbar,
   probeCodexCdp,
 } from './codex_launcher.js';
+import {
+  getOpenCodeAsarPatchStatus,
+  patchOpenCodeDesktopAsar,
+  unpatchOpenCodeDesktopAsar,
+} from './asar_patcher.js';
+import {
+  DEFAULT_OPENCODE_CDP_PORT,
+  discoverOpenCodeDesktopApp,
+  launchOpenCodeWithTopbar,
+} from './opencode_launcher.js';
 import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
 import { getPaths, loadConfig } from './config.js';
-import { readCodexLiveQuota } from './quota.js';
+import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import { detectAntigravityFeaturesInstalled, syncBundledCrossmemSkills } from './setup.js';
 import {
   applyCrossmemUpdate,
@@ -159,6 +171,7 @@ export function detectMcpClientKind(env = process.env) {
   if (env.CROSSMEM_CLIENT_KIND) return String(env.CROSSMEM_CLIENT_KIND).trim().slice(0, 40);
   if (env.CODEX_THREAD_ID || env.CODEX_HOME || env.OPENAI_CODEX || env.CODEX_SANDBOX) return 'mcp-codex';
   if (env.CLAUDE_CODE || env.CLAUDE_DESKTOP || env.ANTHROPIC_CLAUDE || env.CLAUDECODE) return 'mcp-claude';
+  if (env.OPENCODE || env.OPENCODE_CLIENT || env.OPENCODE_CONFIG || env.OPENCODE_SERVER) return 'mcp-opencode';
   if (env.ANTIGRAVITY_VERSION || env.AGY_SESSION_ID || env.GEMINI_CLI || env.ANTIGRAVITY_IDE) return 'mcp-agy';
   return 'mcp-stdio';
 }
@@ -579,6 +592,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   const watchdogIntervalMs = Math.max(50, Number(opts.watchdogIntervalMs ?? process.env.CROSSMEM_DAEMON_WATCHDOG_MS ?? DEFAULT_WATCHDOG_INTERVAL_MS));
 
   let codexSession = null; // { token, port, stop, isConnected, hotReload, appInfo, attachedAt }
+  let opencodeSession = null; // { token, port, stop, isConnected, hotReload, appInfo, attachedAt }
   let agyUpdateCache = { checkedAt: 0, state: null };
   let bgUpdateTimer = null;
   let initialUpdateTimer = null;
@@ -721,6 +735,71 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     return typeof codexSession.isConnected === 'function' ? Boolean(codexSession.isConnected()) : true;
   }
 
+  function isOpenCodeSessionConnected() {
+    if (!opencodeSession) return false;
+    return typeof opencodeSession.isConnected === 'function' ? Boolean(opencodeSession.isConnected()) : true;
+  }
+
+  async function attachOrLaunchOpenCodeSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '', launchedByClient = false } = {}) {
+    if (opencodeSession && opencodeSession.port === cdpPort && !restart && isOpenCodeSessionConnected()) {
+      return {
+        ok: true,
+        alreadyAttached: true,
+        port: cdpPort,
+        daemonPort: actualPort,
+        target: 'opencode',
+      };
+    }
+    if (opencodeSession) {
+      try { opencodeSession.stop?.(); } catch {}
+      opencodeSession = null;
+    }
+    const sessionToken = crypto.randomBytes(6).toString('hex');
+    const onDisconnected = () => {
+      if (opencodeSession && opencodeSession.token === sessionToken) {
+        opencodeSession = null;
+        log(`[CrossMem Core] OpenCode Desktop CDP on 127.0.0.1:${cdpPort} closed — released OpenCode session.`);
+      }
+    };
+    const resAttach = attachOnly
+      ? await attachCodexCdpTopbar({
+          port: cdpPort,
+          hostSource: 'opencode',
+          db,
+          dbPath,
+          log,
+          exitWhenClosed: false,
+          onDisconnected,
+          disableAutoUpdate: true,
+        })
+      : await launchOpenCodeWithTopbar({
+          port: cdpPort,
+          restart: Boolean(restart),
+          launchedByClient: Boolean(launchedByClient),
+          userDataDir: userDataDir || '',
+          db,
+          dbPath,
+          log,
+          exitWhenClosed: false,
+          onDisconnected,
+          disableCliBroker: true,
+          disableAutoUpdate: true,
+        });
+    if (resAttach?.ok) {
+      lastActiveAt = Date.now();
+      opencodeSession = {
+        token: sessionToken,
+        port: cdpPort,
+        stop: resAttach.stop,
+        isConnected: resAttach.isConnected,
+        hotReload: resAttach.hotReload,
+        appInfo: resAttach.appInfo || discoverOpenCodeDesktopApp(),
+        attachedAt: Date.now(),
+      };
+    }
+    return { ...resAttach, target: 'opencode', daemonPort: actualPort };
+  }
+
   async function attachOrLaunchCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '', launchedByClient = false } = {}) {
     if (codexSession && codexSession.port === cdpPort && !restart && isCodexSessionConnected()) {
       return {
@@ -781,7 +860,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   }
 
   const getHostBridge = (db, dbPath, hostSource = 'codex') => {
-    const k = (hostSource === 'agy' || hostSource === 'claude') ? hostSource : 'codex';
+    const k = (hostSource === 'agy' || hostSource === 'claude' || hostSource === 'opencode') ? hostSource : 'codex';
     if (!bridgesByHost.has(k)) {
       bridgesByHost.set(k, createCrossmemHostBridge({ hostSource: k, db, dbPath, webPort: actualPort }));
     }
@@ -967,6 +1046,11 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         sendJson(res, 200, readCodexLiveQuota(loadConfig(), { force }));
         return true;
       }
+      if (src === 'opencode') {
+        const sessionId = urlObj.searchParams.get('sessionId') || '';
+        sendJson(res, 200, await readOpenCodeLiveQuota(loadConfig(), { force, sessionId }));
+        return true;
+      }
       sendJson(res, 200, { ok: true, available: false, source: src, windows: [] });
       return true;
     }
@@ -987,6 +1071,75 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const cdpPort = Number(body?.port) || DEFAULT_CODEX_CDP_PORT;
       const attachOnly = pathname === '/api/codex/attach' || Boolean(body?.attachOnly);
       const resAttach = await attachOrLaunchCodexSession(db, dbPath, cdpPort, {
+        attachOnly,
+        restart: Boolean(body?.restart),
+        launchedByClient: Boolean(body?.launchedByClient),
+        userDataDir: body?.userDataDir || '',
+      });
+      sendJson(res, resAttach?.ok ? 200 : 400, resAttach);
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/ui/host-widget-meta') {
+      const host = String(urlObj.searchParams.get('host') || 'opencode').trim().toLowerCase();
+      const meta = getHostWidgetBundleMeta(host);
+      sendJson(res, 200, { ok: true, ...meta });
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/ui/host-widget.js') {
+      const host = String(urlObj.searchParams.get('host') || 'opencode').trim().toLowerCase();
+      const built = buildHttpHostTopbarBundle(host, { port: actualPort || requestedPort || DEFAULT_CORE_DAEMON_PORT });
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-CrossMem-Widget-Sig': built.sig,
+      });
+      res.end(built.code);
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/opencode/status') {
+      const patchStatus = getOpenCodeAsarPatchStatus();
+      sendJson(res, 200, {
+        ok: true,
+        beta: true,
+        mode: patchStatus.patched ? 'asar-live' : 'unpatched',
+        attached: Boolean(patchStatus.patched || (opencodeSession && isOpenCodeSessionConnected())),
+        patchStatus,
+        port: opencodeSession?.port || 0,
+        attachedAt: opencodeSession?.attachedAt || 0,
+        appInfo: opencodeSession?.appInfo || discoverOpenCodeDesktopApp(),
+      });
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/opencode/patch') {
+      const body = await readJsonBody(req);
+      const resPatch = patchOpenCodeDesktopAsar({
+        restart: Boolean(body?.restart),
+        force: Boolean(body?.force),
+        port: actualPort || DEFAULT_CORE_DAEMON_PORT,
+      });
+      sendJson(res, resPatch?.ok ? 200 : 400, resPatch);
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/opencode/unpatch') {
+      const body = await readJsonBody(req);
+      const resUnpatch = unpatchOpenCodeDesktopAsar({
+        restart: Boolean(body?.restart),
+      });
+      sendJson(res, resUnpatch?.ok ? 200 : 400, resUnpatch);
+      return true;
+    }
+
+    if (method === 'POST' && (pathname === '/api/opencode/launch' || pathname === '/api/opencode/attach')) {
+      const body = await readJsonBody(req);
+      const cdpPort = Number(body?.port) || DEFAULT_OPENCODE_CDP_PORT;
+      const attachOnly = pathname === '/api/opencode/attach' || Boolean(body?.attachOnly);
+      const resAttach = await attachOrLaunchOpenCodeSession(db, dbPath, cdpPort, {
         attachOnly,
         restart: Boolean(body?.restart),
         launchedByClient: Boolean(body?.launchedByClient),
@@ -1071,8 +1224,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       pruneDeadLeases();
       const now = Date.now();
       const codexAlive = isCodexSessionConnected();
+      const opencodeAlive = isOpenCodeSessionConnected();
       const sseCount = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
-      if (leases.size > 0 || codexAlive || sseCount > 0) {
+      if (leases.size > 0 || codexAlive || opencodeAlive || sseCount > 0) {
         lastActiveAt = now;
         return;
       }
@@ -1121,6 +1275,8 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     leases.clear();
     try { codexSession?.stop?.(); } catch {}
     codexSession = null;
+    try { opencodeSession?.stop?.(); } catch {}
+    opencodeSession = null;
     for (const b of bridgesByHost.values()) {
       try { b.close(); } catch {}
     }

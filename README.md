@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.8 — One Local Brain for All Your AI Coding Apps
+# 🧠 CrossMem v1.9 — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.8.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.9.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-72%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-platform--ide-support-honest-status)
@@ -26,7 +26,7 @@
   <a href="INSTALL.md">🤖 1-Prompt Agent Installer (zero terminal)</a>
 </p>
 
-> **Give AntiGravity 2.0, OpenAI Codex, and Claude Code one fast local memory (`~/.crossmem/memory.db`) — `<50 ms` cross-IDE search, structured Project Memory («Chronicle»), interactive Smart `/compact`, and local Chat Bookmarks in one 12-language UI. Zero cloud sync, zero telemetry, zero binary patching.**
+> **Give AntiGravity 2.0, OpenAI Codex, OpenCode, and Claude Code one fast local memory (`~/.crossmem/memory.db`) — `<50 ms` cross-IDE search, structured Project Memory («Chronicle»), interactive Smart `/compact`, and local Chat Bookmarks in one 12-language UI. Zero cloud sync, zero telemetry, zero vendor lock.**
 >
 > **🇷🇺 Нужна инструкция на русском?** 👉 [**Читать полный README на русском**](docs/README_RU.md)
 
@@ -34,8 +34,8 @@
 
 ## 🧭 AntiGravity Features vs CrossMem — Which One Should You Install?
 
-- **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features v5.6**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.8 is already bundled inside**, plus 12-language AntiGravity UI translation, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
-- **Working in OpenAI Codex Desktop / CLI, Claude Code / Desktop, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem v1.8** below. Both tools read and write the exact same local database (`~/.crossmem/memory.db`) and share the identical 1-in-1 interface.
+- **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.9 is already bundled inside**, plus 12-language AntiGravity UI translation, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
+- **Working in OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem v1.9** below. Both tools read and write the exact same local database (`~/.crossmem/memory.db`) and share the identical 1-in-1 interface.
 
 ## 🖥️ Platform & IDE Support (Honest Status)
 
@@ -46,6 +46,7 @@
 | **Linux** | 🧪 **CI-Tested** | Automated test suite passes on `ubuntu-latest` (Node 22/24). MCP, CLI & WebUI work natively *(OpenAI Codex Desktop app is Windows/macOS only)*. |
 | **Google AntiGravity 2.0** | ✅ **Verified** | Native project IDs, Sidecar UI, hooks & search live-verified (also bundled in AntiGravity Features). |
 | **OpenAI Codex Desktop & CLI** | ✅ **Verified** | Native project IDs, `$crossmem` skill, Zero-Patch sticky topbar + `5h/1w` Quota HUD live-verified. |
+| **OpenCode Desktop & CLI** | 🧪 **Beta (Live-Verified)** | Native `opencode.db` SQLite parser, `opencode.json` MCP, plugin hook, reversible ASAR live widget (Row-2 topbar + hover bookmarks + live composer limits HUD), and **zero vendor lock** across any of OpenCode's 75+ providers or custom OpenAI-compatible APIs. |
 | **Claude Desktop / Claude Code** | 🧪 **Beta — Testers Welcome!** | JSONL session parser, MCP server (`memory_*`), and `/crossmem` skill are implemented and unit-tested, **but not yet live-tested on a paid Claude subscription**. If you use Claude Code / Desktop, please [open an Issue](https://github.com/WiseYaroslav28/crossmem/issues) with any feedback! |
 
 ---

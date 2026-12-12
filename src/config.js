@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readConfigSnapshotFromDb, writeConfigSnapshotToDb } from './settings_store.js';
 
-export const KNOWN_CHRONICLE_SOURCES = Object.freeze(['agy', 'codex', 'claude']);
-export const KNOWN_IDE_PROFILES = Object.freeze(['agy', 'codex', 'claude']);
+export const KNOWN_CHRONICLE_SOURCES = Object.freeze(['agy', 'codex', 'claude', 'opencode']);
+export const KNOWN_IDE_PROFILES = Object.freeze(['agy', 'codex', 'claude', 'opencode']);
 
 const PER_IDE_UI_KEYS = new Set([
   'ctxEnabled',
@@ -53,7 +54,7 @@ const PER_IDE_CHRONICLE_KEYS = new Set([
 
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1,
-  enabledSources: ['agy', 'codex', 'claude'],
+  enabledSources: ['agy', 'codex', 'claude', 'opencode'],
   strictWorkspace: true,
   showcasePreset: 'balanced', // compact | balanced | deep
   planes: {
@@ -141,6 +142,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     agySummariesDb: '',
     codexHome: '',
     claudeConfigDir: '',
+    opencodeDataDir: '',
+    opencodeConfigDir: '',
   },
   ui: {
     lang: '',
@@ -204,19 +207,6 @@ function deepMerge(base, patch) {
   return out;
 }
 
-export function loadConfig() {
-  const { configPath } = ensureCrossmemDirs();
-  if (!fs.existsSync(configPath)) {
-    return structuredClone(DEFAULT_CONFIG);
-  }
-  try {
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    return deepMerge(DEFAULT_CONFIG, raw);
-  } catch {
-    return structuredClone(DEFAULT_CONFIG);
-  }
-}
-
 function writeConfigAtomic(configPath, obj) {
   const uniq = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const tmp = `${configPath}.tmp-${uniq}`;
@@ -224,32 +214,74 @@ function writeConfigAtomic(configPath, obj) {
   fs.renameSync(tmp, configPath);
 }
 
+function persistConfig(paths, obj) {
+  writeConfigSnapshotToDb(paths.dbPath, obj);
+  writeConfigAtomic(paths.configPath, obj);
+}
+
+export function loadConfig() {
+  const paths = ensureCrossmemDirs();
+  const { configPath, dbPath } = paths;
+  const dbSnap = readConfigSnapshotFromDb(dbPath);
+  const hasJson = fs.existsSync(configPath);
+
+  if (dbSnap && dbSnap.config) {
+    // Honor external direct edits to config.json if newer than DB snapshot by >1.5s
+    if (hasJson) {
+      try {
+        const st = fs.statSync(configPath);
+        if (dbSnap.updatedAtMs > 0 && st.mtimeMs > dbSnap.updatedAtMs + 1500) {
+          const rawJson = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+          const mergedFromJson = deepMerge(DEFAULT_CONFIG, rawJson);
+          writeConfigSnapshotToDb(dbPath, mergedFromJson);
+          return mergedFromJson;
+        }
+      } catch {}
+    }
+    return deepMerge(DEFAULT_CONFIG, dbSnap.config);
+  }
+
+  if (!hasJson) {
+    return structuredClone(DEFAULT_CONFIG);
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const merged = deepMerge(DEFAULT_CONFIG, raw);
+    // Automatic one-time migration from legacy config.json into memory.db settings table
+    writeConfigSnapshotToDb(dbPath, merged);
+    return merged;
+  } catch {
+    return structuredClone(DEFAULT_CONFIG);
+  }
+}
+
 /**
  * Safely merges a partial patch (e.g. `{ ui: { lang: 'ru' } }`) onto the existing
- * on-disk `config.json` without EVER resetting `chronicle.provider`, `routing`,
- * `projectPolicies`, or any other saved user preferences!
+ * persisted config (stored in `memory.db` + mirrored to `config.json`) without EVER
+ * resetting `chronicle.provider`, `routing`, `projectPolicies`, or any other saved preferences!
  */
 export function patchConfig(patch) {
-  const { configPath } = ensureCrossmemDirs();
+  const paths = ensureCrossmemDirs();
   const base = loadConfig();
   const merged = deepMerge(base, patch);
   if (patch && typeof patch.search === 'object' && patch.search !== null && Object.keys(patch.search).some((k) => GLOBAL_SEARCH_SYNC_KEYS.includes(k))) {
     if (!merged.search || typeof merged.search !== 'object') merged.search = structuredClone(DEFAULT_CONFIG.search);
     merged.search.syncedAt = Date.now();
   }
-  writeConfigAtomic(configPath, merged);
+  persistConfig(paths, merged);
   return merged;
 }
 
 export function saveConfig(cfg) {
-  const { configPath } = ensureCrossmemDirs();
-  const prevOnDisk = fs.existsSync(configPath) ? loadConfig() : null;
+  const paths = ensureCrossmemDirs();
+  const hasPrev = Boolean(readConfigSnapshotFromDb(paths.dbPath) || fs.existsSync(paths.configPath));
+  const prevOnDisk = hasPrev ? loadConfig() : null;
   const isPartialPatch = Boolean(
     cfg && typeof cfg === 'object' && !Array.isArray(cfg)
     && (!Object.prototype.hasOwnProperty.call(cfg, 'chronicle') || !Object.prototype.hasOwnProperty.call(cfg, 'schemaVersion'))
   );
   // Self-defense: if ANY caller accidentally passes a partial object (like `{ ui }` without `chronicle`),
-  // merge onto existing on-disk config instead of wiping user settings back to DEFAULT_CONFIG!
+  // merge onto existing persisted config instead of wiping user settings back to DEFAULT_CONFIG!
   const base = (isPartialPatch && prevOnDisk) ? prevOnDisk : DEFAULT_CONFIG;
   const merged = deepMerge(base, cfg);
   if (cfg && typeof cfg.search === 'object' && cfg.search !== null) {
@@ -262,13 +294,13 @@ export function saveConfig(cfg) {
       merged.search.syncedAt = Date.now();
     }
   }
-  writeConfigAtomic(configPath, merged);
+  persistConfig(paths, merged);
   return merged;
 }
 
 /**
- * Normalizes an IDE identifier (`agy`, `antigravity`, `codex`, `claude`, `mcp-codex`, etc.)
- * into one of the canonical per-IDE profile keys (`'agy' | 'codex' | 'claude'`), or `''` for global.
+ * Normalizes an IDE identifier (`agy`, `antigravity`, `codex`, `claude`, `opencode`, `mcp-codex`, etc.)
+ * into one of the canonical per-IDE profile keys (`'agy' | 'codex' | 'claude' | 'opencode'`), or `''` for global.
  */
 export function normalizeIdeProfileKey(hostIde) {
   const s = String(hostIde || '').trim().toLowerCase();
@@ -276,6 +308,7 @@ export function normalizeIdeProfileKey(hostIde) {
   if (s === 'agy' || s === 'antigravity' || s === 'mcp-agy' || s.startsWith('antigravity')) return 'agy';
   if (s === 'codex' || s === 'mcp-codex' || s.startsWith('codex')) return 'codex';
   if (s === 'claude' || s === 'mcp-claude' || s.startsWith('claude')) return 'claude';
+  if (s === 'opencode' || s === 'mcp-opencode' || s.startsWith('opencode')) return 'opencode';
   return '';
 }
 
@@ -351,7 +384,7 @@ export function patchIdeProfile(hostIde, patch = {}) {
   const ide = normalizeIdeProfileKey(hostIde);
   if (!ide) return patchConfig(patch);
 
-  const { configPath } = ensureCrossmemDirs();
+  const paths = ensureCrossmemDirs();
   const base = loadConfig();
   const next = structuredClone(base);
   if (!next.profiles || typeof next.profiles !== 'object' || Array.isArray(next.profiles)) {
@@ -430,7 +463,7 @@ export function patchIdeProfile(hostIde, patch = {}) {
   if (Array.isArray(patch.enabledSources)) next.enabledSources = patch.enabledSources;
   if (typeof patch.strictWorkspace === 'boolean') next.strictWorkspace = patch.strictWorkspace;
 
-  writeConfigAtomic(configPath, next);
+  persistConfig(paths, next);
   return resolveEffectiveConfig(next, ide);
 }
 
@@ -447,7 +480,7 @@ export function applyProfileToAllIdes(sourceIde, sections = ['chronicle', 'ui', 
   );
   if (!secSet.size) secSet.add('chronicle');
 
-  const { configPath } = ensureCrossmemDirs();
+  const paths = ensureCrossmemDirs();
   const raw = loadConfig();
   const eff = resolveEffectiveConfig(raw, src);
   const next = structuredClone(raw);
@@ -499,7 +532,7 @@ export function applyProfileToAllIdes(sourceIde, sections = ['chronicle', 'ui', 
     }
   }
 
-  writeConfigAtomic(configPath, next);
+  persistConfig(paths, next);
   return {
     ok: true,
     sourceIde: src,
@@ -813,6 +846,37 @@ export function discoverSourceLocations(cfg = loadConfig()) {
     claudeDesktopConfigCandidates.push(path.join(home, '.config', 'Claude', 'claude_desktop_config.json'));
   }
 
+  const xdgData = (process.env.XDG_DATA_HOME || '').trim();
+  const xdgConfig = (process.env.XDG_CONFIG_HOME || '').trim();
+  const opencodeDataCandidates = [];
+  if (cp.opencodeDataDir) opencodeDataCandidates.push(cp.opencodeDataDir);
+  if ((process.env.OPENCODE_DATA || '').trim()) opencodeDataCandidates.push(process.env.OPENCODE_DATA.trim());
+  if (process.platform === 'win32') {
+    const la = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    opencodeDataCandidates.push(path.join(la, 'opencode'));
+    opencodeDataCandidates.push(path.join(home, '.local', 'share', 'opencode'));
+  } else {
+    if (xdgData) opencodeDataCandidates.push(path.join(xdgData, 'opencode'));
+    opencodeDataCandidates.push(path.join(home, '.local', 'share', 'opencode'));
+    if (process.platform === 'darwin') {
+      opencodeDataCandidates.push(path.join(home, 'Library', 'Application Support', 'opencode'));
+    }
+  }
+  const opencodeDataDir = opencodeDataCandidates.find((d) => fs.existsSync(path.join(d, 'opencode.db')))
+    || opencodeDataCandidates.find((d) => fs.existsSync(d))
+    || opencodeDataCandidates[0]
+    || path.join(home, '.local', 'share', 'opencode');
+  const opencodeDbPath = path.join(opencodeDataDir, 'opencode.db');
+
+  const opencodeConfigDir = cp.opencodeConfigDir
+    || (process.env.OPENCODE_CONFIG_DIR || '').trim()
+    || (xdgConfig ? path.join(xdgConfig, 'opencode') : path.join(home, '.config', 'opencode'));
+  const opencodeConfigJsonc = path.join(opencodeConfigDir, 'opencode.jsonc');
+  const opencodeConfigJson = fs.existsSync(opencodeConfigJsonc) && !fs.existsSync(path.join(opencodeConfigDir, 'opencode.json'))
+    ? opencodeConfigJsonc
+    : path.join(opencodeConfigDir, 'opencode.json');
+  const opencodePluginDir = path.join(opencodeConfigDir, 'plugin');
+
   return {
     agy: {
       brainDir: agyBrainDir,
@@ -840,6 +904,16 @@ export function discoverSourceLocations(cfg = loadConfig()) {
         || claudeDesktopConfigCandidates[0]
         || '',
       desktopInstalled: claudeDesktopConfigCandidates.some((p) => fs.existsSync(path.dirname(p))),
+    },
+    opencode: {
+      dataDir: opencodeDataDir,
+      dbPath: opencodeDbPath,
+      dbExists: fs.existsSync(opencodeDbPath),
+      configDir: opencodeConfigDir,
+      configJson: opencodeConfigJson,
+      pluginDir: opencodePluginDir,
+      pluginFile: path.join(opencodePluginDir, 'crossmem.js'),
+      exists: fs.existsSync(opencodeDbPath) || fs.existsSync(opencodeConfigDir),
     },
   };
 }

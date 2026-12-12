@@ -4,13 +4,14 @@ import { syncNativeProjectsAndAutoLinks } from '../projects.js';
 import { indexAntigravitySessions } from './antigravity.js';
 import { indexClaudeSessions } from './claude.js';
 import { indexCodexSessions } from './codex.js';
+import { indexOpencodeSessions } from './opencode.js';
 
 export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
   const t0 = Date.now();
   const locations = opts.locations || discoverSourceLocations(cfg);
   const requested = Array.isArray(opts.sources) && opts.sources.length
     ? new Set(opts.sources.map((s) => String(s).toLowerCase()))
-    : new Set((cfg.enabledSources || ['agy', 'codex', 'claude']).map((s) => String(s).toLowerCase()));
+    : new Set((cfg.enabledSources || ['agy', 'codex', 'claude', 'opencode']).map((s) => String(s).toLowerCase()));
 
   const results = {};
   let projectSync = null;
@@ -24,6 +25,9 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
     }
     if (requested.has('claude') && locations.claude) {
       results.claude = indexClaudeSessions(db, locations.claude, cfg, opts);
+    }
+    if (requested.has('opencode') && locations.opencode) {
+      results.opencode = indexOpencodeSessions(db, locations.opencode, cfg, opts);
     }
     if (!opts.skipProjectSync) {
       projectSync = syncNativeProjectsAndAutoLinks(db, cfg, {

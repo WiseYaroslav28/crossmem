@@ -605,7 +605,7 @@
       line-height: 1;
     }
     .cm-cq-tag {
-      width: 15px;
+      min-width: 16px;
       font-size: 8.6px;
       font-weight: 700;
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -881,6 +881,61 @@
    * (`button[data-composer-navigation-target="reasoning"]`) so the 5h/1w Quota HUD sits
    * in the exact same spot as in AntiGravity Features — never cluttering the top header!
    */
+  /**
+   * Locates OpenCode Desktop's bottom composer toolbar right beside the model picker
+   * (`+  Build v  Big Pickle v   [CrossMem Limits]   [↑]`) on BOTH open chats and the welcome screen.
+   */
+  function findOpenCodeComposerQuotaTarget() {
+    const composerRoot = [
+      ...document.querySelectorAll('[data-slot="composer-face"], [data-slot="new-session-composer"], [data-component="session-composer-dock"]'),
+    ].find(isVisibleElement)
+      || (() => {
+        const inp = [...document.querySelectorAll('textarea, [contenteditable="true"]')].find(isVisibleElement);
+        if (!inp) return null;
+        return inp.closest('form') || inp.parentElement?.parentElement || inp.parentElement;
+      })();
+    if (!composerRoot) return null;
+
+    const inp = [...composerRoot.querySelectorAll('textarea, [contenteditable="true"]')].find(isVisibleElement);
+    const inpBottom = inp ? inp.getBoundingClientRect().top : 0;
+    const btns = [...composerRoot.querySelectorAll('button, [role="button"]')]
+      .filter((b) => isVisibleElement(b) && !b.closest?.('[data-crossmem-composer-quota]'));
+    if (!btns.length) return null;
+
+    // Pick buttons sitting in the bottom action strip of the composer (below the input top)
+    const maxY = Math.max(...btns.map((b) => b.getBoundingClientRect().top));
+    const footerBtns = btns.filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.top >= Math.max(inpBottom, maxY - 22) && r.height >= 18 && r.height <= 44;
+    });
+    if (!footerBtns.length) return null;
+
+    // Sort left-to-right: left group = [+ / Agent / Model picker], rightmost = Submit button [↑]
+    footerBtns.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    const rootRect = composerRoot.getBoundingClientRect();
+    const submitBtn = footerBtns[footerBtns.length - 1];
+    const leftBtns = footerBtns.filter((b) => b !== submitBtn && b.getBoundingClientRect().right < rootRect.left + rootRect.width * 0.82);
+    const modelBtn = leftBtns[leftBtns.length - 1] || footerBtns[0];
+
+    // Walk up from the model selector button to its horizontal flex container inside the composer footer
+    let child = modelBtn;
+    let parent = child.parentElement;
+    for (let depth = 0; depth < 8 && parent && parent !== document.body && composerRoot.contains(parent); depth++) {
+      const cs = getComputedStyle(parent);
+      const isContents = cs.display === 'contents';
+      const isSingleChild = parent.children.length <= 1;
+      if (!isContents && !isSingleChild && cs.display.includes('flex') && cs.flexDirection !== 'column') {
+        return { parent, before: child.nextSibling || null };
+      }
+      child = parent;
+      parent = parent.parentElement;
+    }
+    if (submitBtn?.parentElement) {
+      return { parent: submitBtn.parentElement, before: submitBtn };
+    }
+    return null;
+  }
+
   function findCodexComposerQuotaTarget() {
     const vh = window.innerHeight || 800;
     let modelBtn = [...document.querySelectorAll('button[data-composer-navigation-target="reasoning"]')].find(isVisibleElement) || null;
@@ -961,7 +1016,78 @@
    * Collects every real visible user prompt and final assistant reply inside Codex Desktop's
    * `.thread-scroll-container` using Codex's semantic `data-transcript-key` attributes.
    */
+  function findNearestScrollContainer(el) {
+    let cur = el ? el.parentElement : null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.hasAttribute?.('data-scrollable')) return cur;
+      try {
+        const cs = getComputedStyle(cur);
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && cur.clientHeight > 120) {
+          return cur;
+        }
+      } catch {}
+      cur = cur.parentElement;
+    }
+    return document.querySelector('[data-scrollable]') || document.querySelector('main') || null;
+  }
+
   function collectCodexChatMessages() {
+    // 1. OpenCode Desktop default timeline DOM (`[data-slot="user-message-body"]` + `[data-slot="session-turn-assistant-content"]`)
+    const ocDefaultNodes = [...document.querySelectorAll('[data-slot="user-message-body"], [data-slot="session-turn-assistant-content"]')];
+    if (ocDefaultNodes.length) {
+      const ocScroller = [...document.querySelectorAll('[data-scrollable]')].find((s) => isVisibleElement(s) && s.querySelector('[data-slot="user-message-body"], [data-slot="session-turn-assistant-content"]'))
+        || ocDefaultNodes[0].closest('[data-scrollable]')
+        || findNearestScrollContainer(ocDefaultNodes[0]);
+      const items = [];
+      let idx = 0;
+      for (const el of ocDefaultNodes) {
+        if (!isVisibleElement(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 32 || r.height < 14) continue;
+        const text = cleanCodexMsgText(el.innerText || el.textContent || '');
+        if (text.length < 2) continue;
+        const slotName = String(el.getAttribute('data-slot') || '');
+        const role = slotName === 'user-message-body' ? 'user' : 'assistant';
+        items.push({ el, turnIndex: idx++, role, anchorText: text.slice(0, 260) });
+      }
+      return { scroller: ocScroller, items };
+    }
+
+    // 2. OpenCode Desktop newTimeline DOM (`[data-timeline-row][data-message-id]` inside `[data-scrollable]`)
+    const ocRows = [...document.querySelectorAll('[data-timeline-row][data-message-id]')];
+    if (ocRows.length) {
+      const ocScroller = [...document.querySelectorAll('[data-scrollable]')].find((s) => isVisibleElement(s) && s.querySelector('[data-timeline-row][data-message-id]'))
+        || ocRows[0].closest('[data-scrollable]')
+        || findNearestScrollContainer(ocRows[0]);
+      const items = [];
+      const byAssistantMsgId = new Map();
+      for (const el of ocRows) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 32 || r.height < 14) continue;
+        const text = cleanCodexMsgText(el.innerText || el.textContent || '');
+        if (text.length < 2) continue;
+        const rowKind = String(el.getAttribute('data-timeline-row') || '');
+        const msgId = String(el.getAttribute('data-message-id') || '');
+        const isUser = rowKind === 'UserMessage';
+        if (isUser) {
+          items.push({ el, role: 'user', anchorText: text.slice(0, 260), msgId });
+        } else {
+          // Keep the richest/last assistant text row per OpenCode message ID (skip duplicate thinking/tool sub-rows)
+          const prev = msgId ? byAssistantMsgId.get(msgId) : null;
+          if (!prev || text.length >= prev.anchorText.length) {
+            const rec = { el, role: 'assistant', anchorText: text.slice(0, 260), msgId };
+            if (msgId) byAssistantMsgId.set(msgId, rec);
+            if (!prev) items.push(rec);
+            else Object.assign(prev, rec);
+          }
+        }
+      }
+      return {
+        scroller: ocScroller,
+        items: items.map((it, idx) => ({ el: it.el, turnIndex: idx, role: it.role, anchorText: it.anchorText })),
+      };
+    }
+
     const scroller = [...document.querySelectorAll('.thread-scroll-container')].find(isVisibleElement)
       || [...document.querySelectorAll('main')].find((m) => isVisibleElement(m) && m.getBoundingClientRect().width > 200)
       || document.querySelector('.thread-scroll-container');
@@ -1053,6 +1179,8 @@
   function detectCodexTheme() {
     try {
       const html = document.documentElement;
+      const colorScheme = (html.getAttribute('data-color-scheme') || '').toLowerCase();
+      if (colorScheme === 'dark' || colorScheme === 'light') return colorScheme;
       if (html.classList.contains('dark') || html.getAttribute('data-theme') === 'dark') return 'dark';
       if (html.classList.contains('light') || html.getAttribute('data-theme') === 'light') return 'light';
       const bg = getComputedStyle(document.body || html).backgroundColor || '';
@@ -1066,6 +1194,117 @@
   }
 
   const CODEX_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+  const OPENCODE_SES_RE = /(ses_[a-zA-Z0-9_-]{8,})/;
+
+  function detectLiveOpenCodeRoute() {
+    const fullUrl = `${location.pathname || ''} ${location.search || ''} ${location.hash || ''}`;
+    const mUrl = fullUrl.match(OPENCODE_SES_RE);
+    if (mUrl) {
+      return { key: `thread:${mUrl[1]}`, threadId: mUrl[1], isNewEmptyChat: false, source: 'opencode-url' };
+    }
+    try {
+      const activeEl = document.querySelector('[data-session-id], [data-active="true"] a[href*="ses_"], a[aria-current="page"][href*="ses_"]');
+      if (activeEl) {
+        const raw = `${activeEl.getAttribute('data-session-id') || ''} ${activeEl.getAttribute('href') || ''}`;
+        const mEl = raw.match(OPENCODE_SES_RE);
+        if (mEl) return { key: `thread:${mEl[1]}`, threadId: mEl[1], isNewEmptyChat: false, source: 'opencode-dom' };
+      }
+      // On OpenCode welcome screen (no session header / no user messages rendered) -> honest 0% empty chat
+      const hasInput = Boolean(document.querySelector('textarea, [contenteditable="true"]'));
+      const hasTimeline = Boolean(document.querySelector('[data-slot="user-message-body"], [data-slot="session-turn-assistant-content"], [data-timeline-row][data-message-id]'));
+      const subBar = findOpenCodeSubheaderRow();
+      if (hasInput && !subBar && !hasTimeline) {
+        return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'opencode-welcome' };
+      }
+    } catch {}
+    return { key: `title:${document.title || ''}`, threadId: '', isNewEmptyChat: false, source: 'opencode-latest' };
+  }
+
+  function findOpenCodeSubheaderRow() {
+    // OpenCode Desktop layout:
+    //   Row 1 (y ≈ 0..38px): Top chrome tab strip (`[data-tab-group-header]` + window buttons `- □ ×`) — DO NOT mount here!
+    //   Row 2 (y ≈ 38..92px): Chat subheader bar (`Project / Session title ...` left, `○ 5k  ⊞  ▯` right) — IDEAL mount!
+    const reviewToggle = [...document.querySelectorAll('[data-slot="session-review-panel-toggle"]')].find(isVisibleElement);
+    if (reviewToggle) {
+      let cur = reviewToggle.parentElement;
+      for (let d = 0; d < 5 && cur && cur !== document.body; d++) {
+        const r = cur.getBoundingClientRect();
+        if (r.top >= 24 && r.top <= 104 && r.height >= 26 && r.height <= 68 && r.width >= Math.max(420, (window.innerWidth || 1200) * 0.5)) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+    }
+    const vw = window.innerWidth || 1200;
+    const candidates = [...document.querySelectorAll('header, [role="banner"], [data-slot="header"], [data-component="session-header"], div')];
+    let best = null;
+    let bestScore = -1;
+    for (const el of candidates) {
+      if (!isVisibleElement(el)) continue;
+      if (el.hasAttribute?.('data-crossmem-topbar') || el.closest?.('[data-crossmem-topbar]')) continue;
+      if (el.hasAttribute?.('data-tab-group-header') || el.closest?.('[data-tab-group-header]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top < 28 || r.top > 96) continue;
+      if (r.height < 26 || r.height > 66) continue;
+      if (r.width < Math.max(420, vw * 0.55)) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display !== 'flex' && cs.display !== 'inline-flex' && cs.display !== 'grid') continue;
+      const btns = [...el.querySelectorAll('button, [role="button"]')].filter((b) => isVisibleElement(b) && !b.closest?.('[data-crossmem-topbar]'));
+      if (btns.length < 2) continue;
+      const hasRightControls = btns.some((b) => b.getBoundingClientRect().left > vw * 0.6);
+      const hasLeftText = (el.textContent || '').trim().length > 2;
+      if (!hasRightControls || !hasLeftText) continue;
+      const score = (hasRightControls ? 50 : 0) + (r.height <= 52 ? 20 : 0) - btns.length;
+      if (score > bestScore || (score === bestScore && best && best.contains(el))) {
+        best = el;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  function findOpenCodeHeaderMountTarget() {
+    // 1. Exact semantic anchor in Row 2: `[data-slot="session-review-panel-toggle"]` sits right inside the right-hand cluster (`○ 5k  ⊞  ▯`).
+    const reviewToggle = [...document.querySelectorAll('[data-slot="session-review-panel-toggle"]')].find(isVisibleElement);
+    if (reviewToggle) {
+      const vw = window.innerWidth || 1200;
+      let cur = reviewToggle.parentElement;
+      let bestCluster = null;
+      for (let d = 0; d < 4 && cur && cur !== document.body; d++) {
+        const cr = cur.getBoundingClientRect();
+        const cs = getComputedStyle(cur);
+        if (cr.width > vw * 0.55) break;
+        if ((cs.display === 'flex' || cs.display === 'inline-flex') && cr.left > vw * 0.45) {
+          bestCluster = cur;
+        }
+        cur = cur.parentElement;
+      }
+      if (bestCluster) {
+        const firstNative = [...bestCluster.children].find((c) => !c.hasAttribute?.('data-crossmem-topbar')) || bestCluster.firstChild;
+        return { mode: 'inline', parent: bestCluster, before: firstNative };
+      }
+    }
+    const row = findOpenCodeSubheaderRow();
+    if (row) {
+      const vw = window.innerWidth || 1200;
+      const directChildren = [...row.children].filter((ch) => isVisibleElement(ch) && !ch.hasAttribute?.('data-crossmem-topbar'));
+      const rightCluster = directChildren.find((ch) => {
+        const cr = ch.getBoundingClientRect();
+        return cr.left > vw * 0.5 && cr.width < vw * 0.45;
+      });
+      if (rightCluster) {
+        const cs = getComputedStyle(rightCluster);
+        if (cs.display === 'flex' || cs.display === 'inline-flex') {
+          const firstNative = [...rightCluster.children].find((c) => !c.hasAttribute?.('data-crossmem-topbar')) || rightCluster.firstChild;
+          return { mode: 'inline', parent: rightCluster, before: firstNative };
+        }
+        return { mode: 'inline', parent: row, before: rightCluster };
+      }
+      return { mode: 'inline', parent: row, before: null };
+    }
+    // Welcome screen (before first chat opens, Row 2 does not exist yet): float cleanly BELOW Row 1 tab bar!
+    return { mode: 'fixed-opencode', parent: document.body || document.documentElement, before: null };
+  }
 
   function parseLiveCodexPathname(pathname) {
     const p = String(pathname || '').trim();
@@ -1708,8 +1947,13 @@
           quotaDualWrap.appendChild(line);
         }
         const parts = ordered.map((w) => `${w.shortLabel}: ${w.remainingPercent}%${w.resetsIn ? ` (${w.resetsIn})` : ''}`);
-        const legend = isRu ? 'верхняя полоска = остаток · нижняя индиго = время до сброса' : 'top bar = remaining · bottom indigo = time until reset';
-        btnQuota.title = `${(isRu ? 'Квота Codex' : 'Codex Quota')} · ${parts.join(' · ')} · ${legend}`;
+        const hostTitle = hostSource === 'opencode'
+          ? (isRu ? 'Лимиты OpenCode' : 'OpenCode Limits')
+          : (isRu ? 'Квота Codex' : 'Codex Quota');
+        const legend = (hostSource === 'opencode' && q.limitMode === 'context_limit')
+          ? (isRu ? 'верхняя полоска = остаток окна модели · нижняя = запас до автосжатия' : 'top bar = model context remaining · bottom = headroom before auto-compact')
+          : (isRu ? 'верхняя полоска = остаток · нижняя индиго = время до сброса' : 'top bar = remaining · bottom indigo = time until reset');
+        btnQuota.title = `${hostTitle} · ${parts.join(' · ')} · ${legend}`;
         btnQuota.setAttribute('aria-label', btnQuota.title);
         ensureComposerQuotaMounted();
       } else {
@@ -1767,7 +2011,11 @@
     async function refreshQuota(force = false) {
       if (typeof adapter.getQuota !== 'function') return;
       try {
-        const res = await adapter.getQuota({ source: hostSource, force });
+        const res = await adapter.getQuota({
+          source: hostSource,
+          sessionUid: controller.state?.sessionUid || '',
+          force,
+        });
         if (res && res.available) liveQuota = res;
       } catch {}
       updateHeaderButtons();
@@ -1889,15 +2137,18 @@
     function renderQuotaSubPop() {
       const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
       const q = liveQuota || controller.state?.overview?.quota || null;
+      const isOc = hostSource === 'opencode';
       subPop.innerHTML = '';
       const head = document.createElement('div');
       head.className = 'cm-sp-head';
       const title = document.createElement('div');
       title.className = 'cm-sp-title';
-      title.textContent = isRu ? 'Лимиты Codex' : 'Codex Rate Limits';
+      title.textContent = isOc
+        ? (isRu ? 'Лимиты OpenCode' : 'OpenCode Limits')
+        : (isRu ? 'Лимиты Codex' : 'Codex Rate Limits');
       const badge = document.createElement('span');
       badge.className = 'cm-sp-badge';
-      badge.textContent = (q?.planType || 'codex').toUpperCase();
+      badge.textContent = String(q?.planType || (isOc ? 'opencode' : 'codex')).slice(0, 26).toUpperCase();
       head.append(title, badge);
       subPop.appendChild(head);
 
@@ -1909,7 +2160,15 @@
         top.className = 'cm-q-top';
         const name = w.kind === '5h'
           ? (isRu ? '5-часовой лимит (5h)' : '5-hour window (5h)')
-          : (w.kind === '1w' ? (isRu ? 'Недельный лимит (1w)' : 'Weekly limit (1w)') : `${w.shortLabel}`);
+          : (w.kind === '1w'
+            ? (isRu ? 'Недельный лимит (1w)' : 'Weekly limit (1w)')
+            : (w.kind === '30d'
+              ? (isRu ? 'Месячный лимит (30d)' : 'Monthly limit (30d)')
+              : (w.kind === 'budget'
+                ? (isRu ? 'Бюджет провайдера' : 'Provider budget')
+                : (w.kind === 'ctx'
+                  ? (isRu ? 'Остаток окна контекста (ctx)' : 'Context window remaining (ctx)')
+                  : `${w.shortLabel}`))));
         const leftLbl = document.createElement('span');
         leftLbl.textContent = name;
         const pctLbl = document.createElement('span');
@@ -1936,18 +2195,37 @@
 
         const meta = document.createElement('div');
         meta.className = 'cm-sp-muted';
-        const winSpan = w.kind === '5h' ? '5h' : (w.kind === '1w' ? '7d' : w.shortLabel);
-        meta.textContent = (isRu ? `Использовано ${w.usedPercent}%` : `Used ${w.usedPercent}%`)
-          + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn} (${tPct}% от ${winSpan})` : ` · resets in ${w.resetsIn} (${tPct}% of ${winSpan})`) : '');
+        if (w.kind === 'ctx') {
+          const remStr = fmtTok(w.remainingTokens || Math.max(0, (w.contextWindow || 0) - (w.usedTokens || 0)));
+          const limStr = fmtTok(w.contextWindow || 0);
+          const trigStr = w.compactionTrigger ? ` · ${isRu ? 'автосжатие при' : 'auto-compact at'} ${fmtTok(w.compactionTrigger)}` : '';
+          meta.textContent = isRu
+            ? `Свободно ${remStr} из ${limStr} токенов${trigStr}`
+            : `${remStr} of ${limStr} tokens free${trigStr}`;
+        } else {
+          const winSpan = w.kind === '5h' ? '5h' : (w.kind === '1w' ? '7d' : (w.kind === '30d' ? '30d' : w.shortLabel));
+          meta.textContent = (isRu ? `Использовано ${w.usedPercent}%` : `Used ${w.usedPercent}%`)
+            + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn} (${tPct}% от ${winSpan})` : ` · resets in ${w.resetsIn} (${tPct}% of ${winSpan})`) : '');
+        }
         card.append(top, cap, meta);
         subPop.appendChild(card);
       }
 
       const foot = document.createElement('div');
       foot.className = 'cm-sp-muted';
-      foot.textContent = isRu
-        ? 'Верхняя полоска = остаток · нижняя индиго = время до сброса. Читается локально из Codex (0 запросов к OpenAI).'
-        : 'Top bar = remaining · bottom indigo = time until reset. Read locally from Codex telemetry (0 OpenAI calls).';
+      if (isOc && q?.limitMode === 'context_limit') {
+        foot.textContent = isRu
+          ? 'Текущий провайдер в OpenCode не передаёт 5h/1w квоту — показан точный остаток окна модели. При переключении на провайдера с квотой 5h/1w появятся автоматически.'
+          : 'Current OpenCode provider does not report 5h/1w rate limits — showing exact model context remaining. Switching to a rate-limited provider shows 5h/1w windows automatically.';
+      } else if (isOc) {
+        foot.textContent = isRu
+          ? 'Верхняя полоска = остаток · нижняя индиго = время до сброса. Читается напрямую из локального сервиса OpenCode.'
+          : 'Top bar = remaining · bottom indigo = time until reset. Read directly from local OpenCode service.';
+      } else {
+        foot.textContent = isRu
+          ? 'Верхняя полоска = остаток · нижняя индиго = время до сброса. Читается локально из Codex (0 запросов к OpenAI).'
+          : 'Top bar = remaining · bottom indigo = time until reset. Read locally from Codex telemetry (0 OpenAI calls).';
+      }
       subPop.appendChild(foot);
     }
 
@@ -2223,7 +2501,7 @@
     }
 
     function getActiveBookmarkSessionUid() {
-      const live = detectLiveCodexRoute();
+      const live = hostSource === 'opencode' ? detectLiveOpenCodeRoute() : detectLiveCodexRoute();
       if (live.isNewEmptyChat) return '';
       if (live.threadId) return `${hostSource}:${live.threadId}`;
       const s = String(controller.state?.sessionUid || '').trim();
@@ -2380,10 +2658,29 @@
         return; // keep hover active while moving cursor onto the [🔖] badge!
       }
       const tgt = e.target;
-      const msgEl = tgt && typeof tgt.closest === 'function'
-        ? (tgt.closest('[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]')
+      let msgEl = tgt && typeof tgt.closest === 'function'
+        ? (tgt.closest('[data-slot="user-message-body"], [data-slot="session-turn-assistant-content"], [data-timeline-row][data-message-id]')
+          || tgt.closest('[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]')
           || tgt.closest('[data-final-response="true"]'))
         : null;
+      // Margin-friendly fallback (hovering right beside any chat message also activates the [🔖] flag!)
+      if (!msgEl && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+        const { scroller, items } = collectCodexChatMessages();
+        if (scroller && items.length) {
+          const vp = scroller.getBoundingClientRect();
+          const cx = e.clientX;
+          const cy = e.clientY;
+          if (cx >= vp.left && cx <= vp.right && cy >= vp.top && cy <= vp.bottom) {
+            for (const it of items) {
+              const r = it.el.getBoundingClientRect();
+              if (cy >= r.top - 4 && cy <= r.bottom + 4 && cx >= r.left - 24 && cx <= r.right + 76) {
+                msgEl = it.el;
+                break;
+              }
+            }
+          }
+        }
+      }
       if (msgEl) {
         if (bmHoverHideTimer) { clearTimeout(bmHoverHideTimer); bmHoverHideTimer = null; }
         if (msgEl !== hoveredMsgEl) {
@@ -2453,9 +2750,12 @@
       for (const el of document.querySelectorAll('#crossmem-codex-topbar-host, [data-crossmem-topbar]')) {
         if (el !== barHost) { try { el.remove(); } catch {} }
       }
-      const target = findCodexHeaderMountTarget();
+      const target = hostSource === 'opencode' ? findOpenCodeHeaderMountTarget() : findCodexHeaderMountTarget();
       if (!target?.parent) return;
-      if (target.mode === 'fixed') {
+      if (target.mode === 'fixed-opencode') {
+        barHost.style.cssText = `position:fixed;top:46px;right:18px;z-index:2147483590;${BAR_INLINE_STYLE}`;
+        if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
+      } else if (target.mode === 'fixed') {
         barHost.style.cssText = `position:fixed;top:6px;right:152px;z-index:2147483590;${BAR_INLINE_STYLE}`;
         if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
       } else {
@@ -2482,7 +2782,7 @@
         if (el !== composerQuotaHost) { try { el.remove(); } catch {} }
       }
       if (btnQuota.classList.contains('hidden')) return;
-      const target = findCodexComposerQuotaTarget();
+      const target = hostSource === 'opencode' ? findOpenCodeComposerQuotaTarget() : findCodexComposerQuotaTarget();
       if (!target?.parent) return;
       if (composerQuotaHost.parentElement !== target.parent || (target.before && composerQuotaHost.nextSibling !== target.before)) {
         if (target.before && target.before.parentElement === target.parent) {
@@ -2545,7 +2845,7 @@
     document.addEventListener('click', onSidebarNavClick, true);
 
     const syncLiveRoute = (force = false) => {
-      const parsed = detectLiveCodexRoute();
+      const parsed = hostSource === 'opencode' ? detectLiveOpenCodeRoute() : detectLiveCodexRoute();
       if (!force && parsed.key === lastRouteKey) return;
       lastRouteKey = parsed.key;
       beginChatSwitchLoading(true);
@@ -2609,7 +2909,7 @@
 
     // Initial data load (detect active Codex chat FIRST so initial render matches the open chat immediately!)
     const initTimer = setTimeout(() => {
-      const initRoute = detectLiveCodexRoute();
+      const initRoute = hostSource === 'opencode' ? detectLiveOpenCodeRoute() : detectLiveCodexRoute();
       lastRouteKey = initRoute.key;
       if (initRoute.isNewEmptyChat) {
         controller.state.pinnedLiveRoute = true;

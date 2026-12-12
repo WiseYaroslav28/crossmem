@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildActiveWindowSkeleton } from './compact.js';
-import { loadConfig } from './config.js';
+import { discoverSourceLocations, loadConfig } from './config.js';
 import { readLiveCodexThreads, readRolloutLastTokenUsage } from './hud.js';
+import { readOpencodeContextUsage } from './parsers/opencode.js';
 import { detectDesktopApps, syncBundledCrossmemSkills } from './setup.js';
 
 const execFileAsync = promisify(execFile);
@@ -480,6 +481,24 @@ export function readSessionContextUsage(db, cfg, activeSession) {
   }
   const uid = String(activeSession.sessionUid);
   const nativeId = uid.includes(':') ? uid.slice(uid.indexOf(':') + 1) : uid;
+
+  // 1b. OpenCode: exact live token counts from opencode.db `session_v2`!
+  if (src === 'opencode') {
+    try {
+      const ocLoc = discoverSourceLocations(cfg).opencode;
+      const liveOc = readOpencodeContextUsage(ocLoc?.dbPath, nativeId);
+      if (liveOc && liveOc.contextWindow > 0) {
+        return {
+          available: true,
+          percent: Math.max(0, Math.min(99, Number(liveOc.pct || 0))),
+          tokensUsed: Number(liveOc.usedTokens || 0),
+          contextLimit: Number(liveOc.contextWindow || 200_000),
+          hasExactTokens: true,
+          modelName: String(liveOc.model || ''),
+        };
+      }
+    } catch {}
+  }
 
   // 1. Codex: exact live token_count + model_context_window from rollout JSONL!
   if (src === 'codex') {

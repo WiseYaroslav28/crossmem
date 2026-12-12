@@ -19,6 +19,17 @@ import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
 import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar } from '../src/codex_launcher.js';
 import {
+  createOpenCodeDesktopShortcut,
+  DEFAULT_OPENCODE_CDP_PORT,
+  kickOffOpenCodeDesktopWindow,
+  launchOpenCodeWithTopbar,
+} from '../src/opencode_launcher.js';
+import {
+  getOpenCodeAsarPatchStatus,
+  patchOpenCodeDesktopAsar,
+  unpatchOpenCodeDesktopAsar,
+} from '../src/asar_patcher.js';
+import {
   DEFAULT_CORE_DAEMON_PORT,
   ensureCoreDaemonRunning,
   getCoreDaemonStatus,
@@ -85,20 +96,20 @@ async function main() {
 
 Usage:
   crossmem                         Start stdio MCP server (8 tools)
-  crossmem index [--force] [--sources agy,codex,claude] [--skip-git]
+  crossmem index [--force] [--sources agy,codex,claude,opencode] [--skip-git]
   crossmem search "<query>" [--sources codex] [--scope all|project] [--workspace <name>] [--limit 8]
   crossmem showcase [--workspace <name>] [--preset compact|balanced|deep]
   crossmem compact-prep [--session <uid>] [--workspace <name>] [--full] [--no-media-enrich] [--offline] [--json]
   crossmem media <scan|enrich|stats> [--sources agy,codex] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
   crossmem ui [--port 39229]       Start unified CrossMem Core Daemon + Web UI on 127.0.0.1
   crossmem daemon [start|run|status|stop] [--port 39229]  Manage single shared CrossMem Core Daemon
-  crossmem launch codex [--port 39235] [--restart] [--attach-only] [--standalone]  Zero-Patch 1-in-1 CrossMem Topbar in Codex header
-  crossmem shortcut codex [--port 39235] [--dry-run]                 Create Desktop/Start Menu shortcut "Codex (CrossMem)"
+  crossmem launch <codex|opencode> [--port 39235|39236] [--restart] [--attach-only] [--standalone]  Zero-Patch 1-in-1 CrossMem Topbar
+  crossmem shortcut <codex|opencode> [--port 39235|39236] [--dry-run]  Create Desktop/Start Menu shortcut "(CrossMem)"
   crossmem hud [on|off|status] [--pin] [--terminals] [--port 39230]   Floating Overlay HUD for Codex / Claude
   crossmem import-keys --from <path/to/byok-secrets.json> [--dry-run]
   crossmem status                  Show DB stats, detected Desktop apps & provider status
-  crossmem setup [--dry-run] [--npx] [--targets antigravity,codex,claude] [--codexpp]
-  crossmem uninstall [--target <codex|claude|antigravity> | --all] [--dry-run]   Cleanly remove CrossMem from one IDE or all IDEs
+  crossmem setup [--dry-run] [--npx] [--targets antigravity,codex,claude,opencode] [--codexpp]
+  crossmem uninstall [--target <codex|claude|antigravity|opencode> | --all] [--dry-run]   Cleanly remove CrossMem from one IDE or all IDEs
   crossmem hook --event <UserPromptSubmit|Stop>   Lightweight non-blocking IDE hook router
 `);
     return;
@@ -128,7 +139,7 @@ Usage:
     const dryRun = hasFlag('--dry-run');
     const wantAll = hasFlag('--all');
     const rawTarget = getFlag('--target') || getFlag('--targets') || '';
-    const targets = wantAll ? ['antigravity', 'codex', 'claude'] : (rawTarget ? rawTarget.split(',').map((s) => s.trim()).filter(Boolean) : []);
+    const targets = wantAll ? ['antigravity', 'codex', 'claude', 'opencode'] : (rawTarget ? rawTarget.split(',').map((s) => s.trim()).filter(Boolean) : []);
     const res = uninstallCrossmemIntegrations({ dryRun, targets });
     console.log(JSON.stringify(res, null, 2));
     return;
@@ -182,30 +193,73 @@ Usage:
     return;
   }
 
+  if (cmd === 'opencode') {
+    const sub = (args[1] || 'status').toLowerCase();
+    const restart = hasFlag('--restart');
+    const force = hasFlag('--force');
+    const daemonPort = Number(getFlag('--daemon-port', String(DEFAULT_CORE_DAEMON_PORT)));
+    if (sub === 'patch') {
+      const daemon = await ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+      const res = patchOpenCodeDesktopAsar({ restart, force, port: daemon.port || daemonPort });
+      console.log(JSON.stringify({ ...res, coreDaemon: daemon }, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'unpatch') {
+      const res = unpatchOpenCodeDesktopAsar({ restart });
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    const status = getOpenCodeAsarPatchStatus();
+    console.log(JSON.stringify(status, null, 2));
+    return;
+  }
+
   if (cmd === 'launch') {
     const target = (args[1] && !args[1].startsWith('--') ? args[1] : 'codex').toLowerCase();
-    if (target !== 'codex') {
-      console.error(`Unsupported launch target: ${target}. Supported: codex`);
+    if (target !== 'codex' && target !== 'opencode') {
+      console.error(`Unsupported launch target: ${target}. Supported: codex, opencode`);
       process.exitCode = 1;
       return;
     }
-    const port = Number(getFlag('--port', String(DEFAULT_CODEX_CDP_PORT)));
+    const isOpencode = target === 'opencode';
+    const defaultPort = isOpencode ? DEFAULT_OPENCODE_CDP_PORT : DEFAULT_CODEX_CDP_PORT;
+    const port = Number(getFlag('--port', String(defaultPort)));
     const daemonPort = Number(getFlag('--daemon-port', String(DEFAULT_CORE_DAEMON_PORT)));
     const restart = hasFlag('--restart');
     const attachOnly = hasFlag('--attach-only');
     const standalone = hasFlag('--standalone');
 
+    // OpenCode Desktop uses AntiGravity-style live ASAR loader pulling unified widget from CrossMem Core Daemon!
+    if (isOpencode) {
+      const daemon = await ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+      const res = await launchOpenCodeWithTopbar({
+        restart,
+        attachOnly,
+        daemonPort: daemon.port || daemonPort,
+        log: (m) => console.error(m),
+      });
+      console.log(JSON.stringify({ ...res, target: 'opencode', managedBy: 'crossmem-core-daemon', daemonPort: daemon.port || daemonPort }, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+
     // Unified single-daemon mode (default):
-    // Kick off Codex Desktop's window IMMEDIATELY in parallel with Core Daemon warm-up
-    // so the user sees Codex open at native speed while CrossMem attaches in the background!
+    // Kick off Desktop window IMMEDIATELY in parallel with Core Daemon warm-up
+    // so the user sees the app open at native speed while CrossMem attaches in the background!
     if (!standalone) {
       const kickPromise = attachOnly
         ? Promise.resolve({ ok: true, attachOnly: true })
-        : kickOffCodexDesktopWindow({ port, restart }).catch(() => ({ ok: false }));
+        : (isOpencode
+          ? kickOffOpenCodeDesktopWindow({ port, restart }).catch(() => ({ ok: false }))
+          : kickOffCodexDesktopWindow({ port, restart }).catch(() => ({ ok: false })));
       const daemonPromise = ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
       const [kickRes, daemon] = await Promise.all([kickPromise, daemonPromise]);
       if (daemon.ok) {
-        const endpoint = attachOnly ? '/api/codex/attach' : '/api/codex/launch';
+        const endpoint = isOpencode
+          ? (attachOnly ? '/api/opencode/attach' : '/api/opencode/launch')
+          : (attachOnly ? '/api/codex/attach' : '/api/codex/launch');
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 46_000);
         try {
@@ -222,7 +276,7 @@ Usage:
           });
           clearTimeout(t);
           const payload = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
-          console.log(JSON.stringify({ ...payload, target: 'codex', managedBy: 'crossmem-core-daemon', daemonPort: daemon.port || daemonPort }, null, 2));
+          console.log(JSON.stringify({ ...payload, target, managedBy: 'crossmem-core-daemon', daemonPort: daemon.port || daemonPort }, null, 2));
           if (!payload.ok) process.exitCode = 1;
           return;
         } catch (err) {
@@ -232,36 +286,48 @@ Usage:
       }
     }
 
-    const res = await launchCodexWithTopbar({
-      port,
-      restart,
-      attachOnly,
-      exitWhenClosed: true,
-      log: (m) => console.error(m),
-      onExit: () => process.exit(0),
-    });
+    const res = isOpencode
+      ? await launchOpenCodeWithTopbar({
+          port,
+          restart,
+          attachOnly,
+          exitWhenClosed: true,
+          log: (m) => console.error(m),
+          onExit: () => process.exit(0),
+        })
+      : await launchCodexWithTopbar({
+          port,
+          restart,
+          attachOnly,
+          exitWhenClosed: true,
+          log: (m) => console.error(m),
+          onExit: () => process.exit(0),
+        });
     if (!res.ok) {
       console.log(JSON.stringify(res, null, 2));
       process.exitCode = 1;
       return;
     }
-    console.log(JSON.stringify({ ok: true, target: 'codex', port: res.port, status: 'attached', managedBy: 'standalone' }, null, 2));
+    console.log(JSON.stringify({ ok: true, target, port: res.port, status: 'attached', managedBy: 'standalone' }, null, 2));
     process.on('SIGINT', () => { res.stop?.(); process.exit(0); });
     process.on('SIGTERM', () => { res.stop?.(); process.exit(0); });
-    // Keep bridge alive until Codex exits
+    // Keep bridge alive until Desktop app exits
     await new Promise(() => {});
     return;
   }
 
   if (cmd === 'shortcut') {
     const target = (args[1] && !args[1].startsWith('--') ? args[1] : 'codex').toLowerCase();
-    if (target !== 'codex') {
-      console.error(`Unsupported shortcut target: ${target}. Supported: codex`);
+    if (target !== 'codex' && target !== 'opencode') {
+      console.error(`Unsupported shortcut target: ${target}. Supported: codex, opencode`);
       process.exitCode = 1;
       return;
     }
-    const port = Number(getFlag('--port', String(DEFAULT_CODEX_CDP_PORT)));
-    const res = createCodexDesktopShortcut({ port, dryRun: hasFlag('--dry-run'), binScript: path.resolve(__filename) });
+    const isOpencode = target === 'opencode';
+    const port = Number(getFlag('--port', String(isOpencode ? DEFAULT_OPENCODE_CDP_PORT : DEFAULT_CODEX_CDP_PORT)));
+    const res = isOpencode
+      ? createOpenCodeDesktopShortcut({ port, dryRun: hasFlag('--dry-run'), binScript: path.resolve(__filename) })
+      : createCodexDesktopShortcut({ port, dryRun: hasFlag('--dry-run'), binScript: path.resolve(__filename) });
     console.log(JSON.stringify(res, null, 2));
     return;
   }

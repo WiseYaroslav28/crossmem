@@ -20,6 +20,16 @@ import {
 import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
 import { applyProfileToAllIdes, getPaths, loadConfig, loadProvidersSafe, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
+import {
+  clearScopeSettings,
+  deleteSetting,
+  getScopeSettings,
+  getSetting,
+  listAllSettings,
+  normalizeSettingScope,
+  patchScopeSettings,
+  setSetting,
+} from './settings_store.js';
 import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
 import { indexAllSources } from './parsers/index.js';
@@ -61,6 +71,7 @@ import {
   configureAntigravityRadarHook,
   configureClaudeCodeHooks,
   configureDesktopApps,
+  configureOpencodePluginHook,
   detectDesktopApps,
   getAntigravityRadarHookStatus,
   getLastHookContextSnapshot,
@@ -109,6 +120,10 @@ function isAllowedLocalOrigin(origin) {
   if (!origin) return true;
   try {
     const u = new URL(origin);
+    // Exact local desktop Electron renderer origins (OpenCode, Codex Desktop, AntiGravity/VSCode)
+    if (u.protocol === 'oc:' && u.hostname === 'renderer') return true;
+    if (u.protocol === 'app:' && (u.hostname === '-' || !u.hostname)) return true;
+    if (u.protocol === 'vscode-file:' && u.hostname === 'vscode-app') return true;
     return (u.protocol === 'http:' || u.protocol === 'https:')
       && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
   } catch {
@@ -233,10 +248,14 @@ export function createWebUiServer(opts = {}) {
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
+      if (req.headers['access-control-request-private-network'] === 'true') {
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
+      }
     }
     if (method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
       res.writeHead(204);
       res.end();
       return;
@@ -952,13 +971,100 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, r.ok ? 200 : 400, { ...r, hotPool: getHotCliPoolStatus() });
       }
 
+      // Unified SQLite Settings API (`memory.db` `settings` table — single source of truth across ALL IDEs & chats)
+      if (method === 'GET' && pathname === '/api/settings') {
+        const rawScope = urlObj.searchParams.get('scope');
+        const rawScopes = urlObj.searchParams.get('scopes');
+        const rawKey = urlObj.searchParams.get('key');
+        if (rawScope && rawKey) {
+          const normScope = normalizeSettingScope(rawScope);
+          if (!normScope) return sendJson(res, 400, { ok: false, error: 'Invalid scope' });
+          const val = getSetting(db, normScope, rawKey, null);
+          return sendJson(res, 200, { ok: true, scope: normScope, key: rawKey, value: val });
+        }
+        if (rawScope) {
+          const normScope = normalizeSettingScope(rawScope);
+          if (!normScope) return sendJson(res, 400, { ok: false, error: 'Invalid scope' });
+          return sendJson(res, 200, { ok: true, scope: normScope, settings: getScopeSettings(db, normScope) });
+        }
+        const scopesList = rawScopes
+          ? rawScopes.split(',').map((s) => s.trim()).filter(Boolean)
+          : undefined;
+        return sendJson(res, 200, { ok: true, scopes: listAllSettings(db, { scopes: scopesList }) });
+      }
+
+      if (method === 'POST' && pathname === '/api/settings') {
+        const body = await readJsonBody(req);
+        const deleteNull = Boolean(body.deleteNull);
+        const syncGlobalMirrorToConfig = (globalPatch) => {
+          if (!globalPatch || typeof globalPatch !== 'object') return;
+          const cfgPatch = {};
+          if (typeof globalPatch.autoUpdate === 'boolean') {
+            cfgPatch.ui = { ...(cfgPatch.ui || {}), autoUpdate: globalPatch.autoUpdate };
+          }
+          if (globalPatch.updateChannel === 'beta' || globalPatch.updateChannel === 'stable') {
+            cfgPatch.ui = { ...(cfgPatch.ui || {}), updateChannel: globalPatch.updateChannel };
+          }
+          if (globalPatch.search && typeof globalPatch.search === 'object') {
+            cfgPatch.search = globalPatch.search;
+          }
+          if (Object.keys(cfgPatch).length > 0) {
+            try { patchConfig(cfgPatch); } catch {}
+          }
+        };
+
+        if (body.scopes && typeof body.scopes === 'object' && !Array.isArray(body.scopes)) {
+          const results = {};
+          for (const [sc, scPatch] of Object.entries(body.scopes)) {
+            if (!scPatch || typeof scPatch !== 'object' || Array.isArray(scPatch)) continue;
+            const normScope = normalizeSettingScope(sc);
+            if (!normScope) continue;
+            const r = patchScopeSettings(db, normScope, scPatch, { deleteNull });
+            results[normScope] = r.settings || {};
+            if (normScope === 'global') syncGlobalMirrorToConfig(scPatch);
+          }
+          return sendJson(res, 200, { ok: true, scopes: results });
+        }
+
+        const normScope = normalizeSettingScope(body.scope || 'global');
+        if (!normScope) return sendJson(res, 400, { ok: false, error: 'Invalid scope' });
+        if (typeof body.key === 'string' && body.key.trim()) {
+          const r = setSetting(db, normScope, body.key.trim(), body.value);
+          if (!r.ok) return sendJson(res, 400, r);
+          if (normScope === 'global') syncGlobalMirrorToConfig({ [body.key.trim()]: body.value });
+          return sendJson(res, 200, r);
+        }
+        const patchObj = (body.patch && typeof body.patch === 'object' && !Array.isArray(body.patch))
+          ? body.patch
+          : ((body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)) ? body.settings : null);
+        if (!patchObj) return sendJson(res, 400, { ok: false, error: 'patch, key, or scopes object is required' });
+        const r = patchScopeSettings(db, normScope, patchObj, { deleteNull });
+        if (!r.ok) return sendJson(res, 400, r);
+        if (normScope === 'global') syncGlobalMirrorToConfig(patchObj);
+        return sendJson(res, 200, r);
+      }
+
+      if (method === 'DELETE' && pathname === '/api/settings') {
+        const body = await readJsonBody(req);
+        const normScope = normalizeSettingScope(body.scope || urlObj.searchParams.get('scope') || '');
+        if (!normScope) return sendJson(res, 400, { ok: false, error: 'scope is required' });
+        const key = String(body.key || urlObj.searchParams.get('key') || '').trim();
+        if (key) {
+          return sendJson(res, 200, deleteSetting(db, normScope, key));
+        }
+        if (body.clearScope === true || urlObj.searchParams.get('clearScope') === '1') {
+          return sendJson(res, 200, clearScopeSettings(db, normScope));
+        }
+        return sendJson(res, 400, { ok: false, error: 'key or clearScope=true is required' });
+      }
+
       // Settings & Provider Keys (NEVER return raw key strings!)
       if (method === 'POST' && pathname === '/api/config') {
         const body = await readJsonBody(req);
         const current = loadConfig();
         const patch = {};
         if (Array.isArray(body.enabledSources)) {
-          patch.enabledSources = body.enabledSources.filter((s) => ['agy', 'codex', 'claude'].includes(s));
+          patch.enabledSources = body.enabledSources.filter((s) => ['agy', 'codex', 'claude', 'opencode'].includes(s));
         }
         if (typeof body.strictWorkspace === 'boolean') patch.strictWorkspace = body.strictWorkspace;
         if (['compact', 'balanced', 'deep'].includes(body.showcasePreset)) patch.showcasePreset = body.showcasePreset;
@@ -1036,6 +1142,14 @@ export function createWebUiServer(opts = {}) {
               String(saved?.chronicle?.injectMode || 'on_demand'),
               { recordEnabled: saved?.chronicle?.recordEnabled !== false }
             );
+          } catch {}
+          try {
+            if (detectDesktopApps(saved)?.opencode?.detected) {
+              configureOpencodePluginHook(
+                String(saved?.chronicle?.injectMode || 'on_demand'),
+                { recordEnabled: saved?.chronicle?.recordEnabled !== false }
+              );
+            }
           } catch {}
         }
         let customProvider = getCustomProviderSettings(saved);
@@ -1176,6 +1290,13 @@ export function createWebUiServer(opts = {}) {
             configureClaudeCodeHooks(r.config?.chronicle?.injectMode || 'on_demand', {
               recordEnabled: r.config?.chronicle?.recordEnabled !== false,
             });
+          } catch {}
+          try {
+            if (detectDesktopApps(r.config)?.opencode?.detected) {
+              configureOpencodePluginHook(r.config?.chronicle?.injectMode || 'on_demand', {
+                recordEnabled: r.config?.chronicle?.recordEnabled !== false,
+              });
+            }
           } catch {}
         }
         return sendJson(res, 200, r);

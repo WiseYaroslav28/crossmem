@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureCrossmemDirs } from './config.js';
 
-export const SCHEMA_VERSION = '2';
+export const SCHEMA_VERSION = '3';
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -207,6 +207,15 @@ CREATE TABLE IF NOT EXISTS bookmarks (
 );
 CREATE INDEX IF NOT EXISTS idx_bookmarks_session ON bookmarks(session_uid, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_source ON bookmarks(source, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS settings (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (scope, key)
+);
+CREATE INDEX IF NOT EXISTS idx_settings_scope ON settings(scope, updated_at DESC);
 `;
 
 export function openDatabase(customDbPath) {

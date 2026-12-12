@@ -85,7 +85,7 @@ import {
   readSessionContextUsage,
 } from './updater.js';
 import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
-import { readCodexLiveQuota } from './quota.js';
+import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -134,7 +134,9 @@ function listMaskedGeminiKeysSafe() {
  * and never exposes raw API keys to the renderer DOM.
  */
 export function createCrossmemHostBridge(opts = {}) {
-  const defaultHost = opts.hostSource === 'claude' || opts.hostSource === 'agy' ? opts.hostSource : 'codex';
+  const defaultHost = (opts.hostSource === 'claude' || opts.hostSource === 'agy' || opts.hostSource === 'opencode')
+    ? opts.hostSource
+    : 'codex';
   const dbPath = opts.dbPath || getPaths().dbPath;
   const ownsDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
@@ -181,7 +183,7 @@ export function createCrossmemHostBridge(opts = {}) {
   };
 
   const resolveActive = (preferredUid = '', hostOverride = '', optsResolve = {}) => {
-    const host = (hostOverride === 'codex' || hostOverride === 'claude' || hostOverride === 'agy')
+    const host = (hostOverride === 'codex' || hostOverride === 'claude' || hostOverride === 'agy' || hostOverride === 'opencode')
       ? hostOverride : defaultHost;
     const cfg = getCfg();
     if (optsResolve.isNewEmptyChat === true) {
@@ -206,7 +208,11 @@ export function createCrossmemHostBridge(opts = {}) {
     const safeUid = (rawUid.includes(':') && !rawUid.startsWith(`${host}:`)) ? '' : rawUid;
 
     if (safeUid) {
-      const hit = pickSessionRow(safeUid);
+      let hit = pickSessionRow(safeUid);
+      if (!hit && host === 'opencode') {
+        quickIndexHostIfNeeded(cfg, 'opencode');
+        hit = pickSessionRow(safeUid);
+      }
       if (hit) return hit;
       // Newly opened thread not flushed to SQLite yet -> honest 0-turn live stub
       if (host === 'codex') {
@@ -263,6 +269,10 @@ export function createCrossmemHostBridge(opts = {}) {
       }
     }
 
+    if (host === 'opencode') {
+      quickIndexHostIfNeeded(cfg, 'opencode');
+    }
+
     return db.prepare(`
       SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
              p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
@@ -302,7 +312,7 @@ export function createCrossmemHostBridge(opts = {}) {
 
   async function handle(method, params = {}) {
     const p = (params && typeof params === 'object') ? params : {};
-    const host = (p.hostSource === 'codex' || p.hostSource === 'claude' || p.hostSource === 'agy')
+    const host = (p.hostSource === 'codex' || p.hostSource === 'claude' || p.hostSource === 'agy' || p.hostSource === 'opencode')
       ? p.hostSource : defaultHost;
     const cfg = getCfg(host);
 
@@ -316,8 +326,30 @@ export function createCrossmemHostBridge(opts = {}) {
         }
         maybeAutoUpdateInBackground(cfg);
         const activeSession = resolveActive(p.sessionUid || '', host, { isNewEmptyChat: Boolean(p.isNewEmptyChat) });
-        const contextUsage = readSessionContextUsage(db, cfg, activeSession);
-        const codexQuota = host === 'codex' ? readCodexLiveQuota(cfg) : null;
+        let contextUsage = readSessionContextUsage(db, cfg, activeSession);
+        let hostQuota = null;
+        if (host === 'codex') {
+          hostQuota = readCodexLiveQuota(cfg);
+        } else if (host === 'opencode') {
+          const ocSid = String(activeSession?.sessionUid || '').replace(/^opencode:/, '');
+          hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
+          if (hostQuota?.contextStats && hostQuota.contextStats.contextWindow > 0) {
+            contextUsage = {
+              ...(contextUsage || {}),
+              available: true,
+              source: 'opencode',
+              model: hostQuota.model || contextUsage?.model || '',
+              modelName: hostQuota.model || contextUsage?.modelName || '',
+              tokensUsed: hostQuota.contextStats.usedTokens,
+              contextLimit: hostQuota.contextStats.contextWindow,
+              modelWindow: hostQuota.contextStats.contextWindow,
+              percent: hostQuota.contextStats.usedPercent,
+              pct: hostQuota.contextStats.usedPercent,
+              hasExactTokens: true,
+              compactionTrigger: hostQuota.contextStats.compactionTrigger || 0,
+            };
+          }
+        }
         const activeBookmarks = activeSession?.sessionUid
           ? listBookmarks(db, { sessionUid: activeSession.sessionUid })
           : { ok: true, count: 0, items: [] };
@@ -335,7 +367,7 @@ export function createCrossmemHostBridge(opts = {}) {
           version: getCurrentCrossmemVersion(),
           hostSource: host,
           contextUsage,
-          quota: codexQuota,
+          quota: hostQuota,
           bookmarksCount: Number(activeBookmarks?.count || 0),
           updateState: getCachedUpdateState(cfg),
           database: getDatabaseStats(db, dbPath),
@@ -910,6 +942,11 @@ export function createCrossmemHostBridge(opts = {}) {
       case 'getQuota': {
         const src = String(p.source || host || 'codex').toLowerCase();
         if (src === 'codex') return readCodexLiveQuota(cfg, { force: Boolean(p.force) });
+        if (src === 'opencode') {
+          const active = resolveActive(p.sessionUid || '', 'opencode');
+          const ocSid = String(p.sessionUid || active?.sessionUid || '').replace(/^opencode:/, '');
+          return readOpenCodeLiveQuota(cfg, { force: Boolean(p.force), sessionId: ocSid });
+        }
         return { ok: true, available: false, source: src, windows: [] };
       }
 
@@ -1117,7 +1154,7 @@ export async function probeCodexCdp(port = DEFAULT_CODEX_CDP_PORT) {
     if (!r.ok) return null;
     const list = await r.json();
     if (!Array.isArray(list)) return null;
-    const page = list.find((item) => item?.type === 'page' && item.webSocketDebuggerUrl && /index\.html|codex|chatgpt/i.test(`${item.url || ''} ${item.title || ''}`))
+    const page = list.find((item) => item?.type === 'page' && item.webSocketDebuggerUrl && /index\.html|codex|chatgpt|opencode/i.test(`${item.url || ''} ${item.title || ''}`))
       || list.find((item) => item?.type === 'page' && item.webSocketDebuggerUrl);
     return page ? { list, page } : null;
   } catch {
@@ -1462,6 +1499,186 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
 })();
 `;
   return `${corePayload}\n;\n${adapterSrc}`;
+}
+
+const HOST_WIDGET_CACHE = new Map();
+
+/**
+ * Returns metadata (`sig`, `version`, `host`) for the single-source unified CrossMem host widget
+ * (`ui_i18n.js` + `unified_ui.js` + `codex_topbar_runtime.js`), allowing live zero-restart hot-reload
+ * across OpenCode, Codex, Claude Desktop, and AntiGravity without re-patching any IDE binary.
+ */
+export function getHostWidgetBundleMeta(hostSource = 'opencode') {
+  const host = (hostSource === 'codex' || hostSource === 'claude' || hostSource === 'agy' || hostSource === 'opencode')
+    ? hostSource
+    : 'opencode';
+  const files = [
+    path.join(__dirname, 'ui_i18n.js'),
+    path.join(__dirname, 'unified_ui.js'),
+    path.join(__dirname, 'codex_topbar_runtime.js'),
+  ];
+  const mtimeSig = files.map((f) => {
+    try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
+  }).join('|');
+  const cached = HOST_WIDGET_CACHE.get(host);
+  if (cached && cached.mtimeSig === mtimeSig) {
+    return { host, version: getCurrentCrossmemVersion(), sig: cached.sig };
+  }
+  const built = buildHttpHostTopbarBundle(host);
+  return { host, version: getCurrentCrossmemVersion(), sig: built.sig };
+}
+
+/**
+ * Builds a self-contained HTTP-backed unified CrossMem Topbar + Popover widget bundle
+ * served directly by CrossMem Core Daemon (`GET /api/ui/host-widget.js?host=<ide>`).
+ * Uses the EXACT SAME `ui_i18n.js` + `unified_ui.js` + `codex_topbar_runtime.js` as Codex CDP,
+ * talking over local `POST /api/bridge` + `/api/daemon/lease` so all environments stay 100% in sync!
+ */
+export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
+  const host = (hostSource === 'codex' || hostSource === 'claude' || hostSource === 'agy' || hostSource === 'opencode')
+    ? hostSource
+    : 'opencode';
+  const daemonPort = Number(opts.port) || 39229;
+  const files = [
+    path.join(__dirname, 'ui_i18n.js'),
+    path.join(__dirname, 'unified_ui.js'),
+    path.join(__dirname, 'codex_topbar_runtime.js'),
+  ];
+  const mtimeSig = `${daemonPort}|` + files.map((f) => {
+    try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
+  }).join('|');
+  const cached = HOST_WIDGET_CACHE.get(host);
+  if (cached && cached.mtimeSig === mtimeSig && !opts.customI18nSrc) {
+    return cached;
+  }
+
+  const i18nSrc = opts.customI18nSrc || renderBrowserI18nScript();
+  const uiSrc = fs.readFileSync(path.join(__dirname, 'unified_ui.js'), 'utf8');
+  const runtimeSrc = fs.readFileSync(path.join(__dirname, 'codex_topbar_runtime.js'), 'utf8');
+  const corePayload = `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}`;
+  const sig = crypto.createHash('sha1').update(corePayload).digest('hex').slice(0, 16);
+  const daemonBase = `http://127.0.0.1:${daemonPort}`;
+
+  const adapterSrc = `
+(function bootstrapCrossmemHttpHostTopbar() {
+  'use strict';
+  const DAEMON_BASE = ${JSON.stringify(daemonBase)};
+  const HOST_SOURCE = ${JSON.stringify(host)};
+  const BUNDLE_SIG = ${JSON.stringify(sig)};
+  const CLIENT_ID = HOST_SOURCE + '-ui-' + Math.random().toString(36).slice(2, 10);
+  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown']);
+
+  async function callBridge(method, params) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutMs = LONG_METHODS.has(method) ? 180000 : 30000;
+    const timer = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
+    try {
+      const resp = await fetch(DAEMON_BASE + '/api/bridge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+        body: JSON.stringify({
+          method,
+          hostSource: HOST_SOURCE,
+          params: Object.assign({ hostSource: HOST_SOURCE }, params || {}),
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data) {
+        throw new Error((data && data.error) || ('CrossMem bridge HTTP ' + resp.status));
+      }
+      if (data.ok === false && data.error) {
+        throw new Error(data.error);
+      }
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function sendLeaseHeartbeat() {
+    try {
+      fetch(DAEMON_BASE + '/api/daemon/lease', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({ clientId: CLIENT_ID, kind: HOST_SOURCE + '-ui', host: HOST_SOURCE, ttlMs: 90000 }),
+      }).catch(() => {});
+    } catch {}
+  }
+  if (window.__crossmemHostLeaseTimer) {
+    try { clearInterval(window.__crossmemHostLeaseTimer); } catch {}
+  }
+  sendLeaseHeartbeat();
+  window.__crossmemHostLeaseTimer = setInterval(sendLeaseHeartbeat, 35000);
+  if (!window.__crossmemHostUnloadBound) {
+    window.__crossmemHostUnloadBound = true;
+    window.addEventListener('beforeunload', () => {
+      try {
+        fetch(DAEMON_BASE + '/api/daemon/lease/' + encodeURIComponent(CLIENT_ID), { method: 'DELETE', keepalive: true }).catch(() => {});
+      } catch {}
+    });
+  }
+
+  const adapter = {
+    getOverview: (d) => callBridge('getOverview', d),
+    getChronicle: (d) => callBridge('getChronicle', d),
+    getContextPreview: (d) => callBridge('getContextPreview', d),
+    previewBranchMerge: (d) => callBridge('previewBranchMerge', d),
+    mergeBranch: (d) => callBridge('mergeBranch', d),
+    assignProject: (d) => callBridge('assignProject', d),
+    linkProject: (d) => callBridge('linkProject', d),
+    migrateProject: (d) => callBridge('migrateProject', d),
+    savePolicy: (d) => callBridge('savePolicy', d),
+    saveCard: (d) => callBridge('saveCard', d),
+    extractChronicle: (d) => callBridge('extractChronicle', d),
+    search: (d) => callBridge('search', d),
+    getMedia: (d) => callBridge('getMedia', d),
+    compactAnalyze: (d) => callBridge('compactAnalyze', d),
+    compactCompile: (d) => callBridge('compactCompile', d),
+    saveConfig: (d) => callBridge('saveConfig', d),
+    saveConnection: (d) => callBridge('saveConnection', d),
+    refreshCliStatus: () => callBridge('refreshCliStatus', {}),
+    testProvider: (d) => callBridge('testProvider', d),
+    manageKey: (d) => callBridge('manageKey', d),
+    setupIde: (t) => callBridge('setupIde', { setupTarget: t }),
+    reindex: () => callBridge('reindex', {}),
+    saveUiPrefs: (d) => callBridge('saveUiPrefs', d),
+    applyProfileToAll: (d) => callBridge('applyProfileToAll', d),
+    getBookmarks: (d) => callBridge('getBookmarks', d),
+    saveBookmark: (d) => callBridge('saveBookmark', d),
+    deleteBookmark: (d) => callBridge('deleteBookmark', d),
+    getQuota: (d) => callBridge('getQuota', d),
+    getVectorStatus: (d) => callBridge('getVectorStatus', d),
+    vectorInstall: (d) => callBridge('vectorInstall', d),
+    vectorSync: (d) => callBridge('vectorSync', d),
+    vectorUninstall: () => callBridge('vectorUninstall', {}),
+    exportChatMarkdown: (d) => callBridge('exportChatMarkdown', d),
+    getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
+    checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
+    applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
+    openWrapped: (d) => callBridge('openWrapped', d || {}),
+    openExternal: (url) => { void callBridge('openExternal', { url }).catch(() => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} }); },
+  };
+
+  window.__crossmemCodexInstance = window.mountCrossmemCodexTopbar(adapter, { hostSource: HOST_SOURCE });
+  window.__crossmemCodexTopbarAlive = true;
+  window.__crossmemCodexBundleSig = BUNDLE_SIG;
+  window.__crossmemHostWidgetSig = BUNDLE_SIG;
+})();
+`;
+
+  const result = {
+    host,
+    sig,
+    mtimeSig,
+    code: `${corePayload}\n;\n${adapterSrc}`,
+  };
+  if (!opts.customI18nSrc) {
+    HOST_WIDGET_CACHE.set(host, result);
+  }
+  return result;
 }
 
 /**
