@@ -55,7 +55,7 @@ const PER_IDE_CHRONICLE_KEYS = new Set([
 
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1,
-  enabledSources: ['agy', 'codex', 'claude', 'opencode', 'knowledge'],
+  enabledSources: ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge'],
   strictWorkspace: true,
   showcasePreset: 'balanced', // compact | balanced | deep
   planes: {
@@ -889,6 +889,7 @@ export function discoverSourceLocations(cfg = loadConfig()) {
     ? opencodeConfigJsonc
     : path.join(opencodeConfigDir, 'opencode.json');
   const opencodePluginDir = path.join(opencodeConfigDir, 'plugin');
+  const kiroSessionsDir = cp.kiroSessionsDir || path.join(home, '.kiro', 'sessions');
 
   return {
     agy: {
@@ -927,6 +928,10 @@ export function discoverSourceLocations(cfg = loadConfig()) {
       pluginDir: opencodePluginDir,
       pluginFile: path.join(opencodePluginDir, 'crossmem.js'),
       exists: fs.existsSync(opencodeDbPath) || fs.existsSync(opencodeConfigDir),
+    },
+    kiro: {
+      sessionsDir: kiroSessionsDir,
+      exists: fs.existsSync(kiroSessionsDir),
     },
   };
 }

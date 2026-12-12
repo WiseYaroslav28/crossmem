@@ -21,7 +21,7 @@ function walkJsonlFiles(dir, out = []) {
   return out;
 }
 
-function readNewLinesIncremental(filePath, startOffset) {
+export function readNewLinesIncremental(filePath, startOffset) {
   const stat = fs.statSync(filePath);
   let offset = startOffset;
   let reset = false;

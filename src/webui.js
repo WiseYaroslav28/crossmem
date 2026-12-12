@@ -1072,7 +1072,7 @@ export function createWebUiServer(opts = {}) {
         const current = loadConfig();
         const patch = {};
         if (Array.isArray(body.enabledSources)) {
-          patch.enabledSources = body.enabledSources.filter((s) => ['agy', 'codex', 'claude', 'opencode'].includes(s));
+          patch.enabledSources = body.enabledSources.filter((s) => ['agy', 'codex', 'claude', 'opencode', 'kiro'].includes(s));
         }
         if (typeof body.strictWorkspace === 'boolean') patch.strictWorkspace = body.strictWorkspace;
         if (['compact', 'balanced', 'deep'].includes(body.showcasePreset)) patch.showcasePreset = body.showcasePreset;
