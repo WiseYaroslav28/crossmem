@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { saveChronicleCard } from '../src/chronicle.js';
 import { loadConfig, patchAllIdeProfiles, patchConfig, resolveEffectiveConfig } from '../src/config.js';
 import { maybeCreateCodexShortcutIfDetected } from '../src/codex_launcher.js';
 import { startCrossmemCoreDaemon } from '../src/core_daemon.js';
@@ -368,6 +369,79 @@ test('v1.11 bundled slash prompts (/crossmem-setup, /crossmem-chat), setup sync,
     assert.equal(dryShortcut.ok, true);
     assert.equal(dryShortcut.dryRun, true);
     assert.equal(dryShortcut.platform, 'darwin');
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('v1.11.1 PR #1 regression: Claude Code hooks (--claude) resolve payload.session_id with claude: prefix & --source claude', () => {
+  const env = makeTempEnv('crossmem-claude-hook-');
+  const db = openDatabase(env.dbPath);
+  try {
+    const initCfg = loadConfig();
+    upsertProject(db, { projectKey: 'claude-hook-demo', label: 'Claude Hook Demo' }, initCfg);
+    db.prepare(`
+      INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, started_at, last_activity_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('claude:cc-sess-991', 'claude', 'cc-sess-991', 'claude-hook-demo', 'Billing DB', '/tmp/cc.jsonl', 2, '2026-12-12T10:00:00Z', '2026-12-12T10:05:00Z');
+    const savedCard = saveChronicleCard(db, initCfg, {
+      projectKey: 'claude-hook-demo',
+      sessionUid: 'claude:cc-sess-991',
+      source: 'claude',
+      title: 'Use Postgres 16 for billing',
+      summary: 'All billing tables run on Postgres 16 with strict serializable transactions.',
+      kind: 'decision',
+      state: 'foreground_active',
+      trust: 'user_canon',
+    });
+    assert.equal(savedCard.ok, true);
+  } finally {
+    db.close();
+  }
+
+  try {
+    patchConfig({
+      chronicle: {
+        provider: 'off',
+        injectMode: 'every_turn',
+        recordEnabled: true,
+        decisionGate: false,
+      },
+    });
+    const binPath = path.join(REPO_ROOT, 'bin', 'crossmem.js');
+    const hookEnv = {
+      ...process.env,
+      CROSSMEM_HOME: env.crossmemHome,
+      CROSSMEM_NO_AUTO_SYNC: '1',
+    };
+
+    // 1. UserPromptSubmit --claude with Claude Code's native `session_id` field (NO conversationId/sessionUid!)
+    const rawPromptOut = execFileSync(process.execPath, [binPath, 'hook', '--event', 'UserPromptSubmit', '--claude'], {
+      input: JSON.stringify({ session_id: 'cc-sess-991', prompt: 'Check our billing database rules' }),
+      encoding: 'utf8',
+      env: hookEnv,
+    });
+    const parsedPrompt = JSON.parse(rawPromptOut.trim());
+    const injected = String(parsedPrompt?.hookSpecificOutput?.additionalContext || parsedPrompt?.additionalContext || '');
+    assert.ok(injected.includes('Use Postgres 16 for billing'), 'Claude Code UserPromptSubmit hook must resolve project memory via payload.session_id');
+
+    // Verify radar state records the exact `claude:` prefixed sessionUid (never `agy:`)
+    const statePath = path.join(env.crossmemHome, 'locks', 'hook-radar-state.json');
+    assert.ok(fs.existsSync(statePath), 'Expected hook-radar-state.json snapshot');
+    const hState = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.equal(hState['claude:cc-sess-991']?.sessionUid, 'claude:cc-sess-991');
+    assert.equal(hState['claude:cc-sess-991']?.projectKey, 'claude-hook-demo');
+
+    // 2. Stop --claude executes cleanly with `session_id` and bin/crossmem.js passes `--source claude`
+    const rawStopOut = execFileSync(process.execPath, [binPath, 'hook', '--event', 'Stop', '--claude'], {
+      input: JSON.stringify({ session_id: 'cc-sess-991' }),
+      encoding: 'utf8',
+      env: hookEnv,
+    });
+    assert.equal(rawStopOut.trim(), '{}');
+    const binSrc = fs.readFileSync(binPath, 'utf8');
+    assert.ok(binSrc.includes("hasFlag('--claude') ? payload.session_id : ''"), 'bin/crossmem.js must read payload.session_id under --claude');
+    assert.ok(binSrc.includes("hasFlag('--claude') ? 'claude' : String(payload.source || 'agy')"), 'Stop hook must pass --source claude to crystallize-turn');
   } finally {
     env.cleanup();
   }
