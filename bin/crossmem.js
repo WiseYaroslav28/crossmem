@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, setEphemeralRadarState } from '../src/chronicle.js';
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
-import { discoverSourceLocations, getPaths, loadConfig, resolveEffectiveConfig } from '../src/config.js';
+import { discoverSourceLocations, getPaths, loadConfig, patchConfig, patchIdeProfile, resolveEffectiveConfig } from '../src/config.js';
 import { getDatabaseStats, openDatabase } from '../src/db.js';
+import { importFromClaudeMem, importFromMarkdownDir } from '../src/importer.js';
+import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from '../src/knowledge.js';
 import { CROSSMEM_VERSION, startStdioMcpServer } from '../src/mcp_server.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/media_indexer.js';
 import { indexAllSources } from '../src/parsers/index.js';
@@ -63,8 +65,8 @@ async function readStdinText() {
 }
 
 async function main() {
-  // Default (no subcommand or `serve`): stdio MCP server for AntiGravity, Codex, Claude Desktop
-  if (!cmd || cmd === 'serve') {
+  // Default (no subcommand, `serve`, or `mcp`): stdio MCP server for AntiGravity, Codex, Claude Desktop, OpenCode
+  if (!cmd || cmd === 'serve' || cmd === 'mcp') {
     await startStdioMcpServer();
     return;
   }
@@ -95,10 +97,13 @@ async function main() {
     console.log(`crossmem v${CROSSMEM_VERSION} — One local brain for all your AI coding apps
 
 Usage:
-  crossmem                         Start stdio MCP server (8 tools)
-  crossmem index [--force] [--sources agy,codex,claude,opencode] [--skip-git]
-  crossmem search "<query>" [--sources codex] [--scope all|project] [--workspace <name>] [--limit 8]
+  crossmem [serve|mcp]             Start stdio MCP server (8 tools)
+  crossmem index [--force] [--sources agy,codex,claude,opencode,knowledge] [--skip-git]
+  crossmem search "<query>" [--sources codex,knowledge] [--scope all|project] [--workspace <name>] [--limit 8]
   crossmem showcase [--workspace <name>] [--preset compact|balanced|deep]
+  crossmem kb <add|remove|list|index|mirror> [--dir <path>] [--project <key>] [--target <dir>] [--auto on|off] [--dry-run]
+  crossmem import --from <claude-mem|markdown-dir> [--path <file|dir>] [--project <key>] [--as-cards] [--no-register] [--dry-run]
+  crossmem config [--overlay on|off] [--ide codex|opencode|agy|claude|all] [--show]
   crossmem compact-prep [--session <uid>] [--workspace <name>] [--full] [--no-media-enrich] [--offline] [--json]
   crossmem media <scan|enrich|stats> [--sources agy,codex] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
   crossmem ui [--port 39229]       Start unified CrossMem Core Daemon + Web UI on 127.0.0.1
@@ -108,7 +113,7 @@ Usage:
   crossmem hud [on|off|status] [--pin] [--terminals] [--port 39230]   Floating Overlay HUD for Codex / Claude
   crossmem import-keys --from <path/to/byok-secrets.json> [--dry-run]
   crossmem status                  Show DB stats, detected Desktop apps & provider status
-  crossmem setup [--dry-run] [--npx] [--targets antigravity,codex,claude,opencode] [--codexpp]
+  crossmem setup [--dry-run] [--npx] [--no-patch] [--no-overlay] [--targets antigravity,codex,claude,opencode] [--codexpp]
   crossmem uninstall [--target <codex|claude|antigravity|opencode> | --all] [--dry-run]   Cleanly remove CrossMem from one IDE or all IDEs
   crossmem hook --event <UserPromptSubmit|Stop>   Lightweight non-blocking IDE hook router
 `);
@@ -121,17 +126,57 @@ Usage:
   if (cmd === 'setup') {
     const dryRun = hasFlag('--dry-run');
     const useNpx = hasFlag('--npx');
+    const noPatch = hasFlag('--no-patch') || hasFlag('--no-overlay');
+    const noOverlay = hasFlag('--no-overlay');
     const rawTargets = getFlag('--targets');
     const targets = rawTargets ? rawTargets.split(',').map((s) => s.trim()).filter(Boolean) : [];
     const wantCodexPp = hasFlag('--codexpp') || targets.includes('codexpp');
     const appTargets = targets.filter((t) => t !== 'codexpp');
+    if (noOverlay && !dryRun) {
+      patchConfig({ ui: { overlayEnabled: false } });
+    }
     const res = (wantCodexPp && !appTargets.length && !rawTargets)
       ? { ok: true, codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) }
       : {
-          ...configureDesktopApps({ dryRun, useNpx, targets: appTargets, binScript: path.resolve(__filename) }),
+          ...configureDesktopApps({
+            dryRun,
+            useNpx,
+            patchAsar: !noPatch,
+            targets: appTargets,
+            binScript: path.resolve(__filename),
+          }),
           ...(wantCodexPp ? { codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) } : {}),
+          ...(noOverlay ? { overlayMode: 'mcp-webui-only' } : {}),
         };
     console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === 'config') {
+    const overlayVal = getFlag('--overlay', '').toLowerCase();
+    const ide = getFlag('--ide', 'all').toLowerCase();
+    if (overlayVal === 'on' || overlayVal === 'off' || overlayVal === 'true' || overlayVal === 'false') {
+      const enabled = overlayVal === 'on' || overlayVal === 'true';
+      const saved = (ide && ide !== 'all')
+        ? patchIdeProfile(ide, { ui: { overlayEnabled: enabled } })
+        : patchConfig({ ui: { overlayEnabled: enabled } });
+      console.log(JSON.stringify({
+        ok: true,
+        ide: ide || 'all',
+        overlayEnabled: enabled,
+        mode: enabled ? 'ide-overlay+mcp+webui' : 'mcp-webui-only',
+        ui: saved.ui,
+      }, null, 2));
+      return;
+    }
+    const cur = (ide && ide !== 'all') ? resolveEffectiveConfig(loadConfig(), ide) : loadConfig();
+    console.log(JSON.stringify({
+      ok: true,
+      ide: ide || 'global',
+      overlayEnabled: cur?.ui?.overlayEnabled !== false,
+      knowledge: cur?.knowledge || {},
+      enabledSources: cur?.enabledSources || [],
+    }, null, 2));
     return;
   }
 
@@ -1323,6 +1368,145 @@ Usage:
         }
         console.log('{}');
       }
+      return;
+    }
+
+    if (cmd === 'kb') {
+      const sub = (args[1] && !args[1].startsWith('--') ? args[1] : 'list').toLowerCase();
+      const rawDir = getFlag('--dir') || getFlag('--path') || (args[2] && !args[2].startsWith('--') ? args[2] : '');
+      const projectKey = getFlag('--project') || getFlag('--workspace') || '';
+      const dryRun = hasFlag('--dry-run');
+      const force = hasFlag('--force');
+
+      if (sub === 'list' || sub === 'status') {
+        const configured = collectConfiguredKnowledgeDirs(cfg);
+        const docRow = db.prepare("SELECT COUNT(*) AS docs, COALESCE(SUM(turn_count), 0) AS chunks FROM sessions WHERE source = 'knowledge'").get();
+        console.log(JSON.stringify({
+          ok: true,
+          enabled: cfg?.knowledge?.enabled !== false,
+          dirs: configured.map((e) => ({ dir: e.dir, projectKey: e.projectKey, exists: fs.existsSync(e.dir) })),
+          mirrorEnabled: Boolean(cfg?.knowledge?.mirrorEnabled),
+          mirrorDir: String(cfg?.knowledge?.mirrorDir || ''),
+          indexedDocs: Number(docRow?.docs || 0),
+          indexedChunks: Number(docRow?.chunks || 0),
+        }, null, 2));
+        return;
+      }
+
+      if (sub === 'add') {
+        if (!rawDir) {
+          console.error('Usage: crossmem kb add --dir <path/to/obsidian-or-docs> [--project <key>]');
+          process.exitCode = 1;
+          return;
+        }
+        const abs = path.resolve(rawDir);
+        if (!fs.existsSync(abs)) {
+          console.error(`Directory not found: ${abs}`);
+          process.exitCode = 1;
+          return;
+        }
+        const kb = (cfg.knowledge && typeof cfg.knowledge === 'object')
+          ? structuredClone(cfg.knowledge)
+          : { enabled: true, dirs: [], projectDirs: {}, mirrorEnabled: false, mirrorDir: '', projectMirrors: {} };
+        const normEq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === abs.toLowerCase();
+        if (projectKey) {
+          kb.projectDirs = kb.projectDirs && typeof kb.projectDirs === 'object' ? kb.projectDirs : {};
+          const list = Array.isArray(kb.projectDirs[projectKey]) ? kb.projectDirs[projectKey] : [];
+          if (!list.some(normEq)) kb.projectDirs[projectKey] = [...list, abs];
+        } else {
+          const list = Array.isArray(kb.dirs) ? kb.dirs : [];
+          if (!list.some(normEq)) kb.dirs = [...list, abs];
+        }
+        const saved = dryRun ? cfg : patchConfig({ knowledge: kb });
+        const stats = dryRun ? { dryRun: true } : indexKnowledgeDirs(db, saved, { dirs: [{ dir: abs, projectKey }], force, skipGit: hasFlag('--skip-git') });
+        console.log(JSON.stringify({ ok: true, action: 'add', dryRun, dir: abs, projectKey, stats }, null, 2));
+        return;
+      }
+
+      if (sub === 'remove' || sub === 'rm') {
+        if (!rawDir) {
+          console.error('Usage: crossmem kb remove --dir <path>');
+          process.exitCode = 1;
+          return;
+        }
+        const abs = path.resolve(rawDir);
+        const kb = (cfg.knowledge && typeof cfg.knowledge === 'object') ? structuredClone(cfg.knowledge) : { dirs: [], projectDirs: {} };
+        const normEq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === abs.toLowerCase();
+        kb.dirs = (Array.isArray(kb.dirs) ? kb.dirs : []).filter((d) => !normEq(d));
+        if (kb.projectDirs && typeof kb.projectDirs === 'object') {
+          for (const pk of Object.keys(kb.projectDirs)) {
+            if (projectKey && pk !== projectKey) continue;
+            kb.projectDirs[pk] = (Array.isArray(kb.projectDirs[pk]) ? kb.projectDirs[pk] : []).filter((d) => !normEq(d));
+            if (!kb.projectDirs[pk].length) delete kb.projectDirs[pk];
+          }
+        }
+        if (!dryRun) patchConfig({ knowledge: kb });
+        console.log(JSON.stringify({ ok: true, action: 'remove', dryRun, dir: abs }, null, 2));
+        return;
+      }
+
+      if (sub === 'index') {
+        const stats = indexKnowledgeDirs(db, cfg, { force, skipGit: hasFlag('--skip-git') });
+        console.log(JSON.stringify({ ok: true, action: 'index', stats }, null, 2));
+        return;
+      }
+
+      if (sub === 'mirror') {
+        const targetDir = getFlag('--target') || rawDir || cfg?.knowledge?.mirrorDir || '.crossmem-kb';
+        const autoVal = getFlag('--auto', '').toLowerCase();
+        if (!dryRun && (autoVal === 'on' || autoVal === 'off' || autoVal === 'true' || autoVal === 'false')) {
+          const kb = (cfg.knowledge && typeof cfg.knowledge === 'object') ? structuredClone(cfg.knowledge) : {};
+          kb.mirrorEnabled = autoVal === 'on' || autoVal === 'true';
+          kb.mirrorDir = path.resolve(targetDir);
+          cfg = patchConfig({ knowledge: kb });
+        }
+        const rep = mirrorChronicleToMarkdown(db, cfg, {
+          projectKey,
+          targetDir,
+          includeArchived: !hasFlag('--active-only'),
+          dryRun,
+        });
+        console.log(JSON.stringify(rep, null, 2));
+        return;
+      }
+
+      console.error(`Unknown kb subcommand: ${sub}. Use add | remove | list | index | mirror.`);
+      process.exitCode = 1;
+      return;
+    }
+
+    if (cmd === 'import') {
+      const from = (getFlag('--from') || (args[1] && !args[1].startsWith('--') ? args[1] : '')).toLowerCase();
+      const targetPath = getFlag('--path') || getFlag('--dir') || '';
+      const projectKey = getFlag('--project') || getFlag('--workspace') || '';
+      const dryRun = hasFlag('--dry-run');
+      if (from === 'claude-mem') {
+        const rep = importFromClaudeMem(db, cfg, {
+          path: targetPath,
+          projectKey,
+          asCards: !hasFlag('--no-cards'),
+          dryRun,
+        });
+        console.log(JSON.stringify(rep, null, 2));
+        if (!rep.ok) process.exitCode = 1;
+        return;
+      }
+      if (from === 'markdown-dir' || from === 'obsidian' || from === 'markdown') {
+        const rep = importFromMarkdownDir(db, cfg, {
+          path: targetPath,
+          projectKey,
+          asCards: hasFlag('--as-cards'),
+          register: !hasFlag('--no-register'),
+          dryRun,
+          force: hasFlag('--force'),
+          skipGit: hasFlag('--skip-git'),
+        });
+        console.log(JSON.stringify(rep, null, 2));
+        if (!rep.ok) process.exitCode = 1;
+        return;
+      }
+      console.error('Usage: crossmem import --from <claude-mem|markdown-dir> [--path <file|dir>] [--project <key>] [--as-cards] [--dry-run]');
+      process.exitCode = 1;
       return;
     }
 

@@ -221,14 +221,14 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     ? db.prepare(`
         SELECT session_uid, source, title, git_branch, turn_count, started_at, last_activity_at
         FROM sessions
-        WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND last_activity_at >= ?
+        WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND source != 'knowledge' AND last_activity_at >= ?
         ORDER BY coalesce(nullif(started_at, ''), last_activity_at) ASC
         LIMIT 400
       `).all(projectKey, cutoff)
     : db.prepare(`
         SELECT session_uid, source, title, git_branch, turn_count, started_at, last_activity_at
         FROM sessions
-        WHERE project_key = ? AND coalesce(is_subagent, 0) = 0
+        WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND source != 'knowledge'
         ORDER BY coalesce(nullif(started_at, ''), last_activity_at) ASC
         LIMIT 400
       `).all(projectKey);

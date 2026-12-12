@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { KNOWN_CHRONICLE_SOURCES, loadConfig, resolveChronicleMemoryPolicy, setChronicleMemoryPolicy } from './config.js';
 import { upsertProject } from './db.js';
+import { maybeAutoMirrorChronicle, queryKnowledgeHitsForRadar } from './knowledge.js';
 import { resolveProjectKey } from './project_key.js';
 import { createManualProjectEntity, getLinkedProjectGroupKeys, listCleanProjects } from './projects.js';
 import { redactText } from './redactor.js';
@@ -1538,6 +1539,9 @@ export function saveChronicleCard(db, cfg, params = {}) {
 
   const saved = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(topicId);
   saveRevision(db, saved, note, actor);
+  if (!params.skipAutoMirror) {
+    maybeAutoMirrorChronicle(db, cfg, projectKey);
+  }
   return {
     ok: true,
     action: existing ? 'updated' : 'created',
@@ -2015,9 +2019,22 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
   const rawRows = db.prepare(
     `SELECT topic_id, title, module_tag, state, epistemic_status, layer2_summary, layer3_json, linked_files_json, parent_topic_id, last_source, last_session_uid, scope_session_uid, source_anchors_json FROM chronicle_topics WHERE ${radarPk.sql} LIMIT 600`
   ).all(...radarPk.params);
+  const knowledgeHits = (cfg?.knowledge?.enabled !== false)
+    ? queryKnowledgeHitsForRadar(db, { queryText, projectKeys: radarGroupKeys, limit: 3 })
+    : [];
   const allRows = filterRowsByChroniclePolicy(rawRows, radarPolicy);
   if (!allRows.length) {
-    return { ok: true, activated: [], revivedIds: [], indirectP2: [], indirectP3: [], excluded: [], revivedCount: 0, rationale: 'no_cards' };
+    return {
+      ok: true,
+      activated: [],
+      revivedIds: [],
+      indirectP2: [],
+      indirectP3: [],
+      excluded: [],
+      knowledgeHits,
+      revivedCount: 0,
+      rationale: knowledgeHits.length ? `Local knowledge radar matched ${knowledgeHits.length} note(s)` : 'no_cards',
+    };
   }
   const allowedRowIdSet = new Set(allRows.map((r) => r.topic_id));
 
@@ -2150,9 +2167,10 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     indirectP2: [...indirectP2].slice(0, 6),
     indirectP3: [...indirectP3].filter((id) => !indirectP2.has(id)).slice(0, 6),
     excluded: [...excluded],
+    knowledgeHits,
     rationale: activated.length
-      ? `Local graph+FTS radar matched ${activated.length} topic(s), +${indirectP2.size} P2 parent/graph link(s)`
-      : 'no strong radar match',
+      ? `Local graph+FTS radar matched ${activated.length} topic(s), +${indirectP2.size} P2 parent/graph link(s)${knowledgeHits.length ? `, +${knowledgeHits.length} local .md note(s)` : ''}`
+      : (knowledgeHits.length ? `Local knowledge radar matched ${knowledgeHits.length} note(s)` : 'no strong radar match'),
   };
   if (sessionUid && opts.persist !== false) {
     setEphemeralRadarState(db, sessionUid, report);
@@ -2794,13 +2812,13 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
         ? db.prepare(`
             SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count
             FROM sessions
-            WHERE ${parPk.sql} AND is_subagent = 0 AND last_activity_at >= ? AND session_uid != ?
+            WHERE ${parPk.sql} AND is_subagent = 0 AND source != 'knowledge' AND last_activity_at >= ? AND session_uid != ?
             ORDER BY last_activity_at DESC LIMIT 12
           `).all(...parPk.params, parallelCutoff, params.sessionUid || '')
         : db.prepare(`
             SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count
             FROM sessions
-            WHERE is_subagent = 0 AND last_activity_at >= ?
+            WHERE is_subagent = 0 AND source != 'knowledge' AND last_activity_at >= ?
             ORDER BY last_activity_at DESC LIMIT 12
           `).all(parallelCutoff));
   const parallelRows = policy.allSourcesEnabled
@@ -3064,6 +3082,18 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     );
   }
 
+  const knowledgeHits = Array.isArray(params.radarOverride?.knowledgeHits)
+    ? params.radarOverride.knowledgeHits
+    : (params.queryText && cfg?.knowledge?.enabled !== false
+      ? queryKnowledgeHitsForRadar(db, { queryText: params.queryText, projectKeys: scGroupKeys, limit: 3 })
+      : []);
+  if (knowledgeHits.length) {
+    pushSection(
+      '## Local Knowledge (.md / Obsidian — auto-surfaced by Radar)',
+      knowledgeHits.map((k) => `- **${k.title}** (\`${k.meta || k.filePath}\`, uid=\`${k.sessionUid}\`): ${k.snippet}`)
+    );
+  }
+
   if (params.includeArchived && archivedToc.length) {
     pushSection('## Archived Topics TOC (Drill down via focusItemId)', archivedToc.slice(0, 30).map((c) => formatL1Line(c)));
   } else if (archivedToc.length) {
@@ -3093,7 +3123,9 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
       quarantine: quarantine.length,
       archived: archivedToc.length,
       parallelChats: parallelRows.length,
+      knowledgeHits: knowledgeHits.length,
     },
+    knowledgeHits,
     rendered,
     approxTokens: estimateTokens(rendered),
     injectedVersions,

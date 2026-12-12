@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.9 — Единый локальный мозг для всех ваших ИИ-сред разработки
+# 🧠 CrossMem v1.10 — Единый локальный мозг для всех ваших ИИ-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.9.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-72%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.10.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-77%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-поддержка-платформ-и-ide-честный-статус)
@@ -32,8 +32,14 @@
 
 ## 🧭 AntiGravity Features или CrossMem — что ставить именно вам?
 
-- **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.9 уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
-- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.9** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
+- **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
+- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.10** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
+
+### ✨ Новое в v1.10 (по идеям сообщества)
+- **Локальные папки знаний (`.md` / Obsidian / тикеты):** подключите Obsidian Vault, `docs/` или папку тикетов (`crossmem kb add --dir ...` или Настройки → Модули). Заметки инкрементально индексируются с YAML frontmatter, тегами и маскировкой секретов в быстрый поиск `<50 мс` **и автоматически всплывают в Pre-Turn Radar**.
+- **Опциональное Git / Obsidian зеркало Хроники (`_kb-index.md`):** выгружайте или автозеркалируйте карточки в чистый Markdown для Git (`cards/*.md` + `_kb-index.md` с `[[вики-ссылками]]`, `crossmem kb mirror --target .crossmem-kb --auto on`). Ваши собственные `.md`-файлы никогда не затираются.
+- **Явный режим «Только MCP + Web UI» (без оверлея IDE):** отключайте виджет в IDE одной галкой в Настройки → Чат или командами `crossmem config --overlay off` / `crossmem setup --no-patch --no-overlay`.
+- **Разовый импорт и алиас `crossmem mcp`:** перенос накопленной памяти за 1 команду через `crossmem import --from claude-mem` (строго read-only импорт SQLite с маскировкой секретов) или `crossmem import --from markdown-dir --path <dir> --as-cards`, плюс `crossmem mcp` работает как алиас stdio MCP.
 
 ## 🖥️ Поддержка платформ и IDE (честный статус)
 

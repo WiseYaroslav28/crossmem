@@ -2084,7 +2084,7 @@ export async function seedChronicleFromSession(db, cfg, opts = {}) {
   const sessionUid = String(opts.sessionUid || '').trim();
   const sessionRow = sessionUid
     ? db.prepare('SELECT * FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid)
-    : db.prepare('SELECT * FROM sessions WHERE coalesce(is_subagent, 0) = 0 ORDER BY last_activity_at DESC LIMIT 1').get();
+    : db.prepare("SELECT * FROM sessions WHERE coalesce(is_subagent, 0) = 0 AND source != 'knowledge' ORDER BY last_activity_at DESC LIMIT 1").get();
   if (!sessionRow) return { ok: false, error: 'Сессия не найдена.' };
 
   const projectKey = resolveProjectKeyForCompact(db, opts.workspace || opts.projectKey, sessionRow) || 'global-unassigned';

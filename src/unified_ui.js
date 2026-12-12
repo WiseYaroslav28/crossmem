@@ -1257,7 +1257,10 @@
       showTour: false,
       tourStep: 0,
       showUninstallConfirm: false,
-      uninstallScope: (opts.hostSource === 'codex' || opts.hostSource === 'claude' || opts.hostSource === 'agy') ? 'ide' : 'all',
+      uninstallScope: (opts.hostSource === 'codex' || opts.hostSource === 'claude' || opts.hostSource === 'agy' || opts.hostSource === 'opencode') ? 'ide' : 'all',
+      kbStatus: null,
+      kbLoading: false,
+      kbBusy: false,
       extractBusy: false,
       showStarPrompt: false,
       starPromptChecked: false,
@@ -1283,7 +1286,7 @@
       searchArea: 'all', // 'all' | 'project' | 'chat'
       searchRole: 'all', // 'all' | 'user' | 'assistant'
       searchSubagents: false,
-      searchSources: ['agy', 'codex', 'claude'], // multi-select IDE combination
+      searchSources: ['agy', 'codex', 'claude', 'opencode', 'knowledge'], // multi-select IDE & local .md combination
       searchRes: null,
       mediaKind: 'all',
       mediaItems: null,
@@ -1677,7 +1680,7 @@
       try {
         const activeSrcs = Array.isArray(state.searchSources) && state.searchSources.length
           ? state.searchSources
-          : ['agy', 'codex', 'claude'];
+          : ['agy', 'codex', 'claude', 'opencode', 'knowledge'];
         state.searchRes = await adapter.search({
           query: q,
           searchArea: state.searchArea || 'all',
@@ -2847,7 +2850,7 @@
       const hasActiveProj = Boolean(state.projectKey && state.projectKey !== 'global-unassigned');
       if (state.searchArea === 'chat' && !hasActiveChat) state.searchArea = 'all';
       if (state.searchArea === 'project' && !hasActiveProj) state.searchArea = 'all';
-      const selectedSrcs = new Set(Array.isArray(state.searchSources) && state.searchSources.length ? state.searchSources : ['agy', 'codex', 'claude']);
+      const selectedSrcs = new Set(Array.isArray(state.searchSources) && state.searchSources.length ? state.searchSources : ['agy', 'codex', 'claude', 'opencode', 'knowledge']);
 
       const areaTabs = [
         ['all', t('searchAreaAll'), false],
@@ -2936,7 +2939,7 @@
           state.searchScope !== 'media'
             ? (state.searchArea === 'chat'
                 ? el('span', { class: 'cm-kbd-pill', text: String(state.hostSource || 'codex').toUpperCase() })
-                : el('div', { class: 'cm-pills', 'data-search-ide-multi': '1' }, ...[['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude']].map(([s, lbl]) => {
+                : el('div', { class: 'cm-pills', 'data-search-ide-multi': '1' }, ...[['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude'], ['opencode', 'OpenCode'], ['knowledge', '.md']].map(([s, lbl]) => {
                     const isOn = selectedSrcs.has(s);
                     return el('button', {
                       type: 'button',
@@ -3512,6 +3515,7 @@
         const bmOn = uiPrefs.bookmarksEnabled !== false;
         const quotaOn = uiPrefs.quotaEnabled !== false && cfgMods.quotaEnabled !== false;
         const langPillOn = Boolean(uiPrefs.showLangPill);
+        const overlayOn = uiPrefs.overlayEnabled !== false;
 
         const saveUi = async (patch) => {
           if (state.overview) {
@@ -3612,6 +3616,13 @@
                 el('div', { class: 'cm-muted', text: t('chatLangPillSub') }),
               ),
               makeSwitch(langPillOn, (v) => saveUi({ showLangPill: v }), { 'data-pref': 'showLangPill' }),
+            ),
+            el('div', { class: 'cm-switch-row' },
+              el('div', { class: 'cm-grow' },
+                el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatOverlayLbl') }),
+                el('div', { class: 'cm-muted', text: t('chatOverlaySub') }),
+              ),
+              makeSwitch(overlayOn, (v) => saveUi({ overlayEnabled: v }), { 'data-pref': 'overlayEnabled' }),
             ),
           ),
 
@@ -4446,7 +4457,7 @@
             }, svgIcon('star'), el('span', { text: t('modStarCrossmem') + ' ↗' })),
           ),
         );
-        for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code']]) {
+        for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code'], ['opencode', 'OpenCode Desktop / CLI (Beta)']]) {
           const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
           const isConfigured = Boolean(info.mcpConfigured || info.configured);
           const isDetected = Boolean(info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
@@ -4499,10 +4510,152 @@
           );
         }
 
+        if (!state.kbStatus && !state.kbLoading && typeof adapter.getKbStatus === 'function') {
+          state.kbLoading = true;
+          Promise.resolve(adapter.getKbStatus())
+            .then((r) => { state.kbStatus = r && r.ok ? r : { dirs: [], indexedDocs: 0, indexedChunks: 0 }; })
+            .catch(() => { state.kbStatus = { dirs: [], indexedDocs: 0, indexedChunks: 0 }; })
+            .finally(() => { state.kbLoading = false; render(); });
+        }
+        const refreshKb = async () => {
+          if (typeof adapter.getKbStatus !== 'function') return;
+          try {
+            const r = await adapter.getKbStatus();
+            if (r && r.ok) state.kbStatus = r;
+          } catch {}
+          render();
+        };
+        const kbSt = state.kbStatus || {};
+        const kbDirs = Array.isArray(kbSt.dirs) ? kbSt.dirs : [];
+        const kbDirInput = el('input', {
+          type: 'text', class: 'cm-input', placeholder: t('kbAddPh'),
+          style: 'flex:1;min-width:0;',
+        });
+        const kbMirrorInput = el('input', {
+          type: 'text', class: 'cm-input', placeholder: t('kbMirrorPh'),
+          value: String(kbSt.mirrorDir || cfg?.knowledge?.mirrorDir || '.crossmem-kb'),
+          style: 'flex:1;min-width:0;',
+        });
+        const kbImportInput = el('input', {
+          type: 'text', class: 'cm-input', placeholder: t('kbImportPh'),
+          style: 'flex:1;min-width:0;',
+        });
+        const kbCard = (typeof adapter.kbManageDir === 'function' || typeof adapter.kbMirror === 'function')
+          ? el('div', { class: 'cm-card', 'data-kb-card': '1' },
+              el('div', { class: 'cm-panel-head' },
+                el('span', { class: 'cm-subhdr', text: t('kbTitle') }),
+                el('span', { class: 'cm-host-badge', text: t('kbStats', { docs: Number(kbSt.indexedDocs || 0), chunks: Number(kbSt.indexedChunks || 0) }) }),
+              ),
+              el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: t('kbSub') }),
+              el('div', { class: 'cm-row nowrap', style: 'margin-top:4px;' },
+                kbDirInput,
+                el('button', {
+                  type: 'button', class: 'cm-btn sm primary', disabled: state.kbBusy,
+                  text: t('kbAddBtn'),
+                  onclick: async () => {
+                    const dir = kbDirInput.value.trim();
+                    if (!dir) return;
+                    state.kbBusy = true; render();
+                    try {
+                      const r = await adapter.kbManageDir({ action: 'add', dir });
+                      if (!r?.ok) showToast(t('errPrefix') + (r?.error || 'Error'), true);
+                      else { kbDirInput.value = ''; showToast(t('saved')); }
+                    } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
+                    finally { state.kbBusy = false; await refreshKb(); }
+                  },
+                }),
+              ),
+              kbDirs.length
+                ? el('div', { style: 'display:flex;flex-direction:column;gap:4px;' },
+                    ...kbDirs.map((d) => el('div', { class: 'cm-prov-row' },
+                      el('span', { style: 'font-size:11.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: d.dir, text: d.dir }),
+                      el('button', {
+                        type: 'button', class: 'cm-btn sm', text: t('kbRemove'),
+                        onclick: async () => {
+                          state.kbBusy = true; render();
+                          try {
+                            await adapter.kbManageDir({ action: 'remove', dir: d.dir, projectKey: d.projectKey || '' });
+                            showToast(t('saved'));
+                          } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
+                          finally { state.kbBusy = false; await refreshKb(); }
+                        },
+                      }),
+                    )),
+                  )
+                : el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('kbEmpty') }),
+              el('div', { style: 'padding-top:8px;border-top:1px solid var(--cm-border);display:flex;flex-direction:column;gap:6px;' },
+                el('div', { class: 'cm-switch-row' },
+                  el('div', { class: 'cm-grow' },
+                    el('div', { style: 'font-weight:600;font-size:12px;', text: t('kbMirrorTitle') }),
+                    el('div', { class: 'cm-muted', text: t('kbAutoMirror') }),
+                  ),
+                  makeSwitch(Boolean(kbSt.mirrorEnabled || cfg?.knowledge?.mirrorEnabled), async (v) => {
+                    state.kbBusy = true; render();
+                    try {
+                      const r = await adapter.kbMirror({ targetDir: kbMirrorInput.value.trim() || '.crossmem-kb', autoMirror: v });
+                      showToast(r?.ok ? t('kbMirrorDone', { n: Number(r.totalCards || 0) }) : (r?.error || 'Error'), !r?.ok);
+                    } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
+                    finally { state.kbBusy = false; await refreshKb(); }
+                  }, { 'data-pref': 'kbMirrorEnabled' }),
+                ),
+                el('div', { class: 'cm-row nowrap' },
+                  kbMirrorInput,
+                  el('button', {
+                    type: 'button', class: 'cm-btn sm', disabled: state.kbBusy,
+                    text: t('kbMirrorNow'),
+                    onclick: async () => {
+                      state.kbBusy = true; render();
+                      try {
+                        const r = await adapter.kbMirror({ targetDir: kbMirrorInput.value.trim() || '.crossmem-kb' });
+                        showToast(r?.ok ? t('kbMirrorDone', { n: Number(r.totalCards || 0) }) : (r?.error || 'Error'), !r?.ok);
+                      } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
+                      finally { state.kbBusy = false; await refreshKb(); }
+                    },
+                  }),
+                ),
+              ),
+              typeof adapter.importMemory === 'function'
+                ? el('div', { style: 'padding-top:8px;border-top:1px solid var(--cm-border);display:flex;flex-direction:column;gap:6px;' },
+                    el('div', { style: 'font-weight:600;font-size:12px;', text: t('kbImportTitle') }),
+                    kbImportInput,
+                    el('div', { class: 'cm-row' },
+                      el('button', {
+                        type: 'button', class: 'cm-btn sm', disabled: state.kbBusy,
+                        text: t('kbImportClaudeMem'),
+                        onclick: async () => {
+                          state.kbBusy = true; render();
+                          try {
+                            const r = await adapter.importMemory({ from: 'claude-mem', path: kbImportInput.value.trim() });
+                            showToast(r?.ok ? t('kbImportDone', { n: Number(r.sessionsImported || 0), cards: Number(r.cardsSaved || 0) }) : (r?.error || 'Error'), !r?.ok);
+                          } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
+                          finally { state.kbBusy = false; await refreshKb(); await loadOverview(true); }
+                        },
+                      }),
+                      el('button', {
+                        type: 'button', class: 'cm-btn sm', disabled: state.kbBusy,
+                        text: t('kbImportMd'),
+                        onclick: async () => {
+                          const pth = kbImportInput.value.trim();
+                          if (!pth) return;
+                          state.kbBusy = true; render();
+                          try {
+                            const r = await adapter.importMemory({ from: 'markdown-dir', path: pth, asCards: true });
+                            showToast(r?.ok ? t('kbImportDone', { n: Number(r.indexed?.updated || r.indexed?.scanned || 0), cards: Number(r.cardsSaved || 0) }) : (r?.error || 'Error'), !r?.ok);
+                          } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
+                          finally { state.kbBusy = false; await refreshKb(); await loadOverview(true); }
+                        },
+                      }),
+                    ),
+                  )
+                : null,
+            )
+          : null;
+
         panel.append(
           renderProfileScopeBar(['modules']),
           modsCard,
           appCard,
+          ...(kbCard ? [kbCard] : []),
           ...(agyUpgradeCard ? [agyUpgradeCard] : []),
           el('details', { class: 'cm-adv-details' },
             el('summary', { class: 'cm-adv-summary', text: `${t('enginesTitle')} ▾` }),
@@ -4844,6 +4997,7 @@
             bookmarksEnabled: uiPrefs.bookmarksEnabled !== false,
             quotaEnabled: uiPrefs.quotaEnabled !== false,
             showLangPill: Boolean(uiPrefs.showLangPill),
+            overlayEnabled: uiPrefs.overlayEnabled !== false,
           },
           modules: {
             smartSearch: modPrefs.smartSearch !== false,

@@ -26,7 +26,7 @@ import {
   launchOpenCodeWithTopbar,
 } from './opencode_launcher.js';
 import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
-import { getPaths, loadConfig } from './config.js';
+import { getPaths, loadConfig, resolveEffectiveConfig } from './config.js';
 import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import { detectAntigravityFeaturesInstalled, syncBundledCrossmemSkills } from './setup.js';
 import {
@@ -1001,7 +1001,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const host = String(body?.hostSource || body?.params?.hostSource || 'codex').trim().toLowerCase();
       const b = getHostBridge(db, dbPath, host);
       const result = await b.handle(rpcMethod, body?.params || {});
-      if (['saveBookmark', 'deleteBookmark', 'saveCard', 'saveConfig', 'saveUiPrefs', 'mergeBranch', 'assignProject'].includes(rpcMethod)) {
+      if (['saveBookmark', 'deleteBookmark', 'saveCard', 'saveConfig', 'saveUiPrefs', 'mergeBranch', 'assignProject', 'kbManageDir', 'kbMirror', 'importMemory'].includes(rpcMethod)) {
         broadcastEvent('bridge_mutation', { method: rpcMethod, host });
       }
       sendJson(res, 200, result);
@@ -1082,13 +1082,36 @@ export async function startCrossmemCoreDaemon(opts = {}) {
 
     if (method === 'GET' && pathname === '/api/ui/host-widget-meta') {
       const host = String(urlObj.searchParams.get('host') || 'opencode').trim().toLowerCase();
+      const overlayEnabled = resolveEffectiveConfig(loadConfig(), host)?.ui?.overlayEnabled !== false;
+      if (!overlayEnabled) {
+        sendJson(res, 200, { ok: true, host, version: getCurrentCrossmemVersion(), sig: 'overlay-disabled', overlayEnabled: false });
+        return true;
+      }
       const meta = getHostWidgetBundleMeta(host);
-      sendJson(res, 200, { ok: true, ...meta });
+      sendJson(res, 200, { ok: true, overlayEnabled: true, ...meta });
       return true;
     }
 
     if (method === 'GET' && pathname === '/api/ui/host-widget.js') {
       const host = String(urlObj.searchParams.get('host') || 'opencode').trim().toLowerCase();
+      const overlayEnabled = resolveEffectiveConfig(loadConfig(), host)?.ui?.overlayEnabled !== false;
+      if (!overlayEnabled) {
+        const stub = [
+          '(function crossmemOverlayDisabledStub(){',
+          '  try { if (typeof window.__crossmemCodexTopbarCleanup === "function") window.__crossmemCodexTopbarCleanup(); } catch {}',
+          '  window.__crossmemCodexTopbarAlive = false;',
+          '  window.__crossmemHostWidgetSig = "overlay-disabled";',
+          '})();',
+        ].join('\n');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-CrossMem-Widget-Sig': 'overlay-disabled',
+        });
+        res.end(stub);
+        return true;
+      }
       const built = buildHttpHostTopbarBundle(host, { port: actualPort || requestedPort || DEFAULT_CORE_DAEMON_PORT });
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',

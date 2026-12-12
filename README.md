@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.9 — One Local Brain for All Your AI Coding Apps
+# 🧠 CrossMem v1.10 — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.9.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-72%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.10.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-77%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-platform--ide-support-honest-status)
@@ -34,8 +34,14 @@
 
 ## 🧭 AntiGravity Features vs CrossMem — Which One Should You Install?
 
-- **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.9 is already bundled inside**, plus 12-language AntiGravity UI translation, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
-- **Working in OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem v1.9** below. Both tools read and write the exact same local database (`~/.crossmem/memory.db`) and share the identical 1-in-1 interface.
+- **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem is already bundled inside**, plus 12-language AntiGravity UI translation, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
+- **Working in OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem v1.10** below. Both tools read and write the exact same local database (`~/.crossmem/memory.db`) and share the identical 1-in-1 interface.
+
+### ✨ What's New in v1.10 (Built from Community Feedback)
+- **Local Knowledge Folders (`.md` / Obsidian / Tickets):** Point CrossMem at your Obsidian Vault, `docs/`, or ticket folders (`crossmem kb add --dir ...` or Settings → Modules). Files are incrementally indexed with YAML frontmatter, tags & secret redaction into `<50 ms` FTS5 search **and auto-surfaced by Pre-Turn Radar**.
+- **Optional Chronicle Git / Obsidian Mirror (`_kb-index.md`):** Export or auto-mirror Chronicle cards into clean Git-friendly Markdown (`cards/*.md` + `_kb-index.md` with Obsidian `[[wikilinks]]`, `crossmem kb mirror --target .crossmem-kb --auto on`) while strictly preserving your handwritten `.md` notes.
+- **Explicit "MCP + Web UI Only" Mode (No IDE Overlay):** Toggle off IDE overlays per app in Settings → Chat or run `crossmem config --overlay off` / `crossmem setup --no-patch --no-overlay` to keep pure MCP + `http://127.0.0.1:39229` with zero IDE UI injection.
+- **One-Shot Importers + `crossmem mcp` Alias:** Migrate existing memory in one command with `crossmem import --from claude-mem` (read-only SQLite import + redaction) or `crossmem import --from markdown-dir --path <dir> --as-cards`, plus `crossmem mcp` works cleanly as a stdio MCP alias alongside `crossmem` / `crossmem serve`.
 
 ## 🖥️ Platform & IDE Support (Honest Status)
 

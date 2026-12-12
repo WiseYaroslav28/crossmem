@@ -1825,6 +1825,16 @@
       const up = s.uiPrefs || {};
       const mod = s.modules || {};
 
+      // Explicit MCP + Web UI Only mode: hide all IDE overlay widgets cleanly while leaving MCP + 127.0.0.1:39229 live!
+      if (up.overlayEnabled === false) {
+        barHost.style.display = 'none';
+        composerQuotaHost.style.display = 'none';
+        bmStageHost.style.display = 'none';
+        try { ctxAlertEl.classList.remove('open'); } catch {}
+        return;
+      }
+      barHost.style.display = '';
+
       // Apply live Chat & Module visibility toggles 1-in-1 with AntiGravity Features!
       btnSearch.style.display = mod.smartSearch !== false ? '' : 'none';
       btnChr.style.display = mod.projectMemoryEnabled !== false ? '' : 'none';
@@ -1904,7 +1914,7 @@
       }
 
       // Live Codex Quota HUD in bottom composer bar (1-in-1 AntiGravity 5h/1w dual-track bars!)
-      const quotaVisible = up.quotaEnabled !== false && mod.quotaEnabled !== false;
+      const quotaVisible = up.overlayEnabled !== false && up.quotaEnabled !== false && mod.quotaEnabled !== false;
       const q = liveQuota || controller.state?.overview?.quota || null;
       if (quotaVisible && q && q.available && Array.isArray(q.windows) && q.windows.length > 0) {
         const ordered = [];
@@ -2333,7 +2343,8 @@
       const thresh = Math.max(50, Math.min(95, Number(up.ctxAlertThreshold || 80)));
       const isSwitching = chatSwitching || Boolean(s.switchingChat);
       const shouldShow = (
-        up.ctxEnabled !== false
+        up.overlayEnabled !== false
+        && up.ctxEnabled !== false
         && up.ctxAutoAlert !== false
         && mod.smartCompactEnabled !== false
         && !isSwitching
@@ -2552,7 +2563,7 @@
         boundScroller = scroller;
         boundScroller.addEventListener('scroll', scheduleInlineBmSync, { passive: true });
       }
-      if (!sid || !scroller || !items.length || lastSnap.uiPrefs?.bookmarksEnabled === false) {
+      if (!sid || !scroller || !items.length || lastSnap.uiPrefs?.overlayEnabled === false || lastSnap.uiPrefs?.bookmarksEnabled === false) {
         bmStageHost.style.display = 'none';
         return;
       }

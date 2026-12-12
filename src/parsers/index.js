@@ -1,5 +1,6 @@
 import { discoverSourceLocations, loadConfig } from '../config.js';
 import { runInTransaction } from '../db.js';
+import { indexKnowledgeDirs } from '../knowledge.js';
 import { syncNativeProjectsAndAutoLinks } from '../projects.js';
 import { indexAntigravitySessions } from './antigravity.js';
 import { indexClaudeSessions } from './claude.js';
@@ -9,9 +10,15 @@ import { indexOpencodeSessions } from './opencode.js';
 export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
   const t0 = Date.now();
   const locations = opts.locations || discoverSourceLocations(cfg);
+  const defaultSources = Array.isArray(cfg.enabledSources) && cfg.enabledSources.length
+    ? [...cfg.enabledSources]
+    : ['agy', 'codex', 'claude', 'opencode', 'knowledge'];
+  if (cfg?.knowledge?.enabled !== false && !defaultSources.map((s) => String(s).toLowerCase()).includes('knowledge')) {
+    defaultSources.push('knowledge');
+  }
   const requested = Array.isArray(opts.sources) && opts.sources.length
     ? new Set(opts.sources.map((s) => String(s).toLowerCase()))
-    : new Set((cfg.enabledSources || ['agy', 'codex', 'claude', 'opencode']).map((s) => String(s).toLowerCase()));
+    : new Set(defaultSources.map((s) => String(s).toLowerCase()));
 
   const results = {};
   let projectSync = null;
@@ -28,6 +35,9 @@ export function indexAllSources(db, cfg = loadConfig(), opts = {}) {
     }
     if (requested.has('opencode') && locations.opencode) {
       results.opencode = indexOpencodeSessions(db, locations.opencode, cfg, opts);
+    }
+    if (requested.has('knowledge') && cfg?.knowledge?.enabled !== false) {
+      results.knowledge = indexKnowledgeDirs(db, cfg, opts);
     }
     if (!opts.skipProjectSync) {
       projectSync = syncNativeProjectsAndAutoLinks(db, cfg, {

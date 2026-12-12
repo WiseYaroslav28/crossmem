@@ -36,6 +36,8 @@ import {
 } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import { readLiveCodexActiveRoute } from './hud.js';
+import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
+import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
 import { getMediaStats } from './media_indexer.js';
 import { searchMedia } from './media.js';
 import { indexAllSources } from './parsers/index.js';
@@ -358,7 +360,7 @@ export function createCrossmemHostBridge(opts = {}) {
                  s.turn_count, s.last_activity_at
           FROM sessions s
           LEFT JOIN projects p ON p.project_key = s.project_key
-          WHERE coalesce(s.is_subagent, 0) = 0
+          WHERE coalesce(s.is_subagent, 0) = 0 AND s.source != 'knowledge'
           ORDER BY CASE WHEN s.source = ? THEN 0 ELSE 1 END ASC, s.last_activity_at DESC
           LIMIT 40
         `).all(host);
@@ -814,6 +816,7 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = p.bookmarksEnabled;
         if (typeof p.quotaEnabled === 'boolean') uiPatch.quotaEnabled = p.quotaEnabled;
         if (typeof p.showLangPill === 'boolean') uiPatch.showLangPill = p.showLangPill;
+        if (typeof p.overlayEnabled === 'boolean') uiPatch.overlayEnabled = p.overlayEnabled;
         const saved = patchIdeProfile(host, { ui: uiPatch });
         return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved), activeProfile: host };
       }
@@ -998,6 +1001,105 @@ export function createCrossmemHostBridge(opts = {}) {
         const targetUrl = `http://127.0.0.1:${webPort}/wrapped?${qs}`;
         openUrlInOsBrowser(targetUrl);
         return { ok: true, url: targetUrl, daemonAlive: alive };
+      }
+
+      case 'getKbStatus': {
+        const curCfg = getCfg();
+        const kb = (curCfg.knowledge && typeof curCfg.knowledge === 'object') ? curCfg.knowledge : {};
+        const configured = collectConfiguredKnowledgeDirs(curCfg);
+        const docRow = db.prepare("SELECT COUNT(*) AS docs, COALESCE(SUM(turn_count), 0) AS chunks FROM sessions WHERE source = 'knowledge'").get();
+        return {
+          ok: true,
+          enabled: kb.enabled !== false,
+          dirs: configured.map((e) => ({ dir: e.dir, projectKey: e.projectKey, exists: fs.existsSync(e.dir) })),
+          mirrorEnabled: Boolean(kb.mirrorEnabled),
+          mirrorDir: String(kb.mirrorDir || ''),
+          projectMirrors: kb.projectMirrors || {},
+          indexedDocs: Number(docRow?.docs || 0),
+          indexedChunks: Number(docRow?.chunks || 0),
+        };
+      }
+
+      case 'kbManageDir': {
+        const action = String(p.action || 'add').toLowerCase();
+        const rawDir = String(p.dir || '').trim();
+        const projectKey = String(p.projectKey || '').trim();
+        const curCfg = getCfg();
+        const kb = (curCfg.knowledge && typeof curCfg.knowledge === 'object')
+          ? structuredClone(curCfg.knowledge)
+          : { enabled: true, dirs: [], projectDirs: {}, mirrorEnabled: false, mirrorDir: '', projectMirrors: {} };
+        if (action === 'index') {
+          const stats = indexKnowledgeDirs(db, curCfg, { force: Boolean(p.force), skipGit: true });
+          return { ok: true, action: 'index', stats };
+        }
+        if (!rawDir) return { ok: false, error: 'dir is required.' };
+        const abs = path.resolve(rawDir);
+        const normEq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === abs.toLowerCase();
+        if (action === 'remove') {
+          kb.dirs = (Array.isArray(kb.dirs) ? kb.dirs : []).filter((d) => !normEq(d));
+          if (kb.projectDirs && typeof kb.projectDirs === 'object') {
+            for (const pk of Object.keys(kb.projectDirs)) {
+              if (projectKey && pk !== projectKey) continue;
+              kb.projectDirs[pk] = (Array.isArray(kb.projectDirs[pk]) ? kb.projectDirs[pk] : []).filter((d) => !normEq(d));
+              if (!kb.projectDirs[pk].length) delete kb.projectDirs[pk];
+            }
+          }
+          const saved = patchConfig({ knowledge: kb });
+          return { ok: true, action: 'remove', dir: abs, knowledge: saved.knowledge };
+        }
+        if (!fs.existsSync(abs)) return { ok: false, error: `Directory not found: ${abs}` };
+        if (projectKey) {
+          kb.projectDirs = kb.projectDirs && typeof kb.projectDirs === 'object' ? kb.projectDirs : {};
+          const list = Array.isArray(kb.projectDirs[projectKey]) ? kb.projectDirs[projectKey] : [];
+          if (!list.some(normEq)) kb.projectDirs[projectKey] = [...list, abs];
+        } else {
+          const list = Array.isArray(kb.dirs) ? kb.dirs : [];
+          if (!list.some(normEq)) kb.dirs = [...list, abs];
+        }
+        const saved = patchConfig({ knowledge: kb });
+        const stats = indexKnowledgeDirs(db, saved, { dirs: [{ dir: abs, projectKey }], skipGit: true });
+        return { ok: true, action: 'add', dir: abs, projectKey, stats, knowledge: saved.knowledge };
+      }
+
+      case 'kbMirror': {
+        const curCfg = getCfg();
+        const projectKey = String(p.projectKey || '').trim();
+        const targetDir = String(p.targetDir || curCfg?.knowledge?.mirrorDir || '.crossmem-kb').trim();
+        if (typeof p.autoMirror === 'boolean') {
+          const kb = (curCfg.knowledge && typeof curCfg.knowledge === 'object') ? structuredClone(curCfg.knowledge) : {};
+          kb.mirrorEnabled = p.autoMirror;
+          if (targetDir) kb.mirrorDir = path.resolve(targetDir);
+          patchConfig({ knowledge: kb });
+        }
+        return mirrorChronicleToMarkdown(db, getCfg(), {
+          projectKey,
+          targetDir,
+          includeArchived: p.includeArchived !== false,
+          dryRun: Boolean(p.dryRun),
+        });
+      }
+
+      case 'importMemory': {
+        const from = String(p.from || '').trim().toLowerCase();
+        if (from === 'claude-mem') {
+          return importFromClaudeMem(db, getCfg(), {
+            path: p.path || '',
+            projectKey: p.projectKey || '',
+            asCards: p.asCards !== false,
+            dryRun: Boolean(p.dryRun),
+          });
+        }
+        if (from === 'markdown-dir' || from === 'obsidian' || from === 'markdown') {
+          return importFromMarkdownDir(db, getCfg(), {
+            path: p.path || p.dir || '',
+            projectKey: p.projectKey || '',
+            asCards: Boolean(p.asCards),
+            register: p.register !== false,
+            dryRun: Boolean(p.dryRun),
+            skipGit: true,
+          });
+        }
+        return { ok: false, error: 'Unsupported import source. Use "claude-mem" or "markdown-dir".' };
       }
 
       default:
@@ -1431,7 +1533,7 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
   'use strict';
   const PENDING = new Map();
   let SEQ = 1;
-  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown']);
+  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
   window.__crossmemCdpResolve = function(id, ok, payload) {
     const h = PENDING.get(id);
     if (!h) return;
@@ -1488,6 +1590,10 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
     vectorUninstall: () => callBridge('vectorUninstall', {}),
     exportChatMarkdown: (d) => callBridge('exportChatMarkdown', d),
     getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
+    getKbStatus: () => callBridge('getKbStatus', {}),
+    kbManageDir: (d) => callBridge('kbManageDir', d),
+    kbMirror: (d) => callBridge('kbMirror', d),
+    importMemory: (d) => callBridge('importMemory', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
     openWrapped: (d) => callBridge('openWrapped', d || {}),
@@ -1566,7 +1672,7 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
   const HOST_SOURCE = ${JSON.stringify(host)};
   const BUNDLE_SIG = ${JSON.stringify(sig)};
   const CLIENT_ID = HOST_SOURCE + '-ui-' + Math.random().toString(36).slice(2, 10);
-  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown']);
+  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
 
   async function callBridge(method, params) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -1656,6 +1762,10 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     vectorUninstall: () => callBridge('vectorUninstall', {}),
     exportChatMarkdown: (d) => callBridge('exportChatMarkdown', d),
     getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
+    getKbStatus: () => callBridge('getKbStatus', {}),
+    kbManageDir: (d) => callBridge('kbManageDir', d),
+    kbMirror: (d) => callBridge('kbMirror', d),
+    importMemory: (d) => callBridge('importMemory', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
     openWrapped: (d) => callBridge('openWrapped', d || {}),

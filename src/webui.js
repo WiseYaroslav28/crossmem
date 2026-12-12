@@ -32,6 +32,8 @@ import {
 } from './settings_store.js';
 import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
+import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
+import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
 import { indexAllSources } from './parsers/index.js';
 import {
   CURATED_CLI_MODELS,
@@ -399,6 +401,7 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = body.bookmarksEnabled;
         if (typeof body.quotaEnabled === 'boolean') uiPatch.quotaEnabled = body.quotaEnabled;
         if (typeof body.showLangPill === 'boolean') uiPatch.showLangPill = body.showLangPill;
+        if (typeof body.overlayEnabled === 'boolean') uiPatch.overlayEnabled = body.overlayEnabled;
         const saved = patchConfig({ ui: uiPatch });
         return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
       }
@@ -548,7 +551,12 @@ export function createWebUiServer(opts = {}) {
         const where = [];
         const args = [];
         if (!includeSub) where.push('s.is_subagent = 0');
-        if (source && source !== 'all') { where.push('s.source = ?'); args.push(source); }
+        if (source && source !== 'all') {
+          where.push('s.source = ?');
+          args.push(source);
+        } else {
+          where.push("s.source != 'knowledge'");
+        }
         if (q) {
           where.push('(LOWER(s.title) LIKE ? OR LOWER(s.session_uid) LIKE ? OR LOWER(COALESCE(p.label, \'\')) LIKE ?)');
           args.push(`%${q}%`, `%${q}%`, `%${q}%`);
@@ -1302,6 +1310,112 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, 200, r);
       }
 
+      // Local Knowledge Folders (.md / Obsidian), Chronicle Markdown Mirror & Importers (v1.10)
+      if (method === 'GET' && pathname === '/api/kb/status') {
+        const cfg = getCfg();
+        const kb = (cfg.knowledge && typeof cfg.knowledge === 'object') ? cfg.knowledge : {};
+        const configured = collectConfiguredKnowledgeDirs(cfg);
+        const docRow = db.prepare("SELECT COUNT(*) AS docs, COALESCE(SUM(turn_count), 0) AS chunks FROM sessions WHERE source = 'knowledge'").get();
+        return sendJson(res, 200, {
+          ok: true,
+          enabled: kb.enabled !== false,
+          dirs: configured.map((e) => ({ dir: e.dir, projectKey: e.projectKey, exists: fs.existsSync(e.dir) })),
+          mirrorEnabled: Boolean(kb.mirrorEnabled),
+          mirrorDir: String(kb.mirrorDir || ''),
+          projectMirrors: kb.projectMirrors || {},
+          indexedDocs: Number(docRow?.docs || 0),
+          indexedChunks: Number(docRow?.chunks || 0),
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/kb/dirs') {
+        const body = await readJsonBody(req);
+        const action = String(body.action || 'add').toLowerCase();
+        const rawDir = String(body.dir || '').trim();
+        const projectKey = String(body.projectKey || '').trim();
+        const cfg = getCfg();
+        const kb = (cfg.knowledge && typeof cfg.knowledge === 'object')
+          ? structuredClone(cfg.knowledge)
+          : { enabled: true, dirs: [], projectDirs: {}, mirrorEnabled: false, mirrorDir: '', projectMirrors: {} };
+        if (action === 'index') {
+          const stats = indexKnowledgeDirs(db, cfg, { force: Boolean(body.force), skipGit: true });
+          return sendJson(res, 200, { ok: true, action: 'index', stats });
+        }
+        if (!rawDir) return sendJson(res, 400, { ok: false, error: 'dir is required.' });
+        const abs = path.resolve(rawDir);
+        const normEq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === abs.toLowerCase();
+        if (action === 'remove') {
+          kb.dirs = (Array.isArray(kb.dirs) ? kb.dirs : []).filter((d) => !normEq(d));
+          if (kb.projectDirs && typeof kb.projectDirs === 'object') {
+            for (const pk of Object.keys(kb.projectDirs)) {
+              if (projectKey && pk !== projectKey) continue;
+              kb.projectDirs[pk] = (Array.isArray(kb.projectDirs[pk]) ? kb.projectDirs[pk] : []).filter((d) => !normEq(d));
+              if (!kb.projectDirs[pk].length) delete kb.projectDirs[pk];
+            }
+          }
+          const saved = patchConfig({ knowledge: kb });
+          return sendJson(res, 200, { ok: true, action: 'remove', dir: abs, knowledge: saved.knowledge });
+        }
+        if (!fs.existsSync(abs)) return sendJson(res, 400, { ok: false, error: `Directory not found: ${abs}` });
+        if (projectKey) {
+          kb.projectDirs = kb.projectDirs && typeof kb.projectDirs === 'object' ? kb.projectDirs : {};
+          const list = Array.isArray(kb.projectDirs[projectKey]) ? kb.projectDirs[projectKey] : [];
+          if (!list.some(normEq)) kb.projectDirs[projectKey] = [...list, abs];
+        } else {
+          const list = Array.isArray(kb.dirs) ? kb.dirs : [];
+          if (!list.some(normEq)) kb.dirs = [...list, abs];
+        }
+        const saved = patchConfig({ knowledge: kb });
+        const stats = indexKnowledgeDirs(db, saved, { dirs: [{ dir: abs, projectKey }], skipGit: true });
+        return sendJson(res, 200, { ok: true, action: 'add', dir: abs, projectKey, stats, knowledge: saved.knowledge });
+      }
+
+      if (method === 'POST' && pathname === '/api/kb/mirror') {
+        const body = await readJsonBody(req);
+        const cfg = getCfg();
+        const projectKey = String(body.projectKey || '').trim();
+        const targetDir = String(body.targetDir || cfg?.knowledge?.mirrorDir || '.crossmem-kb').trim();
+        if (typeof body.autoMirror === 'boolean') {
+          const kb = (cfg.knowledge && typeof cfg.knowledge === 'object') ? structuredClone(cfg.knowledge) : {};
+          kb.mirrorEnabled = body.autoMirror;
+          if (targetDir) kb.mirrorDir = path.resolve(targetDir);
+          patchConfig({ knowledge: kb });
+        }
+        const rep = mirrorChronicleToMarkdown(db, getCfg(), {
+          projectKey,
+          targetDir,
+          includeArchived: body.includeArchived !== false,
+          dryRun: Boolean(body.dryRun),
+        });
+        return sendJson(res, 200, rep);
+      }
+
+      if (method === 'POST' && pathname === '/api/import') {
+        const body = await readJsonBody(req);
+        const from = String(body.from || '').trim().toLowerCase();
+        if (from === 'claude-mem') {
+          const rep = importFromClaudeMem(db, getCfg(), {
+            path: body.path || '',
+            projectKey: body.projectKey || '',
+            asCards: body.asCards !== false,
+            dryRun: Boolean(body.dryRun),
+          });
+          return sendJson(res, rep.ok ? 200 : 400, rep);
+        }
+        if (from === 'markdown-dir' || from === 'obsidian' || from === 'markdown') {
+          const rep = importFromMarkdownDir(db, getCfg(), {
+            path: body.path || body.dir || '',
+            projectKey: body.projectKey || '',
+            asCards: Boolean(body.asCards),
+            register: body.register !== false,
+            dryRun: Boolean(body.dryRun),
+            skipGit: true,
+          });
+          return sendJson(res, rep.ok ? 200 : 400, rep);
+        }
+        return sendJson(res, 400, { ok: false, error: 'Unsupported import source. Use "claude-mem" or "markdown-dir".' });
+      }
+
       // 1-click Desktop App MCP setup (Codex, Claude, AntiGravity)
       if (method === 'POST' && pathname === '/api/setup') {
         const body = await readJsonBody(req);
@@ -1309,6 +1423,7 @@ export function createWebUiServer(opts = {}) {
         const r = configureDesktopApps({
           dryRun: Boolean(body.dryRun),
           useNpx: Boolean(body.useNpx),
+          patchAsar: body.patchAsar !== false,
           targets,
           binScript: BIN_PATH,
         });

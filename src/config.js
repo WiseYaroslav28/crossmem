@@ -15,6 +15,7 @@ const PER_IDE_UI_KEYS = new Set([
   'bookmarksEnabled',
   'quotaEnabled',
   'showLangPill',
+  'overlayEnabled',
 ]);
 const PER_IDE_MODULE_KEYS = new Set([
   'smartSearch',
@@ -54,7 +55,7 @@ const PER_IDE_CHRONICLE_KEYS = new Set([
 
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: 1,
-  enabledSources: ['agy', 'codex', 'claude', 'opencode'],
+  enabledSources: ['agy', 'codex', 'claude', 'opencode', 'knowledge'],
   strictWorkspace: true,
   showcasePreset: 'balanced', // compact | balanced | deep
   planes: {
@@ -145,6 +146,14 @@ export const DEFAULT_CONFIG = Object.freeze({
     opencodeDataDir: '',
     opencodeConfigDir: '',
   },
+  knowledge: {
+    enabled: true,       // include indexed local Markdown / Obsidian / ticket folders in FTS5 & Pre-Turn Radar
+    dirs: [],            // global folders: string[] or { path, projectKey? }[]
+    projectDirs: {},     // { [projectKey]: string[] }
+    mirrorEnabled: false,// optional auto-mirror of Chronicle cards into Git-friendly .md + _kb-index.md
+    mirrorDir: '',       // default mirror directory (e.g. .crossmem-kb)
+    projectMirrors: {},  // { [projectKey]: string } per-project mirror target folder
+  },
   ui: {
     lang: '',
     firstSeenAt: 0,
@@ -160,6 +169,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     bookmarksEnabled: true,
     quotaEnabled: true,
     showLangPill: false,
+    overlayEnabled: true, // set false for pure MCP + Web UI mode (no IDE topbar/composer injection)
   },
   // Per-IDE independent overrides (`profiles.agy`, `profiles.codex`, `profiles.claude`)
   // so changing UI toggles, CLI subscriptions, task routing, or Chronicle mode in one IDE
@@ -462,6 +472,9 @@ export function patchIdeProfile(hostIde, patch = {}) {
   }
   if (Array.isArray(patch.enabledSources)) next.enabledSources = patch.enabledSources;
   if (typeof patch.strictWorkspace === 'boolean') next.strictWorkspace = patch.strictWorkspace;
+  if (patch.knowledge && typeof patch.knowledge === 'object') {
+    next.knowledge = deepMerge(next.knowledge || DEFAULT_CONFIG.knowledge, patch.knowledge);
+  }
 
   persistConfig(paths, next);
   return resolveEffectiveConfig(next, ide);

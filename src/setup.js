@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverSourceLocations, loadConfig, patchConfig } from './config.js';
+import { discoverSourceLocations, loadConfig, patchConfig, resolveEffectiveConfig } from './config.js';
 import { patchOpenCodeDesktopAsar, unpatchOpenCodeDesktopAsar } from './asar_patcher.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
@@ -746,12 +746,18 @@ export function configureDesktopApps(opts = {}) {
           pluginPath: loc.opencode.pluginFile,
         });
       }
-      if (!dryRun && opts.patchAsar !== false && ocExe) {
+      const ocOverlayEnabled = resolveEffectiveConfig(cfg, 'opencode')?.ui?.overlayEnabled !== false;
+      if (!dryRun && opts.patchAsar !== false && ocOverlayEnabled && ocExe) {
         ocRes.asarPatch = patchOpenCodeDesktopAsar({
           homeDir: home,
           restart: Boolean(opts.restart),
           skipProcessCheck: Boolean(opts.skipProcessCheck),
         });
+      } else if (!dryRun && ocExe && (opts.patchAsar === false || !ocOverlayEnabled)) {
+        ocRes.asarPatch = {
+          skipped: true,
+          reason: opts.patchAsar === false ? 'no-patch-flag' : 'overlay-disabled',
+        };
       }
       if (!dryRun && Array.isArray(cfg.enabledSources) && !cfg.enabledSources.includes('opencode')) {
         try { patchConfig({ enabledSources: [...cfg.enabledSources, 'opencode'] }); } catch {}
