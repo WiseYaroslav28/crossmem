@@ -4002,7 +4002,7 @@
         }
 
         // Card 2: Cross-IDE indexing & isolation
-        const enabled = new Set(Array.isArray(cfg.enabledSources) ? cfg.enabledSources : ['agy', 'codex', 'claude']);
+        const enabled = new Set(Array.isArray(cfg.enabledSources) ? cfg.enabledSources : ['agy', 'codex', 'claude', 'opencode', 'kiro']);
         const crossCard = el('div', { class: 'cm-card' },
           el('div', { class: 'cm-subhdr', text: t('searchCrossIdeSec') }),
           el('div', { class: 'cm-switch-row' },
@@ -4017,7 +4017,7 @@
           ),
           el('div', { class: 'cm-row', style: 'padding-top:4px;border-top:1px solid var(--cm-border);' },
             el('span', { class: 'cm-muted', text: t('sourcesLbl') }),
-            ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude'], ['kiro', 'Kiro']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
+            ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude'], ['opencode', 'OpenCode'], ['kiro', 'Kiro']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
               el('input', {
                 type: 'checkbox', checked: enabled.has(s),
                 onchange: async (e) => {

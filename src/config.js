@@ -145,6 +145,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     claudeConfigDir: '',
     opencodeDataDir: '',
     opencodeConfigDir: '',
+    kiroSessionsDir: '',
   },
   knowledge: {
     enabled: true,       // include indexed local Markdown / Obsidian / ticket folders in FTS5 & Pre-Turn Radar
