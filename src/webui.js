@@ -18,7 +18,7 @@ import {
   unlinkProjectsManually,
 } from './projects.js';
 import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
-import { applyProfileToAllIdes, getPaths, loadConfig, loadProvidersSafe, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
+import { applyProfileToAllIdes, getPaths, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
   clearScopeSettings,
@@ -33,7 +33,7 @@ import {
 import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
 import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
-import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
+import { collectConfiguredKnowledgeDirs, discoverSuggestedKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
 import { indexAllSources } from './parsers/index.js';
 import {
   CURATED_CLI_MODELS,
@@ -178,6 +178,9 @@ function listMaskedGeminiKeys() {
     rpdUsed: k.usageDay === ptDay ? Number(k.rpdUsed || 0) : 0,
     inCooldown: Boolean(k.cooldownUntil && Date.now() < k.cooldownUntil),
     lastError: k.lastError ? String(k.lastError).slice(0, 120) : '',
+    addedAt: Number(k.addedAt || 0),
+    lastUsedAt: Number(k.lastUsedAt || 0),
+    source: String(k.source || 'manual'),
   }));
 }
 
@@ -402,8 +405,18 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.quotaEnabled === 'boolean') uiPatch.quotaEnabled = body.quotaEnabled;
         if (typeof body.showLangPill === 'boolean') uiPatch.showLangPill = body.showLangPill;
         if (typeof body.overlayEnabled === 'boolean') uiPatch.overlayEnabled = body.overlayEnabled;
-        const saved = patchConfig({ ui: uiPatch });
-        return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) });
+        if (typeof body.wizardCompleted === 'boolean') uiPatch.wizardCompleted = body.wizardCompleted;
+        if (Array.isArray(body.dismissedIdePrompts)) {
+          uiPatch.dismissedIdePrompts = [...new Set(
+            body.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => ['antigravity', 'codex', 'claude', 'opencode'].includes(s))
+          )];
+        }
+        const targetIdeRaw = String(body.targetIde || '').trim().toLowerCase();
+        const targetIde = targetIdeRaw === 'all' ? 'all' : normalizeIdeProfileKey(targetIdeRaw);
+        const saved = targetIde === 'all'
+          ? patchAllIdeProfiles({ ui: uiPatch })
+          : (targetIde ? patchIdeProfile(targetIde, { ui: uiPatch }) : patchConfig({ ui: uiPatch }));
+        return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, targetIde: targetIde || 'global', updateState: getCachedUpdateState(saved) });
       }
 
       if (method === 'GET' && pathname === '/api/vectors/status') {
@@ -481,19 +494,36 @@ export function createWebUiServer(opts = {}) {
                  s.turn_count, s.last_activity_at
           FROM sessions s
           LEFT JOIN projects p ON p.project_key = s.project_key
-          WHERE coalesce(s.is_subagent, 0) = 0
+          WHERE coalesce(s.is_subagent, 0) = 0 AND s.source != 'knowledge'
           ORDER BY s.last_activity_at DESC
           LIMIT 40
         `).all();
-        const activeSession = recentSessions[0]
+        const reqSessionUid = String(urlObj.searchParams.get('session') || urlObj.searchParams.get('sessionUid') || '').trim();
+        const reqHostSource = String(urlObj.searchParams.get('host') || urlObj.searchParams.get('hostSource') || '').trim().toLowerCase();
+        let activeRow = reqSessionUid ? recentSessions.find((r) => r.session_uid === reqSessionUid) : null;
+        if (reqSessionUid && !activeRow) {
+          activeRow = db.prepare(`
+            SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
+                   s.turn_count, s.last_activity_at
+            FROM sessions s
+            LEFT JOIN projects p ON p.project_key = s.project_key
+            WHERE s.session_uid = ? LIMIT 1
+          `).get(reqSessionUid) || null;
+          if (activeRow) recentSessions.unshift(activeRow);
+        }
+        if (!activeRow && reqHostSource) {
+          activeRow = recentSessions.find((r) => String(r.source || '').toLowerCase() === reqHostSource) || null;
+        }
+        if (!activeRow) activeRow = recentSessions[0] || null;
+        const activeSession = activeRow
           ? {
-              sessionUid: recentSessions[0].session_uid,
-              source: recentSessions[0].source,
-              title: recentSessions[0].title,
-              projectKey: recentSessions[0].project_key,
-              projectLabel: recentSessions[0].project_label,
-              turnCount: recentSessions[0].turn_count,
-              lastActivityAt: recentSessions[0].last_activity_at,
+              sessionUid: activeRow.session_uid,
+              source: activeRow.source,
+              title: activeRow.title,
+              projectKey: activeRow.project_key,
+              projectLabel: activeRow.project_label,
+              turnCount: activeRow.turn_count,
+              lastActivityAt: activeRow.last_activity_at,
             }
           : null;
         maybeAutoUpdateInBackground(cfg);
@@ -1131,13 +1161,40 @@ export function createWebUiServer(opts = {}) {
             if (typeof body.modules[mk] === 'boolean') nextModules[mk] = body.modules[mk];
           }
         }
-        const saved = saveConfig({
-          ...current,
-          ...patch,
-          search: nextSearch,
-          modules: nextModules,
-          chronicle: { ...current.chronicle, ...(patch.chronicle || {}) },
-        });
+        const targetIdeRaw = String(body.targetIde || '').trim().toLowerCase();
+        const targetIde = targetIdeRaw === 'all' ? 'all' : normalizeIdeProfileKey(targetIdeRaw);
+        let saved;
+        if (targetIde === 'all' || targetIde) {
+          const searchDelta = {};
+          const rawSearchSrc = { ...body, ...(body.search && typeof body.search === 'object' ? body.search : {}) };
+          for (const sk of ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'embeddingProvider', 'ollamaEmbedModel', 'geminiEmbedModel', 'rerankEnabled', 'rerankEngine']) {
+            if (rawSearchSrc[sk] !== undefined) searchDelta[sk] = nextSearch[sk];
+          }
+          const modDelta = {};
+          if (body.modules && typeof body.modules === 'object') {
+            for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
+              if (typeof body.modules[mk] === 'boolean') modDelta[mk] = body.modules[mk];
+            }
+          }
+          const scopedPatch = {
+            ...(patch.enabledSources ? { enabledSources: patch.enabledSources } : {}),
+            ...(typeof patch.strictWorkspace === 'boolean' ? { strictWorkspace: patch.strictWorkspace } : {}),
+            ...(Object.keys(searchDelta).length ? { search: searchDelta } : {}),
+            ...(Object.keys(modDelta).length ? { modules: modDelta } : {}),
+            ...(patch.chronicle && Object.keys(patch.chronicle).length ? { chronicle: patch.chronicle } : {}),
+          };
+          saved = targetIde === 'all'
+            ? patchAllIdeProfiles(scopedPatch)
+            : patchIdeProfile(targetIde, scopedPatch);
+        } else {
+          saved = saveConfig({
+            ...current,
+            ...patch,
+            search: nextSearch,
+            modules: nextModules,
+            chronicle: { ...current.chronicle, ...(patch.chronicle || {}) },
+          });
+        }
         if (patch.chronicle && (patch.chronicle.injectMode !== undefined || patch.chronicle.recordEnabled !== undefined)) {
           try {
             configureAntigravityRadarHook(
@@ -1204,19 +1261,23 @@ export function createWebUiServer(opts = {}) {
           const rawKey = String(body.apiKey || '').trim();
           if (rawKey.length < 16) return sendJson(res, 400, { ok: false, error: 'Key looks too short.' });
           const label = String(body.label || `Key #${providers.geminiKeys.length + 1}`).trim().slice(0, 32);
-          if (!providers.geminiKeys.some((k) => k.key === rawKey)) {
+          let existing = providers.geminiKeys.find((k) => k.key === rawKey);
+          let keyId = existing ? String(existing.id || '') : '';
+          if (!existing) {
+            keyId = `k_${Date.now().toString(36)}`;
             providers.geminiKeys.push({
-              id: `k_${Date.now().toString(36)}`,
+              id: keyId,
               label,
               key: rawKey,
               disabled: false,
               usageDay: getPacificDateKey(),
               rpdUsed: 0,
               addedAt: Date.now(),
+              source: 'manual',
             });
             saveProviders(providers);
           }
-          return sendJson(res, 200, { ok: true, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
+          return sendJson(res, 200, { ok: true, keyId, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
         }
         if (action === 'remove') {
           const id = String(body.id || '').trim();
@@ -1275,6 +1336,7 @@ export function createWebUiServer(opts = {}) {
         const body = await readJsonBody(req);
         const r = await testProviderConnection(getCfg(), {
           provider: body.provider || getCfg()?.chronicle?.provider,
+          keyId: body.keyId || undefined,
           connectionId: body.connectionId || undefined,
           model: body.model || undefined,
           timeoutMs: 45_000,
@@ -1316,15 +1378,18 @@ export function createWebUiServer(opts = {}) {
         const kb = (cfg.knowledge && typeof cfg.knowledge === 'object') ? cfg.knowledge : {};
         const configured = collectConfiguredKnowledgeDirs(cfg);
         const docRow = db.prepare("SELECT COUNT(*) AS docs, COALESCE(SUM(turn_count), 0) AS chunks FROM sessions WHERE source = 'knowledge'").get();
+        const watcherStatus = typeof opts.getKbWatcherStatus === 'function' ? opts.getKbWatcherStatus() : null;
         return sendJson(res, 200, {
           ok: true,
           enabled: kb.enabled !== false,
           dirs: configured.map((e) => ({ dir: e.dir, projectKey: e.projectKey, exists: fs.existsSync(e.dir) })),
+          suggestedDirs: discoverSuggestedKnowledgeDirs(db, cfg),
           mirrorEnabled: Boolean(kb.mirrorEnabled),
           mirrorDir: String(kb.mirrorDir || ''),
           projectMirrors: kb.projectMirrors || {},
           indexedDocs: Number(docRow?.docs || 0),
           indexedChunks: Number(docRow?.chunks || 0),
+          watcher: watcherStatus,
         });
       }
 
@@ -1341,6 +1406,30 @@ export function createWebUiServer(opts = {}) {
           const stats = indexKnowledgeDirs(db, cfg, { force: Boolean(body.force), skipGit: true });
           return sendJson(res, 200, { ok: true, action: 'index', stats });
         }
+        if (action === 'add-many') {
+          const items = Array.isArray(body.dirs) ? body.dirs : [];
+          const added = [];
+          for (const it of items.slice(0, 30)) {
+            const dRaw = typeof it === 'string' ? it : String(it?.dir || '').trim();
+            const pk = typeof it === 'object' ? String(it?.projectKey || '').trim() : '';
+            if (!dRaw) continue;
+            const dAbs = path.resolve(dRaw);
+            if (!fs.existsSync(dAbs)) continue;
+            const eq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === dAbs.toLowerCase();
+            if (pk) {
+              kb.projectDirs = kb.projectDirs && typeof kb.projectDirs === 'object' ? kb.projectDirs : {};
+              const list = Array.isArray(kb.projectDirs[pk]) ? kb.projectDirs[pk] : [];
+              if (!list.some(eq)) { kb.projectDirs[pk] = [...list, dAbs]; added.push({ dir: dAbs, projectKey: pk }); }
+            } else {
+              const list = Array.isArray(kb.dirs) ? kb.dirs : [];
+              if (!list.some(eq)) { kb.dirs = [...list, dAbs]; added.push({ dir: dAbs, projectKey: '' }); }
+            }
+          }
+          const saved = patchConfig({ knowledge: kb });
+          const stats = added.length ? indexKnowledgeDirs(db, saved, { dirs: added, skipGit: true }) : { scanned: 0, updated: 0 };
+          if (typeof opts.onKbDirsChanged === 'function') { try { opts.onKbDirsChanged(); } catch {} }
+          return sendJson(res, 200, { ok: true, action: 'add-many', addedCount: added.length, stats, knowledge: saved.knowledge });
+        }
         if (!rawDir) return sendJson(res, 400, { ok: false, error: 'dir is required.' });
         const abs = path.resolve(rawDir);
         const normEq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === abs.toLowerCase();
@@ -1354,6 +1443,7 @@ export function createWebUiServer(opts = {}) {
             }
           }
           const saved = patchConfig({ knowledge: kb });
+          if (typeof opts.onKbDirsChanged === 'function') { try { opts.onKbDirsChanged(); } catch {} }
           return sendJson(res, 200, { ok: true, action: 'remove', dir: abs, knowledge: saved.knowledge });
         }
         if (!fs.existsSync(abs)) return sendJson(res, 400, { ok: false, error: `Directory not found: ${abs}` });
@@ -1367,6 +1457,7 @@ export function createWebUiServer(opts = {}) {
         }
         const saved = patchConfig({ knowledge: kb });
         const stats = indexKnowledgeDirs(db, saved, { dirs: [{ dir: abs, projectKey }], skipGit: true });
+        if (typeof opts.onKbDirsChanged === 'function') { try { opts.onKbDirsChanged(); } catch {} }
         return sendJson(res, 200, { ok: true, action: 'add', dir: abs, projectKey, stats, knowledge: saved.knowledge });
       }
 
@@ -1416,7 +1507,7 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, 400, { ok: false, error: 'Unsupported import source. Use "claude-mem" or "markdown-dir".' });
       }
 
-      // 1-click Desktop App MCP setup (Codex, Claude, AntiGravity)
+      // 1-click Desktop App MCP setup (Codex, Claude, AntiGravity, OpenCode) + automatic Codex shortcut
       if (method === 'POST' && pathname === '/api/setup') {
         const body = await readJsonBody(req);
         const targets = Array.isArray(body.targets) ? body.targets : [];
@@ -1427,7 +1518,18 @@ export function createWebUiServer(opts = {}) {
           targets,
           binScript: BIN_PATH,
         });
-        return sendJson(res, 200, r);
+        const normTargets = targets.map((s) => String(s || '').trim().toLowerCase());
+        let codexShortcut = null;
+        if (!normTargets.length || normTargets.includes('codex')) {
+          try {
+            const { maybeCreateCodexShortcutIfDetected } = await import('./codex_launcher.js');
+            codexShortcut = maybeCreateCodexShortcutIfDetected({
+              dryRun: Boolean(body.dryRun),
+              binScript: BIN_PATH,
+            });
+          } catch {}
+        }
+        return sendJson(res, 200, { ...r, ...(codexShortcut ? { codexShortcut } : {}) });
       }
 
       sendJson(res, 404, { ok: false, error: `Not found: ${pathname}` });
@@ -1451,6 +1553,7 @@ export function createWebUiServer(opts = {}) {
     server,
     db,
     dbPath,
+    broadcastEvent,
     getSseClientCount: () => sseClients.size,
     getLastHttpActivityAt: () => lastHttpActivityAt,
   };

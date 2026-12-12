@@ -35,7 +35,7 @@ description: >-
 7. **Keep Chronicle crisp (`memory_save`):**
    - Enrich an existing open card (`topicId`) instead of creating duplicates; use `supersedesTopicId` when replacing a prior decision; update `kind: "handoff"` at milestones or IDE switches.
 8. **Open the native 12-language dashboard (`memory_app_open`):**
-   - On `$crossmem`, `/prompts:crossmem`, `/crossmem`, or requests to view/edit memory, run Smart `/compact`, manage projects/Branch Merge, or configure BYOK / Subscription CLI keys, call `memory_app_open({ tab, cwd, workspace })` (`tab`: `chronicle | search | compact | media | settings`). Always pass your active `cwd` if known so multi-folder projects bind instantly.
+   - On `$crossmem`, `/prompts:crossmem`, `/crossmem`, `/crossmem-setup`, `/crossmem-chat`, or requests to run the setup wizard, configure this chat's memory, view/edit memory, run Smart `/compact`, or manage keys, call `memory_app_open({ tab, cwd, workspace, sessionUid })` (`tab`: `chronicle | search | compact | media | settings | wizard | chat-settings`). Always pass your active `cwd` if known so multi-folder projects bind instantly.
 
 ## On-Demand References (Load ONLY When Needed)
 

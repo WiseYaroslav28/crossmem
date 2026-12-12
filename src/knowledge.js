@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { isPathExcluded, loadConfig } from './config.js';
 import { upsertProject } from './db.js';
 import { extractSignalsFromText, upsertSessionSignals } from './graph.js';
+import { isEphemeralCodexScratchPath, listCleanProjects } from './projects.js';
 import { resolveProjectKey } from './project_key.js';
 import { redactText } from './redactor.js';
 
@@ -716,4 +718,267 @@ export function maybeAutoMirrorChronicle(db, cfg, projectKey = '') {
     }
   } catch {}
   return null;
+}
+
+/**
+ * Live `fs.watch` manager for configured local knowledge directories (Obsidian Vaults, `docs/`, tickets).
+ * Debounces saves (~1.2s) and incrementally re-indexes ONLY changed `.md`/`.mdx`/`.txt` files via `mtime_ms`
+ * in ~2–5 ms without polling CPU or re-indexing managed mirror files.
+ */
+export function startKnowledgeFolderWatcher(db, getCfg = () => loadConfig(), opts = {}) {
+  const debounceMs = Math.max(80, Number(opts.debounceMs ?? 1200));
+  const onUpdated = typeof opts.onUpdated === 'function' ? opts.onUpdated : () => {};
+  const watchers = new Map(); // normalizedDir -> { dir, watcher }
+  let debounceTimer = null;
+  let closed = false;
+  let lastSyncAt = 0;
+  let lastSyncStats = null;
+
+  function isRelevantFilename(rawName) {
+    if (!rawName) return true; // some platforms omit filename on change events
+    const norm = String(rawName).replace(/\\/g, '/');
+    const parts = norm.split('/').filter(Boolean);
+    for (const seg of parts) {
+      if (seg.startsWith('.') || IGNORED_DIRS.has(seg)) return false;
+    }
+    const base = parts[parts.length - 1] || '';
+    if (!base || base === '_kb-index.md') return false;
+    const ext = path.extname(base).toLowerCase();
+    // Allow directory renames (no ext) or supported text/markdown extensions
+    return !ext || SUPPORTED_EXTS.has(ext);
+  }
+
+  function scheduleSync() {
+    if (closed) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      if (closed) return;
+      try {
+        const cfg = getCfg();
+        if (cfg?.knowledge?.enabled === false) return;
+        const stats = indexKnowledgeDirs(db, cfg, { skipGit: true });
+        lastSyncAt = Date.now();
+        lastSyncStats = stats;
+        if ((stats.updated || 0) > 0 || (stats.removed || 0) > 0) {
+          try { onUpdated(stats); } catch {}
+        }
+      } catch {}
+    }, debounceMs);
+    debounceTimer.unref?.();
+  }
+
+  function attachDir(dirPath) {
+    const abs = path.resolve(dirPath);
+    const key = abs.toLowerCase();
+    if (watchers.has(key) || !fs.existsSync(abs)) return;
+    let w = null;
+    try {
+      w = fs.watch(abs, { recursive: true, persistent: false }, (_ev, fname) => {
+        if (isRelevantFilename(fname)) scheduleSync();
+      });
+    } catch {
+      try {
+        w = fs.watch(abs, { persistent: false }, (_ev, fname) => {
+          if (isRelevantFilename(fname)) scheduleSync();
+        });
+      } catch {}
+    }
+    if (w) {
+      w.on('error', () => {});
+      watchers.set(key, { dir: abs, watcher: w });
+    }
+  }
+
+  function refresh() {
+    if (closed) return getStatus();
+    const cfg = getCfg();
+    const desired = new Map();
+    if (cfg?.knowledge?.enabled !== false) {
+      for (const entry of collectConfiguredKnowledgeDirs(cfg)) {
+        if (entry?.dir && fs.existsSync(entry.dir)) {
+          desired.set(path.resolve(entry.dir).toLowerCase(), path.resolve(entry.dir));
+        }
+      }
+    }
+    for (const [k, rec] of watchers.entries()) {
+      if (!desired.has(k)) {
+        try { rec.watcher.close(); } catch {}
+        watchers.delete(k);
+      }
+    }
+    for (const abs of desired.values()) {
+      attachDir(abs);
+    }
+    return getStatus();
+  }
+
+  function getStatus() {
+    return {
+      active: !closed && watchers.size > 0,
+      watchingDirs: [...watchers.values()].map((r) => r.dir),
+      debounceMs,
+      lastSyncAt,
+      lastSyncStats,
+    };
+  }
+
+  function close() {
+    closed = true;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    for (const rec of watchers.values()) {
+      try { rec.watcher.close(); } catch {}
+    }
+    watchers.clear();
+  }
+
+  refresh();
+  return { refresh, scheduleSync, getStatus, close };
+}
+
+function quickCountMarkdownFiles(rootDir, maxDepth = 3, maxCount = 120) {
+  let count = 0;
+  const walk = (dir, depth) => {
+    if (depth > maxDepth || count >= maxCount) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (count >= maxCount) break;
+      const name = ent.name;
+      if (ent.isDirectory()) {
+        if (IGNORED_DIRS.has(name) || name.startsWith('.')) continue;
+        walk(path.join(dir, name), depth + 1);
+      } else if (ent.isFile()) {
+        if (name === '_kb-index.md') continue;
+        const ext = path.extname(name).toLowerCase();
+        if (ext === '.md' || ext === '.mdx' || ext === '.markdown') count++;
+      }
+    }
+  };
+  walk(rootDir, 0);
+  return count;
+}
+
+function readObsidianVaultDirs() {
+  const out = [];
+  const candidates = [];
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    candidates.push(path.join(appData, 'obsidian', 'obsidian.json'));
+  } else if (process.platform === 'darwin') {
+    candidates.push(path.join(os.homedir(), 'Library', 'Application Support', 'obsidian', 'obsidian.json'));
+  } else {
+    candidates.push(path.join(os.homedir(), '.config', 'obsidian', 'obsidian.json'));
+  }
+  for (const cfgFile of candidates) {
+    try {
+      if (!fs.existsSync(cfgFile)) continue;
+      const parsed = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+      const vaults = parsed?.vaults && typeof parsed.vaults === 'object' ? Object.values(parsed.vaults) : [];
+      for (const v of vaults) {
+        const vp = String(v?.path || '').trim();
+        if (vp && fs.existsSync(vp) && fs.statSync(vp).isDirectory()) {
+          out.push({ dir: path.resolve(vp), label: path.basename(vp) || 'Obsidian Vault', isObsidian: true });
+        }
+      }
+    } catch {}
+  }
+  return out;
+}
+
+/**
+ * Discovers real user project folders & Obsidian vaults already known across connected IDEs
+ * (`projects.canonical_paths_json`, recent `sessions.cwd`, and local Obsidian config),
+ * counting Markdown files quickly so the Setup Wizard can offer 1-click folder checkboxes.
+ */
+export function discoverSuggestedKnowledgeDirs(db, cfg = loadConfig(), opts = {}) {
+  const limit = Math.max(4, Math.min(30, Number(opts.limit || 16)));
+  const configured = collectConfiguredKnowledgeDirs(cfg);
+  const configuredSet = new Set(configured.map((e) => path.resolve(e.dir).toLowerCase()));
+  const seen = new Set();
+  const candidates = [];
+
+  const pushCand = (rawDir, meta = {}) => {
+    const clean = String(rawDir || '').trim().replace(/^(\\\\\?\\|\/\/\?\/)/, '');
+    if (!clean) return;
+    let abs;
+    try { abs = path.resolve(clean).replace(/^(\\\\\?\\|\/\/\?\/)/, ''); } catch { return; }
+    const key = abs.toLowerCase();
+    if (seen.has(key)) return;
+    if (isEphemeralCodexScratchPath(abs) || isPathExcluded(abs, cfg)) return;
+    try {
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return;
+    } catch {
+      return;
+    }
+    seen.add(key);
+    candidates.push({
+      dir: abs,
+      label: String(meta.label || path.basename(abs) || abs).slice(0, 64),
+      projectKey: String(meta.projectKey || ''),
+      source: String(meta.source || ''),
+      isObsidian: Boolean(meta.isObsidian),
+      alreadyAdded: configuredSet.has(key),
+    });
+  };
+
+  // 1. Local Obsidian vaults (global knowledge by default)
+  for (const v of readObsidianVaultDirs()) {
+    pushCand(v.dir, { label: `Obsidian · ${v.label}`, projectKey: '', source: 'obsidian', isObsidian: true });
+  }
+
+  // 2. Native & active projects across AntiGravity, Codex, OpenCode, Claude
+  if (db) {
+    try {
+      const projs = listCleanProjects(db, { includeUnassigned: false, limit: 40 });
+      for (const p of projs) {
+        const paths = Array.isArray(p.canonicalPaths) ? p.canonicalPaths : [];
+        for (const cp of paths.slice(0, 2)) {
+          pushCand(cp, {
+            label: p.label || path.basename(cp),
+            projectKey: p.projectKey || '',
+            source: p.nativeSource || 'project',
+          });
+        }
+      }
+    } catch {}
+    // 3. Recent session working directories not yet covered
+    try {
+      const rows = db.prepare(`
+        SELECT cwd, source, project_key, MAX(last_activity_at) AS last_ts
+        FROM sessions
+        WHERE coalesce(cwd, '') != '' AND source != 'knowledge' AND coalesce(is_subagent, 0) = 0
+        GROUP BY cwd
+        ORDER BY last_ts DESC
+        LIMIT 25
+      `).all();
+      for (const r of rows) {
+        pushCand(r.cwd, {
+          label: path.basename(String(r.cwd || '')) || r.cwd,
+          projectKey: r.project_key && r.project_key !== 'global-unassigned' ? r.project_key : '',
+          source: r.source || '',
+        });
+      }
+    } catch {}
+  }
+
+  const enriched = [];
+  for (const c of candidates.slice(0, 24)) {
+    const mdCount = quickCountMarkdownFiles(c.dir, 3, 120);
+    if (c.isObsidian || c.alreadyAdded || mdCount > 0) {
+      enriched.push({ ...c, mdCount });
+    }
+  }
+
+  enriched.sort((a, b) => {
+    if (a.isObsidian !== b.isObsidian) return a.isObsidian ? -1 : 1;
+    if (a.alreadyAdded !== b.alreadyAdded) return a.alreadyAdded ? -1 : 1;
+    if (b.mdCount !== a.mdCount) return b.mdCount - a.mdCount;
+    return a.label.localeCompare(b.label);
+  });
+
+  return enriched.slice(0, limit);
 }

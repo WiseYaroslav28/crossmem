@@ -27,6 +27,8 @@ import {
   getPaths,
   loadConfig,
   loadProvidersSafe,
+  normalizeIdeProfileKey,
+  patchAllIdeProfiles,
   patchConfig,
   patchIdeProfile,
   resolveEffectiveConfig,
@@ -37,7 +39,7 @@ import {
 import { getDatabaseStats, openDatabase } from './db.js';
 import { readLiveCodexActiveRoute } from './hud.js';
 import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
-import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
+import { collectConfiguredKnowledgeDirs, discoverSuggestedKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
 import { getMediaStats } from './media_indexer.js';
 import { searchMedia } from './media.js';
 import { indexAllSources } from './parsers/index.js';
@@ -124,6 +126,10 @@ function listMaskedGeminiKeysSafe() {
     disabled: Boolean(k.disabled),
     rpdUsed: Number(k.rpdUsed || 0),
     usageDay: k.usageDay || '',
+    addedAt: Number(k.addedAt || 0),
+    lastUsedAt: Number(k.lastUsedAt || 0),
+    lastError: k.lastError ? String(k.lastError).slice(0, 120) : '',
+    source: String(k.source || 'manual'),
   }));
 }
 
@@ -681,13 +687,18 @@ export function createCrossmemHostBridge(opts = {}) {
             if (typeof p.modules[mk] === 'boolean') modPatch[mk] = p.modules[mk];
           }
         }
-        const saved = patchIdeProfile(host, {
+        const targetIdeRaw = String(p.targetIde || '').trim().toLowerCase();
+        const targetIde = targetIdeRaw === 'all' ? 'all' : (normalizeIdeProfileKey(targetIdeRaw) || host);
+        const scopedPatch = {
           ...(Array.isArray(p.enabledSources) ? { enabledSources: p.enabledSources } : {}),
           ...(typeof p.strictWorkspace === 'boolean' ? { strictWorkspace: p.strictWorkspace } : {}),
           ...(Object.keys(searchPatch).length ? { search: searchPatch } : {}),
           ...(Object.keys(modPatch).length ? { modules: modPatch } : {}),
           ...(Object.keys(chPatch).length ? { chronicle: chPatch } : {}),
-        });
+        };
+        const saved = targetIde === 'all'
+          ? patchAllIdeProfiles(scopedPatch)
+          : patchIdeProfile(targetIde, scopedPatch);
         // Only update each IDE's hooks when saving that IDE's own profile (never clobber other IDEs!)
         if (host === 'agy' && (p.injectMode !== undefined || p.recordEnabled !== undefined)) {
           try {
@@ -759,20 +770,22 @@ export function createCrossmemHostBridge(opts = {}) {
         if (p.action === 'add') {
           const val = String(p.keyValue || '').trim();
           if (!val || val.length < 16) return { ok: false, error: 'Invalid API key' };
+          const keyId = `k_${crypto.randomBytes(4).toString('hex')}`;
           prov.geminiKeys.push({
-            id: `k_${crypto.randomBytes(4).toString('hex')}`,
+            id: keyId,
             label: String(p.label || `Key #${prov.geminiKeys.length + 1}`).trim().slice(0, 40),
             key: val,
             disabled: false,
             usageDay: '',
             rpdUsed: 0,
             addedAt: Date.now(),
+            source: 'manual',
           });
           saveProviders(prov);
           if (!cfg.chronicle?.provider || cfg.chronicle.provider === 'off') {
             patchConfig({ chronicle: { provider: 'byok-gemini' } });
           }
-          return { ok: true, keys: listMaskedGeminiKeysSafe() };
+          return { ok: true, keyId, keys: listMaskedGeminiKeysSafe() };
         }
         if (p.action === 'toggle') {
           const item = prov.geminiKeys.find((k) => k?.id === p.id);
@@ -781,17 +794,28 @@ export function createCrossmemHostBridge(opts = {}) {
           saveProviders(prov);
           return { ok: true, keys: listMaskedGeminiKeysSafe() };
         }
-        prov.geminiKeys = prov.geminiKeys.filter((k) => k?.id !== p.id);
-        saveProviders(prov);
-        return { ok: true, keys: listMaskedGeminiKeysSafe() };
+        if (p.action === 'remove' || p.action === 'delete') {
+          prov.geminiKeys = prov.geminiKeys.filter((k) => k?.id !== p.id);
+          saveProviders(prov);
+          return { ok: true, keys: listMaskedGeminiKeysSafe() };
+        }
+        return { ok: false, error: 'Unsupported key action' };
       }
 
       case 'setupIde': {
+        const targets = Array.isArray(p.targets) && p.targets.length
+          ? p.targets.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+          : [String(p.setupTarget || p.target || 'codex').trim().toLowerCase()];
+        const binScript = path.join(REPO_ROOT, 'bin', 'crossmem.js');
         const res = configureDesktopApps({
-          targets: [p.setupTarget || p.target || 'codex'],
-          binScript: path.join(REPO_ROOT, 'bin', 'crossmem.js'),
+          targets,
+          binScript,
         });
-        return { ok: true, result: res, desktopApps: detectDesktopApps(getCfg()) };
+        let codexShortcut = null;
+        if (!targets.length || targets.includes('codex')) {
+          codexShortcut = maybeCreateCodexShortcutIfDetected({ binScript });
+        }
+        return { ok: true, result: res, ...(codexShortcut ? { codexShortcut } : {}), desktopApps: detectDesktopApps(getCfg()) };
       }
 
       case 'reindex': {
@@ -817,8 +841,18 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.quotaEnabled === 'boolean') uiPatch.quotaEnabled = p.quotaEnabled;
         if (typeof p.showLangPill === 'boolean') uiPatch.showLangPill = p.showLangPill;
         if (typeof p.overlayEnabled === 'boolean') uiPatch.overlayEnabled = p.overlayEnabled;
-        const saved = patchIdeProfile(host, { ui: uiPatch });
-        return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved), activeProfile: host };
+        if (typeof p.wizardCompleted === 'boolean') uiPatch.wizardCompleted = p.wizardCompleted;
+        if (Array.isArray(p.dismissedIdePrompts)) {
+          uiPatch.dismissedIdePrompts = [...new Set(
+            p.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => ['antigravity', 'codex', 'claude', 'opencode'].includes(s))
+          )];
+        }
+        const targetIdeRaw = String(p.targetIde || '').trim().toLowerCase();
+        const targetIde = targetIdeRaw === 'all' ? 'all' : (normalizeIdeProfileKey(targetIdeRaw) || host);
+        const saved = targetIde === 'all'
+          ? patchAllIdeProfiles({ ui: uiPatch })
+          : patchIdeProfile(targetIde, { ui: uiPatch });
+        return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved), activeProfile: targetIde };
       }
 
       case 'getVectorStatus': {
@@ -1012,6 +1046,7 @@ export function createCrossmemHostBridge(opts = {}) {
           ok: true,
           enabled: kb.enabled !== false,
           dirs: configured.map((e) => ({ dir: e.dir, projectKey: e.projectKey, exists: fs.existsSync(e.dir) })),
+          suggestedDirs: discoverSuggestedKnowledgeDirs(db, curCfg),
           mirrorEnabled: Boolean(kb.mirrorEnabled),
           mirrorDir: String(kb.mirrorDir || ''),
           projectMirrors: kb.projectMirrors || {},
@@ -1031,6 +1066,29 @@ export function createCrossmemHostBridge(opts = {}) {
         if (action === 'index') {
           const stats = indexKnowledgeDirs(db, curCfg, { force: Boolean(p.force), skipGit: true });
           return { ok: true, action: 'index', stats };
+        }
+        if (action === 'add-many') {
+          const items = Array.isArray(p.dirs) ? p.dirs : [];
+          const added = [];
+          for (const it of items.slice(0, 30)) {
+            const dRaw = typeof it === 'string' ? it : String(it?.dir || '').trim();
+            const pk = typeof it === 'object' ? String(it?.projectKey || '').trim() : '';
+            if (!dRaw) continue;
+            const dAbs = path.resolve(dRaw);
+            if (!fs.existsSync(dAbs)) continue;
+            const eq = (x) => path.resolve(typeof x === 'string' ? x : x?.path || '').toLowerCase() === dAbs.toLowerCase();
+            if (pk) {
+              kb.projectDirs = kb.projectDirs && typeof kb.projectDirs === 'object' ? kb.projectDirs : {};
+              const list = Array.isArray(kb.projectDirs[pk]) ? kb.projectDirs[pk] : [];
+              if (!list.some(eq)) { kb.projectDirs[pk] = [...list, dAbs]; added.push({ dir: dAbs, projectKey: pk }); }
+            } else {
+              const list = Array.isArray(kb.dirs) ? kb.dirs : [];
+              if (!list.some(eq)) { kb.dirs = [...list, dAbs]; added.push({ dir: dAbs, projectKey: '' }); }
+            }
+          }
+          const saved = patchConfig({ knowledge: kb });
+          const stats = added.length ? indexKnowledgeDirs(db, saved, { dirs: added, skipGit: true }) : { scanned: 0, updated: 0 };
+          return { ok: true, action: 'add-many', addedCount: added.length, stats, knowledge: saved.knowledge };
         }
         if (!rawDir) return { ok: false, error: 'dir is required.' };
         const abs = path.resolve(rawDir);
@@ -2335,4 +2393,30 @@ export function createCodexDesktopShortcut(opts = {}) {
     } catch {}
   }
   return { ok: true, vbsPath, shortcuts: created, dryRun: Boolean(opts.dryRun) };
+}
+
+/**
+ * Safely creates the `Codex (CrossMem)` Desktop shortcut (Windows `.lnk` / macOS `.app`)
+ * whenever Codex Desktop is installed and the Codex overlay mode is enabled.
+ * Never throws or modifies the original Codex Desktop installation.
+ */
+export function maybeCreateCodexShortcutIfDetected(opts = {}) {
+  try {
+    const cfg = opts.cfg || loadConfig();
+    const effCodex = resolveEffectiveConfig(cfg, 'codex');
+    if (effCodex?.ui?.overlayEnabled === false) {
+      return { ok: true, skipped: true, reason: 'overlay-disabled' };
+    }
+    const appInfo = typeof opts.appInfo === 'object' ? opts.appInfo : discoverCodexDesktopApp();
+    if (!appInfo?.found) {
+      return { ok: true, skipped: true, reason: 'codex-desktop-not-found' };
+    }
+    return createCodexDesktopShortcut({
+      dryRun: Boolean(opts.dryRun),
+      binScript: opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js'),
+      platform: opts.platform,
+    });
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
 }

@@ -11,6 +11,21 @@ const BUNDLED_SKILL_DIR = path.resolve(__dirname, '..', 'skills', 'crossmem');
 const BUNDLED_SKILL_PATH = path.join(BUNDLED_SKILL_DIR, 'SKILL.md');
 const BUNDLED_REFS_DIR = path.join(BUNDLED_SKILL_DIR, 'references');
 const BUNDLED_PROMPT_PATH = path.join(BUNDLED_SKILL_DIR, 'prompts', 'crossmem.md');
+const BUNDLED_EXTRA_PROMPTS = Object.freeze(['crossmem-setup.md', 'crossmem-chat.md']);
+
+function syncSlashPrompts(destDir, dryRun = false) {
+  const main = syncExactFile(BUNDLED_PROMPT_PATH, path.join(destDir, 'crossmem.md'), dryRun);
+  let changed = Boolean(main.changed);
+  const extras = [];
+  for (const name of BUNDLED_EXTRA_PROMPTS) {
+    const src = path.join(BUNDLED_SKILL_DIR, 'prompts', name);
+    if (!fs.existsSync(src)) continue;
+    const r = syncExactFile(src, path.join(destDir, name), dryRun);
+    if (r.changed) changed = true;
+    extras.push(r);
+  }
+  return { ...main, changed, extras };
+}
 
 function syncExactFile(srcPath, destPath, dryRun = false) {
   if (!fs.existsSync(srcPath)) return { installed: false, reason: 'source_missing', path: destPath };
@@ -67,11 +82,7 @@ function syncCodexSkillBundle(codexHome, dryRun = false) {
     path.join(destDir, 'assets', 'crossmem.svg'),
     dryRun
   );
-  const slashPrompt = syncExactFile(
-    BUNDLED_PROMPT_PATH,
-    path.join(codexHome, 'prompts', 'crossmem.md'),
-    dryRun
-  );
+  const slashPrompt = syncSlashPrompts(path.join(codexHome, 'prompts'), dryRun);
   return {
     ...main,
     changed: Boolean(main.changed || refs.changed || agentYaml.changed || iconSm.changed || iconLg.changed || slashPrompt.changed),
@@ -103,13 +114,13 @@ export function syncBundledCrossmemSkills(opts = {}) {
   const claudeDir = opts.claudeConfigDir || loc.claude.configDir;
   if (claudeDir && (opts.forceAll || fs.existsSync(claudeDir))) {
     const sk = syncSkillFile(path.join(claudeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
-    const cmd = syncExactFile(BUNDLED_PROMPT_PATH, path.join(claudeDir, 'commands', 'crossmem.md'), dryRun);
+    const cmd = syncSlashPrompts(path.join(claudeDir, 'commands'), dryRun);
     out.synced.claude = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
   }
   const opencodeDir = opts.opencodeConfigDir || loc.opencode?.configDir;
   if (opencodeDir && (opts.forceAll || loc.opencode?.exists || fs.existsSync(opencodeDir))) {
     const sk = syncSkillFile(path.join(opencodeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
-    const cmd = syncExactFile(BUNDLED_PROMPT_PATH, path.join(opencodeDir, 'command', 'crossmem.md'), dryRun);
+    const cmd = syncSlashPrompts(path.join(opencodeDir, 'command'), dryRun);
     out.synced.opencode = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
   }
   return out;
@@ -711,7 +722,7 @@ export function configureDesktopApps(opts = {}) {
         claudeRes.changed = Boolean(claudeRes.changed || claudeRes.codeMcp?.changed);
         if (installSkills) {
           claudeRes.skill = syncSkillFile(path.join(loc.claude.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
-          claudeRes.slashCommand = syncExactFile(BUNDLED_PROMPT_PATH, path.join(loc.claude.configDir, 'commands', 'crossmem.md'), dryRun);
+          claudeRes.slashCommand = syncSlashPrompts(path.join(loc.claude.configDir, 'commands'), dryRun);
         }
         if (opts.hooks !== false) {
           claudeRes.hooks = configureClaudeCodeHooks(cfg.chronicle?.injectMode || 'on_demand', {
@@ -736,7 +747,7 @@ export function configureDesktopApps(opts = {}) {
       ocRes.desktopExe = ocExe;
       if (installSkills) {
         ocRes.skill = syncSkillFile(path.join(loc.opencode.configDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
-        ocRes.slashCommand = syncExactFile(BUNDLED_PROMPT_PATH, path.join(loc.opencode.configDir, 'command', 'crossmem.md'), dryRun);
+        ocRes.slashCommand = syncSlashPrompts(path.join(loc.opencode.configDir, 'command'), dryRun);
       }
       if (opts.hooks !== false) {
         ocRes.hooks = configureOpencodePluginHook(cfg.chronicle?.injectMode || 'on_demand', {
@@ -1087,7 +1098,7 @@ function normalizeUninstallTargets(rawTargets) {
  * Always creates timestamped backups first and never deletes user chats or memory.db.
  */
 export function uninstallCrossmemIntegrations(opts = {}) {
-  const cfg = loadConfig();
+  const cfg = opts.cfg || loadConfig();
   const loc = opts.locations || discoverSourceLocations(cfg);
   const dryRun = Boolean(opts.dryRun);
   const home = opts.homeDir || os.homedir();
@@ -1117,6 +1128,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
       rmTargets.push(
         path.join(loc.codex.home, 'skills', 'crossmem'),
         path.join(loc.codex.home, 'prompts', 'crossmem.md'),
+        ...BUNDLED_EXTRA_PROMPTS.map((n) => path.join(loc.codex.home, 'prompts', n)),
       );
     }
     if (process.platform === 'win32') {
@@ -1137,6 +1149,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
       rmTargets.push(
         path.join(loc.claude.configDir, 'skills', 'crossmem'),
         path.join(loc.claude.configDir, 'commands', 'crossmem.md'),
+        ...BUNDLED_EXTRA_PROMPTS.map((n) => path.join(loc.claude.configDir, 'commands', n)),
       );
     }
   }
@@ -1157,6 +1170,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
       rmTargets.push(
         path.join(loc.opencode.configDir, 'skills', 'crossmem'),
         path.join(loc.opencode.configDir, 'command', 'crossmem.md'),
+        ...BUNDLED_EXTRA_PROMPTS.map((n) => path.join(loc.opencode.configDir, 'command', n)),
       );
     }
     if (process.platform === 'win32') {

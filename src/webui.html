@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
 <title>CrossMem — Shared Local Memory</title>
 <script src="/i18n.js"></script>
 <script src="/unified_ui.js"></script>
@@ -22,7 +23,13 @@
   };
 
   const adapter = {
-    getOverview: () => api('/api/status'),
+    getOverview: (d) => {
+      const p = new URLSearchParams();
+      if (d?.sessionUid) p.set('session', d.sessionUid);
+      if (d?.hostSource) p.set('host', d.hostSource);
+      const qs = p.toString();
+      return api('/api/status' + (qs ? '?' + qs : ''));
+    },
     getChronicle: ({ projectKey, sessionUid, hostSource }) => {
       const p = new URLSearchParams();
       if (projectKey) p.set('projectKey', projectKey);
@@ -65,6 +72,7 @@
     compactCompile: (d) => api('/api/compact/compile', 'POST', d),
     saveConfig: (patch) => {
       const body = {};
+      if (patch.targetIde) body.targetIde = patch.targetIde;
       if (patch.enabledSources) body.enabledSources = patch.enabledSources;
       if (typeof patch.strictWorkspace === 'boolean') body.strictWorkspace = patch.strictWorkspace;
       for (const sk of ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'embeddingProvider', 'ollamaEmbedModel', 'geminiEmbedModel', 'rerankEnabled', 'rerankEngine']) {
@@ -119,7 +127,19 @@
     },
   };
 
-  const ui = window.mountCrossmemUnifiedUi(adapter, { allowSessionPicker: true });
+  const sp = new URLSearchParams(window.location.search || '');
+  const initialView = String(sp.get('view') || sp.get('tab') || '').trim();
+  const initialSessionUid = String(sp.get('session') || sp.get('sessionUid') || '').trim();
+  const initialHostSource = String(sp.get('host') || sp.get('ide') || '').trim().toLowerCase();
+  const initialQuery = String(sp.get('q') || sp.get('query') || '').trim();
+  const ui = window.mountCrossmemUnifiedUi(adapter, {
+    allowSessionPicker: true,
+    standaloneBrowser: true,
+    ...(initialView ? { initialView } : {}),
+    ...(initialSessionUid ? { initialSessionUid } : {}),
+    ...(initialHostSource ? { hostSource: initialHostSource } : {}),
+    ...(initialQuery ? { initialQuery } : {}),
+  });
   void ui.init();
 })();
 </script>

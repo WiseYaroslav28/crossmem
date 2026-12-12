@@ -27,6 +27,7 @@ import {
 } from './opencode_launcher.js';
 import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
 import { getPaths, loadConfig, resolveEffectiveConfig } from './config.js';
+import { startKnowledgeFolderWatcher } from './knowledge.js';
 import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import { detectAntigravityFeaturesInstalled, syncBundledCrossmemSkills } from './setup.js';
 import {
@@ -599,6 +600,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   let idleWatchdogTimer = null;
   let resourceWatchdogTimer = null;
   let codexAutoProbeTimer = null;
+  let kbWatcher = null;
   let lastActiveAt = startedAt;
   let closing = false;
   let webuiHandle = null;
@@ -1002,6 +1004,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const b = getHostBridge(db, dbPath, host);
       const result = await b.handle(rpcMethod, body?.params || {});
       if (['saveBookmark', 'deleteBookmark', 'saveCard', 'saveConfig', 'saveUiPrefs', 'mergeBranch', 'assignProject', 'kbManageDir', 'kbMirror', 'importMemory'].includes(rpcMethod)) {
+        if (rpcMethod === 'kbManageDir' || rpcMethod === 'importMemory') {
+          try { kbWatcher?.refresh(); } catch {}
+        }
         broadcastEvent('bridge_mutation', { method: rpcMethod, host });
       }
       sendJson(res, 200, result);
@@ -1195,7 +1200,20 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     port: requestedPort,
     dbPath: opts.dbPath,
     extraRouteHandler,
+    onKbDirsChanged: () => { try { kbWatcher?.refresh(); } catch {} },
+    getKbWatcherStatus: () => (kbWatcher ? kbWatcher.getStatus() : null),
   });
+
+  if (opts.disableKbWatcher !== true) {
+    try {
+      kbWatcher = startKnowledgeFolderWatcher(webuiHandle.db, () => loadConfig(), {
+        debounceMs: opts.kbWatchDebounceMs,
+        onUpdated: (stats) => {
+          try { webuiHandle?.broadcastEvent?.('db_change', { file: 'knowledge', stats }); } catch {}
+        },
+      });
+    } catch {}
+  }
 
   await new Promise((resolve, reject) => {
     webuiHandle.server.once('error', reject);
@@ -1295,6 +1313,8 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     if (idleWatchdogTimer) clearInterval(idleWatchdogTimer);
     if (resourceWatchdogTimer) clearInterval(resourceWatchdogTimer);
     if (codexAutoProbeTimer) clearTimeout(codexAutoProbeTimer);
+    try { kbWatcher?.close?.(); } catch {}
+    kbWatcher = null;
     leases.clear();
     try { codexSession?.stop?.(); } catch {}
     codexSession = null;

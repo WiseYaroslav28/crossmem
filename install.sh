@@ -112,6 +112,7 @@ if [ "$(uname -s)" = "Darwin" ] && { [ -d "/Applications/Codex.app" ] || [ -d "$
   echo "    • Regular Codex.app remains untouched (MCP memory & \$crossmem still work there too)."
 fi
 echo "  3) Local Web UI & Unified Core Daemon (http://127.0.0.1:39229):"
+echo "       Setup Wizard: http://127.0.0.1:39229/?view=wizard  |  Slash commands: /crossmem-setup, /crossmem-chat"
 echo "       node \"$APP_DIR/bin/crossmem.js\" daemon status   |   node \"$APP_DIR/bin/crossmem.js\" ui"
 AGY_TIP="$(node -e "import('$APP_DIR/src/setup.js').then(m=>{const a=m.detectDesktopApps().antigravity; if(a.featuresInstalled){console.log('AGY_FEATURES:'+a.featuresVersion)}else if(a.detected){console.log('AGY_PLAIN')}}).catch(()=>{})" 2>/dev/null || true)"
 if [[ "$AGY_TIP" == AGY_FEATURES:* ]]; then
@@ -155,6 +156,11 @@ elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
       echo "  Could not auto-install AntiGravity Features. Manual install:"
       echo "    curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash"
     fi
+  fi
+fi
+if [ -t 1 ] && [ -z "${CI:-}" ] && [ -z "${CROSSMEM_NON_INTERACTIVE:-}" ] && [ "${CROSSMEM_NO_OPEN:-}" != "1" ]; then
+  if node "$APP_DIR/bin/crossmem.js" wizard --if-fresh 2>/dev/null | grep -q '"opened"[[:space:]]*:[[:space:]]*true'; then
+    echo "  4) Opened 1-minute Setup Wizard in your browser (http://127.0.0.1:39229/?view=wizard)!"
   fi
 fi
 echo ""

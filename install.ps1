@@ -224,5 +224,14 @@ if ($agyTip -like 'AGY_FEATURES:*') {
   }
 }
 Write-Host "  4) Local Web UI & Core Daemon dashboard: http://127.0.0.1:39229 (or double-click $cmdPath)" -ForegroundColor White
+Write-Host '     Setup Wizard: http://127.0.0.1:39229/?view=wizard  |  Slash commands: /crossmem-setup, /crossmem-chat' -ForegroundColor White
 Write-Host "     CLI:  node `"$AppDir\bin\crossmem.js`" daemon status" -ForegroundColor DarkGray
+if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI -and -not $env:CROSSMEM_NON_INTERACTIVE -and $env:CROSSMEM_NO_OPEN -ne '1') {
+  try {
+    $wizRaw = & node (Join-Path $AppDir 'bin\crossmem.js') wizard --if-fresh 2>$null
+    if ($wizRaw -match '"opened"\s*:\s*true') {
+      Write-Host '  5) Opened 1-minute Setup Wizard in your browser (http://127.0.0.1:39229/?view=wizard)!' -ForegroundColor Green
+    }
+  } catch {}
+}
 Write-Host ''

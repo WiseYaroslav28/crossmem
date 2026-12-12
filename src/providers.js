@@ -990,6 +990,102 @@ export async function testProviderConnection(cfg = null, opts = {}) {
   const mode = String(opts.provider || c?.chronicle?.provider || 'off');
   if (mode === 'off') return { ok: false, error: 'Провайдер выключен (off).' };
   const t0 = Date.now();
+  if (mode === 'byok-gemini') {
+    const prov = opts.providersOverride || loadProvidersSafe();
+    const list = Array.isArray(prov.geminiKeys) ? prov.geminiKeys : [];
+    const reqKeyId = String(opts.keyId || '').trim();
+    let targetKey = null;
+    if (reqKeyId) {
+      targetKey = list.find((k, idx) => String(k?.id || `k_${idx}`) === reqKeyId || String(k?.id || `k_${idx + 1}`) === reqKeyId) || null;
+      if (!targetKey || !targetKey.key) {
+        return { ok: false, provider: 'byok-gemini', keyId: reqKeyId, error: 'Key not found', elapsedMs: Date.now() - t0 };
+      }
+    } else {
+      targetKey = list.find((k) => k?.key && !k.disabled) || null;
+    }
+    const rawApiKey = targetKey ? String(targetKey.key).trim() : String(process.env.GEMINI_API_KEY || '').trim();
+    if (!rawApiKey) {
+      return { ok: false, provider: 'byok-gemini', code: 'NO_API_KEY', error: 'No Gemini API key configured.', elapsedMs: Date.now() - t0 };
+    }
+    const singleProv = {
+      ...prov,
+      geminiKeys: [{
+        id: targetKey?.id || 'env_key',
+        label: targetKey?.label || 'env',
+        key: rawApiKey,
+        disabled: false,
+        rpdUsed: 0,
+        cooldownUntil: 0,
+      }],
+    };
+    const decRes = await callGeminiDecisions(c, {
+      input: 'ping',
+      questions: { ok: { type: 'noul', instructions: 'Is this a short connectivity ping?' } },
+      timeoutMs: Math.min(12_000, Number(opts.timeoutMs || 10_000)),
+      minReserveRpd: 0,
+      task: 'key-test',
+      fetchImpl: opts.fetchImpl,
+      providersOverride: singleProv,
+    });
+    if (decRes.ok) {
+      return {
+        ok: true,
+        provider: 'byok-gemini',
+        keyId: targetKey?.id || '',
+        label: targetKey?.label || 'env',
+        modelUsed: DECISIONS_MODEL,
+        elapsedMs: Date.now() - t0,
+      };
+    }
+    if (decRes.code === 'HTTP_404') {
+      const fetchFn = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch;
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), 8_000);
+      try {
+        const mr = await fetchFn('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
+          headers: { 'x-goog-api-key': rawApiKey },
+          signal: ctrl.signal,
+        });
+        if (mr.ok) {
+          return {
+            ok: true,
+            provider: 'byok-gemini',
+            keyId: targetKey?.id || '',
+            label: targetKey?.label || 'env',
+            modelUsed: 'gemini-models-api',
+            elapsedMs: Date.now() - t0,
+          };
+        }
+        return {
+          ok: false,
+          provider: 'byok-gemini',
+          keyId: targetKey?.id || '',
+          code: (mr.status === 401 || mr.status === 403) ? 'AUTH_ERROR' : `HTTP_${mr.status}`,
+          error: `HTTP ${mr.status}`,
+          elapsedMs: Date.now() - t0,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          provider: 'byok-gemini',
+          keyId: targetKey?.id || '',
+          code: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+          error: sanitizeErrorMessage(err?.message || err, rawApiKey),
+          elapsedMs: Date.now() - t0,
+        };
+      } finally {
+        clearTimeout(tm);
+      }
+    }
+    return {
+      ok: false,
+      provider: 'byok-gemini',
+      keyId: targetKey?.id || '',
+      code: decRes.code || 'CONNECTION_FAILED',
+      error: decRes.error || 'connection_failed',
+      elapsedMs: Date.now() - t0,
+    };
+  }
   if (mode === 'ollama') {
     const list = await listOllamaModels(opts.ollamaUrl || '', opts.fetchImpl || fetch);
     if (!list.ok) return { ok: false, provider: 'ollama', error: list.error, elapsedMs: Date.now() - t0 };
@@ -1578,6 +1674,7 @@ export function importKeysFromToolkit(opts = {}) {
       usageDay: getPacificDateKey(),
       rpdUsed: 0,
       addedAt: Date.now(),
+      source: 'imported',
     });
     maskedLabels.push({ label, masked: maskApiKey(rawKey) });
     imported++;

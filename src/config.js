@@ -170,6 +170,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     quotaEnabled: true,
     showLangPill: false,
     overlayEnabled: true, // set false for pure MCP + Web UI mode (no IDE topbar/composer injection)
+    wizardCompleted: false, // step-by-step first-run onboarding wizard completion flag
+    dismissedIdePrompts: [], // IDE keys ('antigravity'|'codex'|'claude'|'opencode') dismissed in "New IDE detected" banner
   },
   // Per-IDE independent overrides (`profiles.agy`, `profiles.codex`, `profiles.claude`)
   // so changing UI toggles, CLI subscriptions, task routing, or Chronicle mode in one IDE
@@ -478,6 +480,75 @@ export function patchIdeProfile(hostIde, patch = {}) {
 
   persistConfig(paths, next);
   return resolveEffectiveConfig(next, ide);
+}
+
+/**
+ * Atomically applies a partial patch to BOTH the global top-level defaults AND every
+ * per-IDE profile (`agy`, `codex`, `claude`, `opencode`) in one write — used by the
+ * Setup Wizard when the user chooses "All IDEs" so stale per-IDE overrides never shadow it.
+ */
+export function patchAllIdeProfiles(patch = {}) {
+  const paths = ensureCrossmemDirs();
+  const next = structuredClone(loadConfig());
+  if (!next.profiles || typeof next.profiles !== 'object' || Array.isArray(next.profiles)) {
+    next.profiles = {};
+  }
+  const applyTarget = (target, onlyPerIde) => {
+    if (patch.ui && typeof patch.ui === 'object') {
+      if (!target.ui || typeof target.ui !== 'object') target.ui = {};
+      for (const [k, v] of Object.entries(patch.ui)) {
+        if (v === undefined) continue;
+        if (onlyPerIde && !PER_IDE_UI_KEYS.has(k)) continue;
+        target.ui[k] = structuredClone(v);
+      }
+    }
+    if (patch.modules && typeof patch.modules === 'object') {
+      if (!target.modules || typeof target.modules !== 'object') target.modules = {};
+      for (const [k, v] of Object.entries(patch.modules)) {
+        if (v === undefined) continue;
+        if (onlyPerIde && !PER_IDE_MODULE_KEYS.has(k)) continue;
+        target.modules[k] = v;
+      }
+    }
+    if (patch.chronicle && typeof patch.chronicle === 'object') {
+      if (!target.chronicle || typeof target.chronicle !== 'object') target.chronicle = {};
+      for (const [k, v] of Object.entries(patch.chronicle)) {
+        if (v === undefined) continue;
+        if (onlyPerIde && !PER_IDE_CHRONICLE_KEYS.has(k)) continue;
+        if (k === 'routing' && v && typeof v === 'object') {
+          const curR = target.chronicle.routing || next.chronicle?.routing || DEFAULT_CONFIG.chronicle.routing;
+          target.chronicle.routing = deepMerge(curR, v);
+        } else {
+          target.chronicle[k] = structuredClone(v);
+        }
+      }
+    }
+    if (patch.search && typeof patch.search === 'object') {
+      if (!target.search || typeof target.search !== 'object') target.search = onlyPerIde ? {} : structuredClone(DEFAULT_CONFIG.search);
+      for (const [k, v] of Object.entries(patch.search)) {
+        if (v === undefined) continue;
+        if (onlyPerIde && !PER_IDE_SEARCH_KEYS.has(k)) continue;
+        target.search[k] = structuredClone(v);
+      }
+    }
+  };
+
+  applyTarget(next, false);
+  for (const ide of KNOWN_IDE_PROFILES) {
+    if (!next.profiles[ide] || typeof next.profiles[ide] !== 'object') next.profiles[ide] = {};
+    applyTarget(next.profiles[ide], true);
+  }
+  if (Array.isArray(patch.enabledSources)) next.enabledSources = patch.enabledSources;
+  if (typeof patch.strictWorkspace === 'boolean') next.strictWorkspace = patch.strictWorkspace;
+  if (patch.knowledge && typeof patch.knowledge === 'object') {
+    next.knowledge = deepMerge(next.knowledge || DEFAULT_CONFIG.knowledge, patch.knowledge);
+  }
+  if (patch.search && typeof patch.search === 'object' && Object.keys(patch.search).some((k) => GLOBAL_SEARCH_SYNC_KEYS.includes(k))) {
+    if (!next.search || typeof next.search !== 'object') next.search = structuredClone(DEFAULT_CONFIG.search);
+    next.search.syncedAt = Date.now();
+  }
+  persistConfig(paths, next);
+  return next;
 }
 
 /**

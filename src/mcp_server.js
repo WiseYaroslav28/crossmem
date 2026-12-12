@@ -951,6 +951,44 @@ export function createCrossmemServer(opts = {}) {
     })
   );
 
+  server.registerPrompt(
+    'crossmem-setup',
+    {
+      title: 'CrossMem Setup Wizard',
+      description: 'Open the interactive step-by-step CrossMem Setup Wizard (language, free Google Gemini API key + multi-project quota tip, CLI/Ollama engines, local .md/Obsidian folders).',
+    },
+    async () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: 'Call `memory_app_open` with `tab: "wizard"` (and pass your current workspace `cwd` if known) to open the step-by-step CrossMem Setup Wizard.',
+          },
+        },
+      ],
+    })
+  );
+
+  server.registerPrompt(
+    'crossmem-chat',
+    {
+      title: 'CrossMem Chat Settings',
+      description: 'Open per-chat CrossMem memory settings (project binding, isolated chat branch, cross-IDE visibility, and injection mode) for the current conversation.',
+    },
+    async () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: 'Call `memory_app_open` with `tab: "chat-settings"` (and pass your current workspace `cwd` and `sessionUid` if known) to open per-chat memory settings for this conversation.',
+          },
+        },
+      ],
+    })
+  );
+
   // 9. memory_app_open (MCP App entrypoint: inline in Codex/Claude/Cursor;
   //    in AntiGravity: NEVER declare `global` sidebar! And suppress `aux_pane` duplicate when
   //    AntiGravity Features v2 or the native chat-bound Sidecar (`crossmem-pane`) is installed!)
@@ -971,9 +1009,9 @@ export function createCrossmemServer(opts = {}) {
     'memory_app_open',
     {
       title: 'CrossMem',
-      description: 'Open the native interactive CrossMem dashboard right inside your IDE (no browser required): cross-IDE search (<50ms), 3-plane Chronicle project memory, Smart /compact thesis builder, media index, API key / Subscription CLI & tandem settings, and 1-click IDE connect. Call when the user asks to open CrossMem, view/manage memory UI, or configure CrossMem API keys.',
+      description: 'Open the native interactive CrossMem dashboard right inside your IDE (no browser required): cross-IDE search (<50ms), 3-plane Chronicle project memory, Smart /compact thesis builder, media index, step-by-step Setup Wizard (`tab: "wizard"`), per-chat settings (`tab: "chat-settings"`), and API key / Subscription CLI settings. Call when the user asks to open CrossMem, run setup wizard, configure this chat memory, or manage keys.',
       inputSchema: {
-        tab: z.enum(['search', 'chronicle', 'compact', 'media', 'settings']).optional().describe('Initial tab to display (default: chronicle)'),
+        tab: z.enum(['search', 'chronicle', 'compact', 'media', 'settings', 'wizard', 'chat-settings']).optional().describe('Initial view to display (default: chronicle; use "wizard" for step-by-step setup or "chat-settings" for per-chat settings)'),
         query: z.string().optional().describe('Optional initial search query'),
         workspace: z.string().optional().describe('Optional project_key or workspace folder path for the active chat'),
         cwd: z.string().optional().describe('Optional current working directory of this chat to bind exact project & session'),
@@ -1013,7 +1051,15 @@ export function createCrossmemServer(opts = {}) {
       });
       const tot = payload.database?.totals || {};
       const curVer = getCurrentCrossmemVersion();
-      const summary = `CrossMem v${curVer} native panel opened (${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). If your client cannot render MCP Apps inline, run: node bin/crossmem.js ui (http://127.0.0.1:39229).`;
+      const targetView = args.tab || (args.query ? 'search' : 'chronicle');
+      const webQs = new URLSearchParams();
+      if (targetView && targetView !== 'chronicle') webQs.set('view', targetView);
+      const boundSid = String(payload.activeSession?.sessionUid || args.sessionUid || '').trim();
+      if (boundSid && targetView === 'chat-settings') webQs.set('session', boundSid);
+      if (hostSource && (targetView === 'wizard' || targetView === 'chat-settings')) webQs.set('host', hostSource);
+      const webUrl = `http://127.0.0.1:39229/${webQs.toString() ? '?' + webQs.toString() : ''}`;
+      const cliHint = targetView === 'wizard' ? 'crossmem wizard' : (targetView === 'chat-settings' ? 'crossmem chat-settings' : 'crossmem ui');
+      const summary = `CrossMem v${curVer} native panel opened (view=${targetView}, ${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). Direct Web UI link (also works without IDE widgets): ${webUrl} (CLI: ${cliHint}).`;
       return asAppResult(payload, summary);
     }
   );

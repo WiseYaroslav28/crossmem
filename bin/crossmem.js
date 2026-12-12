@@ -19,7 +19,7 @@ import { lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
 import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
-import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar } from '../src/codex_launcher.js';
+import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar, maybeCreateCodexShortcutIfDetected } from '../src/codex_launcher.js';
 import {
   createOpenCodeDesktopShortcut,
   DEFAULT_OPENCODE_CDP_PORT,
@@ -107,6 +107,8 @@ Usage:
   crossmem compact-prep [--session <uid>] [--workspace <name>] [--full] [--no-media-enrich] [--offline] [--json]
   crossmem media <scan|enrich|stats> [--sources agy,codex] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
   crossmem ui [--port 39229]       Start unified CrossMem Core Daemon + Web UI on 127.0.0.1
+  crossmem wizard [--port 39229] [--if-fresh] [--no-open]   Open the interactive 5-step Setup Wizard (works without IDE widgets)
+  crossmem chat-settings [--session <uid>] [--port 39229] [--no-open]   Open per-chat memory settings in browser
   crossmem daemon [start|run|status|stop] [--port 39229]  Manage single shared CrossMem Core Daemon
   crossmem launch <codex|opencode> [--port 39235|39236] [--restart] [--attach-only] [--standalone]  Zero-Patch 1-in-1 CrossMem Topbar
   crossmem shortcut <codex|opencode> [--port 39235|39236] [--dry-run]  Create Desktop/Start Menu shortcut "(CrossMem)"
@@ -135,6 +137,10 @@ Usage:
     if (noOverlay && !dryRun) {
       patchConfig({ ui: { overlayEnabled: false } });
     }
+    const wantCodexShortcut = !noOverlay && (!appTargets.length || appTargets.map((s) => s.toLowerCase()).includes('codex'));
+    const codexShortcut = (wantCodexShortcut && !(wantCodexPp && !appTargets.length && !rawTargets))
+      ? maybeCreateCodexShortcutIfDetected({ dryRun, binScript: path.resolve(__filename) })
+      : null;
     const res = (wantCodexPp && !appTargets.length && !rawTargets)
       ? { ok: true, codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) }
       : {
@@ -145,6 +151,7 @@ Usage:
             targets: appTargets,
             binScript: path.resolve(__filename),
           }),
+          ...(codexShortcut ? { codexShortcut } : {}),
           ...(wantCodexPp ? { codexPlusPlus: installCodexPlusPlusExtension({ dryRun }) } : {}),
           ...(noOverlay ? { overlayMode: 'mcp-webui-only' } : {}),
         };
@@ -187,6 +194,51 @@ Usage:
     const targets = wantAll ? ['antigravity', 'codex', 'claude', 'opencode'] : (rawTarget ? rawTarget.split(',').map((s) => s.trim()).filter(Boolean) : []);
     const res = uninstallCrossmemIntegrations({ dryRun, targets });
     console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === 'wizard' || cmd === 'chat-settings') {
+    const port = Number(getFlag('--port', String(DEFAULT_CORE_DAEMON_PORT)));
+    const noOpen = hasFlag('--no-open') || process.env.CROSSMEM_NO_OPEN === '1' || Boolean(process.env.CI);
+    const ifFresh = hasFlag('--if-fresh');
+    if (cmd === 'wizard' && ifFresh) {
+      const prov = getProviderStatus(cfg);
+      const hasAi = Number(prov.geminiKeyCount || 0) > 0
+        || Boolean(prov.hasOpenAiCompat)
+        || String(cfg?.chronicle?.provider || 'off') !== 'off'
+        || (Array.isArray(cfg?.chronicle?.routing?.cliEnabled) && cfg.chronicle.routing.cliEnabled.length > 0);
+      if (cfg?.ui?.wizardCompleted === true || hasAi) {
+        console.log(JSON.stringify({
+          ok: true,
+          view: 'wizard',
+          skipped: true,
+          opened: false,
+          reason: cfg?.ui?.wizardCompleted === true ? 'already-completed' : 'already-configured',
+        }, null, 2));
+        return;
+      }
+    }
+    const sessionUid = getFlag('--session') || getFlag('--session-uid') || '';
+    const ensured = await ensureCoreDaemonRunning({ port, binScript: path.resolve(__filename) });
+    const actualPort = ensured.port || port;
+    const qs = new URLSearchParams({ view: cmd });
+    if (cmd === 'chat-settings' && sessionUid) qs.set('session', sessionUid);
+    const url = `http://127.0.0.1:${actualPort}/?${qs.toString()}`;
+    let opened = false;
+    if (!noOpen && ensured.ok) {
+      try {
+        if (process.platform === 'win32') {
+          spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        } else if (process.platform === 'darwin') {
+          spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+        } else {
+          spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+        }
+        opened = true;
+      } catch {}
+    }
+    console.log(JSON.stringify({ ok: Boolean(ensured.ok), view: cmd, url, opened, port: actualPort, daemon: ensured }, null, 2));
+    if (!ensured.ok) process.exitCode = 1;
     return;
   }
 
