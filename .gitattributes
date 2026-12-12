@@ -1,0 +1,2 @@
+# Keep shell scripts strictly LF on every OS (including Windows CI runners)
+*.sh text eol=lf
