@@ -26,16 +26,21 @@
   <a href="../INSTALL.md">🤖 Установка в 1 сообщение (без терминала)</a>
 </p>
 
-> **Одна быстрая локальная память (`~/.crossmem/memory.db`) для AntiGravity 2.0, OpenAI Codex, OpenCode и Claude Code — поиск по всем IDE за `<50 мс`, живая Память проекта («Летописец»), интерактивное Умное сжатие `/compact` и локальные Закладки в едином интерфейсе на 12 языках. Без облаков, без телеметрии и без вендор-лока на модели.**
+> **Одна быстрая локальная память (`~/.crossmem/memory.db`) для AntiGravity 2.0, OpenAI Codex, OpenCode, Claude Code и Kiro IDE: поиск по всем IDE за `<50 мс`, живая Память проекта («Летописец»), интерактивное Умное сжатие `/compact` и локальные Закладки в едином интерфейсе на 12 языках. Без облаков, без телеметрии и без вендор-лока на модели.**
 
 ---
 
 ## 🧭 AntiGravity Features или CrossMem — что ставить именно вам?
 
 - **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
-- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.10** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
+- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.12** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
 
-### ✨ Новое в v1.10 (по идеям сообщества)
+### ✨ Новое в v1.11 и v1.12 (онбординг и первые PR сообщества)
+- **Инкрементальный парсер Kiro IDE (`source: kiro`, [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2) от [@Vldmrkh](https://github.com/Vldmrkh)):** read-only индексация `~/.kiro/sessions/`, связка подзадач `workflow-step` с родительскими сессиями, маркеры медиа, маскировка секретов и фильтрация по `kiro` в MCP и UI.
+- **Исправление хука `Stop` в Claude Code ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1) от [@Vldmrkh](https://github.com/Vldmrkh)):** корректное чтение нативного `session_id` с префиксом `claude:`, чтобы фоновая запись карточек Летописца срабатывала сразу после ответа Claude.
+- **Бесплатный Мастер настройки за 1 минуту и гайд по чату (`v1.11`):** автозапуск мастера при свежей установке (`/?view=wizard`, `/crossmem-setup`, `crossmem wizard`), пошаговые настройки отдельного чата (`/?view=chat-settings`, `/crossmem-chat`), живой `fs.watch` для папок `.md` / Obsidian и плашка подключения новых IDE в 1 клик.
+
+### ✨ Ключевое из v1.10 (по идеям сообщества)
 - **Локальные папки знаний (`.md` / Obsidian / тикеты):** подключите Obsidian Vault, `docs/` или папку тикетов (`crossmem kb add --dir ...` или Настройки → Модули). Заметки инкрементально индексируются с YAML frontmatter, тегами и маскировкой секретов в быстрый поиск `<50 мс` **и автоматически всплывают в Pre-Turn Radar**.
 - **Опциональное Git / Obsidian зеркало Хроники (`_kb-index.md`):** выгружайте или автозеркалируйте карточки в чистый Markdown для Git (`cards/*.md` + `_kb-index.md` с `[[вики-ссылками]]`, `crossmem kb mirror --target .crossmem-kb --auto on`). Ваши собственные `.md`-файлы никогда не затираются.
 - **Явный режим «Только MCP + Web UI» (без оверлея IDE):** отключайте виджет в IDE одной галкой в Настройки → Чат или командами `crossmem config --overlay off` / `crossmem setup --no-patch --no-overlay`.
@@ -51,7 +56,8 @@
 | **Google AntiGravity 2.0** | ✅ **Проверено вживую** | Нативные ID проектов, Sidecar UI, хуки и поиск проверены в работе (входит в AntiGravity Features). |
 | **OpenAI Codex Desktop и CLI** | ✅ **Проверено вживую** | Нативные ID проектов, скилл `$crossmem`, Zero-Patch шапка 1-в-1 и шкалы `5h/1w` проверены в работе. |
 | **OpenCode Desktop и CLI** | 🧪 **Бета (проверено вживую)** | Нативный парсер `opencode.db`, MCP в `opencode.json`, плагин-хук, единый живой виджет (панель во второй строке + закладки на сообщениях + шкала лимитов в композере) и **полное отсутствие вендор-лока** (работает с любыми из 75+ провайдеров, кастомными OpenAI-совместимыми API и локальной Ollama). |
-| **Claude Desktop / Claude Code** | 🧪 **Бета — ждём тестеров!** | Парсер JSONL-логов, MCP-сервер (`memory_*`) и скилл `/crossmem` реализованы и покрыты юнит-тестами, **но ещё не обкатаны на платной подписке Claude**. Если пользуетесь Claude Code/Desktop — напишите нам в [Issues](https://github.com/WiseYaroslav28/crossmem/issues)! |
+| **Claude Desktop / Claude Code** | ✅ **Проверено сообществом (Бета)** | Парсер JSONL-логов, MCP-сервер (`memory_*`), команды `/crossmem` и `/crossmem-chat`, а также проверенные в бою хуки `UserPromptSubmit` и `Stop` *(фикс `Stop` для Claude проверен и внесён [@Vldmrkh](https://github.com/Vldmrkh) в [PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1))*. |
+| **Kiro IDE** | ✅ **Поиск (только чтение)** | Инкрементальный read-only парсер `~/.kiro/sessions/` (`session.json` и `messages.jsonl`), связка саб-агентов `workflow-step`, файловые сигналы и маскировка секретов *(добавлен и проверен на 143 живых сессиях [@Vldmrkh](https://github.com/Vldmrkh) в [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2))*. |
 
 ---
 
@@ -228,7 +234,18 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Без телеметрии и облака:** всё хранится в `~/.crossmem/` (ключи в `0600` `providers.json`, никогда не отдаются наружу).
 - **Встроенный редактор секретов:** маскирует `AIza...`, `sk-...`, `ghp_...`, пароли в URL, приватные ключи и большие `base64`.
 - **Ноль опасных примитивов:** никакого `eval`, `new Function`, `node:vm` или `shell: true`.
-- **Автотесты CI:** `55+` автотестов + headless Chromium UI E2E + аудит утечек памяти на **Linux, Windows и macOS** (Node 22 и 24).
+- **Автотесты CI:** `84+` автотестов + headless Chromium UI E2E + аудит утечек памяти на **Linux, Windows и macOS** (Node 22 и 24).
+
+---
+
+## 🤝 Контрибьюторы и сообщество
+
+CrossMem развивается благодаря реальным разработчикам, которые гоняют его в бою, присылают Pull Requests и делятся точными идеями:
+
+- **[@Vldmrkh](https://github.com/Vldmrkh)** (первый внешний автор кода в CrossMem): починил хук `Stop` в Claude Code (`session_id`, [PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)) и написал инкрементальный парсер **Kiro IDE** ([PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)).
+- **Идеи и полевые тесты сообщества:** `@KvantMiloserdiya` (поддержка OpenCode и отсутствие вендор-лока), `ArkadiyShuvaev` (папки `.md` / Obsidian и зеркало `_kb-index.md`), `Rub_paul` (чистый режим MCP + Web UI без оверлея), `Kernell` (read-only импорт из `claude-mem`), `Del137` (полевой тест OpenCode + Basalt, алиас `crossmem mcp` и `--no-patch`) и **Арсений** (идея статистики Wrapped).
+
+Всегда рады новым Pull Requests и парсерам под ваши любимые IDE!
 
 ---
 
