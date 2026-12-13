@@ -1161,19 +1161,22 @@ export function configureCodexHooks(mode = 'on_demand', opts = {}) {
 }
 
 let _codexHookProbeCache = null; // { key, ts, data }
-const CODEX_HOOK_PROBE_TTL_MS = 20_000;
+let _codexHookProbeInFlight = null; // Promise dedupe so concurrent callers never spawn 2 codex processes
+const CODEX_HOOK_PROBE_TTL_TRUSTED_MS = 10 * 60_000; // 10m while hooks.json mtime/size is unchanged
+const CODEX_HOOK_PROBE_TTL_UNTRUSTED_MS = 60_000;    // 60s when awaiting Trust (user may click Trust any moment; explicit Refresh uses force:true)
 
 export function clearCodexHooksProbeCache() {
   _codexHookProbeCache = null;
 }
 
 /**
- * Resolves the local `codex` CLI binary (Windows MSIX Desktop embedded `codex.exe`,
- * macOS `Codex.app/Contents/Resources/codex`, npm `@openai/codex`, or PATH) without spawning PowerShell.
+ * Resolves the local `codex` CLI binary, strictly preferring the NATIVE executable
+ * (`codex.exe` / `Codex.app/.../codex`) over JS/CMD wrappers so we spawn 1 fast process
+ * (~650 ms) instead of 2 nested processes (`node.exe` -> `codex.js` -> `codex.exe`).
  */
 export function resolveCodexCliExecutable(customBin = '') {
   if (customBin && fs.existsSync(customBin)) {
-    return { bin: customBin, prefixArgs: [], found: true };
+    return { bin: customBin, prefixArgs: [], found: true, native: !/\.(?:js|mjs|cjs|cmd|bat)$/i.test(customBin) };
   }
   const home = os.homedir();
   // 1. Check cached Codex Desktop discovery metadata (`~/.crossmem/locks/codex-app.json`)
@@ -1183,33 +1186,27 @@ export function resolveCodexCliExecutable(customBin = '') {
       const info = JSON.parse(fs.readFileSync(cacheFile, 'utf8') || '{}');
       if (info?.installLocation) {
         const msixCodex = path.join(info.installLocation, 'app', 'resources', 'codex.exe');
-        if (fs.existsSync(msixCodex)) return { bin: msixCodex, prefixArgs: [], found: true };
+        if (fs.existsSync(msixCodex)) return { bin: msixCodex, prefixArgs: [], found: true, native: true };
       }
       if (info?.appPath && process.platform === 'darwin') {
         const macCodex = path.join(info.appPath, 'Contents', 'Resources', 'codex');
-        if (fs.existsSync(macCodex)) return { bin: macCodex, prefixArgs: [], found: true };
+        if (fs.existsSync(macCodex)) return { bin: macCodex, prefixArgs: [], found: true, native: true };
       }
     }
   } catch {}
 
   if (process.platform === 'win32') {
-    const appDataDirs = [...new Set([process.env.APPDATA, path.join(home, 'AppData', 'Roaming')].filter(Boolean))];
-    for (const ad of appDataDirs) {
-      const jsPath = path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-      if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true };
-      const cmdPath = path.join(ad, 'npm', 'codex.cmd');
-      if (fs.existsSync(cmdPath)) return { bin: cmdPath, prefixArgs: [], found: true };
-    }
+    // 2. Native Windows binaries FIRST (zero node.exe wrapper overhead!)
     const localAppDirs = [...new Set([process.env.LOCALAPPDATA, path.join(home, 'AppData', 'Local')].filter(Boolean))];
     for (const la of localAppDirs) {
       for (const p of [
         path.join(la, 'Programs', 'Codex', 'resources', 'app.asar.unpacked', 'codex.exe'),
         path.join(la, 'Programs', 'Codex', 'codex.exe'),
       ]) {
-        if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
+        if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true, native: true };
       }
     }
-    // Best-effort scan of WindowsApps for OpenAI.Codex_* (silently skipped if EPERM)
+    // 3. Best-effort scan of WindowsApps for OpenAI.Codex_* native embedded codex.exe
     try {
       const winApps = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'WindowsApps');
       if (fs.existsSync(winApps)) {
@@ -1219,10 +1216,31 @@ export function resolveCodexCliExecutable(customBin = '') {
           .reverse();
         for (const name of entries) {
           const cand = path.join(winApps, name, 'app', 'resources', 'codex.exe');
-          if (fs.existsSync(cand)) return { bin: cand, prefixArgs: [], found: true };
+          if (fs.existsSync(cand)) return { bin: cand, prefixArgs: [], found: true, native: true };
         }
       }
     } catch {}
+    // 4. Native vendor codex.exe bundled inside npm @openai/codex-win32-* before falling back to JS wrapper
+    const appDataDirs = [...new Set([process.env.APPDATA, path.join(home, 'AppData', 'Roaming')].filter(Boolean))];
+    const winArch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const winTriple = winArch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+    for (const ad of appDataDirs) {
+      for (const nativeCand of [
+        path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'node_modules', `@openai/codex-win32-${winArch}`, 'vendor', winTriple, 'bin', 'codex.exe'),
+        path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'node_modules', `@openai/codex-win32-${winArch}`, 'vendor', winTriple, 'codex', 'codex.exe'),
+        path.join(ad, 'npm', 'node_modules', `@openai/codex-win32-${winArch}`, 'vendor', winTriple, 'bin', 'codex.exe'),
+        path.join(ad, 'npm', 'node_modules', `@openai/codex-win32-${winArch}`, 'vendor', winTriple, 'codex', 'codex.exe'),
+      ]) {
+        if (fs.existsSync(nativeCand)) return { bin: nativeCand, prefixArgs: [], found: true, native: true };
+      }
+    }
+    // 5. Fallback to npm JS / CMD wrappers only if no native codex.exe was found
+    for (const ad of appDataDirs) {
+      const jsPath = path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+      if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, native: false };
+      const cmdPath = path.join(ad, 'npm', 'codex.cmd');
+      if (fs.existsSync(cmdPath)) return { bin: cmdPath, prefixArgs: [], found: true, native: false };
+    }
   } else if (process.platform === 'darwin') {
     for (const p of [
       '/Applications/Codex.app/Contents/Resources/codex',
@@ -1230,7 +1248,7 @@ export function resolveCodexCliExecutable(customBin = '') {
       '/opt/homebrew/bin/codex',
       '/usr/local/bin/codex',
     ]) {
-      if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
+      if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true, native: true };
     }
   }
 
@@ -1282,18 +1300,23 @@ export function readLatestCodexHookExecution(locksDir = '') {
   }
 }
 
-async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3200) {
+async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3500) {
   return new Promise((resolve) => {
     let settled = false;
+    let stderrTail = '';
     const finish = (val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      try { child?.stdin?.end?.(); } catch {}
       try { child?.kill?.(); } catch {}
       resolve(val);
     };
     let child = null;
-    const timer = setTimeout(() => finish({ ok: false, error: 'timeout', hooks: [] }), Math.max(800, timeoutMs));
+    const timer = setTimeout(() => {
+      const note = stderrTail ? `timeout (${stderrTail.trim().slice(0, 140)})` : 'timeout';
+      finish({ ok: false, error: note, hooks: [] });
+    }, Math.max(1000, timeoutMs));
     try {
       const env = { ...process.env };
       if (codexHome) env.CODEX_HOME = codexHome;
@@ -1303,11 +1326,18 @@ async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3200)
         env,
         windowsHide: true,
         shell: isCmd,
-        stdio: ['pipe', 'pipe', 'ignore'],
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
       let buf = '';
+      let initializedSent = false;
       child.on('error', (err) => finish({ ok: false, error: err?.message || String(err), hooks: [] }));
-      child.on('exit', () => finish({ ok: false, error: 'exited', hooks: [] }));
+      child.on('exit', (code) => {
+        const note = stderrTail ? `exited(${code}): ${stderrTail.trim().slice(0, 140)}` : `exited(${code})`;
+        finish({ ok: false, error: note, hooks: [] });
+      });
+      child.stderr.on('data', (chunk) => {
+        if (stderrTail.length < 400) stderrTail += chunk.toString('utf8').slice(0, 400 - stderrTail.length);
+      });
       child.stdout.on('data', (chunk) => {
         buf += chunk.toString('utf8');
         let nl;
@@ -1317,7 +1347,27 @@ async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3200)
           if (!ln) continue;
           try {
             const msg = JSON.parse(ln);
+            // Strict JSON-RPC handshake: wait for `initialize` (id:1) reply BEFORE sending `initialized` + `hooks/list` (id:2)
+            if (msg?.id === 1 && !initializedSent) {
+              if (msg?.error) {
+                finish({ ok: false, error: String(msg.error?.message || 'initialize-error'), hooks: [] });
+                return;
+              }
+              initializedSent = true;
+              try {
+                child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
+                child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'hooks/list', params: {} }) + '\n');
+              } catch (wErr) {
+                finish({ ok: false, error: wErr?.message || String(wErr), hooks: [] });
+                return;
+              }
+              continue;
+            }
             if (msg?.id === 2) {
+              if (msg?.error) {
+                finish({ ok: false, error: String(msg.error?.message || 'hooks-list-error'), hooks: [] });
+                return;
+              }
               const groups = Array.isArray(msg?.result?.data) ? msg.result.data : [];
               const hooks = [];
               for (const g of groups) {
@@ -1335,8 +1385,6 @@ async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3200)
         method: 'initialize',
         params: { clientInfo: { name: 'crossmem-diag', version: '1.0' }, capabilities: { experimentalApi: true } },
       }) + '\n');
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'hooks/list', params: {} }) + '\n');
     } catch (err) {
       finish({ ok: false, error: err?.message || String(err), hooks: [] });
     }
@@ -1364,22 +1412,30 @@ export async function probeCodexHooksVerification(opts = {}) {
   const locksDir = opts.locksDir || getPaths().locksDir;
   const effCodex = resolveEffectiveConfig(cfg, 'codex');
   const wantAutoInject = String(effCodex?.chronicle?.injectMode || 'on_demand') !== 'on_demand';
-  const cacheKey = `${hooksPath}|${wantAutoInject ? 'auto' : 'rec'}|${locksDir}`;
+  const hooksStat = (() => {
+    try {
+      if (hooksPath && fs.existsSync(hooksPath)) {
+        const st = fs.statSync(hooksPath);
+        return { mtimeMs: Math.round(st.mtimeMs || 0), size: Number(st.size || 0) };
+      }
+    } catch {}
+    return { mtimeMs: 0, size: 0 };
+  })();
+  const execInfo = readLatestCodexHookExecution(locksDir);
+  const cacheKey = `${hooksPath}|${hooksStat.mtimeMs}|${hooksStat.size}|${wantAutoInject ? 'auto' : 'rec'}|${execInfo.ts}`;
+  const useSharedCache = !opts.mockProbe && !opts.codexHome && !opts.hooksPath;
 
-  if (
-    !opts.force
-    && !opts.mockProbe
-    && !opts.codexHome
-    && !opts.hooksPath
-    && _codexHookProbeCache
-    && _codexHookProbeCache.key === cacheKey
-    && (Date.now() - _codexHookProbeCache.ts) < CODEX_HOOK_PROBE_TTL_MS
-  ) {
-    return { ..._codexHookProbeCache.data, cached: true };
+  if (useSharedCache && !opts.force && _codexHookProbeCache && _codexHookProbeCache.key === cacheKey) {
+    const cachedState = String(_codexHookProbeCache.data?.state || '');
+    const ttl = (cachedState === 'active_verified' || cachedState === 'trusted_unverified')
+      ? CODEX_HOOK_PROBE_TTL_TRUSTED_MS
+      : CODEX_HOOK_PROBE_TTL_UNTRUSTED_MS;
+    if ((Date.now() - _codexHookProbeCache.ts) < ttl) {
+      return { ..._codexHookProbeCache.data, cached: true };
+    }
   }
 
   const fileSt = getCodexHookStatus(hooksPath);
-  const execInfo = readLatestCodexHookExecution(locksDir);
   const hasFullAutoSet = Boolean(fileSt.installed && fileSt.injectEnabled && fileSt.hasPostCompact && fileSt.hasStop);
   const installedComplete = wantAutoInject ? hasFullAutoSet : Boolean(fileSt.installed);
 
@@ -1406,84 +1462,126 @@ export async function probeCodexHooksVerification(opts = {}) {
       hooksPath,
       elapsedMs: Date.now() - t0,
     };
-    if (!opts.mockProbe && !opts.codexHome && !opts.hooksPath) {
-      _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
-    }
+    if (useSharedCache) _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
     return out;
   }
 
-  let rpcRes;
-  let codexBinFound = false;
-  if (typeof opts.mockProbe === 'function') {
-    codexBinFound = true;
-    rpcRes = await opts.mockProbe({ codexHome, hooksPath });
-  } else {
-    const binInfo = resolveCodexCliExecutable(opts.codexBin || '');
-    codexBinFound = Boolean(binInfo.found);
-    if (codexBinFound) {
-      rpcRes = await queryCodexHooksListRpc(binInfo, codexHome, Number(opts.timeoutMs || 3200));
-    } else {
-      rpcRes = { ok: false, error: 'codex-bin-not-found', hooks: [] };
-    }
+  // 0-ms Zero-Spawn Fast Path: if a real `codex:*` hook already executed AFTER the latest
+  // modification of hooks.json, we know with 100% certainty Codex trusts and executes our hooks!
+  if (!opts.force && !opts.mockProbe && execInfo.ts > 0 && hooksStat.mtimeMs > 0 && execInfo.ts >= hooksStat.mtimeMs) {
+    const out = {
+      ok: true,
+      state: 'active_verified',
+      probedLive: false,
+      fastPath: 'observed_execution',
+      installed: true,
+      installedComplete: true,
+      wantAutoInject,
+      mode: fileSt.mode || 'on_demand',
+      hasPostCompact: Boolean(fileSt.hasPostCompact),
+      hasStop: Boolean(fileSt.hasStop),
+      hooksTotal: wantAutoInject ? 4 : 1,
+      trustedCount: wantAutoInject ? 4 : 1,
+      untrustedCount: 0,
+      modifiedCount: 0,
+      hooks: [],
+      lastCodexExecutionTs: execInfo.ts,
+      lastCodexEvent: execInfo.event,
+      lastCodexTokens: execInfo.approxTokens,
+      codexBinFound: true,
+      probeError: '',
+      hooksPath,
+      elapsedMs: Date.now() - t0,
+    };
+    if (useSharedCache) _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
+    return out;
   }
 
-  const rawHooks = Array.isArray(rpcRes?.hooks) ? rpcRes.hooks : [];
-  const ourHooks = rawHooks.filter((h) => /crossmem\.js["']?\s+hook\b/i.test(String(h?.command || '')));
-  const hooksSummary = ourHooks.map((h) => ({
-    eventName: String(h?.eventName || ''),
-    trustStatus: String(h?.trustStatus || 'unknown').toLowerCase(),
-    enabled: h?.enabled !== false,
-  }));
-
-  const trustedCount = hooksSummary.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length;
-  const untrustedCount = hooksSummary.filter((h) => h.trustStatus === 'untrusted').length;
-  const modifiedCount = hooksSummary.filter((h) => h.trustStatus === 'modified').length;
-  const hooksTotal = hooksSummary.length;
-  const probedLive = Boolean(rpcRes?.ok);
-
-  let state;
-  if (probedLive) {
-    if (hooksTotal === 0) {
-      state = 'not_installed';
-    } else if (untrustedCount > 0 || modifiedCount > 0 || trustedCount < hooksTotal) {
-      state = 'awaiting_trust';
-    } else if (execInfo.ts > 0) {
-      state = 'active_verified';
-    } else {
-      state = 'trusted_unverified';
-    }
-  } else {
-    // Honest fallback if Codex CLI couldn't be probed: only mark active_verified if a real codex:* run was observed!
-    state = execInfo.ts > 0 ? 'active_verified' : 'awaiting_trust';
+  // Coalesce concurrent live probes so diagnostics + wizard never spawn duplicate codex.exe processes
+  if (useSharedCache && _codexHookProbeInFlight) {
+    try { return await _codexHookProbeInFlight; } catch {}
   }
 
-  const out = {
-    ok: true,
-    state,
-    probedLive,
-    installed: true,
-    installedComplete: true,
-    wantAutoInject,
-    mode: fileSt.mode || 'on_demand',
-    hasPostCompact: Boolean(fileSt.hasPostCompact),
-    hasStop: Boolean(fileSt.hasStop),
-    hooksTotal,
-    trustedCount,
-    untrustedCount,
-    modifiedCount,
-    hooks: hooksSummary,
-    lastCodexExecutionTs: execInfo.ts,
-    lastCodexEvent: execInfo.event,
-    lastCodexTokens: execInfo.approxTokens,
-    codexBinFound,
-    probeError: probedLive ? '' : String(rpcRes?.error || ''),
-    hooksPath,
-    elapsedMs: Date.now() - t0,
+  const runLive = async () => {
+    let rpcRes;
+    let codexBinFound = false;
+    if (typeof opts.mockProbe === 'function') {
+      codexBinFound = true;
+      rpcRes = await opts.mockProbe({ codexHome, hooksPath });
+    } else {
+      const binInfo = resolveCodexCliExecutable(opts.codexBin || '');
+      codexBinFound = Boolean(binInfo.found);
+      if (codexBinFound) {
+        rpcRes = await queryCodexHooksListRpc(binInfo, codexHome, Number(opts.timeoutMs || 3500));
+      } else {
+        rpcRes = { ok: false, error: 'codex-bin-not-found', hooks: [] };
+      }
+    }
+
+    const rawHooks = Array.isArray(rpcRes?.hooks) ? rpcRes.hooks : [];
+    const ourHooks = rawHooks.filter((h) => /crossmem\.js["']?\s+hook\b/i.test(String(h?.command || '')));
+    const hooksSummary = ourHooks.map((h) => ({
+      eventName: String(h?.eventName || ''),
+      trustStatus: String(h?.trustStatus || 'unknown').toLowerCase(),
+      enabled: h?.enabled !== false,
+    }));
+
+    const trustedCount = hooksSummary.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length;
+    const untrustedCount = hooksSummary.filter((h) => h.trustStatus === 'untrusted').length;
+    const modifiedCount = hooksSummary.filter((h) => h.trustStatus === 'modified').length;
+    const hooksTotal = hooksSummary.length;
+    const probedLive = Boolean(rpcRes?.ok);
+
+    let state;
+    if (probedLive) {
+      if (hooksTotal === 0) {
+        state = 'not_installed';
+      } else if (untrustedCount > 0 || modifiedCount > 0 || trustedCount < hooksTotal) {
+        state = 'awaiting_trust';
+      } else if (execInfo.ts > 0) {
+        state = 'active_verified';
+      } else {
+        state = 'trusted_unverified';
+      }
+    } else {
+      // Honest fallback if Codex CLI couldn't be probed: only mark active_verified if a real codex:* run was observed!
+      state = (execInfo.ts > 0 && execInfo.ts >= hooksStat.mtimeMs) ? 'active_verified' : 'awaiting_trust';
+    }
+
+    const out = {
+      ok: true,
+      state,
+      probedLive,
+      installed: true,
+      installedComplete: true,
+      wantAutoInject,
+      mode: fileSt.mode || 'on_demand',
+      hasPostCompact: Boolean(fileSt.hasPostCompact),
+      hasStop: Boolean(fileSt.hasStop),
+      hooksTotal,
+      trustedCount,
+      untrustedCount,
+      modifiedCount,
+      hooks: hooksSummary,
+      lastCodexExecutionTs: execInfo.ts,
+      lastCodexEvent: execInfo.event,
+      lastCodexTokens: execInfo.approxTokens,
+      codexBinFound,
+      probeError: probedLive ? '' : String(rpcRes?.error || ''),
+      hooksPath,
+      elapsedMs: Date.now() - t0,
+    };
+    if (useSharedCache) {
+      _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
+    }
+    return out;
   };
-  if (!opts.mockProbe && !opts.codexHome && !opts.hooksPath) {
-    _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
+
+  if (useSharedCache) {
+    _codexHookProbeInFlight = runLive().finally(() => { _codexHookProbeInFlight = null; });
+    return await _codexHookProbeInFlight;
   }
-  return out;
+  return await runLive();
 }
 
 /**

@@ -413,6 +413,7 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.showLangPill === 'boolean') uiPatch.showLangPill = body.showLangPill;
         if (typeof body.overlayEnabled === 'boolean') uiPatch.overlayEnabled = body.overlayEnabled;
         if (typeof body.wizardCompleted === 'boolean') uiPatch.wizardCompleted = body.wizardCompleted;
+        if (typeof body.codexTrustBannerDismissed === 'boolean') uiPatch.codexTrustBannerDismissed = body.codexTrustBannerDismissed;
         if (Array.isArray(body.dismissedIdePrompts)) {
           uiPatch.dismissedIdePrompts = [...new Set(
             body.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => IDE_APP_KEYS.includes(s))
@@ -1172,6 +1173,20 @@ export function createWebUiServer(opts = {}) {
         }
         const targetIdeRaw = String(body.targetIde || '').trim().toLowerCase();
         const targetIde = targetIdeRaw === 'all' ? 'all' : normalizeIdeProfileKey(targetIdeRaw);
+        const prevEffCh = (targetIde && targetIde !== 'all')
+          ? resolveEffectiveConfig(current, targetIde).chronicle
+          : (current.chronicle || {});
+        const hadAiBefore = String(prevEffCh.provider || 'off') !== 'off' || Boolean(prevEffCh.routing?.enabled);
+        if (patch.chronicle && patch.chronicle.injectMode !== undefined) {
+          patch.chronicle.injectModeExplicit = true;
+        } else if (patch.chronicle && !hadAiBefore && prevEffCh.injectModeExplicit !== true && String(prevEffCh.injectMode || 'on_demand') === 'on_demand') {
+          const nextProv = patch.chronicle.provider !== undefined ? String(patch.chronicle.provider || 'off') : String(prevEffCh.provider || 'off');
+          const nextRtOn = patch.chronicle.routing !== undefined ? Boolean(patch.chronicle.routing?.enabled) : Boolean(prevEffCh.routing?.enabled);
+          if (nextProv !== 'off' || nextRtOn) {
+            patch.chronicle.injectMode = 'every_turn';
+            if (patch.chronicle.recordEnabled === undefined) patch.chronicle.recordEnabled = true;
+          }
+        }
         let saved;
         if (targetIde === 'all' || targetIde) {
           const searchDelta = {};
@@ -1278,6 +1293,18 @@ export function createWebUiServer(opts = {}) {
             });
             saveProviders(providers);
           }
+          const curCfg = loadConfig();
+          const hadAiBefore = String(curCfg.chronicle?.provider || 'off') !== 'off' || Boolean(curCfg.chronicle?.routing?.enabled);
+          if (!hadAiBefore) {
+            const chUp = { provider: 'byok-gemini', recordEnabled: true };
+            if (curCfg.chronicle?.injectModeExplicit !== true && String(curCfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
+              chUp.injectMode = 'every_turn';
+            }
+            const nextCfg = patchConfig({ chronicle: chUp });
+            if (chUp.injectMode) {
+              try { syncAllIdeHooks(chUp.injectMode, { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
+            }
+          }
           return sendJson(res, 200, { ok: true, keyId, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
         }
         if (action === 'remove') {
@@ -1313,6 +1340,8 @@ export function createWebUiServer(opts = {}) {
 
       if (method === 'POST' && pathname === '/api/connections/save') {
         const body = await readJsonBody(req);
+        const beforeCfg = loadConfig();
+        const hadAiBefore = String(beforeCfg.chronicle?.provider || 'off') !== 'off' || Boolean(beforeCfg.chronicle?.routing?.enabled);
         const r = saveNamedConnection({
           id: body.id || '',
           protocol: body.protocol || 'openai-compat',
@@ -1322,6 +1351,10 @@ export function createWebUiServer(opts = {}) {
           liveModel: body.model || body.liveModel || '',
           activate: true,
         });
+        if (r?.ok && !hadAiBefore && beforeCfg.chronicle?.injectModeExplicit !== true && String(beforeCfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
+          const nextCfg = patchConfig({ chronicle: { injectMode: 'every_turn', recordEnabled: true } });
+          try { syncAllIdeHooks('every_turn', { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
+        }
         const latest = loadConfig();
         return sendJson(res, r?.ok ? 200 : 400, { ...r, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) });
       }

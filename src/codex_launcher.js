@@ -219,19 +219,28 @@ export function createCrossmemHostBridge(opts = {}) {
       };
     }
     const rawUid = String(preferredUid || '').trim();
-    // Strict cross-IDE firewall: reject any foreign IDE sessionUid (e.g. `agy:*` inside Codex!)
-    const safeUid = (rawUid.includes(':') && !rawUid.startsWith(`${host}:`)) ? '' : rawUid;
+    // Strict cross-IDE firewall + reject temporary Codex `client-new-thread:*` client placeholders
+    const isTempClientUid = /client-new-thread/i.test(rawUid);
+    const safeUid = (isTempClientUid || (rawUid.includes(':') && !rawUid.startsWith(`${host}:`))) ? '' : rawUid;
 
     if (safeUid) {
       let hit = pickSessionRow(safeUid);
-      if (!hit && host === 'opencode') {
-        quickIndexHostIfNeeded(cfg, 'opencode');
+      if (!hit && (host === 'opencode' || host === 'codex')) {
+        quickIndexHostIfNeeded(cfg, host);
         hit = pickSessionRow(safeUid);
       }
       if (hit) return hit;
-      // Newly opened thread not flushed to SQLite yet -> honest 0-turn live stub
+      // If Codex Desktop sent a transient/unindexed UUID, check whether live route already resolved a real persisted thread!
       if (host === 'codex') {
         const liveRoute = readLiveCodexActiveRoute(cfg);
+        if (liveRoute?.threadId && !liveRoute.isNewEmptyChat && `codex:${liveRoute.threadId}` !== safeUid) {
+          let liveHit = pickSessionRow(`codex:${liveRoute.threadId}`);
+          if (!liveHit) {
+            quickIndexHostIfNeeded(cfg, 'codex');
+            liveHit = pickSessionRow(`codex:${liveRoute.threadId}`);
+          }
+          if (liveHit) return liveHit;
+        }
         const livePk = liveRoute?.projectId
           ? `codex:${liveRoute.projectId}`
           : (liveRoute?.projectKey || 'global-unassigned');
@@ -268,7 +277,11 @@ export function createCrossmemHostBridge(opts = {}) {
         };
       }
       if (liveRoute?.threadId) {
-        const hit = pickSessionRow(`codex:${liveRoute.threadId}`);
+        let hit = pickSessionRow(`codex:${liveRoute.threadId}`);
+        if (!hit) {
+          quickIndexHostIfNeeded(cfg, 'codex');
+          hit = pickSessionRow(`codex:${liveRoute.threadId}`);
+        }
         if (hit) return hit;
         return {
           sessionUid: `codex:${liveRoute.threadId}`,
@@ -671,7 +684,10 @@ export function createCrossmemHostBridge(opts = {}) {
         if (Number.isFinite(Number(p.decisionCap)) && Number(p.decisionCap) >= 1000) chPatch.decisionCap = Math.trunc(Number(p.decisionCap));
         if (p.keyRotation === 'failover' || p.keyRotation === 'round-robin') chPatch.keyRotation = p.keyRotation;
         if (typeof p.recordEnabled === 'boolean') chPatch.recordEnabled = p.recordEnabled;
-        if (p.injectMode !== undefined) chPatch.injectMode = p.injectMode;
+        if (p.injectMode !== undefined) {
+          chPatch.injectMode = p.injectMode;
+          chPatch.injectModeExplicit = true;
+        }
         if (typeof p.twoPhase === 'boolean') chPatch.twoPhase = p.twoPhase;
         if (typeof p.realtimeStopHook === 'boolean') chPatch.realtimeStopHook = p.realtimeStopHook;
         if (typeof p.waitForFreshMemory === 'boolean') chPatch.waitForFreshMemory = p.waitForFreshMemory;
@@ -698,6 +714,18 @@ export function createCrossmemHostBridge(opts = {}) {
         }
         const targetIdeRaw = String(p.targetIde || '').trim().toLowerCase();
         const targetIde = targetIdeRaw === 'all' ? 'all' : (normalizeIdeProfileKey(targetIdeRaw) || host);
+        const prevEffCh = cfg.chronicle || {};
+        const hadAiBefore = String(prevEffCh.provider || 'off') !== 'off' || Boolean(prevEffCh.routing?.enabled);
+        let autoEnabledEveryTurn = false;
+        if (chPatch.injectMode === undefined && !hadAiBefore && prevEffCh.injectModeExplicit !== true && String(prevEffCh.injectMode || 'on_demand') === 'on_demand') {
+          const nextProv = chPatch.provider !== undefined ? String(chPatch.provider || 'off') : String(prevEffCh.provider || 'off');
+          const nextRtOn = chPatch.routing !== undefined ? Boolean(chPatch.routing?.enabled) : Boolean(prevEffCh.routing?.enabled);
+          if (nextProv !== 'off' || nextRtOn) {
+            chPatch.injectMode = 'every_turn';
+            if (chPatch.recordEnabled === undefined) chPatch.recordEnabled = true;
+            autoEnabledEveryTurn = true;
+          }
+        }
         const scopedPatch = {
           ...(Array.isArray(p.enabledSources) ? { enabledSources: p.enabledSources } : {}),
           ...(typeof p.strictWorkspace === 'boolean' ? { strictWorkspace: p.strictWorkspace } : {}),
@@ -709,7 +737,7 @@ export function createCrossmemHostBridge(opts = {}) {
           ? patchAllIdeProfiles(scopedPatch)
           : patchIdeProfile(targetIde, scopedPatch);
         // Sync hooks for the target IDE (or all detected IDEs when targetIde === 'all') via the central hub
-        if (p.injectMode !== undefined || p.recordEnabled !== undefined) {
+        if (p.injectMode !== undefined || p.recordEnabled !== undefined || autoEnabledEveryTurn) {
           try {
             syncAllIdeHooks(saved.chronicle?.injectMode || 'on_demand', {
               cfg: saved,
@@ -742,7 +770,8 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'saveConnection': {
-        return saveNamedConnection({
+        const hadAiBefore = String(cfg.chronicle?.provider || 'off') !== 'off' || Boolean(cfg.chronicle?.routing?.enabled);
+        const resConn = saveNamedConnection({
           protocol: p.protocol,
           label: p.label,
           baseUrl: p.baseUrl,
@@ -751,6 +780,11 @@ export function createCrossmemHostBridge(opts = {}) {
           backgroundModel: p.model,
           activate: true,
         });
+        if (resConn?.ok && !hadAiBefore && cfg.chronicle?.injectModeExplicit !== true && String(cfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
+          const nextCfg = patchConfig({ chronicle: { injectMode: 'every_turn', recordEnabled: true } });
+          try { syncAllIdeHooks('every_turn', { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
+        }
+        return resConn;
       }
 
       case 'refreshCliStatus': {
@@ -786,7 +820,14 @@ export function createCrossmemHostBridge(opts = {}) {
           });
           saveProviders(prov);
           if (!cfg.chronicle?.provider || cfg.chronicle.provider === 'off') {
-            patchConfig({ chronicle: { provider: 'byok-gemini' } });
+            const chUp = { provider: 'byok-gemini', recordEnabled: true };
+            if (cfg.chronicle?.injectModeExplicit !== true && String(cfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
+              chUp.injectMode = 'every_turn';
+            }
+            const nextCfg = patchConfig({ chronicle: chUp });
+            if (chUp.injectMode) {
+              try { syncAllIdeHooks(chUp.injectMode, { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
+            }
           }
           return { ok: true, keyId, keys: listMaskedGeminiKeysSafe() };
         }
@@ -845,6 +886,7 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.showLangPill === 'boolean') uiPatch.showLangPill = p.showLangPill;
         if (typeof p.overlayEnabled === 'boolean') uiPatch.overlayEnabled = p.overlayEnabled;
         if (typeof p.wizardCompleted === 'boolean') uiPatch.wizardCompleted = p.wizardCompleted;
+        if (typeof p.codexTrustBannerDismissed === 'boolean') uiPatch.codexTrustBannerDismissed = p.codexTrustBannerDismissed;
         if (Array.isArray(p.dismissedIdePrompts)) {
           uiPatch.dismissedIdePrompts = [...new Set(
             p.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => IDE_APP_KEYS.includes(s))

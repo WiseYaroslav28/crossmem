@@ -440,3 +440,62 @@ test('Codex 4-state hook verification (not_installed -> awaiting_trust -> truste
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('v1.12.2: Codex client-new-thread route fix, 0-ms observed-execution fast-path, strict JSON-RPC & 12-lang Trust banner', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crossmem-v1122-'));
+  try {
+    // 1. 0-ms zero-spawn fast-path when hook-radar-state.json execution is newer than hooks.json mtime
+    const codexHome = path.join(tmp, 'CodexHome');
+    const locksDir = path.join(tmp, 'locks');
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.mkdirSync(locksDir, { recursive: true });
+    const hooksPath = path.join(codexHome, 'hooks.json');
+    const cfgAuto = {
+      ...DEFAULT_CONFIG,
+      chronicle: { ...DEFAULT_CONFIG.chronicle, injectMode: 'every_turn', recordEnabled: true },
+    };
+    configureCodexHooks('every_turn', { recordEnabled: true, hooksPath, binScript: BIN_PATH, backup: false });
+    const hooksMtime = Math.round(fs.statSync(hooksPath).mtimeMs);
+    fs.writeFileSync(path.join(locksDir, 'hook-radar-state.json'), JSON.stringify({
+      'codex:thread-fast': { ts: hooksMtime + 5000, event: 'UserPromptSubmit', sessionUid: 'codex:thread-fast', approxTokens: 210 },
+    }), 'utf8');
+    // Note: pass NO mockProbe and force:false -> MUST NOT spawn codex binary, MUST hit observed_execution fast-path!
+    const fastRes = await probeCodexHooksVerification({ cfg: cfgAuto, codexHome, hooksPath, locksDir, force: false });
+    assert.equal(fastRes.state, 'active_verified');
+    assert.equal(fastRes.fastPath, 'observed_execution');
+    assert.equal(fastRes.probedLive, false);
+    assert.ok(fastRes.elapsedMs < 250, `Expected 0-ms fast-path (<250ms), got ${fastRes.elapsedMs}ms`);
+
+    // 2. Source contracts: strict JSON-RPC handshake (wait for id===1 before hooks/list),
+    //    client-new-thread filter across codex_topbar_runtime + codex_launcher, and Trust banner in unified_ui + topbar
+    const setupSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'setup.js'), 'utf8');
+    assert.match(setupSrc, /msg\?\.id === 1 && !initializedSent/);
+    assert.match(setupSrc, /fastPath:\s*'observed_execution'/);
+    assert.match(setupSrc, /codex-win32-/);
+
+    const topbarSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'codex_topbar_runtime.js'), 'utf8');
+    assert.match(topbarSrc, /function extractCodexFiberThread\(/);
+    assert.match(topbarSrc, /\/client-new-thread\/i\.test\(rawId\)/);
+    assert.match(topbarSrc, /\.cm-info\.has-warn\b/);
+    assert.match(topbarSrc, /s\.codexTrustPending/);
+
+    const launcherSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'codex_launcher.js'), 'utf8');
+    assert.match(launcherSrc, /isTempClientUid = \/client-new-thread\/i\.test\(rawUid\)/);
+    assert.match(launcherSrc, /host === 'opencode' \|\| host === 'codex'/);
+
+    const uiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'unified_ui.js'), 'utf8');
+    assert.match(uiSrc, /data-banner':\s*'codex-trust'/);
+    assert.match(uiSrc, /codexTrustPending:/);
+
+    // 3. All 12 locales have all 4 new Codex Trust banner keys non-empty
+    for (const lang of UI_LANGS) {
+      const dict = UI_STRINGS[lang.code];
+      assert.ok(dict, `Missing locale ${lang.code}`);
+      for (const k of ['codexBannerTitle', 'codexBannerDismissBtn', 'codexBannerVerifiedToast', 'codexBannerTopbarTip']) {
+        assert.ok(typeof dict[k] === 'string' && dict[k].trim().length >= 2, `Missing ${lang.code}.${k}`);
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -1384,6 +1384,8 @@
       wizardKeyMsg: '',
       newIdeBusy: false,
       dismissedIdePromptsLocal: [],
+      codexTrustBannerDismissedLocal: false,
+      codexTrustBannerBusy: false,
       busy: false,
       vecPollTimer: null,
       overview: null,
@@ -5591,6 +5593,9 @@
           hasUpdate: Boolean(ov.updateState?.updateAvailable),
           diagOverall: String(state.diagData?.overall || 'ok'),
           diagErrorCount: Number(state.diagData?.summary?.error || 0),
+          codexTrustPending: Boolean(getActiveCodexTrustBannerInfo()),
+          codexTrustState: String(getActiveCodexTrustBannerInfo()?.state || ''),
+          codexTrustTip: t('codexBannerTopbarTip'),
           version: ov.version || '',
           activeTitle: ov.activeSession?.title || '',
           isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
@@ -7193,6 +7198,110 @@
       );
     }
 
+    function getActiveCodexTrustBannerInfo() {
+      const ov = state.overview || {};
+      const uiPrefs = ov.uiPrefs || ov.config?.ui || {};
+      if (state.codexTrustBannerDismissedLocal || uiPrefs.codexTrustBannerDismissed === true) return null;
+      const apps = ov.desktopApps || {};
+      const isCodexHost = state.hostSource === 'codex';
+      const codexDetected = Boolean(isCodexHost || apps.codex?.detected || apps.codex?.desktopDetected);
+      if (!codexDetected) return null;
+      const diagIde = Array.isArray(state.diagData?.checks)
+        ? state.diagData.checks.find((c) => c.id === 'ide_integration')
+        : null;
+      const ver = state.codexHookVerify || diagIde?.codexVerification || null;
+      const st = String(ver?.state || '');
+      if (st === 'active_verified' || st === 'trusted_unverified') return null;
+      if (st === 'awaiting_trust' || st === 'not_installed') {
+        return { state: st, ver };
+      }
+      // If Codex host hasn't completed probe yet, check static hook status so user sees immediate guidance if hooks missing
+      if (isCodexHost && apps.codex?.hooks && !apps.codex.hooks.installed) {
+        return { state: 'not_installed', ver: null };
+      }
+      return null;
+    }
+
+    function renderCodexTrustBanner() {
+      if (state.view === 'wizard' || state.view === 'chat-settings') return null;
+      const info = getActiveCodexTrustBannerInfo();
+      if (!info) return null;
+      const stKey = info.state;
+      const isAwaiting = stKey === 'awaiting_trust';
+      return el('div', {
+        class: 'cm-warn-callout',
+        'data-banner': 'codex-trust',
+        style: 'display:flex;flex-direction:column;gap:7px;padding:10px 12px;margin-bottom:8px;border-radius:10px;',
+      },
+        el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
+          el('strong', { style: 'font-size:12.4px;color:var(--cm-amber);', text: `🔐 ${t('codexBannerTitle')}` }),
+          el('span', { class: 'cm-host-badge', text: t(`codexState_${stKey}`) }),
+        ),
+        el('div', { style: 'font-size:11.5px;color:var(--cm-fg);line-height:1.45;', text: t(`codexStateHint_${stKey}`) }),
+        el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap;' },
+          !isAwaiting
+            ? el('button', {
+                type: 'button',
+                class: 'cm-btn sm primary',
+                'data-action': 'codex-banner-enable',
+                disabled: state.codexTrustBannerBusy,
+                text: `⚡ ${t('wizAutoEnableBtn')}`,
+                onclick: async () => {
+                  state.codexTrustBannerBusy = true; render();
+                  try {
+                    await adapter.saveConfig({ targetIde: 'codex', injectMode: 'every_turn', recordEnabled: true });
+                    if (typeof adapter.verifyCodexHooks === 'function') {
+                      const r = await adapter.verifyCodexHooks({ force: true });
+                      if (r && r.ok) state.codexHookVerify = r;
+                    }
+                    await loadOverview(true);
+                  } finally {
+                    state.codexTrustBannerBusy = false; render();
+                  }
+                },
+              })
+            : el('button', {
+                type: 'button',
+                class: 'cm-btn sm primary',
+                'data-action': 'codex-banner-verify',
+                disabled: state.codexHookVerifyLoading || state.codexTrustBannerBusy,
+                text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : `↻ ${t('wizAutoVerifyBtn')}`,
+                onclick: async () => {
+                  if (typeof adapter.verifyCodexHooks !== 'function') return;
+                  state.codexHookVerifyLoading = true; render();
+                  try {
+                    const r = await adapter.verifyCodexHooks({ force: true });
+                    if (r && r.ok) {
+                      state.codexHookVerify = r;
+                      if (r.state === 'trusted_unverified' || r.state === 'active_verified') {
+                        showToast(`✓ ${t('codexBannerVerifiedToast')}`);
+                      }
+                    }
+                  } finally {
+                    state.codexHookVerifyLoading = false; render();
+                  }
+                },
+              }),
+          el('button', {
+            type: 'button',
+            class: 'cm-btn sm',
+            'data-action': 'codex-banner-dismiss',
+            disabled: state.codexTrustBannerBusy,
+            text: t('codexBannerDismissBtn'),
+            onclick: async () => {
+              state.codexTrustBannerDismissedLocal = true;
+              if (state.overview?.uiPrefs) state.overview.uiPrefs.codexTrustBannerDismissed = true;
+              if (state.overview?.config?.ui) state.overview.config.ui.codexTrustBannerDismissed = true;
+              render();
+              if (typeof adapter.saveUiPrefs === 'function') {
+                try { await adapter.saveUiPrefs({ codexTrustBannerDismissed: true }); } catch {}
+              }
+            },
+          }),
+        ),
+      );
+    }
+
     function render() {
       if (!root) return;
       root.innerHTML = '';
@@ -7203,6 +7312,8 @@
       const body = el('div', { class: 'cm-body' });
       const newIdeBanner = renderNewIdeBanner();
       if (newIdeBanner) body.append(newIdeBanner);
+      const codexTrustBanner = renderCodexTrustBanner();
+      if (codexTrustBanner) body.append(codexTrustBanner);
 
       if (state.view === 'wizard') body.append(renderWizardView());
       else if (state.view === 'chat-settings') body.append(renderChatSettingsView());
@@ -7328,6 +7439,19 @@
         // Silent background self-check 2.5s after mount so topbar ⚠ activates automatically if any subsystem failed
         if (typeof adapter.getDiagnostics === 'function') {
           setTimeout(() => { if (!state.diagData && !state.diagLoading) void loadDiagnostics(true); }, 2500);
+        }
+        // Fast Codex hook verification on mount (0-ms fast-path if already active; 60s cached if awaiting Trust)
+        if (typeof adapter.verifyCodexHooks === 'function') {
+          const ovNow = state.overview || {};
+          const uiNow = ovNow.uiPrefs || ovNow.config?.ui || {};
+          const codexHere = state.hostSource === 'codex' || Boolean(ovNow.desktopApps?.codex?.detected);
+          if (codexHere && uiNow.codexTrustBannerDismissed !== true && !state.codexHookVerify && !state.codexHookVerifyLoading) {
+            state.codexHookVerifyLoading = true;
+            Promise.resolve(adapter.verifyCodexHooks({ force: false }))
+              .then((r) => { if (r && r.ok) state.codexHookVerify = r; })
+              .catch(() => {})
+              .finally(() => { state.codexHookVerifyLoading = false; render(); });
+          }
         }
       },
       setContext({ sessionUid, projectKey, hostSource, isNewEmptyChat } = {}) {

@@ -46,6 +46,7 @@ const PER_IDE_CHRONICLE_KEYS = new Set([
   'visionModel',
   'recordEnabled',
   'injectMode',
+  'injectModeExplicit',
   'twoPhase',
   'radarEnabled',
   'decisionGate',
@@ -78,6 +79,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     visionModel: '',     // optional override for multimodal image description
     recordEnabled: true, // independent toggle: auto-record Chronicle cards in background
     injectMode: 'on_demand', // 'on_demand' | 'session_start' | 'every_turn'
+    injectModeExplicit: false, // becomes true once user explicitly picks an injectMode (prevents overriding manual on_demand)
     twoPhase: true,      // M05 v1.29/v1.30 2-phase Decomposer -> isolated L3 Packer
     radarEnabled: true,
     decisionGate: true, // 0-output-token gemini-decision-1 gate before crystallizer
@@ -175,6 +177,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     overlayEnabled: true, // set false for pure MCP + Web UI mode (no IDE topbar/composer injection)
     wizardCompleted: false, // step-by-step first-run onboarding wizard completion flag
     dismissedIdePrompts: [], // IDE keys ('antigravity'|'codex'|'claude'|'opencode') dismissed in "New IDE detected" banner
+    codexTrustBannerDismissed: false, // opt-out from topbar/popover Codex 1-click Trust reminder
   },
   // Per-IDE independent overrides (`profiles.agy`, `profiles.codex`, `profiles.claude`)
   // so changing UI toggles, CLI subscriptions, task routing, or Chronicle mode in one IDE

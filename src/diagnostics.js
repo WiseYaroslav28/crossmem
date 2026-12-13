@@ -165,12 +165,18 @@ function collectRecentSanitizedLogErrors(extraLogPaths = []) {
     if (seenFiles.has(resolved)) continue;
     seenFiles.add(resolved);
     const tail = readTailLines(resolved, 48 * 1024, 120);
+    const nowMs = Date.now();
     for (const line of tail) {
       if (!LOG_ERROR_RE.test(line)) continue;
       if (/\b0\s+errors?\b|no\s+errors?\b/i.test(line)) continue;
+      // Normal multi-window handoff notice (secondary AntiGravity/Core instance yields port to primary daemon)
+      if (/port\s+\d+\s+notice:\s*listen\s+EADDRINUSE/i.test(line)) continue;
       const clean = sanitizeForBugReport(line.trim(), { maxLen: 260 });
       if (!clean) continue;
-      if (LOG_CRITICAL_RE.test(clean)) criticalCount++;
+      // Only treat critical log lines from the last 30 minutes as active critical errors
+      const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
+      const isRecent = !tsMatch || (nowMs - Date.parse(tsMatch[1])) <= 30 * 60_000;
+      if (isRecent && LOG_CRITICAL_RE.test(clean)) criticalCount++;
       hits.push(`[${c.tag}] ${clean}`);
     }
   }

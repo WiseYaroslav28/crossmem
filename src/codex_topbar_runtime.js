@@ -207,6 +207,7 @@
       background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
     }
     .cm-info.has-upd { border-color: rgba(251, 191, 36, 0.48); }
+    .cm-info.has-warn { border-color: rgba(251, 191, 36, 0.72); color: #fde68a; }
     .cm-info.has-err { border-color: rgba(248, 113, 113, 0.72); color: #fca5a5; }
     .cm-idot {
       display: none;
@@ -217,6 +218,12 @@
       pointer-events: none;
     }
     .cm-info.has-upd .cm-idot { display: block; }
+    .cm-info.has-warn .cm-idot {
+      display: block;
+      background: var(--cm-amber);
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.95);
+      animation: cm-pulse 2.2s ease-in-out infinite;
+    }
     .cm-info.has-err .cm-idot {
       display: block;
       background: #ef4444;
@@ -1414,13 +1421,44 @@
   }
 
   /**
+   * Walks React fiber from visible `[data-transcript-key]` turns anywhere in the document
+   * (Codex Desktop renders multiple `<main>` containers; the active chat is often NOT the first `<main>`!).
+   */
+  function extractCodexFiberThread() {
+    try {
+      const visibleTKeys = [...document.querySelectorAll('[data-transcript-key]')].filter((el) => {
+        if (!isVisibleElement(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 80 && r.height > 10;
+      });
+      for (const turnEl of visibleTKeys.slice(0, 3)) {
+        const fk = Object.keys(turnEl).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+        if (!fk) continue;
+        let f = turnEl[fk];
+        for (let d = 0; d < 35 && f; d++, f = f.return) {
+          const pr = f.memoizedProps;
+          const cand = pr && (pr.conversationId || pr.threadId);
+          if (typeof cand === 'string' && !/client-new-thread/i.test(cand)) {
+            const m = cand.match(CODEX_UUID_RE);
+            if (m) return { tid: m[1].toLowerCase(), hasVisibleTranscript: true };
+          }
+        }
+      }
+      return { tid: '', hasVisibleTranscript: visibleTKeys.length > 0 };
+    } catch {
+      return { tid: '', hasVisibleTranscript: false };
+    }
+  }
+
+  /**
    * Detects the TRUE currently visible chat inside Codex Desktop even though Codex uses
    * `app://-/index.html` with React MemoryRouter (`location.pathname` never changes!).
    * Priority:
    *   1. Real URL pathname (web/non-MemoryRouter builds)
-   *   2. Active sidebar thread attribute (`[data-app-action-sidebar-thread-active="true"]`)
-   *   3. React fiber `conversationId` inside the currently visible `<main>` (works even when sidebar is collapsed)
-   *   4. Visible `<main>` with 0 transcript turns -> honest New Empty Chat (`0%`)
+   *   2. Active sidebar thread attribute (`[data-app-action-sidebar-thread-active="true"]`),
+   *      EXCLUDING temporary `local:client-new-thread:<uuid>` client placeholders!
+   *   3. React fiber `conversationId` inside ANY visible `[data-transcript-key]` (works with multiple `<main>` elements & collapsed sidebar)
+   *   4. Visible composer with 0 transcript turns -> honest New Empty Chat (`0%`)
    */
   function detectLiveCodexRoute() {
     const pathRoute = parseLiveCodexPathname(location.pathname);
@@ -1432,40 +1470,45 @@
         || document.querySelector('[data-app-action-sidebar-thread-selected="true"]');
       if (activeRow) {
         const rawId = String(activeRow.getAttribute('data-app-action-sidebar-thread-id') || '');
-        const m = rawId.match(CODEX_UUID_RE);
-        if (m) {
-          const tid = m[1].toLowerCase();
-          return {
-            key: `thread:${tid}`,
-            threadId: tid,
-            isNewEmptyChat: false,
-            title: String(activeRow.getAttribute('data-app-action-sidebar-thread-title') || document.title || ''),
-            source: 'sidebar-dom',
-          };
+        const isTempClientId = /client-new-thread/i.test(rawId);
+        const rowTitle = String(activeRow.getAttribute('data-app-action-sidebar-thread-title') || document.title || '');
+        if (!isTempClientId) {
+          const m = rawId.match(CODEX_UUID_RE);
+          if (m) {
+            const tid = m[1].toLowerCase();
+            return {
+              key: `thread:${tid}`,
+              threadId: tid,
+              isNewEmptyChat: false,
+              title: rowTitle,
+              source: 'sidebar-dom',
+            };
+          }
+        }
+        // Sidebar row still carries a temporary `local:client-new-thread:<uuid>` placeholder:
+        // resolve the real persisted `conversationId` from the visible transcript's React fiber!
+        const fiber = extractCodexFiberThread();
+        if (fiber.tid) {
+          return { key: `thread:${fiber.tid}`, threadId: fiber.tid, isNewEmptyChat: false, title: rowTitle, source: 'react-fiber' };
+        }
+        if (fiber.hasVisibleTranscript) {
+          return { key: `title:${rowTitle}`, threadId: '', isNewEmptyChat: false, title: rowTitle, source: 'sidebar-temp-active' };
         }
       }
-      const visMain = [...document.querySelectorAll('main')].find((m) => isVisibleElement(m) && m.getBoundingClientRect().width > 200);
-      if (visMain) {
-        const turnEl = visMain.querySelector('[data-transcript-key]');
-        if (turnEl) {
-          const fk = Object.keys(turnEl).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-          if (fk) {
-            let f = turnEl[fk];
-            for (let d = 0; d < 20 && f; d++, f = f.return) {
-              const pr = f.memoizedProps;
-              const cand = pr && (pr.conversationId || pr.threadId);
-              if (typeof cand === 'string') {
-                const m = cand.match(CODEX_UUID_RE);
-                if (m) {
-                  const tid = m[1].toLowerCase();
-                  return { key: `thread:${tid}`, threadId: tid, isNewEmptyChat: false, source: 'react-fiber' };
-                }
-              }
-            }
-          }
-        } else if (visMain.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea')) {
-          return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'empty-main' };
-        }
+      const fiber = extractCodexFiberThread();
+      if (fiber.tid) {
+        return { key: `thread:${fiber.tid}`, threadId: fiber.tid, isNewEmptyChat: false, source: 'react-fiber' };
+      }
+      if (fiber.hasVisibleTranscript) {
+        return { key: `title:${document.title || ''}`, threadId: '', isNewEmptyChat: false, source: 'visible-transcript' };
+      }
+      const hasVisibleComposer = [...document.querySelectorAll('main')].some((m) => (
+        isVisibleElement(m)
+        && m.getBoundingClientRect().width > 200
+        && Boolean(m.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea'))
+      ));
+      if (hasVisibleComposer) {
+        return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'empty-main' };
       }
     } catch {}
     if (pathRoute.isNewEmptyChat) {
@@ -2058,12 +2101,14 @@
         btnQuota.className = 'cm-cq-btn hidden';
       }
 
-      btnInfo.className = 'cm-info' + (s.hasUpdate ? ' has-upd' : '');
       const hasDiagErr = s.diagOverall === 'error';
-      btnInfo.className = 'cm-info' + (hasDiagErr ? ' has-err' : (s.hasUpdate ? ' has-upd' : ''));
+      const hasTrustWarn = Boolean(s.codexTrustPending);
+      btnInfo.className = 'cm-info' + (hasDiagErr ? ' has-err' : (hasTrustWarn ? ' has-warn' : (s.hasUpdate ? ' has-upd' : '')));
       btnInfo.title = hasDiagErr
         ? (isRu ? '⚠ Обнаружен сбой — нажмите для самодиагностики' : '⚠ Issue detected — click for Self-Diagnostics')
-        : (lbl.navSettings || 'Settings & Info');
+        : (hasTrustWarn
+          ? (s.codexTrustTip || (isRu ? '🔐 Автопамять Codex ждёт 1 клик Trust — нажмите для инструкции' : '🔐 Codex auto-memory needs 1-click Trust — click for steps'))
+          : (lbl.navSettings || 'Settings & Info'));
       btnInfo.setAttribute('aria-label', btnInfo.title);
       btnInfo.setAttribute('aria-pressed', String(popoverOpen && s.view === 'settings'));
 
@@ -3122,7 +3167,7 @@
       const row = tgt.closest('[data-app-action-sidebar-thread-id], a[href*="/local/"]');
       if (row) {
         const rawId = String(row.getAttribute('data-app-action-sidebar-thread-id') || row.getAttribute('href') || '');
-        const m = rawId.match(CODEX_UUID_RE);
+        const m = /client-new-thread/i.test(rawId) ? null : rawId.match(CODEX_UUID_RE);
         const clickedKey = m ? `thread:${m[1].toLowerCase()}` : '';
         if (!clickedKey || clickedKey !== lastRouteKey) {
           beginChatSwitchLoading(false);

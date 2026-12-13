@@ -1,7 +1,7 @@
 # 🧠 CrossMem v1.12 — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.12.1-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-97%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.12.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-98%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-platform--ide-support-honest-status)
@@ -37,7 +37,8 @@
 - **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem is already bundled inside**, plus 12-language AntiGravity UI translation, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
 - **Working in OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem v1.12** below. Both tools read and write the exact same local database (`~/.crossmem/memory.db`) and share the identical 1-in-1 interface.
 
-### ✨ What's New in v1.12.1 (Self-Diagnostics, 5-IDE Parity & Codex Hooks)
+### ✨ What's New in v1.12.1 – v1.12.2 (Self-Diagnostics, Codex Route Fix & 5-IDE Parity)
+- **Codex Desktop Live Context & 1-Click Trust UX (`v1.12.2`):** Fixed `0%` context & idle Smart Compact on fresh Codex threads carrying temporary `local:client-new-thread:` sidebar IDs (reads true `conversationId` from visible transcript React fiber across multi-`<main>` layouts + backend quick-index fallback), upgraded `hooks/list` verification to strict JSON-RPC handshake + direct native `codex.exe` + 0-ms observed-execution fast-path, added a visible amber topbar indicator + 12-language Trust guidance banner when Codex hooks await approval, and auto-enables `every_turn` memory when you connect an AI provider (keeping manual `on_demand` opt-out respected).
 - **Built-In Self-Diagnostics, 1-Click Auto-Repair & Anonymized Bug Reports:** Open **Diagnostics** in any IDE topbar or WebUI to inspect 6 live subsystems (daemons, SQLite DB, IDE hooks, models, vectors, recent sanitized errors), run 1-click Auto-Repair, or send a double-redacted report (zero API keys, zero chat text, zero local paths) straight to GitHub Issues — even without a GitHub account.
 - **Unified 5-IDE Registry (`AntiGravity`, `Codex`, `Claude`, `OpenCode`, `Kiro`):** All 5 environments now share one strict parity contract (`ide_registry.js`), synchronized MCP & hook wiring (upgrading **Kiro IDE** from read-only search to full MCP + hooks), and unified persistent settings in `~/.crossmem/memory.db`.
 - **Live 4-State Codex Desktop Hook Trust Verification:** The Setup Wizard ("Automatic Memory" step) and Diagnostics now probe `codex app-server` `hooks/list` live (`not_installed` / `awaiting_trust` / `trusted_unverified` / `active_verified`) with strictly idempotent hook writes and stable command paths so updates never reset your one-time Trust approval.

@@ -1,7 +1,7 @@
 # 🧠 CrossMem v1.12 — Единый локальный мозг для всех ваших ИИ-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.12.1-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-97%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.12.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-98%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-поддержка-платформ-и-ide-честный-статус)
@@ -35,7 +35,8 @@
 - **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
 - **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.12** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
 
-### ✨ Новое в v1.12.1 (самодиагностика, паритет 5 сред и хуки Codex)
+### ✨ Новое в v1.12.1 – v1.12.2 (самодиагностика, фикс 0% в Codex и паритет 5 сред)
+- **Живой контекст Codex и понятный Trust в 1 клик (`v1.12.2`):** исправлено залипание `0%` и «Умного сжатия» в новых чатах Codex с временным клиентским ID `local:client-new-thread:` (чтение реального `conversationId` с видимых сообщений из нужного `<main>` + подстраховка доиндексацией на бэкенде), переведена проверка `hooks/list` на строгое JSON-RPC рукопожатие, прямой нативный `codex.exe` и 0-мс fast-path, добавлены янтарный индикатор в шапке и баннер-подсказка Trust на 12 языках, а при первом подключении AI-провайдера автопамять `every_turn` включается сразу.
 - **Встроенная самодиагностика, автопочинка в 1 клик и анонимные баг-репорты:** откройте **Диагностику** в шапке любой IDE или WebUI, чтобы проверить 6 подсистем (демоны, база SQLite, хуки IDE, модели, векторы, последние очищенные ошибки), запустить автопочинку в 1 клик или отправить дважды очищенный отчёт (без API-ключей, переписок и локальных путей) прямо в GitHub Issues даже без аккаунта на GitHub.
 - **Единый реестр 5 сред (`AntiGravity`, `Codex`, `Claude`, `OpenCode`, `Kiro`):** все 5 сред приведены к единому контракту паритета (`ide_registry.js`), синхронизированной настройке MCP и хуков (**Kiro IDE** обновлён до полной связки MCP + хуки + поиск) и общему хранилищу настроек в `~/.crossmem/memory.db`.
 - **Живая 4-статусная проверка доверия хуков Codex Desktop:** в Мастере настройки (шаг «Автоматическая память») и в Диагностике теперь проверяется реальный статус `hooks/list` в `codex app-server` (`не установлены` / `ждут доверия` / `доверие выдано` / `активны`), а запись хуков строго идемпотентна со стабильным путём, чтобы обновления не сбрасывали разовое подтверждение Trust.
