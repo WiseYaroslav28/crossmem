@@ -422,6 +422,7 @@ test('Codex 4-state hook verification (not_installed -> awaiting_trust -> truste
         hostSource: 'codex',
         inCoreDaemon: true,
         cfg: cfgAuto,
+        apps: { codex: { detected: true, mcpConfigured: true } },
         codexHome,
         codexHooksPath: hooksPath,
         locksDir: path.join(tmp, 'empty-locks'),

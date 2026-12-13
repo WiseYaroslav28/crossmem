@@ -401,9 +401,9 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
         warnings.push('AntiGravity PreInvocation hook missing');
       }
     }
-    if (apps.codex?.detected) {
-      if (apps.codex.mcpConfigured) connected.push('Codex');
-      else (host === 'codex' ? errors : warnings).push('Codex MCP not configured');
+    if (apps.codex?.detected || (codexVerification && host === 'codex')) {
+      if (apps.codex?.mcpConfigured) connected.push('Codex');
+      else if (apps.codex?.detected) (host === 'codex' ? errors : warnings).push('Codex MCP not configured');
       if (codexVerification) {
         if (codexVerification.state === 'not_installed' && wantInject('codex')) {
           warnings.push('Codex hooks not installed (UserPromptSubmit / PostCompact)');
@@ -502,15 +502,16 @@ export async function runSelfDiagnostics(opts = {}) {
     try { return detectAntigravityFeaturesInstalled(); } catch { return { installed: false, version: '' }; }
   })();
 
-  const apps = detectDesktopApps(rawCfg) || {};
+  const apps = opts.apps || detectDesktopApps(rawCfg) || {};
 
   // 1. Probe local daemons + live Codex hooks/list trust status in parallel (cached 20s)
+  const codexProbeNeeded = Boolean(apps.codex?.detected || opts.codexHookProbe || hostNorm === 'codex');
   const [coreProbe, agyProbe, codexVerification] = await Promise.all([
     opts.inCoreDaemon
       ? Promise.resolve({ ok: true, status: 200, elapsedMs: 0, data: { ok: true, daemon: 'crossmem-core', version: getCurrentCrossmemVersion() } })
       : probeLocalJson(`http://127.0.0.1:${corePort}/api/daemon/health`, probeTimeoutMs, fetchImpl),
     probeLocalJson(`http://127.0.0.1:${agyPort}/status`, probeTimeoutMs, fetchImpl),
-    (apps.codex?.detected && opts.skipCodexTrustProbe !== true)
+    (codexProbeNeeded && opts.skipCodexTrustProbe !== true)
       ? probeCodexHooksVerification({
           cfg: rawCfg,
           force: Boolean(opts.deep),
