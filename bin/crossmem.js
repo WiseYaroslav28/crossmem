@@ -9,6 +9,7 @@ import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, set
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
 import { discoverSourceLocations, getPaths, loadConfig, patchConfig, patchIdeProfile, resolveEffectiveConfig } from '../src/config.js';
+import { normalizeIdeId } from '../src/ide_registry.js';
 import { getDatabaseStats, openDatabase } from '../src/db.js';
 import { importFromClaudeMem, importFromMarkdownDir } from '../src/importer.js';
 import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from '../src/knowledge.js';
@@ -728,19 +729,50 @@ Usage:
     }
 
     if (cmd === 'hook') {
-      if (process.env.CROSSMEM_INTERNAL_CALL === '1') {
+      const explicitSource = normalizeIdeId(getFlag('--source', '') || (hasFlag('--claude') ? 'claude' : ''));
+      const rawEvent = getFlag('--event', 'PreInvocation');
+      const triggerFlag = String(getFlag('--trigger', '') || '').trim().toLowerCase();
+      const event = rawEvent === 'PromptSubmit'
+        ? 'UserPromptSubmit'
+        : (rawEvent === 'AgentStop' ? 'Stop' : rawEvent);
+
+      const emitHookEmpty = (host) => {
+        if (host === 'kiro') return;
         console.log('{}');
+      };
+      if (process.env.CROSSMEM_INTERNAL_CALL === '1') {
+        emitHookEmpty(explicitSource || 'agy');
         return;
       }
-      const event = getFlag('--event', 'PreInvocation');
       const rawIn = await readStdinText();
       let payload = {};
       if (rawIn.trim()) {
         try { payload = JSON.parse(rawIn); } catch {}
       }
-      const convId = String(payload.conversationId || payload.sessionUid || (hasFlag('--claude') ? payload.session_id : '') || '').trim();
-      const sessionUid = convId && !convId.includes(':') ? `${hasFlag('--claude') ? 'claude' : 'agy'}:${convId}` : convId;
-      const hookHost = sessionUid.startsWith('codex:') ? 'codex' : (sessionUid.startsWith('claude:') ? 'claude' : 'agy');
+      const payloadIdeSource = normalizeIdeId(payload.source || '');
+      const convId = String(
+        payload.conversationId
+        || payload.conversation_id
+        || payload.sessionUid
+        || payload.session_id
+        || payload.sessionId
+        || payload.thread_id
+        || payload.threadId
+        || ''
+      ).trim();
+      const convPrefixIde = convId.includes(':') ? normalizeIdeId(convId.split(':')[0]) : '';
+      const hookHost = convPrefixIde
+        || explicitSource
+        || payloadIdeSource
+        || (Boolean(payload.hook_event_name) ? 'claude' : '')
+        || 'agy';
+      const sessionUid = convId && !convId.includes(':') ? `${hookHost}:${convId}` : convId;
+      const isCompactTrigger = Boolean(
+        event === 'PostCompact'
+        || triggerFlag === 'compact'
+        || String(payload.source || '').trim().toLowerCase() === 'compact'
+        || String(payload.trigger || '').trim().toLowerCase() === 'compact'
+      );
       cfg = resolveEffectiveConfig(cfg, hookHost);
       const injectMode = String(cfg.chronicle?.injectMode || 'on_demand');
       const wsPath = (Array.isArray(payload.workspacePaths) && payload.workspacePaths[0])
@@ -824,6 +856,28 @@ Usage:
           injectSteps: [{ systemMessage: { systemMessage: msg } }],
           terminationBehavior: '',
         }));
+      };
+
+      const emitHookContext = (hookEventName, msg) => {
+        if (!msg) { emitHookEmpty(hookHost); return; }
+        if (hookHost === 'kiro') {
+          process.stdout.write(`${msg}\n`);
+          return;
+        }
+        if (hookHost === 'codex') {
+          console.log(JSON.stringify({
+            hookSpecificOutput: { hookEventName, additionalContext: msg },
+          }));
+          return;
+        }
+        if (hookHost === 'claude' || hookHost === 'opencode' || hookEventName === 'UserPromptSubmit' || hookEventName === 'PostCompact') {
+          console.log(JSON.stringify({
+            hookSpecificOutput: { hookEventName, additionalContext: msg },
+            additionalContext: msg,
+          }));
+          return;
+        }
+        emitAgyInject(msg);
       };
 
       const computeMaterialSig = (renderedText) => {
@@ -1045,20 +1099,28 @@ Usage:
         return { waitedMs: Date.now() - t0, stillActive: isAlive() };
       };
 
-      if (event === 'SessionStart') {
-        if (injectMode === 'on_demand' || !projectKey) { console.log('{}'); return; }
+      if (event === 'SessionStart' || event === 'PostCompact') {
+        if (injectMode === 'on_demand' || !projectKey) { emitHookEmpty(hookHost); return; }
         if (sessionUid) {
           try {
             const subRow = db.prepare('SELECT is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-            if (subRow && Number(subRow.is_subagent) === 1) { console.log('{}'); return; }
+            if (subRow && Number(subRow.is_subagent) === 1) { emitHookEmpty(hookHost); return; }
           } catch {}
         }
-        const sc = buildChronicleShowcase(db, cfg, { workspace: projectKey, sessionUid, preset: 'compact', stablePrefix: true });
+        const effectiveSessionUid = sessionUid || `${hookHost}:hook-${projectKey}`;
+        const sc = buildChronicleShowcase(db, cfg, {
+          workspace: projectKey,
+          sessionUid: effectiveSessionUid,
+          hostSource: hookHost,
+          preset: isCompactTrigger ? 'balanced' : 'compact',
+          stablePrefix: true,
+        });
         const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
         if (sc.ok && totalOpen > 0) {
           const digest = crypto.createHash('sha256').update(sc.rendered).digest('hex').slice(0, 16);
           const materialSig = computeMaterialSig(sc.rendered);
-          recordHookTelemetry('SessionStart', sc, {
+          const outEventName = event === 'PostCompact' ? 'PostCompact' : 'SessionStart';
+          recordHookTelemetry(isCompactTrigger ? `${outEventName}:compact` : outEventName, sc, {
             digest,
             materialSig,
             injectedVersions: sc.injectedVersions || {},
@@ -1067,31 +1129,24 @@ Usage:
             policySig: String(sc.policySig || ''),
             deltaMode: false,
           });
-          const isClaudeHook = hasFlag('--claude') || Boolean(payload.hook_event_name) || payload.source === 'claude' || (sessionUid && sessionUid.startsWith('claude:'));
-          if (isClaudeHook) {
-            console.log(JSON.stringify({
-              hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sc.rendered },
-              additionalContext: sc.rendered,
-            }));
-          } else {
-            emitAgyInject(sc.rendered);
-          }
+          emitHookContext(outEventName, sc.rendered);
         } else {
-          console.log('{}');
+          emitHookEmpty(hookHost);
         }
         return;
       }
 
       if (event === 'UserPromptSubmit' || event === 'PreInvocation') {
-        if (injectMode !== 'every_turn' || !projectKey) { console.log('{}'); return; }
+        const allowKiroSessionStart = hookHost === 'kiro' && injectMode === 'session_start';
+        if ((injectMode !== 'every_turn' && !allowKiroSessionStart) || !projectKey) { emitHookEmpty(hookHost); return; }
         // Skip subagent sessions so helper subagents never eat main-project memory tokens!
         if (sessionUid) {
           try {
             const subRow = db.prepare('SELECT is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-            if (subRow && Number(subRow.is_subagent) === 1) { console.log('{}'); return; }
+            if (subRow && Number(subRow.is_subagent) === 1) { emitHookEmpty(hookHost); return; }
           } catch {}
         }
-        const queryText = String(payload.lastUserInput || payload.prompt || '').trim();
+        const queryText = String(payload.lastUserInput || payload.prompt || process.env.USER_PROMPT || '').trim();
         const queryHash = queryText
           ? crypto.createHash('sha256').update(queryText).digest('hex').slice(0, 16)
           : '';
@@ -1101,6 +1156,11 @@ Usage:
         const stateKey = sessionUid || projectKey;
         const prev = hState[stateKey];
 
+        if (allowKiroSessionStart && prev && (prev.digest || prev.ts)) {
+          emitHookEmpty(hookHost);
+          return;
+        }
+
         // Avoid re-running inside multi-tool loops AND on subagent/background system wakeups
         // where no new user message arrived (even if invocationNum resets to 1!),
         // while ALWAYS firing on a genuinely new user prompt!
@@ -1108,7 +1168,7 @@ Usage:
         const isSameUserTurn = Boolean(queryHash && prev && prev.lastQueryHash === queryHash);
         const isInternalWakeup = Boolean(!queryHash && prev && (prev.lastCheckedTs || prev.ts || prev.digest));
         if (isSameUserTurn || isInternalWakeup || (invNum > 1 && !queryHash)) {
-          console.log('{}');
+          emitHookEmpty(hookHost);
           return;
         }
 
@@ -1134,7 +1194,7 @@ Usage:
         //    ONLY allow exact explicit references (exact topicId, exact filename, or exact full title)!
         let radarInfo = null;
         let qualityGateBypassedLocal = false;
-        const effectiveSessionUid = sessionUid || `agy:hook-${projectKey}`;
+        const effectiveSessionUid = sessionUid || `${hookHost}:hook-${projectKey}`;
         if (cfg.chronicle?.radarEnabled !== false && queryText) {
           const localCandidate = buildLocalPreTurnRadar(db, cfg, {
             projectKey,
@@ -1251,6 +1311,7 @@ Usage:
         const sc = buildChronicleShowcase(db, cfg, {
           workspace: projectKey,
           sessionUid: effectiveSessionUid,
+          hostSource: hookHost,
           preset: 'compact',
           stablePrefix: true,
           checkpointDiff,
@@ -1261,7 +1322,7 @@ Usage:
         const policyChanged = Boolean(sessionUid && prevPolicySig && curPolicySig && curPolicySig !== prevPolicySig);
         const isCompactionReset = Boolean(rawIsPostCompact || periodicRefreshDue || policyChanged);
         const prevHasToc = Boolean(sessionUid && prev && prev.tocMap && typeof prev.tocMap === 'object' && !Array.isArray(prev.tocMap) && Object.keys(prev.tocMap).length > 0);
-        if (!sc.ok || (totalOpen === 0 && !prevHasToc && !policyChanged)) { console.log('{}'); return; }
+        if (!sc.ok || (totalOpen === 0 && !prevHasToc && !policyChanged)) { emitHookEmpty(hookHost); return; }
         const hasBaseline = Boolean(!isCompactionReset && prevHasToc);
         if (totalOpen === 0 && !hasBaseline) {
           if (policyChanged) {
@@ -1283,7 +1344,7 @@ Usage:
               turnCounter: nextTurnCounter,
             });
           }
-          console.log('{}');
+          emitHookEmpty(hookHost);
           return;
         }
         const digest = crypto.createHash('sha256').update(sc.rendered).digest('hex').slice(0, 16);
@@ -1321,7 +1382,7 @@ Usage:
               qualityGateBypassedLocal,
               turnCounter: nextTurnCounter,
             });
-            console.log('{}');
+            emitHookEmpty(hookHost);
             return;
           }
           outRendered = delta.rendered;
@@ -1351,19 +1412,12 @@ Usage:
           turnCounter: nextTurnCounter,
         });
 
-        if (event === 'UserPromptSubmit') {
-          console.log(JSON.stringify({
-            hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: outRendered },
-            additionalContext: outRendered,
-          }));
-        } else {
-          emitAgyInject(outRendered);
-        }
+        emitHookContext(event === 'UserPromptSubmit' ? 'UserPromptSubmit' : 'PreInvocation', outRendered);
         return;
       }
 
       if (event === 'Stop' || event === 'PostInvocation') {
-        // Near-realtime non-blocking crystallization on official AntiGravity Stop hook:
+        // Near-realtime non-blocking crystallization on IDE Stop hook:
         // Fire ONLY when the agent truly finished its reply (fullyIdle !== false & NO_TOOL_CALL),
         // immediately spawning a detached background worker (0 ms UI latency!) with a per-session write lock.
         if (event === 'Stop' && cfg.chronicle?.realtimeStopHook !== false) {
@@ -1387,7 +1441,7 @@ Usage:
             try {
               const child = spawn(
                 process.execPath,
-                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--project', projectKey, '--source', hasFlag('--claude') ? 'claude' : String(payload.source || 'agy')],
+                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--project', projectKey, '--source', hookHost],
                 {
                   detached: true,
                   stdio: 'ignore',
@@ -1403,7 +1457,7 @@ Usage:
               child.unref();
             } catch {}
           }
-          console.log('{}');
+          emitHookEmpty(hookHost);
           return;
         }
         indexAllSources(db, cfg, { skipGit: true });
@@ -1411,14 +1465,14 @@ Usage:
           await runAsyncCrystallizer(db, cfg, {
             projectKey,
             sessionUid,
-            source: payload.source || 'agy',
+            source: hookHost,
             prevAssistantText: String(payload.prevAssistantText || ''),
             userText: String(payload.userText || ''),
             assistantText: String(payload.assistantText || ''),
             turnIndex: Number(payload.turnIndex || 0),
           });
         }
-        console.log('{}');
+        emitHookEmpty(hookHost);
       }
       return;
     }

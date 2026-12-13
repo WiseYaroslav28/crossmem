@@ -37,6 +37,12 @@ import {
   setChronicleMemoryPolicy,
 } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
+import {
+  buildAnonymizedBugReport,
+  runSelfDiagnostics,
+  runSelfRepair,
+  submitBugReportToWorker,
+} from './diagnostics.js';
 import { readLiveCodexActiveRoute } from './hud.js';
 import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
 import { collectConfiguredKnowledgeDirs, discoverSuggestedKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
@@ -70,15 +76,16 @@ import {
   syncVectorIndex,
   uninstallVectorRuntime,
 } from './vectors.js';
+import { IDE_APP_KEYS, IDE_CAPABILITIES } from './ide_registry.js';
 import {
-  configureAntigravityRadarHook,
-  configureClaudeCodeHooks,
   configureDesktopApps,
   detectDesktopApps,
-  getAntigravityRadarHookStatus,
-  getClaudeCodeHookStatus,
+  getAllIdeHookStatuses,
+  getIdeHookStatus,
   getLastHookInjectionState,
   isAnyCrystallizerLockActive,
+  probeCodexHooksVerification,
+  syncAllIdeHooks,
 } from './setup.js';
 import {
   applyCrossmemUpdate,
@@ -396,7 +403,9 @@ export function createCrossmemHostBridge(opts = {}) {
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
-          hookStatus: host === 'claude' ? getClaudeCodeHookStatus() : getAntigravityRadarHookStatus(),
+          hookStatus: getIdeHookStatus(host, { cfg }),
+          allHookStatuses: getAllIdeHookStatuses({ cfg }),
+          ideCapabilities: IDE_CAPABILITIES,
           lastHookInjection: getLastHookInjectionState(getPaths().locksDir, activeSession?.sessionUid || '', activeSession?.projectKey || ''),
           chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
@@ -433,7 +442,7 @@ export function createCrossmemHostBridge(opts = {}) {
           activeSession: active,
           lastHookInjection: getLastHookInjectionState(getPaths().locksDir, sessUid, pk),
           chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
-          hookStatus: host === 'claude' ? getClaudeCodeHookStatus() : getAntigravityRadarHookStatus(),
+          hookStatus: getIdeHookStatus(host, { cfg }),
         };
       }
 
@@ -699,18 +708,14 @@ export function createCrossmemHostBridge(opts = {}) {
         const saved = targetIde === 'all'
           ? patchAllIdeProfiles(scopedPatch)
           : patchIdeProfile(targetIde, scopedPatch);
-        // Only update each IDE's hooks when saving that IDE's own profile (never clobber other IDEs!)
-        if (host === 'agy' && (p.injectMode !== undefined || p.recordEnabled !== undefined)) {
+        // Sync hooks for the target IDE (or all detected IDEs when targetIde === 'all') via the central hub
+        if (p.injectMode !== undefined || p.recordEnabled !== undefined) {
           try {
-            configureAntigravityRadarHook(saved.chronicle?.injectMode || 'on_demand', {
+            syncAllIdeHooks(saved.chronicle?.injectMode || 'on_demand', {
+              cfg: saved,
+              targets: targetIde === 'all' ? 'all' : targetIde,
               recordEnabled: saved.chronicle?.recordEnabled !== false,
-            });
-          } catch {}
-        }
-        if (host === 'claude' && (p.injectMode !== undefined || p.recordEnabled !== undefined)) {
-          try {
-            configureClaudeCodeHooks(saved.chronicle?.injectMode || 'on_demand', {
-              recordEnabled: saved.chronicle?.recordEnabled !== false,
+              onlyDetected: targetIde === 'all',
             });
           } catch {}
         }
@@ -725,13 +730,11 @@ export function createCrossmemHostBridge(opts = {}) {
         const res = applyProfileToAllIdes(host, sections);
         if (res?.ok && res.appliedSections?.includes('chronicle')) {
           try {
-            configureAntigravityRadarHook(res.config?.chronicle?.injectMode || 'on_demand', {
+            syncAllIdeHooks(res.config?.chronicle?.injectMode || 'on_demand', {
+              cfg: res.config,
+              targets: 'all',
               recordEnabled: res.config?.chronicle?.recordEnabled !== false,
-            });
-          } catch {}
-          try {
-            configureClaudeCodeHooks(res.config?.chronicle?.injectMode || 'on_demand', {
-              recordEnabled: res.config?.chronicle?.recordEnabled !== false,
+              onlyDetected: true,
             });
           } catch {}
         }
@@ -844,7 +847,7 @@ export function createCrossmemHostBridge(opts = {}) {
         if (typeof p.wizardCompleted === 'boolean') uiPatch.wizardCompleted = p.wizardCompleted;
         if (Array.isArray(p.dismissedIdePrompts)) {
           uiPatch.dismissedIdePrompts = [...new Set(
-            p.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => ['antigravity', 'codex', 'claude', 'opencode'].includes(s))
+            p.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => IDE_APP_KEYS.includes(s))
           )];
         }
         const targetIdeRaw = String(p.targetIde || '').trim().toLowerCase();
@@ -1158,6 +1161,45 @@ export function createCrossmemHostBridge(opts = {}) {
           });
         }
         return { ok: false, error: 'Unsupported import source. Use "claude-mem" or "markdown-dir".' };
+      }
+
+      case 'verifyCodexHooks': {
+        return probeCodexHooksVerification({ cfg: loadConfig(), force: Boolean(p.force) });
+      }
+
+      case 'getDiagnostics': {
+        return runSelfDiagnostics({
+          db,
+          dbPath,
+          cfg,
+          hostSource: String(p.hostSource || host || 'codex'),
+          inCoreDaemon: true,
+        });
+      }
+
+      case 'repairDiagnostics': {
+        return runSelfRepair({
+          db,
+          dbPath,
+          cfg,
+          hostSource: String(p.hostSource || host || 'codex'),
+          inCoreDaemon: true,
+          reloadAgy: Boolean(p.reloadAgy || host === 'agy'),
+        });
+      }
+
+      case 'buildBugReport': {
+        const diag = (p.diagnostics && typeof p.diagnostics === 'object')
+          ? p.diagnostics
+          : await runSelfDiagnostics({ db, dbPath, cfg, hostSource: String(p.hostSource || host || 'codex'), inCoreDaemon: true });
+        return buildAnonymizedBugReport(diag, { userNote: p.userNote || '' });
+      }
+
+      case 'submitBugReport': {
+        const diag = (p.diagnostics && typeof p.diagnostics === 'object')
+          ? p.diagnostics
+          : await runSelfDiagnostics({ db, dbPath, cfg, hostSource: String(p.hostSource || host || 'codex'), inCoreDaemon: true });
+        return submitBugReportToWorker(diag, { cfg, userNote: p.userNote || '' });
       }
 
       default:
@@ -1654,6 +1696,11 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
     importMemory: (d) => callBridge('importMemory', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
+    getDiagnostics: (d) => callBridge('getDiagnostics', d || {}),
+    verifyCodexHooks: (d) => callBridge('verifyCodexHooks', d || {}),
+    repairDiagnostics: (d) => callBridge('repairDiagnostics', d || {}),
+    buildBugReport: (d) => callBridge('buildBugReport', d || {}),
+    submitBugReport: (d) => callBridge('submitBugReport', d || {}),
     openWrapped: (d) => callBridge('openWrapped', d || {}),
     openExternal: (url) => { void callBridge('openExternal', { url }).catch(() => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} }); },
   };
@@ -1826,6 +1873,11 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     importMemory: (d) => callBridge('importMemory', d),
     checkUpdate: (ch) => callBridge('checkUpdate', { channel: ch }),
     applyUpdate: (ch) => callBridge('applyUpdate', { channel: ch }),
+    getDiagnostics: (d) => callBridge('getDiagnostics', d || {}),
+    verifyCodexHooks: (d) => callBridge('verifyCodexHooks', d || {}),
+    repairDiagnostics: (d) => callBridge('repairDiagnostics', d || {}),
+    buildBugReport: (d) => callBridge('buildBugReport', d || {}),
+    submitBugReport: (d) => callBridge('submitBugReport', d || {}),
     openWrapped: (d) => callBridge('openWrapped', d || {}),
     openExternal: (url) => { void callBridge('openExternal', { url }).catch(() => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} }); },
   };

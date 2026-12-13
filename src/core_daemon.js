@@ -173,6 +173,7 @@ export function detectMcpClientKind(env = process.env) {
   if (env.CODEX_THREAD_ID || env.CODEX_HOME || env.OPENAI_CODEX || env.CODEX_SANDBOX) return 'mcp-codex';
   if (env.CLAUDE_CODE || env.CLAUDE_DESKTOP || env.ANTHROPIC_CLAUDE || env.CLAUDECODE) return 'mcp-claude';
   if (env.OPENCODE || env.OPENCODE_CLIENT || env.OPENCODE_CONFIG || env.OPENCODE_SERVER) return 'mcp-opencode';
+  if (env.KIRO_SESSION_ID || env.KIRO_IDE || env.KIRO_CLI || env.KIRO_CONFIG_DIR) return 'mcp-kiro';
   if (env.ANTIGRAVITY_VERSION || env.AGY_SESSION_ID || env.GEMINI_CLI || env.ANTIGRAVITY_IDE) return 'mcp-agy';
   return 'mcp-stdio';
 }
@@ -862,7 +863,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   }
 
   const getHostBridge = (db, dbPath, hostSource = 'codex') => {
-    const k = (hostSource === 'agy' || hostSource === 'claude' || hostSource === 'opencode') ? hostSource : 'codex';
+    const k = (hostSource === 'agy' || hostSource === 'claude' || hostSource === 'opencode' || hostSource === 'kiro') ? hostSource : 'codex';
     if (!bridgesByHost.has(k)) {
       bridgesByHost.set(k, createCrossmemHostBridge({ hostSource: k, db, dbPath, webPort: actualPort }));
     }

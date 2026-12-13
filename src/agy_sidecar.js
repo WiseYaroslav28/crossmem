@@ -37,6 +37,12 @@ import {
   setChronicleMemoryPolicy,
 } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
+import {
+  buildAnonymizedBugReport,
+  runSelfDiagnostics,
+  runSelfRepair,
+  submitBugReportToWorker,
+} from './diagnostics.js';
 import { getMediaL1, searchMedia } from './media.js';
 import { getMediaStats } from './media_indexer.js';
 import { indexAllSources } from './parsers/index.js';
@@ -396,6 +402,9 @@ export function createSidecarHandlers(opts = {}) {
 
     saveProviders(data = {}) {
       const saved = saveCustomProviderSettings({ ...(data || {}), hostIde: 'agy' });
+      if (String(data?.targetIde || '').trim().toLowerCase() === 'all') {
+        try { applyProfileToAllIdes('agy', ['chronicle']); } catch {}
+      }
       const cfg = getCfg();
       let hookStatus = null;
       if (data && (typeof data.injectMode === 'string' || typeof data.recordEnabled === 'boolean')) {
@@ -529,6 +538,43 @@ export function createSidecarHandlers(opts = {}) {
       const cfg = getCfg();
       return withDb((db) => indexAllSources(db, cfg, { force: false, skipGit: true }));
     },
+
+    async getDiagnostics(data = {}) {
+      const cfg = getCfg();
+      return withDb((db) => runSelfDiagnostics({
+        db,
+        dbPath,
+        cfg,
+        hostSource: String(data?.hostSource || 'agy'),
+      }));
+    },
+
+    async repairDiagnostics(data = {}) {
+      const cfg = getCfg();
+      return withDb((db) => runSelfRepair({
+        db,
+        dbPath,
+        cfg,
+        hostSource: String(data?.hostSource || 'agy'),
+        reloadAgy: true,
+      }));
+    },
+
+    async buildBugReport(data = {}) {
+      const cfg = getCfg();
+      const diag = (data?.diagnostics && typeof data.diagnostics === 'object')
+        ? data.diagnostics
+        : await withDb((db) => runSelfDiagnostics({ db, dbPath, cfg, hostSource: String(data?.hostSource || 'agy') }));
+      return buildAnonymizedBugReport(diag, { userNote: data?.userNote || '' });
+    },
+
+    async submitBugReport(data = {}) {
+      const cfg = getCfg();
+      const diag = (data?.diagnostics && typeof data.diagnostics === 'object')
+        ? data.diagnostics
+        : await withDb((db) => runSelfDiagnostics({ db, dbPath, cfg, hostSource: String(data?.hostSource || 'agy') }));
+      return submitBugReportToWorker(diag, { cfg, userNote: data?.userNote || '' });
+    },
   };
 }
 
@@ -572,6 +618,10 @@ async function runAsSidecar() {
   app.api('/api/keys', (d) => h.manageKeys(d), 'POST');
   app.api('/api/setup', (d) => h.setupIde(d), 'POST');
   app.api('/api/reindex', () => h.reindex(), 'POST');
+  app.api('/api/diagnostics', (d) => h.getDiagnostics(d), 'GET');
+  app.api('/api/diagnostics/repair', (d) => h.repairDiagnostics(d), 'POST');
+  app.api('/api/diagnostics/report-bundle', (d) => h.buildBugReport(d), 'POST');
+  app.api('/api/diagnostics/submit', (d) => h.submitBugReport(d), 'POST');
 
   await app.run();
 }

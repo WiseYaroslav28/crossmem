@@ -27,6 +27,7 @@ import {
 import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
 import {
   applyProfileToAllIdes,
+  discoverSourceLocations,
   getPaths,
   loadConfig,
   loadProvidersSafe,
@@ -82,15 +83,18 @@ import {
   maybeAutoUpdateInBackground,
   readSessionContextUsage,
 } from './updater.js';
+import { IDE_CAPABILITIES, IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import {
-  configureAntigravityRadarHook,
   configureDesktopApps,
   detectAntigravityFeaturesInstalled,
   detectDesktopApps,
-  getAntigravityRadarHookStatus,
+  getAllIdeHookStatuses,
   getAntigravitySidecarPluginDir,
+  getIdeHookStatus,
   getLastHookContextSnapshot,
   getLastHookInjectionState,
+  probeCodexHooksVerification,
+  syncAllIdeHooks,
   syncBundledCrossmemSkills,
 } from './setup.js';
 
@@ -570,17 +574,27 @@ export function createCrossmemServer(opts = {}) {
     try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
   };
 
+  let cachedCliToolsVal = null;
+  let cachedCliToolsTs = 0;
+  const getCachedCliToolsMcp = (force = false) => {
+    if (!force && cachedCliToolsVal && (Date.now() - cachedCliToolsTs) < 60_000) return cachedCliToolsVal;
+    cachedCliToolsVal = detectInstalledClis({ fetchModels: false });
+    cachedCliToolsTs = Date.now();
+    return cachedCliToolsVal;
+  };
+
   const detectMcpHostSource = (explicit = '') => {
-    const clean = String(explicit || '').trim().toLowerCase();
-    if (clean === 'agy' || clean === 'codex' || clean === 'claude') return clean;
-    if (opts.hostSource === 'agy' || opts.hostSource === 'codex' || opts.hostSource === 'claude') {
-      return opts.hostSource;
-    }
+    const clean = normalizeIdeId(explicit);
+    if (clean) return clean;
+    const optHost = normalizeIdeId(opts.hostSource || '');
+    if (optHost) return optHost;
     try {
       const cv = server?.server?.getClientVersion?.();
       const cname = String(cv?.name || '').toLowerCase();
       if (/codex|openai|chatgpt/.test(cname)) return 'codex';
       if (/claude|anthropic/.test(cname)) return 'claude';
+      if (/opencode|open-code/.test(cname)) return 'opencode';
+      if (/\bkiro\b|kiro[-_\s]/i.test(cname)) return 'kiro';
       if (/antigravity|\bagy\b/.test(cname)) return 'agy';
     } catch {}
     // ONLY session/runtime-scoped env vars (NEVER global CODEX_HOME / AGY_HOME config paths!)
@@ -589,6 +603,12 @@ export function createCrossmemServer(opts = {}) {
     }
     if (process.env.CLAUDE_CODE || process.env.CLAUDE_PROJECT_DIR || process.env.CLAUDE_CODE_SSE_PORT) {
       return 'claude';
+    }
+    if (process.env.OPENCODE || process.env.OPENCODE_CLIENT || process.env.OPENCODE_SERVER) {
+      return 'opencode';
+    }
+    if (process.env.KIRO_SESSION_ID || process.env.KIRO_IDE || process.env.KIRO_CLI) {
+      return 'kiro';
     }
     if (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_CSRF_TOKEN) {
       return 'agy';
@@ -599,8 +619,8 @@ export function createCrossmemServer(opts = {}) {
   };
 
   const readRecentSessions = (limit = 40, preferredSource = '') => {
-    const src = String(preferredSource || '').trim().toLowerCase();
-    if (src === 'agy' || src === 'codex' || src === 'claude') {
+    const src = normalizeIdeId(preferredSource);
+    if (src && IDE_IDS.includes(src)) {
       return db.prepare(`
         SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
                s.turn_count, s.last_activity_at
@@ -794,7 +814,10 @@ export function createCrossmemServer(opts = {}) {
       workspace: extra.initialWorkspace || '',
       cwd: extra.initialCwd || '',
     });
-    const desktopApps = detectDesktopApps(cfg);
+    const locs = discoverSourceLocations(cfg);
+    const desktopApps = detectDesktopApps(cfg, { locations: locs });
+    const allHookStatuses = getAllIdeHookStatuses({ cfg, locations: locs });
+    const hostKeyForHooks = normalizeIdeId(hostSource || activeSession?.source || 'agy') || 'agy';
     const uiPrefs = ensureUiFirstSeen(cfg);
     maybeAutoUpdateInBackground(cfg);
     const liveVersion = getCurrentCrossmemVersion();
@@ -813,12 +836,14 @@ export function createCrossmemServer(opts = {}) {
       uiPrefs,
       provider: getProviderStatus(cfg),
       usage: getGeminiUsageReport(cfg),
-      cliTools: detectInstalledClis({ fetchModels: false }),
+      cliTools: getCachedCliToolsMcp(false),
       hotPool: getHotCliPoolStatus(),
       defaultCliModels: DEFAULT_CLI_MODELS,
       curatedCliModels: CURATED_CLI_MODELS,
-      hookStatus: getAntigravityRadarHookStatus(),
-      lastHookInjection: (activeSession && activeSession.source === 'agy')
+      hookStatus: allHookStatuses[hostKeyForHooks] || allHookStatuses.agy,
+      allHookStatuses,
+      ideCapabilities: IDE_CAPABILITIES,
+      lastHookInjection: activeSession
         ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey)
         : null,
       activeSession,
@@ -1071,7 +1096,7 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem App State',
       description: 'Internal MCP App state/query reader (app-only visibility).',
       inputSchema: {
-        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1']),
+        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1', 'verify_codex_hooks']),
         projectKey: z.string().optional(),
         query: z.string().optional(),
         source: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']).optional(),
@@ -1079,7 +1104,8 @@ export function createCrossmemServer(opts = {}) {
         scope: z.enum(['all', 'project', 'current']).optional(),
         role: z.enum(['all', 'user', 'assistant', 'checkpoint', 'error']).optional(),
         includeSubagents: z.boolean().optional(),
-        hostSource: z.enum(['agy', 'codex', 'claude', 'opencode']).optional(),
+        hostSource: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro']).optional(),
+        force: z.boolean().optional(),
         sessionUid: z.string().optional(),
         turnFrom: z.number().int().min(0).optional(),
         turnTo: z.number().int().min(0).optional(),
@@ -1092,6 +1118,10 @@ export function createCrossmemServer(opts = {}) {
     async (args) => {
       const host = detectMcpHostSource(args.hostSource || '');
       const cfg = getCfg(host);
+      if (args.action === 'verify_codex_hooks') {
+        const ver = await probeCodexHooksVerification({ cfg: loadConfig(), force: Boolean(args.force) });
+        return asAppResult(ver);
+      }
       if (args.action === 'overview') {
         return asAppResult(buildOverviewPayload(cfg, {
           hostSource: host,
@@ -1112,7 +1142,7 @@ export function createCrossmemServer(opts = {}) {
           hostSource: hostSrc,
           cfg,
         });
-        const lastHookInjection = (sessUid && hostSrc === 'agy')
+        const lastHookInjection = sessUid
           ? getLastHookInjectionState(getPaths().locksDir, sessUid, data.filterProjectKey || pk)
           : null;
         return asAppResult({
@@ -1120,7 +1150,7 @@ export function createCrossmemServer(opts = {}) {
           hostSource: hostSrc,
           activeSession: active,
           lastHookInjection,
-          hookStatus: getAntigravityRadarHookStatus(),
+          hookStatus: getIdeHookStatus(hostSrc, { cfg }),
         });
       }
       if (args.action === 'context_preview') {
@@ -1158,7 +1188,7 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'cli_status') {
         return asAppResult({
           ok: true,
-          cliTools: detectInstalledClis({ fetchModels: false }),
+          cliTools: getCachedCliToolsMcp(false),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
@@ -1306,7 +1336,7 @@ export function createCrossmemServer(opts = {}) {
         linkAction: z.enum(['link', 'unlink']).optional(),
         projectKeyA: z.string().optional(),
         projectKeyB: z.string().optional(),
-        setupTarget: z.enum(['antigravity', 'codex', 'claude', 'opencode']).optional(),
+        setupTarget: z.enum(['antigravity', 'codex', 'claude', 'opencode', 'kiro']).optional(),
       },
       _meta: { ui: { visibility: ['app'] } },
     },
@@ -1319,10 +1349,14 @@ export function createCrossmemServer(opts = {}) {
         const res = applyProfileToAllIdes(srcIde, sections);
         if (res?.ok && res.appliedSections?.includes('chronicle')) {
           try {
-            const agyEff = resolveEffectiveConfig(res.config, 'agy');
-            configureAntigravityRadarHook(
-              String(agyEff?.chronicle?.injectMode || 'on_demand'),
-              { recordEnabled: agyEff?.chronicle?.recordEnabled !== false }
+            syncAllIdeHooks(
+              String(res.config?.chronicle?.injectMode || 'on_demand'),
+              {
+                cfg: res.config,
+                targets: 'all',
+                recordEnabled: res.config?.chronicle?.recordEnabled !== false,
+                onlyDetected: true,
+              }
             );
           } catch {}
         }
@@ -1422,11 +1456,16 @@ export function createCrossmemServer(opts = {}) {
         };
         const savedRaw = host ? patchIdeProfile(host, fullPatch) : patchConfig(fullPatch);
         const saved = host ? resolveEffectiveConfig(savedRaw, host) : savedRaw;
-        if ((!host || host === 'agy') && (typeof args.injectMode === 'string' || typeof args.recordEnabled === 'boolean')) {
+        if (typeof args.injectMode === 'string' || typeof args.recordEnabled === 'boolean') {
           try {
-            configureAntigravityRadarHook(
+            syncAllIdeHooks(
               String(saved?.chronicle?.injectMode || 'on_demand'),
-              { recordEnabled: saved?.chronicle?.recordEnabled !== false }
+              {
+                cfg: saved,
+                targets: host || 'all',
+                recordEnabled: saved?.chronicle?.recordEnabled !== false,
+                onlyDetected: !host,
+              }
             );
           } catch {}
         }
@@ -1458,7 +1497,7 @@ export function createCrossmemServer(opts = {}) {
           config: latest,
           provider: getProviderStatus(latest),
           customProvider: getCustomProviderSettings(latest),
-          hookStatus: getAntigravityRadarHookStatus(),
+          hookStatus: getIdeHookStatus(host || 'agy', { cfg: latest }),
         });
       }
       if (args.action === 'save_connection') {

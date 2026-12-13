@@ -1,8 +1,10 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverSourceLocations, loadConfig, patchConfig, resolveEffectiveConfig } from './config.js';
+import { discoverSourceLocations, getCrossmemHome, getPaths, loadConfig, patchConfig, resolveEffectiveConfig } from './config.js';
+import { IDE_APP_KEYS, IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import { patchOpenCodeDesktopAsar, unpatchOpenCodeDesktopAsar } from './asar_patcher.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
@@ -12,6 +14,23 @@ const BUNDLED_SKILL_PATH = path.join(BUNDLED_SKILL_DIR, 'SKILL.md');
 const BUNDLED_REFS_DIR = path.join(BUNDLED_SKILL_DIR, 'references');
 const BUNDLED_PROMPT_PATH = path.join(BUNDLED_SKILL_DIR, 'prompts', 'crossmem.md');
 const BUNDLED_EXTRA_PROMPTS = Object.freeze(['crossmem-setup.md', 'crossmem-chat.md']);
+
+/**
+ * Resolves a stable, update-invariant path to `bin/crossmem.js` so IDE hook definitions
+ * (especially Codex `$CODEX_HOME/hooks.json` trust hashes) remain byte-identical across
+ * CrossMem updates and never force users to re-approve hook trust unnecessarily.
+ */
+export function resolveStableCrossmemBinPath(explicitBin = '') {
+  if (explicitBin) return path.resolve(explicitBin);
+  const localBin = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+  const canonicalInstalled = path.join(getCrossmemHome(), 'app', 'bin', 'crossmem.js');
+  const normLocal = localBin.replace(/\\/g, '/').toLowerCase();
+  const isEphemeralCache = /\/_npx\/|\/\.npm\/|\/npm-cache\/|\/\.cache\/|\/temp\/|\/tmp\//.test(normLocal);
+  if (isEphemeralCache && fs.existsSync(canonicalInstalled)) {
+    return path.resolve(canonicalInstalled);
+  }
+  return localBin;
+}
 
 function syncSlashPrompts(destDir, dryRun = false) {
   const main = syncExactFile(BUNDLED_PROMPT_PATH, path.join(destDir, 'crossmem.md'), dryRun);
@@ -122,6 +141,10 @@ export function syncBundledCrossmemSkills(opts = {}) {
     const sk = syncSkillFile(path.join(opencodeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
     const cmd = syncSlashPrompts(path.join(opencodeDir, 'command'), dryRun);
     out.synced.opencode = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
+  }
+  const kiroHome = opts.kiroConfigDir || loc.kiro?.home;
+  if (kiroHome && (opts.forceAll || loc.kiro?.exists || fs.existsSync(kiroHome))) {
+    out.synced.kiro = syncSkillFile(path.join(kiroHome, 'skills', 'crossmem', 'SKILL.md'), dryRun);
   }
   return out;
 }
@@ -470,9 +493,7 @@ export function configureOpencodePluginHook(mode = 'on_demand', opts = {}) {
   const pluginPath = opts.pluginPath
     || discoverSourceLocations(loadConfig()).opencode?.pluginFile
     || path.join(os.homedir(), '.config', 'opencode', 'plugin', 'crossmem.js');
-  const binScript = opts.binScript
-    ? path.resolve(opts.binScript)
-    : path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+  const binScript = resolveStableCrossmemBinPath(opts.binScript);
   const nodeExe = process.execPath;
   const dryRun = Boolean(opts.dryRun);
 
@@ -586,14 +607,17 @@ export default CrossMemPlugin;
   if (dryRun) {
     return { ok: true, dryRun: true, pluginPath, mode: cleanMode, enabled: true, hasStop: recordEnabled };
   }
+  if (fs.existsSync(pluginPath) && fs.readFileSync(pluginPath, 'utf8') === pluginSrc) {
+    return { ok: true, changed: false, pluginPath, backupPath: '', mode: cleanMode, enabled: true, hasStop: recordEnabled };
+  }
   fs.mkdirSync(path.dirname(pluginPath), { recursive: true });
   const backupPath = fs.existsSync(pluginPath) ? backupFile(pluginPath) : '';
   fs.writeFileSync(pluginPath, pluginSrc, 'utf8');
-  return { ok: true, pluginPath, backupPath, mode: cleanMode, enabled: true, hasStop: recordEnabled };
+  return { ok: true, changed: true, pluginPath, backupPath, mode: cleanMode, enabled: true, hasStop: recordEnabled };
 }
 
-export function detectDesktopApps(cfg = loadConfig()) {
-  const loc = discoverSourceLocations(cfg);
+export function detectDesktopApps(cfg = loadConfig(), opts = {}) {
+  const loc = opts.locations || discoverSourceLocations(cfg);
   const agyFeatures = detectAntigravityFeaturesInstalled(cfg);
   const sidecarDir = getAntigravitySidecarPluginDir();
   const sidecarInstalled = fs.existsSync(path.join(sidecarDir, 'plugin.json'));
@@ -615,6 +639,8 @@ export function detectDesktopApps(cfg = loadConfig()) {
       detected: loc.codex.exists || fs.existsSync(loc.codex.home),
       configToml: loc.codex.configToml,
       mcpConfigured: hasTomlSection(loc.codex.configToml, 'mcp_servers.crossmem'),
+      hooksJson: loc.codex.hooksJson,
+      hooks: getCodexHookStatus(loc.codex.hooksJson),
       historyDir: loc.codex.sessionsDir,
       historyAvailable: loc.codex.exists,
     },
@@ -644,6 +670,17 @@ export function detectDesktopApps(cfg = loadConfig()) {
       dbExists: Boolean(loc.opencode?.dbExists),
       historyAvailable: Boolean(loc.opencode?.dbExists),
     },
+    kiro: {
+      beta: true,
+      detected: Boolean(loc.kiro?.exists),
+      home: loc.kiro?.home || '',
+      mcpConfig: loc.kiro?.mcpConfig || '',
+      mcpConfigured: hasJsonKey(loc.kiro?.mcpConfig, 'crossmem'),
+      hookFile: loc.kiro?.hookFile || '',
+      hooks: getKiroHookStatus(loc.kiro?.hookFile),
+      historyDir: loc.kiro?.sessionsDir || '',
+      historyAvailable: Boolean(loc.kiro?.sessionsExist),
+    },
   };
 }
 
@@ -671,7 +708,7 @@ function hasTomlSection(filePath, section) {
 export function configureDesktopApps(opts = {}) {
   const cfg = loadConfig();
   const loc = discoverSourceLocations(cfg);
-  const targets = new Set((opts.targets && opts.targets.length ? opts.targets : ['antigravity', 'codex', 'claude', 'opencode']).map((t) => t.toLowerCase()));
+  const targets = new Set((opts.targets && opts.targets.length ? opts.targets : IDE_APP_KEYS).map((t) => t.toLowerCase()));
   const dryRun = Boolean(opts.dryRun);
   const binScript = opts.binScript ? path.resolve(opts.binScript) : '';
   const command = opts.useNpx ? 'npx' : process.execPath;
@@ -704,6 +741,15 @@ export function configureDesktopApps(opts = {}) {
     results.codex = patchCodexToml(loc.codex.configToml, command, args, dryRun);
     if (installSkills) {
       results.codex.skill = syncCodexSkillBundle(loc.codex.home, dryRun);
+    }
+    if (opts.hooks !== false) {
+      const codexEff = resolveEffectiveConfig(cfg, 'codex');
+      results.codex.hooks = configureCodexHooks(codexEff.chronicle?.injectMode || 'on_demand', {
+        recordEnabled: codexEff.chronicle?.recordEnabled !== false,
+        dryRun,
+        binScript,
+        hooksPath: loc.codex.hooksJson,
+      });
     }
   }
   if (targets.has('claude')) {
@@ -776,8 +822,30 @@ export function configureDesktopApps(opts = {}) {
       results.opencode = ocRes;
     }
   }
+  if (targets.has('kiro')) {
+    const explicitKiro = Boolean(opts.forceKiro || (opts.targets && opts.targets.map((t) => String(t).toLowerCase()).includes('kiro')));
+    const hasKiro = Boolean(loc.kiro?.exists || explicitKiro);
+    if (hasKiro && loc.kiro?.mcpConfig) {
+      const kiroRes = patchJsonMcpConfig(loc.kiro.mcpConfig, { command, args }, dryRun);
+      kiroRes.beta = true;
+      if (installSkills && loc.kiro.skillsDir) {
+        kiroRes.skill = syncSkillFile(path.join(loc.kiro.skillsDir, 'crossmem', 'SKILL.md'), dryRun);
+      }
+      if (opts.hooks !== false) {
+        const kiroEff = resolveEffectiveConfig(cfg, 'kiro');
+        kiroRes.hooks = configureKiroHooks(kiroEff.chronicle?.injectMode || 'on_demand', {
+          recordEnabled: kiroEff.chronicle?.recordEnabled !== false,
+          dryRun,
+          binScript,
+          hookFile: loc.kiro.hookFile,
+          createIfMissing: explicitKiro,
+        });
+      }
+      results.kiro = kiroRes;
+    }
+  }
   const kiroCfg = loadConfig();
-  if (!dryRun && loc.kiro?.exists && Array.isArray(kiroCfg.enabledSources) && !kiroCfg.enabledSources.includes('kiro')) {
+  if (!dryRun && (loc.kiro?.exists || results.kiro) && Array.isArray(kiroCfg.enabledSources) && !kiroCfg.enabledSources.includes('kiro')) {
     try { patchConfig({ enabledSources: [...kiroCfg.enabledSources, 'kiro'] }); } catch {}
   }
   return {
@@ -822,9 +890,7 @@ export function getAntigravityRadarHookStatus(customHooksPath = '') {
 export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
   const cleanMode = ['on_demand', 'session_start', 'every_turn'].includes(mode) ? mode : 'on_demand';
   const hooksPath = opts.hooksPath || path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
-  const binScript = opts.binScript
-    ? path.resolve(opts.binScript)
-    : path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+  const binScript = resolveStableCrossmemBinPath(opts.binScript);
   const nodeExe = process.execPath;
   const quoteCmd = (eventName) => `"${nodeExe}" --no-warnings "${binScript}" hook --event ${eventName}`;
 
@@ -838,13 +904,6 @@ export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
     }
   } else {
     fs.mkdirSync(path.dirname(hooksPath), { recursive: true });
-  }
-
-  let backupPath = '';
-  if (fs.existsSync(hooksPath) && opts.backup !== false) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    backupPath = `${hooksPath}.crossmem-bak-${stamp}`;
-    try { fs.copyFileSync(hooksPath, backupPath); } catch { backupPath = ''; }
   }
 
   const keepStopOnly = cleanMode === 'on_demand' && opts.recordEnabled === true;
@@ -874,11 +933,33 @@ export function configureAntigravityRadarHook(mode = 'on_demand', opts = {}) {
     };
   }
 
+  const nextContent = JSON.stringify(root, null, 2) + '\n';
+  if (fs.existsSync(hooksPath) && fs.readFileSync(hooksPath, 'utf8') === nextContent) {
+    return {
+      ok: true,
+      changed: false,
+      mode: cleanMode,
+      hooksPath,
+      backupPath: '',
+      enabled: cleanMode !== 'on_demand' || keepStopOnly,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+    };
+  }
+
+  let backupPath = '';
+  if (fs.existsSync(hooksPath) && opts.backup !== false) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    backupPath = `${hooksPath}.crossmem-bak-${stamp}`;
+    try { fs.copyFileSync(hooksPath, backupPath); } catch { backupPath = ''; }
+  }
+
   const tmpPath = `${hooksPath}.tmp-${process.pid}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(root, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(tmpPath, nextContent, 'utf8');
   fs.renameSync(tmpPath, hooksPath);
   return {
     ok: true,
+    changed: true,
     mode: cleanMode,
     hooksPath,
     backupPath,
@@ -897,32 +978,679 @@ function isCrossmemClaudeHookEntry(entry) {
 }
 
 /**
+ * Returns status of CrossMem lifecycle hooks inside Codex's `$CODEX_HOME/hooks.json`.
+ * Note: Codex Desktop/CLI marks newly written user hooks as `untrusted` until the user
+ * approves them once in Codex (Settings -> Hooks or `/hooks`). CrossMem NEVER bypasses that gate.
+ */
+export function getCodexHookStatus(customHooksPath = '') {
+  const hooksPath = customHooksPath
+    || discoverSourceLocations(loadConfig()).codex?.hooksJson
+    || path.join((process.env.CODEX_HOME || '').trim() || path.join(os.homedir(), '.codex'), 'hooks.json');
+  if (!fs.existsSync(hooksPath)) {
+    return {
+      ok: true,
+      hooksPath,
+      exists: false,
+      installed: false,
+      enabled: false,
+      injectEnabled: false,
+      mode: 'on_demand',
+      hasStop: false,
+      hasPostCompact: false,
+      requiresTrustApproval: true,
+    };
+  }
+  try {
+    const obj = JSON.parse(fs.readFileSync(hooksPath, 'utf8') || '{}');
+    const hooks = obj && typeof obj.hooks === 'object' ? obj.hooks : {};
+    const hasPrompt = Array.isArray(hooks.UserPromptSubmit) && hooks.UserPromptSubmit.some(isCrossmemClaudeHookEntry);
+    const hasStart = Array.isArray(hooks.SessionStart) && hooks.SessionStart.some(isCrossmemClaudeHookEntry);
+    const hasPostCompact = Array.isArray(hooks.PostCompact) && hooks.PostCompact.some(isCrossmemClaudeHookEntry);
+    const hasStop = Array.isArray(hooks.Stop) && hooks.Stop.some(isCrossmemClaudeHookEntry);
+    const installed = Boolean(hasPrompt || hasStart || hasPostCompact || hasStop);
+    const injectEnabled = Boolean(hasPrompt || hasStart || hasPostCompact);
+    const mode = hasPrompt ? 'every_turn' : (hasStart ? 'session_start' : 'on_demand');
+    return {
+      ok: true,
+      hooksPath,
+      exists: true,
+      installed,
+      enabled: installed,
+      injectEnabled,
+      mode,
+      hasStop,
+      hasPostCompact,
+      requiresTrustApproval: true,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      hooksPath,
+      exists: true,
+      installed: false,
+      enabled: false,
+      injectEnabled: false,
+      mode: 'on_demand',
+      hasStop: false,
+      hasPostCompact: false,
+      requiresTrustApproval: true,
+      error: err?.message || String(err),
+    };
+  }
+}
+
+/**
+ * Installs, updates, or cleanly removes CrossMem lifecycle hooks inside Codex's `$CODEX_HOME/hooks.json`
+ * (`SessionStart`, `UserPromptSubmit`, `PostCompact`, `Stop`) while strictly preserving all other user hooks.
+ */
+export function configureCodexHooks(mode = 'on_demand', opts = {}) {
+  const cleanMode = ['on_demand', 'session_start', 'every_turn'].includes(mode) ? mode : 'on_demand';
+  const hooksPath = opts.hooksPath
+    || discoverSourceLocations(loadConfig()).codex?.hooksJson
+    || path.join((process.env.CODEX_HOME || '').trim() || path.join(os.homedir(), '.codex'), 'hooks.json');
+  const dir = path.dirname(hooksPath);
+  if (!opts.createIfMissing && !fs.existsSync(dir)) {
+    return { ok: true, skipped: true, reason: 'codex-dir-not-found', hooksPath, mode: cleanMode, requiresTrustApproval: true };
+  }
+
+  const binScript = resolveStableCrossmemBinPath(opts.binScript);
+  const nodeExe = process.execPath;
+  const makeEntry = (eventName) => ({
+    hooks: [{
+      type: 'command',
+      command: `"${nodeExe}" --no-warnings "${binScript}" hook --event ${eventName} --source codex`,
+      timeout: 5,
+    }],
+  });
+
+  let root = {};
+  if (fs.existsSync(hooksPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(hooksPath, 'utf8') || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) root = parsed;
+    } catch {
+      return { ok: false, hooksPath, error: 'Existing Codex hooks.json contains invalid JSON; refusing to overwrite.' };
+    }
+  }
+
+  const hooks = (root.hooks && typeof root.hooks === 'object' && !Array.isArray(root.hooks))
+    ? { ...root.hooks }
+    : {};
+  const stripOurs = (arr) => (Array.isArray(arr) ? arr.filter((e) => !isCrossmemClaudeHookEntry(e)) : []);
+
+  const nextStart = stripOurs(hooks.SessionStart);
+  const nextPrompt = stripOurs(hooks.UserPromptSubmit);
+  const nextPostCompact = stripOurs(hooks.PostCompact);
+  const nextStop = stripOurs(hooks.Stop);
+
+  const keepStopOnly = cleanMode === 'on_demand' && opts.recordEnabled === true;
+  if (cleanMode === 'every_turn') {
+    nextStart.push(makeEntry('SessionStart'));
+    nextPrompt.push(makeEntry('UserPromptSubmit'));
+    nextPostCompact.push(makeEntry('PostCompact'));
+    nextStop.push(makeEntry('Stop'));
+  } else if (cleanMode === 'session_start') {
+    nextStart.push(makeEntry('SessionStart'));
+    nextPostCompact.push(makeEntry('PostCompact'));
+    nextStop.push(makeEntry('Stop'));
+  } else if (keepStopOnly) {
+    nextStop.push(makeEntry('Stop'));
+  }
+
+  if (nextStart.length) hooks.SessionStart = nextStart; else delete hooks.SessionStart;
+  if (nextPrompt.length) hooks.UserPromptSubmit = nextPrompt; else delete hooks.UserPromptSubmit;
+  if (nextPostCompact.length) hooks.PostCompact = nextPostCompact; else delete hooks.PostCompact;
+  if (nextStop.length) hooks.Stop = nextStop; else delete hooks.Stop;
+
+  if (Object.keys(hooks).length) root.hooks = hooks;
+  else delete root.hooks;
+
+  const hasPostCompact = cleanMode === 'every_turn' || cleanMode === 'session_start';
+  if (opts.dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      mode: cleanMode,
+      hooksPath,
+      enabled: cleanMode !== 'on_demand' || keepStopOnly,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+      hasPostCompact,
+      requiresTrustApproval: true,
+    };
+  }
+
+  const nextCodexContent = JSON.stringify(root, null, 2) + '\n';
+  if (fs.existsSync(hooksPath) && fs.readFileSync(hooksPath, 'utf8') === nextCodexContent) {
+    return {
+      ok: true,
+      changed: false,
+      mode: cleanMode,
+      hooksPath,
+      backupPath: '',
+      enabled: cleanMode !== 'on_demand' || keepStopOnly,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+      hasPostCompact,
+      requiresTrustApproval: true,
+    };
+  }
+
+  fs.mkdirSync(dir, { recursive: true });
+  let backupPath = '';
+  if (fs.existsSync(hooksPath) && opts.backup !== false) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    backupPath = `${hooksPath}.crossmem-bak-${stamp}`;
+    try { fs.copyFileSync(hooksPath, backupPath); } catch { backupPath = ''; }
+  }
+  const tmpPath = `${hooksPath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpPath, nextCodexContent, 'utf8');
+  fs.renameSync(tmpPath, hooksPath);
+  return {
+    ok: true,
+    changed: true,
+    mode: cleanMode,
+    hooksPath,
+    backupPath,
+    enabled: cleanMode !== 'on_demand' || keepStopOnly,
+    injectEnabled: cleanMode !== 'on_demand',
+    hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+    hasPostCompact,
+    requiresTrustApproval: true,
+  };
+}
+
+let _codexHookProbeCache = null; // { key, ts, data }
+const CODEX_HOOK_PROBE_TTL_MS = 20_000;
+
+export function clearCodexHooksProbeCache() {
+  _codexHookProbeCache = null;
+}
+
+/**
+ * Resolves the local `codex` CLI binary (Windows MSIX Desktop embedded `codex.exe`,
+ * macOS `Codex.app/Contents/Resources/codex`, npm `@openai/codex`, or PATH) without spawning PowerShell.
+ */
+export function resolveCodexCliExecutable(customBin = '') {
+  if (customBin && fs.existsSync(customBin)) {
+    return { bin: customBin, prefixArgs: [], found: true };
+  }
+  const home = os.homedir();
+  // 1. Check cached Codex Desktop discovery metadata (`~/.crossmem/locks/codex-app.json`)
+  try {
+    const cacheFile = path.join(getPaths().locksDir, 'codex-app.json');
+    if (fs.existsSync(cacheFile)) {
+      const info = JSON.parse(fs.readFileSync(cacheFile, 'utf8') || '{}');
+      if (info?.installLocation) {
+        const msixCodex = path.join(info.installLocation, 'app', 'resources', 'codex.exe');
+        if (fs.existsSync(msixCodex)) return { bin: msixCodex, prefixArgs: [], found: true };
+      }
+      if (info?.appPath && process.platform === 'darwin') {
+        const macCodex = path.join(info.appPath, 'Contents', 'Resources', 'codex');
+        if (fs.existsSync(macCodex)) return { bin: macCodex, prefixArgs: [], found: true };
+      }
+    }
+  } catch {}
+
+  if (process.platform === 'win32') {
+    const appDataDirs = [...new Set([process.env.APPDATA, path.join(home, 'AppData', 'Roaming')].filter(Boolean))];
+    for (const ad of appDataDirs) {
+      const jsPath = path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+      if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true };
+      const cmdPath = path.join(ad, 'npm', 'codex.cmd');
+      if (fs.existsSync(cmdPath)) return { bin: cmdPath, prefixArgs: [], found: true };
+    }
+    const localAppDirs = [...new Set([process.env.LOCALAPPDATA, path.join(home, 'AppData', 'Local')].filter(Boolean))];
+    for (const la of localAppDirs) {
+      for (const p of [
+        path.join(la, 'Programs', 'Codex', 'resources', 'app.asar.unpacked', 'codex.exe'),
+        path.join(la, 'Programs', 'Codex', 'codex.exe'),
+      ]) {
+        if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
+      }
+    }
+    // Best-effort scan of WindowsApps for OpenAI.Codex_* (silently skipped if EPERM)
+    try {
+      const winApps = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'WindowsApps');
+      if (fs.existsSync(winApps)) {
+        const entries = fs.readdirSync(winApps)
+          .filter((n) => n.startsWith('OpenAI.Codex_'))
+          .sort()
+          .reverse();
+        for (const name of entries) {
+          const cand = path.join(winApps, name, 'app', 'resources', 'codex.exe');
+          if (fs.existsSync(cand)) return { bin: cand, prefixArgs: [], found: true };
+        }
+      }
+    } catch {}
+  } else if (process.platform === 'darwin') {
+    for (const p of [
+      '/Applications/Codex.app/Contents/Resources/codex',
+      path.join(home, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex'),
+      '/opt/homebrew/bin/codex',
+      '/usr/local/bin/codex',
+    ]) {
+      if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
+    }
+  }
+
+  // PATH scan
+  const pathEnv = String(process.env.PATH || '');
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const exts = process.platform === 'win32' ? ['.exe', '.EXE', '.cmd', '.CMD'] : [''];
+  for (const dir of pathEnv.split(sep).filter(Boolean)) {
+    for (const ext of exts) {
+      const full = path.join(dir, `codex${ext}`);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          return { bin: full, prefixArgs: [], found: true };
+        }
+      } catch {}
+    }
+  }
+  return { bin: '', prefixArgs: [], found: false };
+}
+
+/**
+ * Checks `locks/hook-radar-state.json` for the latest verified hook execution recorded from a `codex:*` session.
+ */
+export function readLatestCodexHookExecution(locksDir = '') {
+  try {
+    const dir = locksDir || getPaths().locksDir;
+    const sp = path.join(dir, 'hook-radar-state.json');
+    if (!fs.existsSync(sp)) return { ts: 0, event: '', approxTokens: 0, sessionUid: '' };
+    const obj = JSON.parse(fs.readFileSync(sp, 'utf8') || '{}');
+    if (!obj || typeof obj !== 'object') return { ts: 0, event: '', approxTokens: 0, sessionUid: '' };
+    let best = { ts: 0, event: '', approxTokens: 0, sessionUid: '' };
+    for (const [k, v] of Object.entries(obj)) {
+      if (!v || typeof v !== 'object') continue;
+      const su = String(v.sessionUid || (k.startsWith('codex:') ? k : '') || '');
+      if (!su.startsWith('codex:')) continue;
+      const ts = Number(v.ts || 0);
+      if (ts > best.ts) {
+        best = {
+          ts,
+          event: String(v.event || ''),
+          approxTokens: Number(v.approxTokens || 0),
+          sessionUid: su,
+        };
+      }
+    }
+    return best;
+  } catch {
+    return { ts: 0, event: '', approxTokens: 0, sessionUid: '' };
+  }
+}
+
+async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3200) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { child?.kill?.(); } catch {}
+      resolve(val);
+    };
+    let child = null;
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout', hooks: [] }), Math.max(800, timeoutMs));
+    try {
+      const env = { ...process.env };
+      if (codexHome) env.CODEX_HOME = codexHome;
+      const args = [...(codexBinInfo.prefixArgs || []), 'app-server'];
+      const isCmd = process.platform === 'win32' && /\.cmd$/i.test(codexBinInfo.bin);
+      child = spawn(codexBinInfo.bin, args, {
+        env,
+        windowsHide: true,
+        shell: isCmd,
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      let buf = '';
+      child.on('error', (err) => finish({ ok: false, error: err?.message || String(err), hooks: [] }));
+      child.on('exit', () => finish({ ok: false, error: 'exited', hooks: [] }));
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const ln = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!ln) continue;
+          try {
+            const msg = JSON.parse(ln);
+            if (msg?.id === 2) {
+              const groups = Array.isArray(msg?.result?.data) ? msg.result.data : [];
+              const hooks = [];
+              for (const g of groups) {
+                if (Array.isArray(g?.hooks)) hooks.push(...g.hooks);
+              }
+              finish({ ok: true, hooks });
+              return;
+            }
+          } catch {}
+        }
+      });
+      child.stdin.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { clientInfo: { name: 'crossmem-diag', version: '1.0' }, capabilities: { experimentalApi: true } },
+      }) + '\n');
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'hooks/list', params: {} }) + '\n');
+    } catch (err) {
+      finish({ ok: false, error: err?.message || String(err), hooks: [] });
+    }
+  });
+}
+
+/**
+ * Live 4-state verification of Codex hooks combining:
+ * 1) `$CODEX_HOME/hooks.json` presence & completeness (`SessionStart`, `UserPromptSubmit`, `PostCompact`, `Stop`)
+ * 2) Live read-only `codex app-server` `hooks/list` RPC (`trustStatus`: `trusted` | `managed` | `untrusted` | `modified`)
+ * 3) Real execution telemetry in `locks/hook-radar-state.json` for `codex:*` sessions
+ *
+ * Honest 4 states:
+ * - `not_installed`      (⚪): hooks missing or incomplete for active injectMode
+ * - `awaiting_trust`     (🟡): hooks installed, but Codex reports `untrusted`/`modified` (or trust unconfirmed)
+ * - `trusted_unverified` (🟠): Codex reports `trusted`/`managed`, waiting for first live chat execution
+ * - `active_verified`    (🟢): trusted + verified real context injection recorded from a `codex:*` session
+ */
+export async function probeCodexHooksVerification(opts = {}) {
+  const t0 = Date.now();
+  const cfg = opts.cfg || loadConfig();
+  const loc = opts.locations || discoverSourceLocations(cfg);
+  const codexHome = opts.codexHome || loc.codex?.home || '';
+  const hooksPath = opts.hooksPath || (codexHome ? path.join(codexHome, 'hooks.json') : loc.codex?.hooksJson || '');
+  const locksDir = opts.locksDir || getPaths().locksDir;
+  const effCodex = resolveEffectiveConfig(cfg, 'codex');
+  const wantAutoInject = String(effCodex?.chronicle?.injectMode || 'on_demand') !== 'on_demand';
+  const cacheKey = `${hooksPath}|${wantAutoInject ? 'auto' : 'rec'}|${locksDir}`;
+
+  if (
+    !opts.force
+    && !opts.mockProbe
+    && !opts.codexHome
+    && !opts.hooksPath
+    && _codexHookProbeCache
+    && _codexHookProbeCache.key === cacheKey
+    && (Date.now() - _codexHookProbeCache.ts) < CODEX_HOOK_PROBE_TTL_MS
+  ) {
+    return { ..._codexHookProbeCache.data, cached: true };
+  }
+
+  const fileSt = getCodexHookStatus(hooksPath);
+  const execInfo = readLatestCodexHookExecution(locksDir);
+  const hasFullAutoSet = Boolean(fileSt.installed && fileSt.injectEnabled && fileSt.hasPostCompact && fileSt.hasStop);
+  const installedComplete = wantAutoInject ? hasFullAutoSet : Boolean(fileSt.installed);
+
+  if (!installedComplete) {
+    const out = {
+      ok: true,
+      state: 'not_installed',
+      probedLive: false,
+      installed: Boolean(fileSt.installed),
+      installedComplete: false,
+      wantAutoInject,
+      mode: fileSt.mode || 'on_demand',
+      hasPostCompact: Boolean(fileSt.hasPostCompact),
+      hasStop: Boolean(fileSt.hasStop),
+      hooksTotal: 0,
+      trustedCount: 0,
+      untrustedCount: 0,
+      modifiedCount: 0,
+      hooks: [],
+      lastCodexExecutionTs: execInfo.ts,
+      lastCodexEvent: execInfo.event,
+      lastCodexTokens: execInfo.approxTokens,
+      codexBinFound: false,
+      hooksPath,
+      elapsedMs: Date.now() - t0,
+    };
+    if (!opts.mockProbe && !opts.codexHome && !opts.hooksPath) {
+      _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
+    }
+    return out;
+  }
+
+  let rpcRes;
+  let codexBinFound = false;
+  if (typeof opts.mockProbe === 'function') {
+    codexBinFound = true;
+    rpcRes = await opts.mockProbe({ codexHome, hooksPath });
+  } else {
+    const binInfo = resolveCodexCliExecutable(opts.codexBin || '');
+    codexBinFound = Boolean(binInfo.found);
+    if (codexBinFound) {
+      rpcRes = await queryCodexHooksListRpc(binInfo, codexHome, Number(opts.timeoutMs || 3200));
+    } else {
+      rpcRes = { ok: false, error: 'codex-bin-not-found', hooks: [] };
+    }
+  }
+
+  const rawHooks = Array.isArray(rpcRes?.hooks) ? rpcRes.hooks : [];
+  const ourHooks = rawHooks.filter((h) => /crossmem\.js["']?\s+hook\b/i.test(String(h?.command || '')));
+  const hooksSummary = ourHooks.map((h) => ({
+    eventName: String(h?.eventName || ''),
+    trustStatus: String(h?.trustStatus || 'unknown').toLowerCase(),
+    enabled: h?.enabled !== false,
+  }));
+
+  const trustedCount = hooksSummary.filter((h) => h.trustStatus === 'trusted' || h.trustStatus === 'managed').length;
+  const untrustedCount = hooksSummary.filter((h) => h.trustStatus === 'untrusted').length;
+  const modifiedCount = hooksSummary.filter((h) => h.trustStatus === 'modified').length;
+  const hooksTotal = hooksSummary.length;
+  const probedLive = Boolean(rpcRes?.ok);
+
+  let state;
+  if (probedLive) {
+    if (hooksTotal === 0) {
+      state = 'not_installed';
+    } else if (untrustedCount > 0 || modifiedCount > 0 || trustedCount < hooksTotal) {
+      state = 'awaiting_trust';
+    } else if (execInfo.ts > 0) {
+      state = 'active_verified';
+    } else {
+      state = 'trusted_unverified';
+    }
+  } else {
+    // Honest fallback if Codex CLI couldn't be probed: only mark active_verified if a real codex:* run was observed!
+    state = execInfo.ts > 0 ? 'active_verified' : 'awaiting_trust';
+  }
+
+  const out = {
+    ok: true,
+    state,
+    probedLive,
+    installed: true,
+    installedComplete: true,
+    wantAutoInject,
+    mode: fileSt.mode || 'on_demand',
+    hasPostCompact: Boolean(fileSt.hasPostCompact),
+    hasStop: Boolean(fileSt.hasStop),
+    hooksTotal,
+    trustedCount,
+    untrustedCount,
+    modifiedCount,
+    hooks: hooksSummary,
+    lastCodexExecutionTs: execInfo.ts,
+    lastCodexEvent: execInfo.event,
+    lastCodexTokens: execInfo.approxTokens,
+    codexBinFound,
+    probeError: probedLive ? '' : String(rpcRes?.error || ''),
+    hooksPath,
+    elapsedMs: Date.now() - t0,
+  };
+  if (!opts.mockProbe && !opts.codexHome && !opts.hooksPath) {
+    _codexHookProbeCache = { key: cacheKey, ts: Date.now(), data: out };
+  }
+  return out;
+}
+
+/**
+ * Returns status of CrossMem lifecycle hooks inside Kiro's `~/.kiro/hooks/crossmem.json`.
+ */
+export function getKiroHookStatus(customHookFile = '') {
+  const hookFile = customHookFile
+    || discoverSourceLocations(loadConfig()).kiro?.hookFile
+    || path.join((process.env.KIRO_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.kiro'), 'hooks', 'crossmem.json');
+  if (!fs.existsSync(hookFile)) {
+    return { ok: true, hookFile, exists: false, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false };
+  }
+  try {
+    const obj = JSON.parse(fs.readFileSync(hookFile, 'utf8') || '{}');
+    const list = Array.isArray(obj?.hooks) ? obj.hooks : [];
+    const hasPrompt = list.some((h) => h?.trigger === 'PromptSubmit' && /crossmem\.js["']?\s+hook\b/i.test(String(h?.action?.command || '')));
+    const hasStop = list.some((h) => h?.trigger === 'AgentStop' && /crossmem\.js["']?\s+hook\b/i.test(String(h?.action?.command || '')));
+    const explicitMode = String(obj?.crossmemMode || '').trim();
+    const mode = ['on_demand', 'session_start', 'every_turn'].includes(explicitMode)
+      ? explicitMode
+      : (hasPrompt ? 'every_turn' : 'on_demand');
+    const installed = Boolean(hasPrompt || hasStop);
+    return {
+      ok: true,
+      hookFile,
+      exists: true,
+      installed,
+      enabled: installed,
+      injectEnabled: hasPrompt,
+      mode,
+      hasStop,
+    };
+  } catch (err) {
+    return { ok: false, hookFile, exists: true, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false, error: err?.message || String(err) };
+  }
+}
+
+/**
+ * Installs, updates, or removes Kiro v1 lifecycle hooks (`~/.kiro/hooks/crossmem.json`)
+ * for Pre-Turn Memory Radar (`PromptSubmit`) and background Chronicle recording (`AgentStop`).
+ */
+export function configureKiroHooks(mode = 'on_demand', opts = {}) {
+  const cleanMode = ['on_demand', 'session_start', 'every_turn'].includes(mode) ? mode : 'on_demand';
+  const recordEnabled = opts.recordEnabled !== false;
+  const hookFile = opts.hookFile
+    || discoverSourceLocations(loadConfig()).kiro?.hookFile
+    || path.join((process.env.KIRO_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.kiro'), 'hooks', 'crossmem.json');
+  const kiroRoot = path.dirname(path.dirname(hookFile));
+  if (!opts.createIfMissing && !fs.existsSync(kiroRoot) && !fs.existsSync(hookFile)) {
+    return { ok: true, skipped: true, reason: 'kiro-dir-not-found', hookFile, mode: cleanMode };
+  }
+
+  const dryRun = Boolean(opts.dryRun);
+  const keepStopOnly = cleanMode === 'on_demand' && recordEnabled;
+  if (cleanMode === 'on_demand' && !keepStopOnly) {
+    if (!fs.existsSync(hookFile)) {
+      return { ok: true, hookFile, removed: false, mode: 'on_demand', enabled: false, injectEnabled: false, hasStop: false };
+    }
+    if (dryRun) {
+      return { ok: true, dryRun: true, hookFile, removed: true, mode: 'on_demand', enabled: false, injectEnabled: false, hasStop: false };
+    }
+    const backupPath = opts.backup !== false ? backupFile(hookFile) : '';
+    try { fs.unlinkSync(hookFile); } catch {}
+    return { ok: true, hookFile, removed: true, backupPath, mode: 'on_demand', enabled: false, injectEnabled: false, hasStop: false };
+  }
+
+  const binScript = resolveStableCrossmemBinPath(opts.binScript);
+  const nodeExe = process.execPath;
+  const hooks = [];
+  if (cleanMode === 'every_turn' || cleanMode === 'session_start') {
+    hooks.push({
+      name: 'CrossMem Pre-Turn Memory Radar',
+      trigger: 'PromptSubmit',
+      action: {
+        type: 'command',
+        command: `"${nodeExe}" --no-warnings "${binScript}" hook --event PromptSubmit --source kiro`,
+      },
+    });
+  }
+  hooks.push({
+    name: 'CrossMem Chronicle Recorder',
+    trigger: 'AgentStop',
+    action: {
+      type: 'command',
+      command: `"${nodeExe}" --no-warnings "${binScript}" hook --event AgentStop --source kiro`,
+    },
+  });
+
+  const doc = {
+    $schema: 'https://kiro.dev/schemas/v1/hooks.json',
+    version: 'v1',
+    crossmemMode: cleanMode,
+    hooks,
+  };
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      hookFile,
+      mode: cleanMode,
+      enabled: true,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: true,
+    };
+  }
+
+  const nextKiroContent = JSON.stringify(doc, null, 2) + '\n';
+  if (fs.existsSync(hookFile) && fs.readFileSync(hookFile, 'utf8') === nextKiroContent) {
+    return {
+      ok: true,
+      changed: false,
+      hookFile,
+      backupPath: '',
+      mode: cleanMode,
+      enabled: true,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: true,
+    };
+  }
+
+  fs.mkdirSync(path.dirname(hookFile), { recursive: true });
+  const backupPath = (fs.existsSync(hookFile) && opts.backup !== false) ? backupFile(hookFile) : '';
+  const tmpPath = `${hookFile}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpPath, nextKiroContent, 'utf8');
+  fs.renameSync(tmpPath, hookFile);
+  return {
+    ok: true,
+    changed: true,
+    hookFile,
+    backupPath,
+    mode: cleanMode,
+    enabled: true,
+    injectEnabled: cleanMode !== 'on_demand',
+    hasStop: true,
+  };
+}
+
+/**
  * Returns status of CrossMem lifecycle hooks inside Claude Code's `~/.claude/settings.json`.
  */
 export function getClaudeCodeHookStatus(customSettingsPath = '') {
   const settingsPath = customSettingsPath
     || path.join((process.env.CLAUDE_CONFIG_DIR || '').trim() || path.join(os.homedir(), '.claude'), 'settings.json');
   if (!fs.existsSync(settingsPath)) {
-    return { ok: true, settingsPath, exists: false, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false };
+    return { ok: true, settingsPath, exists: false, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false, hasCompact: false };
   }
   try {
     const obj = JSON.parse(fs.readFileSync(settingsPath, 'utf8') || '{}');
     const hooks = obj && typeof obj.hooks === 'object' ? obj.hooks : {};
     const hasPrompt = Array.isArray(hooks.UserPromptSubmit) && hooks.UserPromptSubmit.some(isCrossmemClaudeHookEntry);
     const hasStart = Array.isArray(hooks.SessionStart) && hooks.SessionStart.some(isCrossmemClaudeHookEntry);
+    const hasCompact = Array.isArray(hooks.SessionStart) && hooks.SessionStart.some(
+      (e) => isCrossmemClaudeHookEntry(e) && String(e?.matcher || '').toLowerCase().includes('compact')
+    );
     const hasStop = Array.isArray(hooks.Stop) && hooks.Stop.some(isCrossmemClaudeHookEntry);
     const installed = Boolean(hasPrompt || hasStart || hasStop);
     const injectEnabled = Boolean(hasPrompt || hasStart);
     const mode = hasPrompt ? 'every_turn' : (hasStart ? 'session_start' : 'on_demand');
-    return { ok: true, settingsPath, exists: true, installed, enabled: installed, injectEnabled, mode, hasStop };
+    return { ok: true, settingsPath, exists: true, installed, enabled: installed, injectEnabled, mode, hasStop, hasCompact };
   } catch (err) {
-    return { ok: false, settingsPath, exists: true, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false, error: err?.message || String(err) };
+    return { ok: false, settingsPath, exists: true, installed: false, enabled: false, injectEnabled: false, mode: 'on_demand', hasStop: false, hasCompact: false, error: err?.message || String(err) };
   }
 }
 
 /**
  * Installs, updates, or cleanly removes CrossMem hooks inside Claude Code's `~/.claude/settings.json`
- * (`SessionStart`, `UserPromptSubmit`, `Stop`) while strictly preserving all other user hooks & settings.
+ * (`SessionStart` incl. `matcher: "compact"`, `UserPromptSubmit`, `Stop`) while strictly preserving all other user hooks & settings.
  */
 export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
   const cleanMode = ['on_demand', 'session_start', 'every_turn'].includes(mode) ? mode : 'on_demand';
@@ -933,14 +1661,13 @@ export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
     return { ok: true, skipped: true, reason: 'claude-dir-not-found', settingsPath, mode: cleanMode };
   }
 
-  const binScript = opts.binScript
-    ? path.resolve(opts.binScript)
-    : path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+  const binScript = resolveStableCrossmemBinPath(opts.binScript);
   const nodeExe = process.execPath;
-  const makeEntry = (eventName) => ({
+  const makeEntry = (eventName, matcher = '', extraFlags = '') => ({
+    ...(matcher ? { matcher } : {}),
     hooks: [{
       type: 'command',
-      command: `"${nodeExe}" --no-warnings "${binScript}" hook --event ${eventName} --claude`,
+      command: `"${nodeExe}" --no-warnings "${binScript}" hook --event ${eventName} --source claude --claude${extraFlags ? ` ${extraFlags}` : ''}`,
       timeout: 5,
     }],
   });
@@ -966,11 +1693,13 @@ export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
 
   const keepStopOnly = cleanMode === 'on_demand' && opts.recordEnabled === true;
   if (cleanMode === 'every_turn') {
-    nextStart.push(makeEntry('SessionStart'));
+    nextStart.push(makeEntry('SessionStart', 'startup|resume|clear'));
+    nextStart.push(makeEntry('SessionStart', 'compact', '--trigger compact'));
     nextPrompt.push(makeEntry('UserPromptSubmit'));
     nextStop.push(makeEntry('Stop'));
   } else if (cleanMode === 'session_start') {
-    nextStart.push(makeEntry('SessionStart'));
+    nextStart.push(makeEntry('SessionStart', 'startup|resume|clear'));
+    nextStart.push(makeEntry('SessionStart', 'compact', '--trigger compact'));
     nextStop.push(makeEntry('Stop'));
   } else if (keepStopOnly) {
     nextStop.push(makeEntry('Stop'));
@@ -983,6 +1712,7 @@ export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
   if (Object.keys(hooks).length) root.hooks = hooks;
   else delete root.hooks;
 
+  const hasCompact = cleanMode === 'every_turn' || cleanMode === 'session_start';
   if (opts.dryRun) {
     return {
       ok: true,
@@ -992,6 +1722,22 @@ export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
       enabled: cleanMode !== 'on_demand' || keepStopOnly,
       injectEnabled: cleanMode !== 'on_demand',
       hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+      hasCompact,
+    };
+  }
+
+  const nextClaudeContent = JSON.stringify(root, null, 2) + '\n';
+  if (fs.existsSync(settingsPath) && fs.readFileSync(settingsPath, 'utf8') === nextClaudeContent) {
+    return {
+      ok: true,
+      changed: false,
+      mode: cleanMode,
+      settingsPath,
+      backupPath: '',
+      enabled: cleanMode !== 'on_demand' || keepStopOnly,
+      injectEnabled: cleanMode !== 'on_demand',
+      hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+      hasCompact,
     };
   }
 
@@ -1003,17 +1749,138 @@ export function configureClaudeCodeHooks(mode = 'on_demand', opts = {}) {
     try { fs.copyFileSync(settingsPath, backupPath); } catch { backupPath = ''; }
   }
   const tmpPath = `${settingsPath}.tmp-${process.pid}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(root, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(tmpPath, nextClaudeContent, 'utf8');
   fs.renameSync(tmpPath, settingsPath);
   return {
     ok: true,
+    changed: true,
     mode: cleanMode,
     settingsPath,
     backupPath,
     enabled: cleanMode !== 'on_demand' || keepStopOnly,
     injectEnabled: cleanMode !== 'on_demand',
     hasStop: cleanMode !== 'on_demand' || keepStopOnly,
+    hasCompact,
   };
+}
+
+/**
+ * Returns the live hook status for a single canonical IDE (`agy | codex | claude | opencode | kiro`).
+ */
+export function getIdeHookStatus(hostIde = 'agy', opts = {}) {
+  const ide = normalizeIdeId(hostIde) || 'agy';
+  const cfg = opts.cfg || loadConfig();
+  const loc = opts.locations || discoverSourceLocations(cfg);
+  if (ide === 'codex') return { ide: 'codex', ...getCodexHookStatus(opts.codexHooksPath || loc.codex?.hooksJson) };
+  if (ide === 'claude') return { ide: 'claude', ...getClaudeCodeHookStatus(opts.claudeSettingsPath || loc.claude?.settingsJson) };
+  if (ide === 'opencode') return { ide: 'opencode', ...getOpencodePluginHookStatus(opts.opencodePluginPath || loc.opencode?.pluginFile) };
+  if (ide === 'kiro') return { ide: 'kiro', ...getKiroHookStatus(opts.kiroHookFile || loc.kiro?.hookFile) };
+  return { ide: 'agy', ...getAntigravityRadarHookStatus(opts.agyHooksPath) };
+}
+
+/**
+ * Returns live hook statuses for every IDE registered in `IDE_IDS`.
+ */
+export function getAllIdeHookStatuses(opts = {}) {
+  const cfg = opts.cfg || loadConfig();
+  const loc = opts.locations || discoverSourceLocations(cfg);
+  const out = {};
+  for (const ide of IDE_IDS) {
+    out[ide] = getIdeHookStatus(ide, { ...opts, cfg, locations: loc });
+  }
+  return out;
+}
+
+/**
+ * Single centralized hook synchronizer for ALL 5 IDEs (`agy`, `codex`, `claude`, `opencode`, `kiro`).
+ * Replaces duplicated per-IDE `configure*Hook` blocks across WebUI, Codex launcher, MCP server, and Diagnostics.
+ *
+ * Options:
+ * - `targets`: `'all'` | single IDE ID | array of IDE IDs (default: `'all'`)
+ * - `onlyDetected`: when true (default for `'all'`), skips IDEs not present on this machine
+ * - `usePerIdeConfig`: when true, resolves each IDE's own `resolveEffectiveConfig(cfg, ide)` injectMode & recordEnabled
+ * - `recordEnabled`, `dryRun`, `backup`, `binScript`, `cfg`
+ */
+export function syncAllIdeHooks(mode = 'on_demand', opts = {}) {
+  const cfg = opts.cfg || loadConfig();
+  const loc = opts.locations || discoverSourceLocations(cfg);
+  const apps = opts.apps || detectDesktopApps(cfg);
+  const rawTargets = opts.targets;
+  let targetIds;
+  if (!rawTargets || rawTargets === 'all') {
+    targetIds = [...IDE_IDS];
+  } else {
+    const arr = Array.isArray(rawTargets) ? rawTargets : [rawTargets];
+    const norm = arr.map((x) => normalizeIdeId(x)).filter(Boolean);
+    targetIds = norm.length ? [...new Set(norm)] : [...IDE_IDS];
+  }
+  const onlyDetected = opts.onlyDetected !== undefined
+    ? Boolean(opts.onlyDetected)
+    : (!rawTargets || rawTargets === 'all');
+
+  const results = {};
+  for (const ide of targetIds) {
+    const eff = opts.usePerIdeConfig ? resolveEffectiveConfig(cfg, ide) : null;
+    const ideMode = eff ? String(eff.chronicle?.injectMode || 'on_demand') : String(mode || 'on_demand');
+    const ideRecord = eff ? (eff.chronicle?.recordEnabled !== false) : (opts.recordEnabled !== false);
+    const common = {
+      recordEnabled: ideRecord,
+      dryRun: Boolean(opts.dryRun),
+      backup: opts.backup,
+      binScript: opts.binScript,
+    };
+    try {
+      if (ide === 'agy') {
+        if (onlyDetected && !apps.antigravity?.detected) {
+          results.agy = { ok: true, skipped: true, reason: 'not-detected' };
+          continue;
+        }
+        results.agy = configureAntigravityRadarHook(ideMode, { ...common, hooksPath: opts.agyHooksPath });
+      } else if (ide === 'codex') {
+        if (onlyDetected && !apps.codex?.detected) {
+          results.codex = { ok: true, skipped: true, reason: 'not-detected' };
+          continue;
+        }
+        results.codex = configureCodexHooks(ideMode, {
+          ...common,
+          hooksPath: opts.codexHooksPath || loc.codex?.hooksJson,
+          createIfMissing: Boolean(opts.createIfMissing),
+        });
+      } else if (ide === 'claude') {
+        if (onlyDetected && !apps.claude?.detected) {
+          results.claude = { ok: true, skipped: true, reason: 'not-detected' };
+          continue;
+        }
+        results.claude = configureClaudeCodeHooks(ideMode, {
+          ...common,
+          settingsPath: opts.claudeSettingsPath || loc.claude?.settingsJson,
+          createIfMissing: Boolean(opts.createIfMissing),
+        });
+      } else if (ide === 'opencode') {
+        if (onlyDetected && !apps.opencode?.detected) {
+          results.opencode = { ok: true, skipped: true, reason: 'not-detected' };
+          continue;
+        }
+        results.opencode = configureOpencodePluginHook(ideMode, {
+          ...common,
+          pluginPath: opts.opencodePluginPath || loc.opencode?.pluginFile,
+        });
+      } else if (ide === 'kiro') {
+        if (onlyDetected && !apps.kiro?.detected) {
+          results.kiro = { ok: true, skipped: true, reason: 'not-detected' };
+          continue;
+        }
+        results.kiro = configureKiroHooks(ideMode, {
+          ...common,
+          hookFile: opts.kiroHookFile || loc.kiro?.hookFile,
+          createIfMissing: Boolean(opts.createIfMissing),
+        });
+      }
+    } catch (err) {
+      results[ide] = { ok: false, error: err?.message || String(err) };
+    }
+  }
+  return { ok: true, targets: targetIds, results };
 }
 
 /**
@@ -1081,17 +1948,16 @@ function removeCodexTomlSection(tomlPath, dryRun = false) {
 }
 
 function normalizeUninstallTargets(rawTargets) {
-  const all = ['antigravity', 'codex', 'claude', 'opencode'];
+  const all = [...IDE_APP_KEYS];
   if (!rawTargets || (Array.isArray(rawTargets) && !rawTargets.length)) return all;
   const arr = Array.isArray(rawTargets) ? rawTargets : String(rawTargets).split(',');
   const out = new Set();
   for (const item of arr) {
     const s = String(item || '').trim().toLowerCase();
     if (!s || s === 'all') return all;
-    if (s === 'agy' || s === 'antigravity') out.add('antigravity');
-    else if (s === 'codex') out.add('codex');
-    else if (s === 'claude' || s === 'claude-code' || s === 'claude-desktop') out.add('claude');
-    else if (s === 'opencode' || s === 'open-code') out.add('opencode');
+    const id = normalizeIdeId(s);
+    if (id === 'agy') out.add('antigravity');
+    else if (id) out.add(id);
   }
   return out.size ? [...out] : all;
 }
@@ -1128,6 +1994,9 @@ export function uninstallCrossmemIntegrations(opts = {}) {
   }
   if (targets.has('codex')) {
     removed.mcp.codex = removeCodexTomlSection(loc.codex?.configToml, dryRun);
+    removed.hooks.codex = loc.codex?.hooksJson && fs.existsSync(loc.codex.hooksJson)
+      ? configureCodexHooks('on_demand', { recordEnabled: false, dryRun, hooksPath: loc.codex.hooksJson })
+      : { ok: true, skipped: true };
     if (loc.codex?.home) {
       rmTargets.push(
         path.join(loc.codex.home, 'skills', 'crossmem'),
@@ -1183,6 +2052,15 @@ export function uninstallCrossmemIntegrations(opts = {}) {
       rmTargets.push(startMenu, desktop);
     } else if (process.platform === 'darwin') {
       rmTargets.push(path.join(home, 'Applications', 'OpenCode (CrossMem).app'));
+    }
+  }
+  if (targets.has('kiro')) {
+    removed.mcp.kiro = removeJsonMcpKey(loc.kiro?.mcpConfig, 'crossmem', dryRun);
+    removed.hooks.kiro = loc.kiro?.hookFile && fs.existsSync(loc.kiro.hookFile)
+      ? configureKiroHooks('on_demand', { recordEnabled: false, dryRun, hookFile: loc.kiro.hookFile })
+      : { ok: true, skipped: true };
+    if (loc.kiro?.skillsDir) {
+      rmTargets.push(path.join(loc.kiro.skillsDir, 'crossmem'));
     }
   }
 

@@ -1073,6 +1073,41 @@
       border: 1px solid var(--cm-emerald-bd); background: var(--cm-emerald-bg);
       color: var(--cm-fg); font-size: 11.8px; line-height: 1.4;
     }
+    .cm-diag-alert {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 8px 10px; border-radius: 10px;
+      border: 1px solid rgba(248, 113, 113, 0.48); background: rgba(248, 113, 113, 0.12);
+      color: var(--cm-fg); font-size: 11.6px; line-height: 1.35;
+    }
+    .cm-diag-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px; font-size: 10.6px; font-weight: 700;
+      border: 1px solid var(--cm-border); background: var(--cm-panel-soft);
+    }
+    .cm-diag-badge.ok { color: var(--cm-emerald); border-color: var(--cm-emerald-bd); background: var(--cm-emerald-bg); }
+    .cm-diag-badge.warn { color: var(--cm-amber); border-color: rgba(251, 191, 36, 0.42); background: rgba(251, 191, 36, 0.12); }
+    .cm-diag-badge.error { color: var(--cm-danger); border-color: rgba(248, 113, 113, 0.46); background: rgba(248, 113, 113, 0.14); }
+    .cm-diag-list { display: flex; flex-direction: column; gap: 5px; }
+    .cm-diag-item {
+      display: flex; align-items: flex-start; gap: 7px;
+      padding: 6px 8px; border-radius: 8px;
+      border: 1px solid var(--cm-border); background: var(--cm-panel-soft);
+      font-size: 11.4px; line-height: 1.35;
+    }
+    .cm-diag-dot {
+      width: 7px; height: 7px; border-radius: 999px; flex: 0 0 7px; margin-top: 4px;
+      background: #94a3b8;
+    }
+    .cm-diag-dot.ok { background: var(--cm-emerald); }
+    .cm-diag-dot.warn { background: var(--cm-amber); }
+    .cm-diag-dot.error { background: var(--cm-danger); box-shadow: 0 0 6px rgba(248, 113, 113, 0.7); }
+    .cm-diag-preview {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.4px; line-height: 1.38; max-height: 150px; overflow-y: auto;
+      padding: 7px 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-word;
+      border: 1px solid var(--cm-border); background: rgba(0, 0, 0, 0.24); color: var(--cm-fg);
+    }
+    [data-theme="light"] .cm-diag-preview { background: rgba(15, 23, 42, 0.05); }
   `;
 
   const SVG_ICONS = {
@@ -1099,6 +1134,10 @@
     compass: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
     trash: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
     hourglass: '<svg width="9.5" height="9.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg>',
+    activity: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+    alertTriangle: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+    wrench: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+    send: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
   };
 
   function svgIcon(name) {
@@ -1329,6 +1368,16 @@
       langMenuOpen: false,
       view: initView, // 'chronicle' | 'search' | 'compact' | 'settings' | 'wizard' | 'chat-settings'
       settingsTab: 'chat', // 'chat' | 'search' | 'models' | 'modules' | 'info'
+      modelsScope: 'all', // 'all' (global across all IDEs by default) | 'ide' (current IDE override)
+      diagData: null,
+      diagLoading: false,
+      diagRepairing: false,
+      diagExpanded: false,
+      diagReportOpen: false,
+      diagNote: '',
+      diagSending: false,
+      diagSendResult: null,
+      diagReportBundle: null,
       wizardStep: 1,
       wizardAutoChecked: false,
       wizardBusy: false,
@@ -1345,7 +1394,7 @@
       showTour: false,
       tourStep: 0,
       showUninstallConfirm: false,
-      uninstallScope: (opts.hostSource === 'codex' || opts.hostSource === 'claude' || opts.hostSource === 'agy' || opts.hostSource === 'opencode') ? 'ide' : 'all',
+      uninstallScope: (opts.hostSource === 'codex' || opts.hostSource === 'claude' || opts.hostSource === 'agy' || opts.hostSource === 'opencode' || opts.hostSource === 'kiro') ? 'ide' : 'all',
       kbStatus: null,
       kbLoading: false,
       kbBusy: false,
@@ -1407,13 +1456,15 @@
       liveConnected: false,
       lastFocusSyncAt: 0,
       toastTimer: null,
-      wizardTargetIde: 'all', // 'all' | 'agy' | 'codex' | 'opencode' | 'claude'
+      wizardTargetIde: 'all', // 'all' | 'agy' | 'codex' | 'opencode' | 'claude' | 'kiro'
       wizardShowPerIde: false,
       wizardDone: false,
       wizardKeyTests: {},
       wizardCliTests: {},
       wizardOllamaTest: null,
       wizardKbScope: 'global',
+      codexHookVerify: null,
+      codexHookVerifyLoading: false,
       chatSetStep: 1,
       chatSetDone: false,
       chatSetWantProject: false,
@@ -1703,6 +1754,72 @@
         state.busy = false;
         render();
       }
+    }
+
+    async function loadDiagnostics(silent = false) {
+      if (typeof adapter.getDiagnostics !== 'function') return null;
+      if (!silent) { state.diagLoading = true; render(); }
+      try {
+        const d = await adapter.getDiagnostics({ hostSource: state.hostSource || opts.hostSource || 'webui' });
+        if (d && d.ok) {
+          state.diagData = d;
+          if (d.overall === 'error') state.diagExpanded = true;
+        }
+        return d;
+      } catch (err) {
+        state.diagData = {
+          ok: true,
+          overall: 'error',
+          summary: { ok: 0, warn: 0, error: 1 },
+          checks: [{ id: 'daemons', status: 'error', summary: String(err?.message || 'Daemon unreachable'), detail: t('diagOfflineHint') }],
+          recentErrors: [String(err?.message || err)],
+          reportChannels: { githubIssueBase: `${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/issues/new`, workerUrl: '', workerReady: false },
+        };
+        return state.diagData;
+      } finally {
+        state.diagLoading = false;
+        render();
+      }
+    }
+
+    async function runDiagnosticsRepair() {
+      if (typeof adapter.repairDiagnostics !== 'function') {
+        await loadOverview(false);
+        return;
+      }
+      state.diagRepairing = true;
+      render();
+      try {
+        const r = await adapter.repairDiagnostics({ hostSource: state.hostSource || opts.hostSource || 'webui', reloadAgy: state.hostSource === 'agy' });
+        if (r?.diagnostics?.ok) state.diagData = r.diagnostics;
+        showToast(r?.ok ? t('diagRepairDone') : (r?.error || 'Repair failed'), !r?.ok);
+        await loadOverview(true);
+      } catch (err) {
+        showToast(t('errPrefix') + (err?.message || err), true);
+      } finally {
+        state.diagRepairing = false;
+        render();
+      }
+    }
+
+    async function prepareBugReportBundle() {
+      if (typeof adapter.buildBugReport === 'function') {
+        try {
+          const b = await adapter.buildBugReport({
+            diagnostics: state.diagData || undefined,
+            hostSource: state.hostSource || opts.hostSource || 'webui',
+            userNote: state.diagNote || '',
+          });
+          if (b?.ok) {
+            state.diagReportBundle = b;
+            return b;
+          }
+        } catch {}
+      }
+      const fallbackMd = `CrossMem Self-Diagnostics\nHost: ${state.hostSource || 'webui'}\nOverall: ${state.diagData?.overall || 'unknown'}\nNote: ${state.diagNote || ''}`;
+      const url = `${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/issues/new?labels=bug,self-diagnostics&body=${encodeURIComponent(fallbackMd)}`;
+      state.diagReportBundle = { ok: true, reportId: 'local', markdown: fallbackMd, githubIssueUrl: url };
+      return state.diagReportBundle;
     }
 
     async function loadChronicle(silent = false) {
@@ -2176,6 +2293,8 @@
       const h = String(state.hostSource || state.overview?.hostSource || '').toLowerCase();
       if (h === 'codex') return { target: 'codex', label: 'Codex' };
       if (h === 'claude') return { target: 'claude', label: 'Claude' };
+      if (h === 'opencode') return { target: 'opencode', label: 'OpenCode' };
+      if (h === 'kiro') return { target: 'kiro', label: 'Kiro' };
       if (h === 'agy' || h === 'antigravity') return { target: 'antigravity', label: 'AntiGravity' };
       return null;
     }
@@ -2432,6 +2551,15 @@
                 makeHelpTip(t('waitFresh'), t('tipWaitFresh')),
               )
             : null,
+          (isInjectActive && (state.hostSource === 'codex' || state.overview?.hookStatus?.requiresTrustApproval))
+            ? el('div', {
+                class: 'cm-info-callout',
+                style: 'margin-top:6px;font-size:11px;line-height:1.4;',
+                'data-codex-hook-trust-tip': '1',
+                onclick: (e) => e.stopPropagation(),
+                text: `🔐 ${t('codexHooksTrustTip')}`,
+              })
+            : null,
         );
 
         const cardRecOnly = el('div', {
@@ -2556,10 +2684,10 @@
           const hostKey = String(memPol.hostSource || state.hostSource || 'agy').toLowerCase();
           const availExt = Array.isArray(memPol.availableExternalSources) && memPol.availableExternalSources.length
             ? memPol.availableExternalSources.filter((s) => s !== hostKey)
-            : ['agy', 'codex', 'claude'].filter((s) => s !== hostKey);
+            : ['agy', 'codex', 'claude', 'opencode', 'kiro'].filter((s) => s !== hostKey);
           const activeExt = Array.isArray(memPol.externalSources) ? memPol.externalSources : [];
           const srcCounts = ch.sourceCounts || {};
-          const extLbls = { agy: 'AntiGravity', codex: 'Codex', claude: 'Claude' };
+          const extLbls = { agy: 'AntiGravity', codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', kiro: 'Kiro' };
           const grpExt = el('div', { class: 'cm-scope-group', role: 'group' }, el('span', { class: 'cm-scope-hint', text: '+' }));
           for (const sk of availExt) {
             const isOn = Boolean(memPol.includeExternal && activeExt.includes(sk));
@@ -3221,10 +3349,50 @@
       // 2) Subtitle / headline
       panel.append(el('div', { class: 'cm-muted', text: (cd?.ok && cd.headline) ? cd.headline : t('compactHint') }));
 
-      // 3) Model bar: ⚡ Gemini 3.5 Flash Lite   настроить в «Модели» ↗   ↻
+      // 3) Model bar: resolves real active routing chain (`byTask.compact` -> `priority[0]` -> `cliEnabled[0]` -> base provider)
+      const resolveActiveTaskModelLabel = (ovObj, taskRole = 'compact') => {
+        const cfgCh0 = ovObj?.config?.chronicle || {};
+        const rt0 = cfgCh0.routing || {};
+        const cliTools0 = ovObj?.cliTools || {};
+        const cp0 = ovObj?.customProvider || {};
+        const baseMode = String(cfgCh0.provider || ovObj?.provider?.mode || 'off').trim().toLowerCase();
+        const chain = [];
+        const pushU = (e) => {
+          const s = String(e || '').trim().toLowerCase();
+          if (!s || s === 'off') return;
+          if (!chain.includes(s)) chain.push(s);
+        };
+        if (rt0.enabled) {
+          if (rt0.byTask && rt0.byTask[taskRole]) pushU(rt0.byTask[taskRole]);
+          if (Array.isArray(rt0.priority)) for (const pe of rt0.priority) pushU(pe);
+          if (Array.isArray(rt0.cliEnabled)) for (const cid of rt0.cliEnabled) pushU(`cli:${cid}`);
+        }
+        pushU(baseMode);
+        const primary = chain[0] || baseMode;
+        if (!primary || primary === 'off') return 'Gemini API';
+        if (primary.startsWith('cli:')) {
+          const cid = primary.slice(4);
+          const cliNames = { agy: 'AntiGravity CLI', codex: 'Codex CLI', gemini: 'Gemini CLI', claude: 'Claude CLI' };
+          const cliModel = String(rt0.cliModels?.[cid] || cliTools0?.[cid]?.defaultModel || '').trim();
+          const name = cliNames[cid] || `${cid.toUpperCase()} CLI`;
+          return cliModel ? `${cliModel} · ${name}` : name;
+        }
+        if (primary === 'byok-gemini') {
+          return String(cfgCh0.liveModel || cfgCh0.model || ovObj?.provider?.model || 'gemini-3.5-flash-lite');
+        }
+        if (primary === 'openai-compat' || primary === 'anthropic') {
+          const conns = Array.isArray(cp0.connections) ? cp0.connections : [];
+          const hit = conns.find((c) => c.protocol === primary && String(c.id || '') === String(cp0.activeConnectionId || ''))
+            || conns.find((c) => c.protocol === primary);
+          if (hit) return hit.liveModel ? `${hit.liveModel} · ${hit.label || primary}` : (hit.label || primary);
+          return String(cfgCh0.model || (primary === 'anthropic' ? 'Anthropic API' : 'OpenAI / Local'));
+        }
+        if (primary === 'ollama') return String(cfgCh0.model || 'Ollama');
+        return String(ovObj?.provider?.model || cfgCh0.model || primary);
+      };
       const modelLabel = (cd?.ok && cd.modelLabel)
         ? cd.modelLabel
-        : (ov.provider?.model || ov.config?.chronicle?.model || ov.provider?.mode || 'Gemini API');
+        : resolveActiveTaskModelLabel(ov, 'compact');
       panel.append(
         el('div', { class: 'cm-sc-modelbar' },
           el('div', { class: 'cm-row' },
@@ -3471,6 +3639,13 @@
               onclick: () => { state.compactShowRaw = !state.compactShowRaw; render(); },
             }),
           ),
+          state.hostSource === 'codex'
+            ? el('div', {
+                class: 'cm-muted',
+                style: 'font-size:11.5px;line-height:1.4;padding:6px 9px;border-radius:8px;background:rgba(148,163,184,0.08);border:1px solid rgba(148,163,184,0.18);margin-bottom:6px;',
+                text: t('scCodexNote'),
+              })
+            : null,
           el('div', { class: 'cm-row' },
             el('button', {
               type: 'button', class: 'cm-btn', 'data-action': 'move-new-chat',
@@ -3498,9 +3673,35 @@
                 if (!state.compactCompiled) await recompileCompact();
                 const promptText = state.compactCompiled;
                 if (!promptText) return;
+                // Codex Desktop's native /compact (`thread/compact/start`) takes no text prompt:
+                // persist the user's curated checkpoint into Project Memory BEFORE running native /compact!
+                let checkpointSaved = false;
+                if (state.hostSource === 'codex' && typeof adapter.saveCard === 'function') {
+                  try {
+                    const handoffMd = String(state.compactHandoff || promptText).trim();
+                    const activePk = state.projectKey || state.overview?.projectKey || '';
+                    const memPol = state.overview?.memoryPolicy || {};
+                    const titleBase = String(state.compactData?.headline || 'Smart Compact checkpoint').trim().slice(0, 96);
+                    if (activePk && handoffMd) {
+                      const sr = await adapter.saveCard({
+                        projectKey: activePk,
+                        title: `Checkpoint: ${titleBase}`,
+                        layer2Summary: handoffMd.slice(0, 3200),
+                        kind: 'handoff',
+                        state: 'foreground_active',
+                        scopeSessionUid: memPol.isChatIsolated ? (state.compactSessionUid || state.sessionUid || '') : '',
+                      });
+                      checkpointSaved = Boolean(sr?.ok);
+                    }
+                  } catch {}
+                }
                 if (typeof adapter.sendToChat === 'function') {
                   try {
-                    const r = await adapter.sendToChat(promptText);
+                    const r = await adapter.sendToChat(promptText, {
+                      handoffMarkdown: state.compactHandoff || '',
+                      checkpointSaved,
+                      hostSource: state.hostSource || '',
+                    });
                     showToast(r?.message || t('sent'), r?.ok === false);
                     return;
                   } catch {}
@@ -3607,10 +3808,29 @@
             svgIcon(ic),
             el('span', { text: lbl }),
             (k === 'models' && hasAi) ? el('span', { class: 'cm-tab-dot' }) : null,
-            (k === 'info' && upd.updateAvailable) ? el('span', { class: 'cm-tab-dot amber' }) : null,
+            (k === 'info' && state.diagData?.overall === 'error')
+              ? el('span', { class: 'cm-tab-dot', style: 'background:var(--cm-danger);box-shadow:0 0 6px rgba(248,113,113,0.9);' })
+              : ((k === 'info' && upd.updateAvailable) ? el('span', { class: 'cm-tab-dot amber' }) : null),
           ))),
         ),
       );
+
+      if (state.diagData?.overall === 'error' && state.settingsTab !== 'info') {
+        panel.append(
+          el('div', { class: 'cm-diag-alert', 'data-panel': 'diag-top-alert' },
+            el('span', { class: 'cm-row' },
+              el('span', { style: 'color:var(--cm-danger);display:inline-flex;' }, svgIcon('alertTriangle')),
+              el('span', { text: t('diagAlertBanner') }),
+            ),
+            el('button', {
+              type: 'button',
+              class: 'cm-btn sm primary',
+              text: t('diagTitle'),
+              onclick: () => { state.settingsTab = 'info'; state.diagExpanded = true; render(); },
+            }),
+          ),
+        );
+      }
 
       // ────────────────────────────────────────────────────────────────────────
       // TAB 1: ЧАТ (Chat Context + Chat Interface + Export .md & Receipt PNG)
@@ -4055,7 +4275,40 @@
       }
 
       if (state.settingsTab === 'models') {
-        panel.append(renderProfileScopeBar(['chronicle']));
+        const modelsTargetIde = state.modelsScope === 'ide' ? activeHostKey : 'all';
+        const saveModelCfg = async (patch) => {
+          await adapter.saveConfig({ ...patch, targetIde: modelsTargetIde });
+          showToast(t('saved'));
+          await loadOverview(true);
+        };
+        panel.append(
+          el('div', { class: 'cm-profile-bar', 'data-models-scope': modelsTargetIde },
+            el('span', { class: 'cm-profile-bar-lbl' },
+              el('span', { class: 'cm-profile-dot' }),
+              el('span', {
+                text: modelsTargetIde === 'all'
+                  ? t('modelsScopeAllBanner')
+                  : t('profileScopeBanner', { ide: activeIdeName }),
+              }),
+            ),
+            el('div', { class: 'cm-seg-group', style: 'flex:0 0 auto;' },
+              el('button', {
+                type: 'button',
+                class: 'cm-seg-btn' + (modelsTargetIde === 'all' ? ' active' : ''),
+                'data-models-scope-btn': 'all',
+                text: t('modelsScopeAllBtn'),
+                onclick: () => { state.modelsScope = 'all'; render(); },
+              }),
+              el('button', {
+                type: 'button',
+                class: 'cm-seg-btn' + (modelsTargetIde !== 'all' ? ' active' : ''),
+                'data-models-scope-btn': 'ide',
+                text: t('modelsScopeIdeBtn', { ide: activeIdeName }),
+                onclick: () => { state.modelsScope = 'ide'; render(); },
+              }),
+            ),
+          ),
+        );
         // 1. Connect Models card
         const addKeyLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
         const addKeyVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
@@ -4159,15 +4412,14 @@
               el('button', {
                 type: 'button', class: 'cm-btn sm' + (isGemActive ? ' primary' : ''),
                 text: isGemActive ? t('activeBtn') : t('selectBtn'),
-                onclick: async () => { await adapter.saveConfig({ provider: 'byok-gemini' }); showToast(t('saved')); await loadOverview(true); },
+                onclick: async () => { await saveModelCfg({ provider: 'byok-gemini' }); },
               }),
             ),
             isGemActive
               ? el('select', {
                   class: 'cm-select',
                   onchange: async (e) => {
-                    await adapter.saveConfig({ provider: 'byok-gemini', model: e.target.value });
-                    showToast(t('saved')); await loadOverview(true);
+                    await saveModelCfg({ provider: 'byok-gemini', model: e.target.value });
                   },
                 }, ...gemModelOpts.map(([id, lbl]) => el('option', { value: id, selected: id === curGemModel, text: lbl })))
               : null,
@@ -4187,8 +4439,7 @@
                 type: 'button', class: 'cm-btn sm' + (isCnAct ? ' primary' : ''),
                 text: isCnAct ? t('activeBtn') : t('selectBtn'),
                 onclick: async () => {
-                  await adapter.saveConfig({ provider: cn.protocol, activeConnectionId: cn.id });
-                  showToast(t('saved')); await loadOverview(true);
+                  await saveModelCfg({ provider: cn.protocol, activeConnectionId: cn.id });
                 },
               }),
             ),
@@ -4286,19 +4537,36 @@
               onclick: async () => {
                 const nextEnabled = Object.entries(cliChecks).filter(([, c]) => c.checked).map(([k]) => k);
                 const nextModels = Object.fromEntries(Object.entries(cliModelSels).map(([k, s]) => [k, s.value]));
-                const nextByTask = {};
-                if (selRadar.value !== 'auto') nextByTask.radar = selRadar.value;
-                if (selChr.value !== 'auto') nextByTask.chronicle = selChr.value;
-                if (selCmp.value !== 'auto') nextByTask.compact = selCmp.value;
-                await adapter.saveConfig({
+                const nextByTask = {
+                  radar: selRadar.value !== 'auto' ? selRadar.value : '',
+                  chronicle: selChr.value !== 'auto' ? selChr.value : '',
+                  compact: selCmp.value !== 'auto' ? selCmp.value : '',
+                  historySync: String(byTask.historySync || ''),
+                };
+                // Keep priority list cleanly aligned with currently checked CLI runners (never leave stale unchecked CLI first!)
+                const enabledCliSet = new Set(nextEnabled.map((k) => `cli:${k}`));
+                const prevPriority = Array.isArray(routing.priority) ? routing.priority : [];
+                const nextPriority = [];
+                for (const item of prevPriority) {
+                  if (item.startsWith('cli:') && !enabledCliSet.has(item)) continue;
+                  if (!nextPriority.includes(item)) nextPriority.push(item);
+                }
+                for (const c of nextEnabled) {
+                  const eng = `cli:${c}`;
+                  if (!nextPriority.includes(eng)) nextPriority.unshift(eng);
+                }
+                if (hasGeminiKey && !nextPriority.includes('byok-gemini')) nextPriority.push('byok-gemini');
+                await saveModelCfg({
                   routing: {
                     ...routing,
-                    enabled: nextEnabled.length > 0 || Object.keys(nextByTask).length > 0,
-                    cliEnabled: nextEnabled, cliModels: nextModels, byTask: nextByTask,
+                    enabled: nextEnabled.length > 0 || Object.values(nextByTask).some(Boolean),
+                    cliEnabled: nextEnabled,
+                    cliModels: nextModels,
+                    priority: nextPriority,
+                    byTask: nextByTask,
                     keepWarm: Boolean(warmChk.checked),
                   },
                 });
-                showToast(t('saved')); await loadOverview(true);
               },
             }),
           ),
@@ -4433,7 +4701,7 @@
                     type: 'button',
                     class: 'cm-seg-btn' + (curDecCap === cap ? ' active' : ''),
                     text: cap >= 1000 ? `${cap / 1000}k` : String(cap),
-                    onclick: async () => { await adapter.saveConfig({ decisionCap: cap }); showToast(t('saved')); await loadOverview(true); },
+                    onclick: async () => { await saveModelCfg({ decisionCap: cap }); },
                   })),
                 ),
                 el('div', { class: 'cm-muted', text: t('advDecCapSub') }),
@@ -4445,7 +4713,7 @@
                     type: 'button',
                     class: 'cm-seg-btn' + (curRot === rk ? ' active' : ''),
                     text: rl,
-                    onclick: async () => { await adapter.saveConfig({ keyRotation: rk }); showToast(t('saved')); await loadOverview(true); },
+                    onclick: async () => { await saveModelCfg({ keyRotation: rk }); },
                   })),
                 ),
               ),
@@ -4455,8 +4723,7 @@
                   el('div', { class: 'cm-muted', text: t('advTwoPhaseSub') }),
                 ),
                 makeSwitch(twoPhaseOn, async (v) => {
-                  await adapter.saveConfig({ twoPhase: v });
-                  showToast(t('saved')); await loadOverview(true);
+                  await saveModelCfg({ twoPhase: v });
                 }),
               ),
             ),
@@ -4469,10 +4736,23 @@
       // ────────────────────────────────────────────────────────────────────────
       if (state.settingsTab === 'modules') {
         const tot = ov.database?.totals || {};
-        const provLabel = curProv === 'byok-gemini' ? 'Gemini API'
-          : curProv === 'anthropic' ? 'Anthropic API'
-            : curProv === 'openai-compat' ? 'OpenAI / Local'
-              : curProv === 'off' ? '—' : curProv;
+        const primaryRouted = (() => {
+          if (routing.enabled) {
+            const first = routing.byTask?.chronicle || routing.byTask?.compact || (Array.isArray(routing.priority) ? routing.priority[0] : '') || (Array.isArray(routing.cliEnabled) && routing.cliEnabled[0] ? `cli:${routing.cliEnabled[0]}` : '');
+            if (first && first.startsWith('cli:')) {
+              const cid = first.slice(4);
+              const cm = routing.cliModels?.[cid] || cliTools?.[cid]?.defaultModel || '';
+              return cm ? `${cm} (${cid.toUpperCase()})` : `${cid.toUpperCase()} CLI`;
+            }
+            if (first === 'byok-gemini') return cfgCh.model || 'Gemini API';
+            if (first) return first;
+          }
+          return curProv === 'byok-gemini' ? (cfgCh.model || 'Gemini API')
+            : curProv === 'anthropic' ? 'Anthropic API'
+              : curProv === 'openai-compat' ? 'OpenAI / Local'
+                : curProv === 'off' ? '—' : curProv;
+        })();
+        const provLabel = primaryRouted;
 
         const modDefs = [
           {
@@ -4566,7 +4846,7 @@
             }, svgIcon('star'), el('span', { text: t('modStarCrossmem') + ' ↗' })),
           ),
         );
-        for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code'], ['opencode', 'OpenCode Desktop / CLI (Beta)']]) {
+        for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code'], ['opencode', 'OpenCode Desktop / CLI (Beta)'], ['kiro', 'Kiro IDE / CLI (Beta)']]) {
           const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
           const isConfigured = Boolean(info.mcpConfigured || info.configured);
           const isDetected = Boolean(info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
@@ -4779,7 +5059,10 @@
       }
 
       if (state.settingsTab === 'info') {
-        // Exact 1-in-1 AntiGravity Features Info tab (media_1796851226288_ad944a13.jpg)!
+        // Exact 1-in-1 AntiGravity Features Info tab + Built-in Self-Diagnostics!
+        if (!state.diagData && !state.diagLoading && typeof adapter.getDiagnostics === 'function') {
+          void loadDiagnostics(true);
+        }
         const tot = ov.database?.totals || {};
         const autoUpdOn = uiPrefs.autoUpdate !== false;
         const betaChOn = uiPrefs.updateChannel === 'beta';
@@ -4903,9 +5186,214 @@
           ),
         );
 
+        // Built-in Self-Diagnostics card (6 checks · 1-click Fix/Restart · Anonymized Direct/GitHub Bug Report)
+        const diag = state.diagData;
+        const diagOverall = diag?.overall || 'ok';
+        const diagBadgeTxt = state.diagLoading
+          ? t('diagRunning')
+          : (diagOverall === 'error' ? t('diagErr') : (diagOverall === 'warn' ? t('diagWarn') : t('diagOk')));
+        const diagChecks = Array.isArray(diag?.checks) ? diag.checks : [];
+        const workerReady = Boolean(diag?.reportChannels?.workerReady);
+
+      const loadCodexHookVerify = async (force = false) => {
+        if (typeof adapter.verifyCodexHooks !== 'function') return null;
+        if (state.codexHookVerifyLoading) return state.codexHookVerify;
+        state.codexHookVerifyLoading = true;
+        render();
+        try {
+          const r = await adapter.verifyCodexHooks({ force });
+          if (r && r.ok) state.codexHookVerify = r;
+          return r;
+        } catch {
+          return null;
+        } finally {
+          state.codexHookVerifyLoading = false;
+          render();
+        }
+      };
+
+      const renderCodexVerificationCard = (verInput = null, cardOpts = {}) => {
+        const ver = verInput || state.codexHookVerify || null;
+        const stKey = ver?.state || 'awaiting_trust';
+        const stateMeta = {
+          not_installed: { icon: '⚪', color: 'var(--cm-muted)', cls: 'cm-info-callout' },
+          awaiting_trust: { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' },
+          trusted_unverified: { icon: '🟠', color: 'var(--cm-amber)', cls: 'cm-info-callout' },
+          active_verified: { icon: '🟢', color: 'var(--cm-emerald)', cls: 'cm-info-callout' },
+        }[stKey] || { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' };
+        const stateLbl = t(`codexState_${stKey}`);
+        const stateHint = t(`codexStateHint_${stKey}`);
+        const countTag = ver && ver.probedLive && ver.hooksTotal > 0
+          ? ` (${ver.trustedCount}/${ver.hooksTotal} trusted)`
+          : '';
+        return el('div', {
+          class: stateMeta.cls,
+          'data-codex-verify-state': stKey,
+          style: `display:flex;flex-direction:column;gap:5px;padding:${cardOpts.compact ? '8px 10px' : '10px 12px'};font-size:${cardOpts.compact ? '11px' : '11.6px'};line-height:1.42;`,
+        },
+          el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
+            el('strong', { style: `color:${stateMeta.color};font-size:${cardOpts.compact ? '11.4px' : '12px'};`, text: `${stateMeta.icon} Codex: ${stateLbl}${countTag}` }),
+            typeof adapter.verifyCodexHooks === 'function'
+              ? el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm',
+                  'data-action': 'verify-codex-hooks',
+                  disabled: state.codexHookVerifyLoading,
+                  text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : `↻ ${t('wizAutoVerifyBtn')}`,
+                  onclick: (e) => { e.stopPropagation(); void loadCodexHookVerify(true); },
+                })
+              : null,
+          ),
+          el('div', { style: 'color:var(--cm-fg);opacity:0.92;', text: stateHint }),
+        );
+      };
+
+      const diagIdeCheck = diagChecks.find((c) => c.id === 'ide_integration');
+      const diagCodexVer = state.codexHookVerify || diagIdeCheck?.codexVerification || null;
+      const diagCard = el('div', { class: 'cm-card', 'data-panel': 'self-diagnostics' },
+          el('div', { class: 'cm-panel-head' },
+            el('div', { class: 'cm-row' },
+              el('span', { style: `color:${diagOverall === 'error' ? 'var(--cm-danger)' : (diagOverall === 'warn' ? 'var(--cm-amber)' : 'var(--cm-emerald)')};display:inline-flex;` }, svgIcon(diagOverall === 'error' ? 'alertTriangle' : 'activity')),
+              el('strong', { style: 'font-size:12.6px;', text: t('diagTitle') }),
+            ),
+            el('button', {
+              type: 'button',
+              class: `cm-diag-badge ${diagOverall}`,
+              'data-action': 'diag-toggle',
+              onclick: () => {
+                state.diagExpanded = !state.diagExpanded;
+                if (!state.diagData && !state.diagLoading) void loadDiagnostics(false);
+                else render();
+              },
+            }, el('span', { text: diagBadgeTxt }), el('span', { text: state.diagExpanded ? '▴' : '▾' })),
+          ),
+          el('div', { class: 'cm-muted', text: t('diagSub') }),
+          ...(state.diagExpanded && (state.hostSource === 'codex' || diagCodexVer)
+            ? [renderCodexVerificationCard(diagCodexVer, { compact: true })]
+            : []),
+          ...(state.diagExpanded && diagChecks.length
+            ? [el('div', { class: 'cm-diag-list' }, ...diagChecks.map((c) => {
+                const lblKey = `diagCheck_${c.id}`;
+                const chkTitle = t(lblKey) !== lblKey ? t(lblKey) : c.id;
+                return el('div', { class: 'cm-diag-item', 'data-diag-check': c.id, 'data-diag-status': c.status },
+                  el('span', { class: `cm-diag-dot ${c.status || 'ok'}` }),
+                  el('div', { class: 'cm-grow', style: 'min-width:0;' },
+                    el('div', { style: 'font-weight:600;font-size:11.6px;', text: chkTitle }),
+                    el('div', { class: 'cm-muted', style: 'font-size:11px;word-break:break-word;', text: c.summary || '' }),
+                    c.detail && c.status !== 'ok'
+                      ? el('div', { class: 'cm-muted', style: 'font-size:10.4px;opacity:0.8;word-break:break-word;', text: c.detail })
+                      : null,
+                  ),
+                );
+              }))]
+            : []),
+          el('div', { class: 'cm-row' },
+            el('button', {
+              type: 'button', class: 'cm-btn sm', 'data-action': 'diag-run',
+              disabled: state.diagLoading,
+              onclick: () => { state.diagExpanded = true; void loadDiagnostics(false); },
+            }, svgIcon('refresh'), el('span', { text: state.diagLoading ? t('diagRunning') : t('diagRunBtn') })),
+            el('button', {
+              type: 'button', class: 'cm-btn sm' + (diagOverall === 'error' ? ' primary' : ''), 'data-action': 'diag-repair',
+              disabled: state.diagRepairing,
+              onclick: () => { state.diagExpanded = true; void runDiagnosticsRepair(); },
+            }, svgIcon('wrench'), el('span', { text: state.diagRepairing ? t('diagRepairing') : t('diagRepairBtn') })),
+            el('button', {
+              type: 'button', class: 'cm-btn sm', 'data-action': 'diag-report-toggle',
+              onclick: async () => {
+                state.diagReportOpen = !state.diagReportOpen;
+                state.diagSendResult = null;
+                if (state.diagReportOpen) {
+                  if (!state.diagData) await loadDiagnostics(false);
+                  await prepareBugReportBundle();
+                }
+                render();
+              },
+            }, svgIcon('send'), el('span', { text: t('diagReportBtn') })),
+          ),
+          ...(state.diagReportOpen
+            ? [el('div', { class: 'cm-drawer-box', 'data-panel': 'diag-report-box' },
+                el('div', { class: 'cm-muted', style: 'font-size:11px;color:var(--cm-emerald);', text: `🔒 ${t('diagReportPrivacy')}` }),
+                el('input', {
+                  type: 'text',
+                  class: 'cm-input',
+                  placeholder: t('diagNotePh'),
+                  value: state.diagNote,
+                  oninput: (e) => { state.diagNote = e.target.value; },
+                }),
+                state.diagReportBundle?.markdown
+                  ? el('div', { class: 'cm-diag-preview', text: state.diagReportBundle.markdown })
+                  : null,
+                el('div', { class: 'cm-row' },
+                  el('button', {
+                    type: 'button',
+                    class: 'cm-btn sm primary',
+                    'data-action': 'diag-send-direct',
+                    disabled: state.diagSending,
+                    title: workerReady ? '' : t('diagWorkerNotReady'),
+                    onclick: async () => {
+                      if (typeof adapter.submitBugReport !== 'function') {
+                        showToast(t('diagWorkerNotReady'), true);
+                        return;
+                      }
+                      state.diagSending = true;
+                      state.diagSendResult = null;
+                      render();
+                      try {
+                        const r = await adapter.submitBugReport({
+                          diagnostics: state.diagData || undefined,
+                          hostSource: state.hostSource || opts.hostSource || 'webui',
+                          userNote: state.diagNote || '',
+                        });
+                        state.diagSendResult = r;
+                        if (r?.ok) {
+                          showToast(t('diagSentOk', { id: r.reportId || 'ok' }));
+                        } else if (r?.notConfigured) {
+                          showToast(t('diagWorkerNotReady'), true);
+                        } else {
+                          showToast(t('errPrefix') + (r?.error || 'Error'), true);
+                        }
+                      } catch (err) {
+                        showToast(t('errPrefix') + (err?.message || err), true);
+                      } finally {
+                        state.diagSending = false;
+                        render();
+                      }
+                    },
+                  }, svgIcon('send'), el('span', { text: state.diagSending ? t('diagSending') : t('diagSendDirect') })),
+                  el('button', {
+                    type: 'button',
+                    class: 'cm-btn sm',
+                    'data-action': 'diag-open-github',
+                    onclick: async () => {
+                      const b = await prepareBugReportBundle();
+                      if (b?.markdown) copyText(b.markdown, t('diagReportCopied'));
+                      if (b?.githubIssueUrl) openExternal(b.githubIssueUrl);
+                    },
+                  }, el('span', { text: t('diagOpenGithub') })),
+                  el('button', {
+                    type: 'button',
+                    class: 'cm-btn sm',
+                    'data-action': 'diag-copy-report',
+                    onclick: async () => {
+                      const b = await prepareBugReportBundle();
+                      if (b?.markdown) copyText(b.markdown, t('diagReportCopied'));
+                    },
+                  }, el('span', { text: t('diagCopyReport') })),
+                ),
+                state.diagSendResult?.ok
+                  ? el('div', { style: 'font-size:11.2px;color:var(--cm-emerald);', text: `✓ ${t('diagSentOk', { id: state.diagSendResult.reportId || '' })}${state.diagSendResult.issueUrl ? ' · ' + state.diagSendResult.issueUrl : ''}` })
+                  : (state.diagSendResult?.notConfigured
+                    ? el('div', { class: 'cm-muted', style: 'font-size:11px;color:var(--cm-amber);', text: t('diagWorkerNotReady') })
+                    : null),
+              )]
+            : []),
+        );
+
         panel.append(
           updCard,
           switchCard,
+          diagCard,
           el('div', { class: 'cm-info-cta-grid' },
             el('button', {
               type: 'button', class: 'cm-btn primary', 'data-action': 'open-wizard',
@@ -5101,6 +5589,8 @@
           chronicleBusy: Boolean(state.extractBusy || ov.chronicleBusy),
           lastHookInjectionTs: Number(ov.lastHookInjection?.ts || ch.lastHookInjection?.ts || 0),
           hasUpdate: Boolean(ov.updateState?.updateAvailable),
+          diagOverall: String(state.diagData?.overall || 'ok'),
+          diagErrorCount: Number(state.diagData?.summary?.error || 0),
           version: ov.version || '',
           activeTitle: ov.activeSession?.title || '',
           isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
@@ -5191,6 +5681,7 @@
         { key: 'codex', appKey: 'codex', label: 'Codex' },
         { key: 'opencode', appKey: 'opencode', label: 'OpenCode' },
         { key: 'claude', appKey: 'claude', label: 'Claude Code' },
+        { key: 'kiro', appKey: 'kiro', label: 'Kiro' },
       ].map((item) => {
         const info = getAppInfo(item.appKey);
         const connected = Boolean(info.mcpConfigured || info.configured);
@@ -5199,7 +5690,7 @@
       });
       const visibleIdes = ideCatalog.filter((x) => x.detected);
       const activeIdesForLabel = visibleIdes.length ? visibleIdes : ideCatalog.slice(0, 3);
-      const targetIde = ['all', 'agy', 'codex', 'opencode', 'claude'].includes(state.wizardTargetIde)
+      const targetIde = ['all', 'agy', 'codex', 'opencode', 'claude', 'kiro'].includes(state.wizardTargetIde)
         ? state.wizardTargetIde
         : 'all';
       const targetIdeObj = ideCatalog.find((x) => x.key === targetIde) || null;
@@ -5217,7 +5708,7 @@
       const effSearch = { ...(cfg.search || {}), ...(profOverride?.search || {}) };
 
       const agyInstalled = Boolean(getAppInfo('antigravity')?.featuresInstalled || state.hostSource === 'agy');
-      const totalSteps = 5;
+      const totalSteps = 6;
       const step = Math.max(1, Math.min(totalSteps, Number(state.wizardStep || 1)));
       const savedKeys = Array.isArray(ov.keys) ? ov.keys : [];
       const keyCount = savedKeys.length;
@@ -5370,6 +5861,101 @@
         return strip;
       };
 
+      const loadWizCodexVerify = async (force = false) => {
+        if (typeof adapter.verifyCodexHooks !== 'function') return null;
+        if (state.codexHookVerifyLoading) return state.codexHookVerify;
+        state.codexHookVerifyLoading = true;
+        render();
+        try {
+          const r = await adapter.verifyCodexHooks({ force });
+          if (r && r.ok) state.codexHookVerify = r;
+          return r;
+        } catch {
+          return null;
+        } finally {
+          state.codexHookVerifyLoading = false;
+          render();
+        }
+      };
+
+      const renderWizCodexVerifyCard = (compact = false) => {
+        const ver = state.codexHookVerify || null;
+        const stKey = ver?.state || (String(effChronicle.injectMode || 'on_demand') === 'on_demand' ? 'not_installed' : 'awaiting_trust');
+        const stateMeta = {
+          not_installed: { icon: '⚪', color: 'var(--cm-muted)', cls: 'cm-info-callout' },
+          awaiting_trust: { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' },
+          trusted_unverified: { icon: '🟠', color: 'var(--cm-amber)', cls: 'cm-info-callout' },
+          active_verified: { icon: '🟢', color: 'var(--cm-emerald)', cls: 'cm-info-callout' },
+        }[stKey] || { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' };
+        const countTag = ver && ver.probedLive && ver.hooksTotal > 0
+          ? ` (${ver.trustedCount}/${ver.hooksTotal} trusted)`
+          : '';
+        return el('div', {
+          class: stateMeta.cls,
+          'data-wiz-codex-perm': '1',
+          'data-codex-verify-state': stKey,
+          style: `display:flex;flex-direction:column;gap:5px;padding:${compact ? '8px 10px' : '10px 12px'};font-size:${compact ? '11.2px' : '11.8px'};line-height:1.45;`,
+        },
+          el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
+            el('strong', { style: `color:${stateMeta.color};font-size:${compact ? '11.6px' : '12.2px'};`, text: `${stateMeta.icon} Codex: ${t(`codexState_${stKey}`)}${countTag}` }),
+            typeof adapter.verifyCodexHooks === 'function'
+              ? el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm',
+                  'data-action': 'verify-codex-hooks',
+                  disabled: state.codexHookVerifyLoading,
+                  text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : `↻ ${t('wizAutoVerifyBtn')}`,
+                  onclick: () => void loadWizCodexVerify(true),
+                })
+              : null,
+          ),
+          el('div', { text: t(`codexStateHint_${stKey}`) }),
+        );
+      };
+
+      const buildWizardPermissionsBox = () => {
+        const agyDet = Boolean(getAppInfo('antigravity').detected);
+        const codexDet = Boolean(getAppInfo('codex').detected || getAppInfo('codex').desktopDetected);
+        const ocDet = Boolean(getAppInfo('opencode').detected);
+        const claudeDet = Boolean(getAppInfo('claude').detected || getAppInfo('claude').codeHistoryAvailable);
+        const kiroDet = Boolean(getAppInfo('kiro').detected);
+        const inScope = (k) => targetIde === 'all' || targetIde === k;
+        const showCodex = codexDet && inScope('codex');
+        const mcpOnceNames = [];
+        if (claudeDet && inScope('claude')) mcpOnceNames.push('Claude');
+        if (kiroDet && inScope('kiro')) mcpOnceNames.push('Kiro');
+        const autoReadyNames = [];
+        if (agyDet && inScope('agy')) autoReadyNames.push('AntiGravity');
+        if (ocDet && inScope('opencode')) autoReadyNames.push('OpenCode');
+        if (!showCodex && !mcpOnceNames.length && !autoReadyNames.length) return null;
+
+        const box = el('div', {
+          'data-wiz-permissions': '1',
+          style: 'display:flex;flex-direction:column;gap:8px;padding:11px 13px;border-radius:10px;background:var(--cm-surface);border:1px solid var(--cm-border);font-size:11.8px;line-height:1.45;color:var(--cm-fg);',
+        },
+          el('strong', { style: 'font-size:12.4px;color:var(--cm-fg);', text: `🔐 ${t('wizPermTitle')}` }),
+        );
+        if (showCodex) {
+          box.append(renderWizCodexVerifyCard(true));
+        }
+        if (mcpOnceNames.length) {
+          box.append(
+            el('div', { style: 'font-size:11.5px;color:var(--cm-muted);' },
+              el('strong', { style: 'color:var(--cm-fg);', text: `${mcpOnceNames.join(' / ')}: ` }),
+              el('span', { text: t('wizPermMcpAllowOnce') }),
+            ),
+          );
+        }
+        if (autoReadyNames.length) {
+          box.append(
+            el('div', { style: 'font-size:11.5px;color:var(--cm-emerald);' },
+              el('span', { text: `✓ ${autoReadyNames.join(' · ')}: ${t('wizPermAutoReady')}` }),
+            ),
+          );
+        }
+        return box;
+      };
+
       const wrap = el('div', { class: 'cm-card', 'data-view': 'wizard', style: 'max-width:640px;margin:0 auto;padding:15px 17px;gap:12px;' });
 
       if (state.wizardDone) {
@@ -5377,6 +5963,7 @@
         const codexApp = getAppInfo('codex');
         const opencodeApp = getAppInfo('opencode');
         const claudeApp = getAppInfo('claude');
+        const kiroApp = getAppInfo('kiro');
         const isWin = String(ov.platform || (typeof navigator !== 'undefined' ? `${navigator.platform || ''} ${navigator.userAgent || ''}` : '')).toLowerCase().includes('win');
         const agyInstallCmd = isWin
           ? 'irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex'
@@ -5406,6 +5993,9 @@
         if (claudeApp.detected || claudeApp.codeHistoryAvailable) {
           ideRows.push({ key: 'claude', node: el('div', { text: `• Claude Code: ${t('wizDoneClaudeHint')}` }) });
         }
+        if (kiroApp.detected) {
+          ideRows.push({ key: 'kiro', node: el('div', { text: `• Kiro: ${t('wizDoneKiroHint')}` }) });
+        }
         const launchedHost = String(state.hostSource || opts.hostSource || '').toLowerCase();
         if (launchedHost) {
           ideRows.sort((a, b) => (a.key === launchedHost ? -1 : (b.key === launchedHost ? 1 : 0)));
@@ -5432,6 +6022,7 @@
             el('strong', { style: 'font-size:17px;color:var(--cm-emerald);', text: `✓ ${t('wizDoneThankYou')}` }),
             el('div', { class: 'cm-muted', style: 'font-size:12.4px;line-height:1.48;', text: t('wizDoneCanClose') }),
           ),
+          buildWizardPermissionsBox(),
           nextStepsBox,
           state.closeTabBlocked
             ? el('div', { class: 'cm-info-callout', text: t('wizDoneCloseHint') })
@@ -5475,7 +6066,7 @@
           }),
         ),
         el('div', { style: 'display:flex;gap:6px;' },
-          ...[1, 2, 3, 4, 5].map((n) => el('button', {
+          ...[1, 2, 3, 4, 5, 6].map((n) => el('button', {
             type: 'button',
             style: `flex:1;height:5px;border:none;border-radius:999px;cursor:pointer;padding:0;background:${n <= step ? 'var(--cm-emerald, #10b981)' : 'var(--cm-border)'};opacity:${n === step ? '1' : (n < step ? '0.65' : '0.45')};`,
             title: t('wizStepOf', { cur: n, total: totalSteps }),
@@ -5912,6 +6503,77 @@
           vecSection,
         );
       } else if (step === 4) {
+        const autoOn = String(effChronicle.injectMode || 'on_demand') !== 'on_demand';
+        const codexDetectedHere = Boolean((getAppInfo('codex').detected || getAppInfo('codex').desktopDetected) && (targetIde === 'all' || targetIde === 'codex'));
+        if (codexDetectedHere && !state.codexHookVerify && !state.codexHookVerifyLoading && typeof adapter.verifyCodexHooks === 'function') {
+          void loadWizCodexVerify(false);
+        }
+        const otherDetectedNames = [];
+        if (getAppInfo('antigravity').detected && (targetIde === 'all' || targetIde === 'agy')) otherDetectedNames.push('AntiGravity');
+        if (getAppInfo('opencode').detected && (targetIde === 'all' || targetIde === 'opencode')) otherDetectedNames.push('OpenCode');
+        if ((getAppInfo('claude').detected || getAppInfo('claude').codeHistoryAvailable) && (targetIde === 'all' || targetIde === 'claude')) otherDetectedNames.push('Claude Code');
+        if (getAppInfo('kiro').detected && (targetIde === 'all' || targetIde === 'kiro')) otherDetectedNames.push('Kiro');
+
+        pushNodes(wrap,
+          el('div', { 'data-wiz-auto-memory': '1', style: 'display:flex;flex-direction:column;gap:10px;' },
+            el('div', { style: 'font-weight:700;font-size:14.5px;color:var(--cm-fg);', text: `🧠 ${t('wizAutoTitle')}` }),
+            el('div', { class: 'cm-muted', style: 'line-height:1.48;', text: t('wizAutoSub') }),
+            el('div', { class: 'cm-info-callout', style: 'display:flex;flex-direction:column;gap:3px;padding:10px 12px;' },
+              el('strong', { style: 'color:var(--cm-emerald);font-size:12.2px;', text: `🟢 ${t('wizAutoTier1Title')}` }),
+              el('div', { style: 'font-size:11.4px;color:var(--cm-muted);', text: t('wizAutoTier1Sub') }),
+            ),
+            el('div', {
+              style: `display:flex;flex-direction:column;gap:8px;padding:12px 13px;border-radius:10px;background:var(--cm-surface);border:1px solid ${autoOn ? 'var(--cm-emerald)' : 'var(--cm-border)'};`,
+            },
+              el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
+                el('strong', { style: 'font-size:12.4px;color:var(--cm-fg);', text: `⚡ ${t('wizAutoTier2Title')}` }),
+                autoOn ? el('span', { class: 'cm-mod-req ok', text: `✓ ${t('wizAutoEnabledBadge')}` }) : null,
+              ),
+              el('div', { class: 'cm-muted', style: 'font-size:11.6px;line-height:1.45;', text: t('wizAutoTier2Sub') }),
+              el('div', { class: 'cm-row', style: 'gap:8px;margin-top:2px;flex-wrap:wrap;' },
+                el('button', {
+                  type: 'button',
+                  class: autoOn ? 'cm-btn sm' : 'cm-btn-solid-emerald',
+                  'data-action': 'wiz-enable-auto-mem',
+                  disabled: state.wizardBusy,
+                  text: autoOn ? `✓ ${t('wizAutoEnabledBadge')}` : t('wizAutoEnableBtn'),
+                  onclick: async () => {
+                    state.wizardBusy = true; render();
+                    try {
+                      await adapter.saveConfig({ targetIde, injectMode: 'every_turn', recordEnabled: true });
+                      showToast(t('saved'));
+                      await loadOverview(true);
+                      if (codexDetectedHere) await loadWizCodexVerify(true);
+                    } finally {
+                      state.wizardBusy = false; render();
+                    }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm',
+                  'data-action': 'wiz-auto-mem-later',
+                  disabled: state.wizardBusy,
+                  text: t('wizAutoLaterBtn'),
+                  onclick: async () => {
+                    if (autoOn) {
+                      state.wizardStep = 5;
+                      render();
+                      return;
+                    }
+                    state.wizardStep = 5;
+                    render();
+                  },
+                }),
+              ),
+            ),
+            codexDetectedHere ? renderWizCodexVerifyCard(false) : null,
+            (autoOn && otherDetectedNames.length)
+              ? el('div', { style: 'font-size:11.6px;color:var(--cm-emerald);padding:2px 4px;', text: `🟢 ${otherDetectedNames.join(' · ')}: ${t('wizAutoOtherIdesReady')}` })
+              : null,
+          ),
+        );
+      } else if (step === 5) {
         if (!state.kbStatus && !state.kbLoading && typeof adapter.getKbStatus === 'function') {
           state.kbLoading = true;
           Promise.resolve(adapter.getKbStatus())
@@ -6085,6 +6747,7 @@
             el('div', { text: `✓ ${t('wizSumScope')}: ${targetScopeSummary}` }),
             el('div', { text: `✓ ${t('wizSumLang')}: ${langMeta ? langMeta.native : state.lang.toUpperCase()} · ${overlayOn ? t('wizModeFull') : t('wizModeMinimal')}` }),
             el('div', { text: `✓ ${t('wizSumEngine')}: ${humanEngine}` }),
+            el('div', { text: `✓ ${t('wizSumAutoMem')}: ${String(effChronicle.injectMode || 'on_demand') !== 'on_demand' ? t('wizAutoEnabledBadge') : t('wizAutoLaterBtn')}` }),
             el('div', { text: `✓ ${t('wizSumVec')}: ${vecOn ? (vecModel === 'gemma-300m' ? t('wizS3VecSmart') : t('wizS3VecFast')) : t('disable')}` }),
             el('div', { text: `✓ ${t('wizSumKb')}: ${kbCount}` }),
             el('div', { style: 'padding-top:6px;border-top:1px solid var(--cm-border);color:var(--cm-muted);font-size:11.6px;display:flex;flex-direction:column;gap:4px;' },
@@ -6093,6 +6756,7 @@
               el('span', { text: `• ${t('wizSumBrowser')}` }),
             ),
           ),
+          buildWizardPermissionsBox(),
         );
       }
 
@@ -6131,7 +6795,9 @@
       const curSid = String(state.sessionUid || ov.activeSession?.sessionUid || recent[0]?.session_uid || '').trim();
       const curSessObj = recent.find((r) => r.session_uid === curSid) || null;
       const curIdeKey = String(curSessObj?.source || ov.activeSession?.source || state.hostSource || 'agy').toLowerCase();
-      const curIdeLabel = curIdeKey === 'codex' ? 'Codex' : (curIdeKey === 'opencode' ? 'OpenCode' : (curIdeKey === 'claude' ? 'Claude Code' : 'AntiGravity'));
+      const curIdeLabel = curIdeKey === 'codex'
+        ? 'Codex'
+        : (curIdeKey === 'opencode' ? 'OpenCode' : (curIdeKey === 'claude' ? 'Claude Code' : (curIdeKey === 'kiro' ? 'Kiro' : 'AntiGravity')));
       const curPk = String(state.projectKey || curSessObj?.project_key || ch.activeProjectKey || ov.activeSession?.projectKey || 'global-unassigned').trim();
       const pol = ch.memoryPolicy || {};
       const isIso = Boolean(pol.isChatIsolated);
@@ -6463,7 +7129,7 @@
       ].map((s) => String(s || '').trim().toLowerCase()));
 
       const pending = [];
-      for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['opencode', 'OpenCode']]) {
+      for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['opencode', 'OpenCode'], ['kiro', 'Kiro']]) {
         if (dismissed.has(aid)) continue;
         const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
         const isDetected = Boolean(info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
@@ -6658,6 +7324,10 @@
         else if (state.view === 'compact') {
           const ov = state.overview || {};
           if (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off')) await runCompactAnalyze();
+        }
+        // Silent background self-check 2.5s after mount so topbar ⚠ activates automatically if any subsystem failed
+        if (typeof adapter.getDiagnostics === 'function') {
+          setTimeout(() => { if (!state.diagData && !state.diagLoading) void loadDiagnostics(true); }, 2500);
         }
       },
       setContext({ sessionUid, projectKey, hostSource, isNewEmptyChat } = {}) {

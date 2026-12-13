@@ -207,6 +207,7 @@
       background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
     }
     .cm-info.has-upd { border-color: rgba(251, 191, 36, 0.48); }
+    .cm-info.has-err { border-color: rgba(248, 113, 113, 0.72); color: #fca5a5; }
     .cm-idot {
       display: none;
       position: absolute; top: 2.5px; right: 2.5px;
@@ -216,6 +217,12 @@
       pointer-events: none;
     }
     .cm-info.has-upd .cm-idot { display: block; }
+    .cm-info.has-err .cm-idot {
+      display: block;
+      background: #ef4444;
+      box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
+      animation: cm-pulse 1.5s ease-in-out infinite;
+    }
 
     .cm-lang {
       display: inline-flex; align-items: center; gap: 1px;
@@ -1009,6 +1016,87 @@
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Triggers Codex Desktop's genuine native `/compact` slash command (`thread/compact/start`).
+   * Codex registers `id: "compact"` with `requiresEmptyComposer: true` and accepts ZERO extra text:
+   * pasting `/compact \n<instructions>` sends it as a normal chat prompt instead of compacting!
+   * Therefore we clear the composer, type strictly `/compact`, wait for the native slash listbox,
+   * and click the Compact option so Codex actually compacts the thread context.
+   */
+  async function triggerNativeCodexCompact() {
+    const ed = [...document.querySelectorAll('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea')].find(isVisibleElement)
+      || document.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea');
+    if (!ed) return { inserted: false, triggered: false };
+    try {
+      ed.focus();
+      // 1. Clear composer completely (required because `requiresEmptyComposer: true`)
+      if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(ed, '');
+        else ed.value = '';
+        ed.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(ed);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try { document.execCommand('delete', false); } catch {}
+      }
+      await new Promise((r) => setTimeout(r, 35));
+
+      // 2. Insert strictly `/compact` (zero trailing newline or prompt text!)
+      let inserted = false;
+      if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(ed, '/compact');
+        else ed.value = '/compact';
+        ed.dispatchEvent(new Event('input', { bubbles: true }));
+        inserted = true;
+      } else {
+        ed.focus();
+        try { inserted = document.execCommand('insertText', false, '/compact'); } catch {}
+        if (!inserted || (ed.textContent || '').trim() !== '/compact') {
+          ed.textContent = '/compact';
+          ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '/compact' }));
+          inserted = true;
+        }
+      }
+
+      // 3. Poll briefly for Codex's native slash-command listbox (`[role="listbox"] [role="option"]`) and click Compact!
+      const findCompactOption = () => {
+        const listboxes = [...document.querySelectorAll('[role="listbox"]')].filter(isVisibleElement);
+        for (const lb of listboxes) {
+          const opts = [...lb.querySelectorAll('[role="option"], button')].filter(isVisibleElement);
+          const match = opts.find((o) => {
+            const t = (o.textContent || '').toLowerCase();
+            return /\bcompact\b|компакт|сжать|сжатие|контекст.*%|context.*%/i.test(t);
+          });
+          if (match) return match;
+          // When composer holds strictly `/compact`, Codex filters the slash listbox down to just the Compact command
+          if (opts.length === 1) return opts[0];
+        }
+        return null;
+      };
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await new Promise((r) => setTimeout(r, 70));
+        const opt = findCompactOption();
+        if (opt) {
+          try {
+            opt.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+            opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            opt.click();
+            return { inserted: true, triggered: true };
+          } catch {}
+        }
+      }
+      return { inserted, triggered: false };
+    } catch {
+      return { inserted: false, triggered: false };
     }
   }
 
@@ -1971,7 +2059,11 @@
       }
 
       btnInfo.className = 'cm-info' + (s.hasUpdate ? ' has-upd' : '');
-      btnInfo.title = lbl.navSettings || 'Settings & Info';
+      const hasDiagErr = s.diagOverall === 'error';
+      btnInfo.className = 'cm-info' + (hasDiagErr ? ' has-err' : (s.hasUpdate ? ' has-upd' : ''));
+      btnInfo.title = hasDiagErr
+        ? (isRu ? '⚠ Обнаружен сбой — нажмите для самодиагностики' : '⚠ Issue detected — click for Self-Diagnostics')
+        : (lbl.navSettings || 'Settings & Info');
       btnInfo.setAttribute('aria-label', btnInfo.title);
       btnInfo.setAttribute('aria-pressed', String(popoverOpen && s.view === 'settings'));
 
@@ -2283,13 +2375,44 @@
     //    with native Codex composer integration for Smart /compact & New-Chat Handoff!
     const wrappedAdapter = {
       ...adapter,
-      async sendToChat(promptText) {
+      async sendToChat(promptText, meta = {}) {
         const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
         const txt = String(promptText || '').trim();
         if (!txt) return { ok: false, message: isRu ? 'Пустая инструкция сжатия.' : 'Empty compact prompt.' };
-        try { await navigator.clipboard?.writeText?.(txt); } catch {}
         closePopover();
         await new Promise((r) => setTimeout(r, 80));
+
+        // Codex Desktop's `/compact` (`requiresEmptyComposer: true` -> `thread/compact/start`) takes NO text instructions!
+        // Pasting `/compact \n<3KB>` sends it as a normal user prompt instead of compacting the thread.
+        if (hostSource === 'codex') {
+          const backupTxt = String(meta?.handoffMarkdown || txt).trim();
+          try { await navigator.clipboard?.writeText?.(backupTxt); } catch {}
+          const res = await triggerNativeCodexCompact();
+          if (res.triggered) {
+            return {
+              ok: true,
+              inserted: true,
+              triggered: true,
+              message: isRu
+                ? (meta?.checkpointSaved
+                  ? '✓ Тезисы сохранены в память проекта · запущено нативное сжатие Codex (/compact)!'
+                  : '✓ Запущено нативное сжатие Codex (/compact)!')
+                : (meta?.checkpointSaved
+                  ? '✓ Checkpoint saved to Project Memory · native Codex /compact triggered!'
+                  : '✓ Native Codex /compact triggered!'),
+            };
+          }
+          return {
+            ok: true,
+            inserted: res.inserted,
+            triggered: false,
+            message: isRu
+              ? '✓ Тезисы сохранены · выберите «Компактизировать» (/compact) в пустом поле ввода и нажмите Enter'
+              : '✓ Checkpoint saved · select Compact (/compact) from the empty composer slash menu and press Enter',
+          };
+        }
+
+        try { await navigator.clipboard?.writeText?.(txt); } catch {}
         const inserted = insertTextIntoCodexComposer(txt);
         return {
           ok: true,
@@ -2305,9 +2428,11 @@
         if (!txt) return { ok: false, message: isRu ? 'Пустой конспект.' : 'Empty handoff brief.' };
         try { await navigator.clipboard?.writeText?.(txt); } catch {}
         closePopover();
-        const newChatBtn = [...document.querySelectorAll('button, a')].find((b) =>
-          /^(?:Новый чат|New chat|New thread)$/i.test((b.textContent || '').trim())
-        );
+        const newChatRe = /^(?:Новый чат|Новая тема|Новый поток|New chat|New thread)$/i;
+        const newChatBtn = [...document.querySelectorAll('button, a')].find((b) => {
+          const candidates = [b.textContent, b.getAttribute?.('aria-label'), b.getAttribute?.('title')];
+          return candidates.some((c) => newChatRe.test(String(c || '').trim()));
+        });
         if (newChatBtn) {
           try { newChatBtn.click(); } catch {}
           await new Promise((r) => setTimeout(r, 480));
@@ -2373,6 +2498,7 @@
         .replace(/\{limit\}/g, fmtTok(s.ctxLimit || 258400));
       caCompactBtn.textContent = `✂ ${lbl.ctxAlertCompact || 'Smart /compact'}`;
       caDismissBtn.textContent = lbl.ctxAlertDismiss || 'Later';
+      caX.setAttribute('aria-label', lbl.close || (s.lang === 'ru' ? 'Закрыть' : 'Close'));
       ctxAlertEl.classList.add('open');
     };
     const dismissCtxAlert = () => {
@@ -2398,6 +2524,7 @@
       cstBody.textContent = lbl.starToastBody || 'If shared cross-IDE memory saves you time, a quick GitHub Star helps keep this open-source tool growing!';
       cstStarBtn.textContent = `★ ${lbl.starCta || 'Star on GitHub'}`;
       cstAlreadyBtn.textContent = `✓ ${lbl.starAlready || 'Already starred'}`;
+      cstX.setAttribute('aria-label', lbl.close || (lastSnap.lang === 'ru' ? 'Закрыть' : 'Close'));
       starToastEl.classList.add('open');
     };
     cstX.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: false }); });
@@ -2440,7 +2567,15 @@
     btnBm.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('bookmarks', btnBm); });
     btnCtx.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('compact', btnCtx); });
     btnQuota.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('quota', btnQuota); });
-    btnInfo.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('settings', btnInfo); });
+    btnInfo.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (lastSnap.diagOverall === 'error') {
+        controller.setView('settings', { settingsTab: 'info' });
+        if (!popoverOpen) openOrToggleView('settings', btnInfo);
+        return;
+      }
+      openOrToggleView('settings', btnInfo);
+    });
     btnEn.addEventListener('click', (e) => { e.stopPropagation(); langMenuOpen = false; langPop.classList.remove('open'); controller.setLang('en'); });
     btnSec.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2554,6 +2689,158 @@
       }
     });
 
+    // Locate native message action bar (Codex `.turn-action-controls` Copy/Branch/Like/Dislike row,
+    // Codex user Copy/Edit row, or OpenCode bottom Copy row) so narrow layouts dock [🔖] right beside native actions.
+    function findNativeMessageActionAnchor(msg, msgRect) {
+      const el = msg?.el;
+      if (!el || typeof el.querySelector !== 'function') return null;
+      const isLayoutPresent = (node) => {
+        if (!node || typeof node.getBoundingClientRect !== 'function') return false;
+        const rr = node.getBoundingClientRect();
+        if (rr.width <= 0 || rr.height <= 0) return false;
+        try {
+          const cs = getComputedStyle(node);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        } catch {}
+        return true;
+      };
+      const collectActionButtons = (container) => {
+        if (!container || typeof container.querySelectorAll !== 'function') return [];
+        const out = [];
+        for (const b of container.querySelectorAll('button, [role="button"]')) {
+          if (!isLayoutPresent(b)) continue;
+          const br = b.getBoundingClientRect();
+          if (br.width >= 14 && br.width <= 120 && br.height >= 14 && br.height <= 40) {
+            out.push(br);
+          }
+        }
+        return out;
+      };
+
+      // 1. Codex Desktop Assistant native action row: `.turn-action-controls` (Copy / Branch / Thumbs Up / Thumbs Down)
+      if (msg.role !== 'user') {
+        const actionRow = el.querySelector('.turn-action-controls')
+          || (el.nextElementSibling && el.nextElementSibling.matches?.('.turn-action-controls') ? el.nextElementSibling : null);
+        if (actionRow && isLayoutPresent(actionRow)) {
+          const rowRect = actionRow.getBoundingClientRect();
+          const btnRects = collectActionButtons(actionRow);
+          const lastRight = btnRects.length ? Math.max(...btnRects.map((x) => x.right)) : rowRect.left;
+          const centerY = btnRects.length
+            ? (Math.min(...btnRects.map((x) => x.top)) + Math.max(...btnRects.map((x) => x.bottom))) / 2
+            : (rowRect.top + rowRect.bottom) / 2;
+          return {
+            side: 'after',
+            rowRect,
+            anchorX: btnRects.length ? lastRight + 6 : rowRect.left,
+            centerY,
+          };
+        }
+      }
+
+      // 2. Codex User message Copy/Edit row OR OpenCode compact icon bar inside/right below msg.el
+      const iconBtns = [];
+      for (const b of el.querySelectorAll('button')) {
+        if (!isLayoutPresent(b)) continue;
+        if (b.closest('pre, code, table')) continue;
+        const br = b.getBoundingClientRect();
+        if (br.width >= 16 && br.width <= 42 && br.height >= 16 && br.height <= 42) {
+          // Prefer buttons in the bottom action strip (near msgRect.bottom) or inline beside a compact user bubble
+          if (br.bottom >= msgRect.bottom - 42 || (msg.role === 'user' && msgRect.height <= 88)) {
+            iconBtns.push(br);
+          }
+        }
+      }
+      // OpenCode fallback: check immediate sibling right below msg.el (within 34px)
+      if (!iconBtns.length && el.nextElementSibling && isLayoutPresent(el.nextElementSibling)) {
+        const sibRect = el.nextElementSibling.getBoundingClientRect();
+        if (sibRect.top >= msgRect.bottom - 4 && sibRect.top <= msgRect.bottom + 34 && sibRect.height <= 44) {
+          for (const br of collectActionButtons(el.nextElementSibling)) {
+            if (br.width <= 44 && br.height <= 40) iconBtns.push(br);
+          }
+        }
+      }
+      if (iconBtns.length) {
+        // Cluster on the lowest horizontal row of icon buttons
+        const maxBottom = Math.max(...iconBtns.map((x) => x.bottom));
+        const rowBtns = iconBtns.filter((x) => Math.abs(x.bottom - maxBottom) <= 12);
+        const minLeft = Math.min(...rowBtns.map((x) => x.left));
+        const maxRight = Math.max(...rowBtns.map((x) => x.right));
+        const minTop = Math.min(...rowBtns.map((x) => x.top));
+        const centerY = (minTop + maxBottom) / 2;
+        const rowRect = { left: minLeft, right: maxRight, top: minTop, bottom: maxBottom, width: maxRight - minLeft, height: maxBottom - minTop };
+        if (msg.role === 'user') {
+          return { side: 'before', rowRect, anchorX: minLeft - 6, centerY };
+        }
+        return { side: 'after', rowRect, anchorX: maxRight + 6, centerY };
+      }
+      return null;
+    }
+
+    function computeCodexBookmarkPlacement(msg, r, vp, estBtnW, estBtnH) {
+      const SCROLLBAR_PAD = 16;
+      const safeRight = vp.right - SCROLLBAR_PAD;
+      const rightGutter = safeRight - r.right;
+
+      // Mode 1: Wide right gutter (>= btnW + 14px clear of scrollbar) -> sit completely outside message text
+      if (rightGutter >= estBtnW + 14) {
+        const relLeft = Math.max(6, Math.round(r.right - vp.left + 8));
+        let relTop;
+        if (r.height <= estBtnH + 14) {
+          relTop = Math.round((r.top + r.bottom) / 2 - estBtnH / 2 - vp.top);
+        } else if (r.height <= 320) {
+          relTop = Math.round(r.top - vp.top + 6);
+        } else {
+          // Tall message: track softly near top of visible slice while staying inside message vertical span
+          const absY = Math.max(r.top + 6, Math.min(vp.top + 10, r.bottom - estBtnH - 6));
+          relTop = Math.round(absY - vp.top);
+        }
+        relTop = Math.max(4, Math.min(Math.round(vp.height - estBtnH - 4), relTop));
+        return { left: relLeft, top: relTop, mode: 'gutter' };
+      }
+
+      // Mode 2: Tight right gutter -> dock inline in native Copy / Like / Dislike action row (NEVER clamp onto text!)
+      const actionAnchor = findNativeMessageActionAnchor(msg, r);
+      if (actionAnchor) {
+        const relTop = Math.round(actionAnchor.centerY - estBtnH / 2 - vp.top);
+        if (relTop >= 4 && relTop <= vp.height - estBtnH - 2) {
+          const maxLeft = Math.max(8, Math.round(vp.width - SCROLLBAR_PAD - estBtnW - 6));
+          let relLeft;
+          if (actionAnchor.side === 'before') {
+            relLeft = Math.round(actionAnchor.anchorX - estBtnW - vp.left);
+            // If user row has no room on the left, place cleanly to the right of it if space exists
+            if (relLeft < 8) {
+              relLeft = Math.min(maxLeft, Math.round(actionAnchor.rowRect.right + 6 - vp.left));
+            }
+          } else {
+            relLeft = Math.round(actionAnchor.anchorX - vp.left);
+          }
+          relLeft = Math.max(8, Math.min(maxLeft, relLeft));
+          return { left: relLeft, top: relTop, mode: 'action-row' };
+        }
+      }
+
+      // Mode 3: Below message (aligned left for assistant, right for user) ONLY if it fits without overlapping text
+      const belowTop = Math.round(r.bottom - vp.top + 3);
+      if (belowTop >= 4 && belowTop <= vp.height - estBtnH - 2) {
+        if (msg.role === 'user') {
+          const relRight = Math.max(SCROLLBAR_PAD + 4, Math.round(vp.right - r.right));
+          return { right: relRight, top: belowTop, mode: 'below' };
+        }
+        const relLeft = Math.max(8, Math.min(Math.round(r.left - vp.left), Math.round(vp.width - SCROLLBAR_PAD - estBtnW - 6)));
+        return { left: relLeft, top: belowTop, mode: 'below' };
+      }
+
+      // Mode 4: Tall message whose bottom/action bar is scrolled below viewport -> tuck cleanly above message if visible
+      const aboveTop = Math.round(r.top - vp.top - estBtnH - 4);
+      if (aboveTop >= 4 && aboveTop <= vp.height - estBtnH - 2) {
+        const relRight = Math.max(SCROLLBAR_PAD + 4, Math.round(vp.right - r.right));
+        return { right: relRight, top: aboveTop, mode: 'above' };
+      }
+
+      // Neither gutter nor top/bottom gap is visible in viewport -> skip rather than overlapping message text!
+      return null;
+    }
+
     function renderInlineBmStageNow() {
       bmSyncRaf = 0;
       const sid = getActiveBookmarkSessionUid();
@@ -2591,11 +2878,17 @@
         const r = msg.el.getBoundingClientRect();
         if (r.bottom < vp.top + 8 || r.top > vp.bottom - 8) continue;
 
+        const estBtnW = (bm && bm.note) ? Math.min(168, 34 + bm.note.length * 6.5) : 28;
+        const estBtnH = 24;
+        const pos = computeCodexBookmarkPlacement(msg, r, vp, estBtnW, estBtnH);
+        if (!pos) continue;
+
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'cm-ibm-flag' + (bm ? ' saved' : '');
         btn.setAttribute('data-cm-ibm-turn', String(msg.turnIndex));
         btn.setAttribute('data-cm-ibm-saved', bm ? '1' : '0');
+        btn.setAttribute('data-cm-ibm-mode', pos.mode);
         btn.title = bm
           ? (isRu ? 'Редактировать / удалить закладку' : 'Edit / remove bookmark')
           : (isRu ? 'Добавить сообщение в закладки' : 'Bookmark message');
@@ -2607,27 +2900,9 @@
           btn.appendChild(nt);
         }
 
-        // 1-in-1 AntiGravity smart placement (NEVER overlaps message text!):
-        // - Wide right gutter (>= btnW + 14px): sits cleanly outside the message in the right margin
-        // - Narrow Codex window / full-width block: tucks cleanly right BELOW the message in the action bar row
-        const estBtnW = (bm && bm.note) ? Math.min(168, 34 + bm.note.length * 6.5) : 28;
-        const estBtnH = 24;
-        const rightGutter = vp.right - r.right;
-        if (rightGutter >= estBtnW + 14) {
-          const relLeft = Math.max(6, Math.min(Math.round(r.right - vp.left + 8), Math.round(vp.width - estBtnW - 10)));
-          const relTop = r.height <= estBtnH + 14
-            ? Math.max(4, Math.min(vp.height - estBtnH - 4, Math.round((r.top + r.bottom) / 2 - estBtnH / 2 - vp.top)))
-            : Math.max(6, Math.min(vp.height - estBtnH - 6, Math.round(r.top - vp.top + 6)));
-          btn.style.left = `${relLeft}px`;
-          btn.style.top = `${relTop}px`;
-        } else {
-          // Narrow layout: sit neatly below the message (aligned with Copy / feedback action row)
-          const relRight = Math.max(10, Math.round(vp.right - r.right));
-          const belowTop = Math.round(r.bottom - vp.top + 3);
-          const relTop = Math.max(6, Math.min(vp.height - estBtnH - 4, belowTop));
-          btn.style.right = `${relRight}px`;
-          btn.style.top = `${relTop}px`;
-        }
+        if (typeof pos.left === 'number') btn.style.left = `${pos.left}px`;
+        if (typeof pos.right === 'number') btn.style.right = `${pos.right}px`;
+        btn.style.top = `${pos.top}px`;
 
         btn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
@@ -2674,7 +2949,7 @@
           || tgt.closest('[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]')
           || tgt.closest('[data-final-response="true"]'))
         : null;
-      // Margin-friendly fallback (hovering right beside any chat message also activates the [🔖] flag!)
+      // Margin-friendly fallback (hovering right beside, just below in action row, or just above any chat message keeps [🔖] active!)
       if (!msgEl && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
         const { scroller, items } = collectCodexChatMessages();
         if (scroller && items.length) {
@@ -2682,13 +2957,19 @@
           const cx = e.clientX;
           const cy = e.clientY;
           if (cx >= vp.left && cx <= vp.right && cy >= vp.top && cy <= vp.bottom) {
+            let bestEl = null;
+            let bestDist = Infinity;
             for (const it of items) {
               const r = it.el.getBoundingClientRect();
-              if (cy >= r.top - 4 && cy <= r.bottom + 4 && cx >= r.left - 24 && cx <= r.right + 76) {
-                msgEl = it.el;
-                break;
+              if (cy >= r.top - 32 && cy <= r.bottom + 36 && cx >= r.left - 24 && cx <= r.right + 84) {
+                const dist = cy < r.top ? (r.top - cy) : (cy > r.bottom ? (cy - r.bottom) : 0);
+                if (dist < bestDist) {
+                  bestDist = dist;
+                  bestEl = it.el;
+                }
               }
             }
+            msgEl = bestEl;
           }
         }
       }

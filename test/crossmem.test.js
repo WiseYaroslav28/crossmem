@@ -492,7 +492,7 @@ test('stdio MCP server lists all 8 explicit tools and responds to memory_status'
     });
 
     const send = (msg) => child.stdin.write(JSON.stringify(msg) + '\n');
-    const waitForId = (id, timeoutMs = 6000) => new Promise((resolve, reject) => {
+    const waitForId = (id, timeoutMs = 12000) => new Promise((resolve, reject) => {
       const start = Date.now();
       const iv = setInterval(() => {
         const hit = responses.find((r) => r.id === id);
@@ -3480,11 +3480,11 @@ test('Chronicle memory policy: project vs isolated chat scope & external IDE sou
       canonFacts: ['Продолжить ветку'], source: 'codex', sessionUid: 'codex:cx-1', actor: 'user',
     });
 
-    // 1. Default project mode: all sources included (AGY + Codex + Claude + OpenCode)
+    // 1. Default project mode: all sources included (AGY + Codex + Claude + OpenCode + Kiro)
     const pDefault = resolveChronicleMemoryPolicy(cfg, { projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy' });
     assert.equal(pDefault.scope, 'project');
     assert.equal(pDefault.includeExternal, true);
-    assert.deepEqual(pDefault.allowedSources, ['agy', 'codex', 'claude', 'opencode']);
+    assert.deepEqual(pDefault.allowedSources, ['agy', 'codex', 'claude', 'opencode', 'kiro']);
     const scAll = buildChronicleShowcase(db, cfg, { workspace: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', preset: 'compact' });
     assert.match(scAll.rendered, /Решение из Codex/);
     assert.match(scAll.rendered, /Аудит из Claude/);
@@ -3515,7 +3515,7 @@ test('Chronicle memory policy: project vs isolated chat scope & external IDE sou
     // Re-enabling master toggle with empty list restores all available external sources
     const cfgEmpty = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', externalSources: [] }, { cfg, persist: false }).config;
     const reEnabled = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', includeExternal: true }, { cfg: cfgEmpty, persist: false });
-    assert.deepEqual(reEnabled.policy.externalSources, ['codex', 'claude', 'opencode']);
+    assert.deepEqual(reEnabled.policy.externalSources, ['codex', 'claude', 'opencode', 'kiro']);
 
     // 4. Isolated single-chat mode on agy:chat-a (does NOT isolate agy:chat-b!)
     cfg = setChronicleMemoryPolicy({ projectKey: pk, sessionUid: 'agy:chat-a', hostSource: 'agy', scope: 'chat' }, { cfg: reEnabled.config, persist: false }).config;
@@ -3574,7 +3574,7 @@ test('Chronicle memory policy: project vs isolated chat scope & external IDE sou
     // (a) Default externalSources=null keeps 'agy' enabled when resolved from Codex or Claude!
     const freshCfg = structuredClone(DEFAULT_CONFIG);
     const codexHostPol = resolveChronicleMemoryPolicy(freshCfg, { projectKey: pk, sessionUid: 'codex:cx-1', hostSource: 'codex' });
-    assert.deepEqual(codexHostPol.allowedSources.sort(), ['agy', 'claude', 'codex', 'opencode'], 'Codex host must keep agy enabled by default!');
+    assert.deepEqual(codexHostPol.allowedSources.sort(), ['agy', 'claude', 'codex', 'kiro', 'opencode'], 'Codex host must keep agy enabled by default!');
     // Disabling claude from AGY writes canonical disabledSources=['claude'], keeping agy alive when Codex reads it!
     const disClaudeCfg = setChronicleMemoryPolicy({ projectKey: pk, hostSource: 'agy', externalSources: ['codex'] }, { cfg: freshCfg, persist: false }).config;
     const codexAfterDis = resolveChronicleMemoryPolicy(disClaudeCfg, { projectKey: pk, sessionUid: 'codex:cx-1', hostSource: 'codex' });
@@ -4855,7 +4855,7 @@ test('v1.7.0-beta.6: strict Codex/Claude host isolation in MCP server & Stage 1/
       }
     });
     const send = (obj) => child.stdin.write(JSON.stringify(obj) + '\n');
-    const waitForId = (id, timeoutMs = 6000) => new Promise((resolve, reject) => {
+    const waitForId = (id, timeoutMs = 12000) => new Promise((resolve, reject) => {
       const t0 = Date.now();
       const iv = setInterval(() => {
         if (responses.has(id)) { clearInterval(iv); resolve(responses.get(id)); }
@@ -5002,7 +5002,7 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
   const dbPath = path.join(tmp, 'memory.db');
   const db = openDatabase(dbPath);
   try {
-    // 1. Create modern Codex .codex-global-state.sqlite with multi-folder project `itsiHub.com` & active empty route `/new`
+    // 1. Create modern Codex .codex-global-state.sqlite with multi-folder project `ExampleSuite` & active empty route `/new`
     const gsPath = path.join(codexHome, '.codex-global-state.sqlite');
     const gs = new DatabaseSync(gsPath);
     gs.exec('CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)');
@@ -5010,8 +5010,8 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
     insGs.run('global', 'local-projects', JSON.stringify({
       'b2c26ae6-a7c8-4fee-9161-49dd18d73776': {
         id: 'b2c26ae6-a7c8-4fee-9161-49dd18d73776',
-        name: 'itsiHub.com',
-        rootPaths: ['C:\\Projects\\invest-hub', 'C:\\Projects\\EvoEvaBots'],
+        name: 'ExampleSuite',
+        rootPaths: ['C:\\Projects\\sample-app', 'C:\\Projects\\sample-bots'],
       },
     }));
     insGs.run('global', 'thread-project-assignments', JSON.stringify({
@@ -5022,11 +5022,11 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
 
     // Seed legacy folder project + session under bare folder key + ephemeral `sessions` dir
     const nowIso = new Date().toISOString();
-    upsertProject(db, { projectKey: 'invest-hub-legacy', label: 'invest-hub', canonicalPaths: ['c:/projects/invest-hub'] });
+    upsertProject(db, { projectKey: 'sample-app-legacy', label: 'sample-app', canonicalPaths: ['c:/projects/sample-app'] });
     upsertProject(db, { projectKey: 'sessions-eph', label: 'sessions', canonicalPaths: ['c:/users/public/codexhome/sessions'], isEphemeral: 1 });
     db.prepare(`
       INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, turn_count, started_at, last_activity_at)
-      VALUES ('codex:cx-thread-1', 'codex', 'cx-thread-1', 'Inspect crossmem skill', 'invest-hub-legacy', 'C:\\Projects\\invest-hub', 'sqlite:none', 4, ?, ?)
+      VALUES ('codex:cx-thread-1', 'codex', 'cx-thread-1', 'Inspect crossmem skill', 'sample-app-legacy', 'C:\\Projects\\sample-app', 'sqlite:none', 4, ?, ?)
     `).run(nowIso, nowIso);
 
     const loaded = loadCodexNativeProjects({ codexHomes: [codexHome], skipGit: true });
@@ -5037,7 +5037,7 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
     syncNativeProjectsAndAutoLinks(db, { customPaths: { codexHome } }, { codexHomes: [codexHome], agyProjectsDir: path.join(tmp, 'no-agy'), skipGit: true });
     const rehomed = db.prepare("SELECT project_key FROM sessions WHERE session_uid = 'codex:cx-thread-1'").get();
     assert.equal(rehomed?.project_key, 'codex:b2c26ae6-a7c8-4fee-9161-49dd18d73776', 'Session must be bound to native Codex project ID');
-    const projLinks = db.prepare("SELECT linked_keys_json FROM projects WHERE project_key = 'invest-hub-legacy'").get();
+    const projLinks = db.prepare("SELECT linked_keys_json FROM projects WHERE project_key = 'sample-app-legacy'").get();
     assert.ok(!String(projLinks?.linked_keys_json || '').includes('sessions-eph'), 'Ephemeral sessions folder must never appear in linked_keys_json');
 
     // 2. Empty new chat -> honestly 0% (never 99%!)

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { ideIdToSettingsScope } from './ide_registry.js';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_SCOPE_RE = /^[a-z0-9][a-z0-9:._/-]{0,119}$/i;
@@ -31,6 +32,7 @@ export function resolveSettingsDbPath(customDbPath = '') {
  * - `'codex' | 'ide:codex'` -> `'ide:codex'`
  * - `'claude' | 'ide:claude'` -> `'ide:claude'`
  * - `'opencode' | 'ide:opencode'` -> `'ide:opencode'`
+ * - `'kiro' | 'ide:kiro'` -> `'ide:kiro'`
  * - `'chat:<id>'` -> `'chat:<id>'`
  */
 export function normalizeSettingScope(raw) {
@@ -38,10 +40,8 @@ export function normalizeSettingScope(raw) {
   if (!s) return 'global';
   const low = s.toLowerCase();
   if (low === 'global') return 'global';
-  if (low === 'agy' || low === 'antigravity' || low === 'ide:agy' || low === 'ide:antigravity') return 'ide:antigravity';
-  if (low === 'codex' || low === 'ide:codex') return 'ide:codex';
-  if (low === 'claude' || low === 'ide:claude') return 'ide:claude';
-  if (low === 'opencode' || low === 'ide:opencode') return 'ide:opencode';
+  const ideScope = ideIdToSettingsScope(low);
+  if (ideScope) return ideScope;
   if (low.startsWith('chat:')) {
     const id = s.slice(5).trim().slice(0, 110);
     if (id && VALID_SCOPE_RE.test(`chat:${id}`)) return `chat:${id}`;
@@ -52,12 +52,7 @@ export function normalizeSettingScope(raw) {
 }
 
 export function ideKeyToSettingsScope(ideKey) {
-  const s = String(ideKey || '').trim().toLowerCase();
-  if (s === 'agy' || s === 'antigravity') return 'ide:antigravity';
-  if (s === 'codex') return 'ide:codex';
-  if (s === 'claude') return 'ide:claude';
-  if (s === 'opencode') return 'ide:opencode';
-  return normalizeSettingScope(s);
+  return ideIdToSettingsScope(ideKey) || normalizeSettingScope(ideKey);
 }
 
 export function isValidSettingKey(key) {

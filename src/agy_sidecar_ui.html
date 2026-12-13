@@ -100,6 +100,11 @@
     applyProfileToAll: (d) => api('/api/profile/apply-all', 'POST', { sourceIde: 'agy', ...(d || {}) }),
     checkUpdate: (ch) => api('/api/update/check' + (ch ? ('?channel=' + encodeURIComponent(ch)) : '')),
     applyUpdate: (ch) => api('/api/update/apply', 'POST', ch ? { channel: ch } : {}),
+    getDiagnostics: (d) => api('/api/diagnostics' + (d?.hostSource ? ('?hostSource=' + encodeURIComponent(d.hostSource)) : '')),
+    verifyCodexHooks: (d) => api('/api/hooks/codex-verify' + (d?.force ? '?force=1' : '')),
+    repairDiagnostics: (d) => api('/api/diagnostics/repair', 'POST', d || {}),
+    buildBugReport: (d) => api('/api/diagnostics/report-bundle', 'POST', d || {}),
+    submitBugReport: (d) => api('/api/diagnostics/submit', 'POST', d || {}),
   };
 
   const ui = window.mountCrossmemUnifiedUi(adapter, {

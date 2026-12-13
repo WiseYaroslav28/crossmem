@@ -21,6 +21,12 @@ import { compileCompactInstructions, extractSmartCompactPlan } from './compact.j
 import { applyProfileToAllIdes, getPaths, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
+  buildAnonymizedBugReport,
+  runSelfDiagnostics,
+  runSelfRepair,
+  submitBugReportToWorker,
+} from './diagnostics.js';
+import {
   clearScopeSettings,
   deleteSetting,
   getScopeSettings,
@@ -69,16 +75,17 @@ import {
   syncVectorIndex,
   uninstallVectorRuntime,
 } from './vectors.js';
+import { IDE_APP_KEYS, IDE_CAPABILITIES, normalizeIdeId } from './ide_registry.js';
 import {
-  configureAntigravityRadarHook,
-  configureClaudeCodeHooks,
   configureDesktopApps,
-  configureOpencodePluginHook,
   detectDesktopApps,
-  getAntigravityRadarHookStatus,
+  getAllIdeHookStatuses,
+  getIdeHookStatus,
   getLastHookContextSnapshot,
   getLastHookInjectionState,
   isAnyCrystallizerLockActive,
+  probeCodexHooksVerification,
+  syncAllIdeHooks,
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
@@ -408,7 +415,7 @@ export function createWebUiServer(opts = {}) {
         if (typeof body.wizardCompleted === 'boolean') uiPatch.wizardCompleted = body.wizardCompleted;
         if (Array.isArray(body.dismissedIdePrompts)) {
           uiPatch.dismissedIdePrompts = [...new Set(
-            body.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => ['antigravity', 'codex', 'claude', 'opencode'].includes(s))
+            body.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => IDE_APP_KEYS.includes(s))
           )];
         }
         const targetIdeRaw = String(body.targetIde || '').trim().toLowerCase();
@@ -546,7 +553,9 @@ export function createWebUiServer(opts = {}) {
           modules: cfg.modules || {},
           vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
           desktopApps: detectDesktopApps(cfg),
-          hookStatus: getAntigravityRadarHookStatus(),
+          ideCapabilities: IDE_CAPABILITIES,
+          hookStatus: getIdeHookStatus(activeSession?.source || 'agy', { cfg }),
+          allHookStatuses: getAllIdeHookStatuses({ cfg }),
           chronicleBusy: isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
           recentSessions,
@@ -718,7 +727,7 @@ export function createWebUiServer(opts = {}) {
         const lastHookInjection = sessionUid
           ? getLastHookInjectionState(getPaths().locksDir, sessionUid, data.filterProjectKey || projectKey)
           : null;
-        return sendJson(res, 200, { ...data, lastHookInjection, hookStatus: getAntigravityRadarHookStatus() });
+        return sendJson(res, 200, { ...data, lastHookInjection, hookStatus: getIdeHookStatus(hostSource || 'agy', { cfg }) });
       }
 
       if (method === 'GET' && pathname === '/api/chronicle/context-preview') {
@@ -1197,24 +1206,16 @@ export function createWebUiServer(opts = {}) {
         }
         if (patch.chronicle && (patch.chronicle.injectMode !== undefined || patch.chronicle.recordEnabled !== undefined)) {
           try {
-            configureAntigravityRadarHook(
+            const targetNorm = targetIde === 'all' ? 'all' : normalizeIdeId(targetIde);
+            syncAllIdeHooks(
               String(saved?.chronicle?.injectMode || 'on_demand'),
-              { recordEnabled: saved?.chronicle?.recordEnabled !== false }
+              {
+                cfg: saved,
+                targets: targetNorm || 'all',
+                recordEnabled: saved?.chronicle?.recordEnabled !== false,
+                onlyDetected: !targetNorm || targetNorm === 'all',
+              }
             );
-          } catch {}
-          try {
-            configureClaudeCodeHooks(
-              String(saved?.chronicle?.injectMode || 'on_demand'),
-              { recordEnabled: saved?.chronicle?.recordEnabled !== false }
-            );
-          } catch {}
-          try {
-            if (detectDesktopApps(saved)?.opencode?.detected) {
-              configureOpencodePluginHook(
-                String(saved?.chronicle?.injectMode || 'on_demand'),
-                { recordEnabled: saved?.chronicle?.recordEnabled !== false }
-              );
-            }
           } catch {}
         }
         let customProvider = getCustomProviderSettings(saved);
@@ -1352,21 +1353,12 @@ export function createWebUiServer(opts = {}) {
         const r = applyProfileToAllIdes(srcIde, sections);
         if (r?.ok && r.appliedSections?.includes('chronicle')) {
           try {
-            configureAntigravityRadarHook(r.config?.chronicle?.injectMode || 'on_demand', {
+            syncAllIdeHooks(r.config?.chronicle?.injectMode || 'on_demand', {
+              cfg: r.config,
+              targets: 'all',
               recordEnabled: r.config?.chronicle?.recordEnabled !== false,
+              onlyDetected: true,
             });
-          } catch {}
-          try {
-            configureClaudeCodeHooks(r.config?.chronicle?.injectMode || 'on_demand', {
-              recordEnabled: r.config?.chronicle?.recordEnabled !== false,
-            });
-          } catch {}
-          try {
-            if (detectDesktopApps(r.config)?.opencode?.detected) {
-              configureOpencodePluginHook(r.config?.chronicle?.injectMode || 'on_demand', {
-                recordEnabled: r.config?.chronicle?.recordEnabled !== false,
-              });
-            }
           } catch {}
         }
         return sendJson(res, 200, r);
@@ -1530,6 +1522,66 @@ export function createWebUiServer(opts = {}) {
           } catch {}
         }
         return sendJson(res, 200, { ...r, ...(codexShortcut ? { codexShortcut } : {}) });
+      }
+
+      if (method === 'GET' && pathname === '/api/hooks/codex-verify') {
+        const force = urlObj.searchParams.get('force') === '1' || urlObj.searchParams.get('force') === 'true';
+        const ver = await probeCodexHooksVerification({ cfg: getCfg(), force });
+        return sendJson(res, 200, ver);
+      }
+
+      // Self-Diagnostics, 1-click Auto-Repair & Anonymized Bug-Report Callback (zero PII/secrets)
+      if (method === 'GET' && pathname === '/api/diagnostics') {
+        const hostSrc = String(urlObj.searchParams.get('hostSource') || urlObj.searchParams.get('host') || 'webui').trim().toLowerCase();
+        const diag = await runSelfDiagnostics({
+          db,
+          dbPath,
+          cfg: getCfg(),
+          hostSource: hostSrc,
+          inCoreDaemon: true,
+          fetchImpl: opts.fetchImpl,
+        });
+        return sendJson(res, 200, diag);
+      }
+
+      if (method === 'POST' && pathname === '/api/diagnostics/repair') {
+        const body = await readJsonBody(req);
+        const hostSrc = String(body.hostSource || body.host || 'webui').trim().toLowerCase();
+        const rep = await runSelfRepair({
+          db,
+          dbPath,
+          cfg: getCfg(),
+          hostSource: hostSrc,
+          inCoreDaemon: true,
+          reloadAgy: Boolean(body.reloadAgy || hostSrc === 'agy'),
+          fetchImpl: opts.fetchImpl,
+        });
+        return sendJson(res, 200, rep);
+      }
+
+      if (method === 'POST' && pathname === '/api/diagnostics/report-bundle') {
+        const body = await readJsonBody(req);
+        const hostSrc = String(body.hostSource || body.host || 'webui').trim().toLowerCase();
+        const diag = (body.diagnostics && typeof body.diagnostics === 'object')
+          ? body.diagnostics
+          : await runSelfDiagnostics({ db, dbPath, cfg: getCfg(), hostSource: hostSrc, inCoreDaemon: true, fetchImpl: opts.fetchImpl });
+        const bundle = buildAnonymizedBugReport(diag, { userNote: body.userNote || '' });
+        return sendJson(res, 200, bundle);
+      }
+
+      if (method === 'POST' && pathname === '/api/diagnostics/submit') {
+        const body = await readJsonBody(req);
+        const hostSrc = String(body.hostSource || body.host || 'webui').trim().toLowerCase();
+        const diag = (body.diagnostics && typeof body.diagnostics === 'object')
+          ? body.diagnostics
+          : await runSelfDiagnostics({ db, dbPath, cfg: getCfg(), hostSource: hostSrc, inCoreDaemon: true, fetchImpl: opts.fetchImpl });
+        const sub = await submitBugReportToWorker(diag, {
+          cfg: getCfg(),
+          userNote: body.userNote || '',
+          workerUrl: body.workerUrl || undefined,
+          fetchImpl: opts.fetchImpl,
+        });
+        return sendJson(res, sub.ok ? 200 : (sub.notConfigured ? 200 : 502), sub);
       }
 
       sendJson(res, 404, { ok: false, error: `Not found: ${pathname}` });

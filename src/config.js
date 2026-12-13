@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import { readConfigSnapshotFromDb, writeConfigSnapshotToDb } from './settings_store.js';
 
-export const KNOWN_CHRONICLE_SOURCES = Object.freeze(['agy', 'codex', 'claude', 'opencode']);
-export const KNOWN_IDE_PROFILES = Object.freeze(['agy', 'codex', 'claude', 'opencode']);
+export const KNOWN_CHRONICLE_SOURCES = IDE_IDS;
+export const KNOWN_IDE_PROFILES = IDE_IDS;
 
 const PER_IDE_UI_KEYS = new Set([
   'ctxEnabled',
@@ -145,6 +146,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     claudeConfigDir: '',
     opencodeDataDir: '',
     opencodeConfigDir: '',
+    kiroConfigDir: '',
     kiroSessionsDir: '',
   },
   knowledge: {
@@ -312,17 +314,11 @@ export function saveConfig(cfg) {
 }
 
 /**
- * Normalizes an IDE identifier (`agy`, `antigravity`, `codex`, `claude`, `opencode`, `mcp-codex`, etc.)
- * into one of the canonical per-IDE profile keys (`'agy' | 'codex' | 'claude' | 'opencode'`), or `''` for global.
+ * Normalizes an IDE identifier (`agy`, `antigravity`, `codex`, `claude`, `opencode`, `kiro`, `mcp-codex`, etc.)
+ * into one of the canonical per-IDE profile keys (`'agy' | 'codex' | 'claude' | 'opencode' | 'kiro'`), or `''` for global.
  */
 export function normalizeIdeProfileKey(hostIde) {
-  const s = String(hostIde || '').trim().toLowerCase();
-  if (!s) return '';
-  if (s === 'agy' || s === 'antigravity' || s === 'mcp-agy' || s.startsWith('antigravity')) return 'agy';
-  if (s === 'codex' || s === 'mcp-codex' || s.startsWith('codex')) return 'codex';
-  if (s === 'claude' || s === 'mcp-claude' || s.startsWith('claude')) return 'claude';
-  if (s === 'opencode' || s === 'mcp-opencode' || s.startsWith('opencode')) return 'opencode';
-  return '';
+  return normalizeIdeId(hostIde);
 }
 
 /**
@@ -690,7 +686,7 @@ export function resolveChronicleMemoryPolicy(cfg, opts = {}) {
   const explicitScope = opts.forceScope ? normScope(opts.forceScope) : (normScope(opts.scope) === 'chat' ? 'chat' : '');
   const isExplicitUnassigned = projectKey === 'global-unassigned';
   const isProjectless = !projectKey || isExplicitUnassigned;
-  const hasRealSession = Boolean(sessionUid && !sessionUid.startsWith('agy:hook-') && !sessionUid.startsWith('preview:'));
+  const hasRealSession = Boolean(sessionUid && !sessionUid.includes(':hook-') && !sessionUid.startsWith('preview:'));
   // Projectless chats (`global-unassigned` / outside-of-project) are STRICTLY isolated per chat by default
   // so unrelated dialogues (and empty `/new` or projectless Codex/Claude chats) NEVER leak into one shared bucket!
   const requestedScope = ((isExplicitUnassigned || (isProjectless && hasRealSession)) && opts.forceScope !== 'project')
@@ -778,7 +774,7 @@ export function setChronicleMemoryPolicy(patch = {}, opts = {}) {
   const sessionUid = isSafeMapKey(rawSu) ? rawSu : '';
   const hostSource = inferHostSourceFromSession(sessionUid, patch.hostSource);
   const availExt = KNOWN_CHRONICLE_SOURCES.filter((s) => s !== hostSource);
-  const hasRealSession = Boolean(sessionUid && !sessionUid.startsWith('agy:hook-') && !sessionUid.startsWith('preview:'));
+  const hasRealSession = Boolean(sessionUid && !sessionUid.includes(':hook-') && !sessionUid.startsWith('preview:'));
 
   if (hasScopePatch) {
     const normScope = patch.scope === 'session' ? 'chat' : patch.scope;
@@ -961,7 +957,15 @@ export function discoverSourceLocations(cfg = loadConfig()) {
     ? opencodeConfigJsonc
     : path.join(opencodeConfigDir, 'opencode.json');
   const opencodePluginDir = path.join(opencodeConfigDir, 'plugin');
-  const kiroSessionsDir = cp.kiroSessionsDir || path.join(home, '.kiro', 'sessions');
+  const kiroHome = cp.kiroConfigDir
+    || (process.env.KIRO_CONFIG_DIR || '').trim()
+    || path.join(home, '.kiro');
+  const kiroSessionsDir = cp.kiroSessionsDir || path.join(kiroHome, 'sessions');
+  const kiroSettingsDir = path.join(kiroHome, 'settings');
+  const kiroMcpConfig = path.join(kiroSettingsDir, 'mcp.json');
+  const kiroHooksDir = path.join(kiroHome, 'hooks');
+  const kiroHookFile = path.join(kiroHooksDir, 'crossmem.json');
+  const kiroSkillsDir = path.join(kiroHome, 'skills');
 
   return {
     agy: {
@@ -975,6 +979,7 @@ export function discoverSourceLocations(cfg = loadConfig()) {
       sessionsDir: codexSessionsDir,
       sessionIndex: codexSessionIndex,
       configToml: codexConfigToml,
+      hooksJson: path.join(codexHome, 'hooks.json'),
       exists: fs.existsSync(codexSessionsDir) || fs.existsSync(codexConfigToml),
     },
     claude: {
@@ -1002,8 +1007,15 @@ export function discoverSourceLocations(cfg = loadConfig()) {
       exists: fs.existsSync(opencodeDbPath) || fs.existsSync(opencodeConfigDir),
     },
     kiro: {
+      home: kiroHome,
       sessionsDir: kiroSessionsDir,
-      exists: fs.existsSync(kiroSessionsDir),
+      sessionsExist: fs.existsSync(kiroSessionsDir),
+      settingsDir: kiroSettingsDir,
+      mcpConfig: kiroMcpConfig,
+      hooksDir: kiroHooksDir,
+      hookFile: kiroHookFile,
+      skillsDir: kiroSkillsDir,
+      exists: fs.existsSync(kiroSessionsDir) || fs.existsSync(kiroSettingsDir) || fs.existsSync(kiroHome),
     },
   };
 }

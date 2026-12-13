@@ -1,7 +1,7 @@
 # 🧠 CrossMem v1.12 — One Local Brain for All Your AI Coding Apps
 
-[![Version](https://img.shields.io/badge/version-v1.12.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-84%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.12.1-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-97%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-platform--ide-support-honest-status)
@@ -37,6 +37,12 @@
 - **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem is already bundled inside**, plus 12-language AntiGravity UI translation, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
 - **Working in OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem v1.12** below. Both tools read and write the exact same local database (`~/.crossmem/memory.db`) and share the identical 1-in-1 interface.
 
+### ✨ What's New in v1.12.1 (Self-Diagnostics, 5-IDE Parity & Codex Hooks)
+- **Built-In Self-Diagnostics, 1-Click Auto-Repair & Anonymized Bug Reports:** Open **Diagnostics** in any IDE topbar or WebUI to inspect 6 live subsystems (daemons, SQLite DB, IDE hooks, models, vectors, recent sanitized errors), run 1-click Auto-Repair, or send a double-redacted report (zero API keys, zero chat text, zero local paths) straight to GitHub Issues — even without a GitHub account.
+- **Unified 5-IDE Registry (`AntiGravity`, `Codex`, `Claude`, `OpenCode`, `Kiro`):** All 5 environments now share one strict parity contract (`ide_registry.js`), synchronized MCP & hook wiring (upgrading **Kiro IDE** from read-only search to full MCP + hooks), and unified persistent settings in `~/.crossmem/memory.db`.
+- **Live 4-State Codex Desktop Hook Trust Verification:** The Setup Wizard ("Automatic Memory" step) and Diagnostics now probe `codex app-server` `hooks/list` live (`not_installed` / `awaiting_trust` / `trusted_unverified` / `active_verified`) with strictly idempotent hook writes and stable command paths so updates never reset your one-time Trust approval.
+- **Smart Compact Model Display, Codex Bookmarks & Full 12-Language UI:** Smart Compact now displays your real active routed model (instead of a stale fallback label), Codex bookmarks anchor cleanly into native `.turn-action-controls` without overlapping narrow message text, and all 12 UI locales reach 100% coverage.
+
 ### ✨ What's New in v1.11 – v1.12 (Onboarding & Community PRs)
 - **Kiro IDE Incremental Parser (`source: kiro`, [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2) by [@Vldmrkh](https://github.com/Vldmrkh)):** Read-only incremental indexing of `~/.kiro/sessions/`, `workflow-step` subagent linking, media markers, secret redaction, and full MCP/UI source filtering.
 - **Claude Code `Stop` Hook Fix ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1) by [@Vldmrkh](https://github.com/Vldmrkh)):** Properly reads Claude Code's native `session_id` with `claude:` prefix so automatic background Chronicle crystallization runs cleanly after Claude replies.
@@ -56,10 +62,10 @@
 | **macOS** | 🧪 **CI-Tested** | Automated test suite passes on `macos-latest` (Node 22/24). Codex Desktop topbar launches via `crossmem launch codex` CLI *(real-Mac UI clicks welcome!)*. |
 | **Linux** | 🧪 **CI-Tested** | Automated test suite passes on `ubuntu-latest` (Node 22/24). MCP, CLI & WebUI work natively *(OpenAI Codex Desktop app is Windows/macOS only)*. |
 | **Google AntiGravity 2.0** | ✅ **Verified** | Native project IDs, Sidecar UI, hooks & search live-verified (also bundled in AntiGravity Features). |
-| **OpenAI Codex Desktop & CLI** | ✅ **Verified** | Native project IDs, `$crossmem` skill, Zero-Patch sticky topbar + `5h/1w` Quota HUD live-verified. |
+| **OpenAI Codex Desktop & CLI** | ✅ **Verified** | Native project IDs, `$crossmem` skill, Zero-Patch sticky topbar + `5h/1w` Quota HUD, native `.turn-action-controls` bookmarks, and live 4-state `hooks/list` Trust verification. |
 | **OpenCode Desktop & CLI** | 🧪 **Beta (Live-Verified)** | Native `opencode.db` SQLite parser, `opencode.json` MCP, plugin hook, reversible ASAR live widget (Row-2 topbar + hover bookmarks + live composer limits HUD), and **zero vendor lock** across any of OpenCode's 75+ providers or custom OpenAI-compatible APIs. |
 | **Claude Desktop / Claude Code** | ✅ **Community-Verified (Beta)** | JSONL session parser, MCP server (`memory_*`), `/crossmem` + `/crossmem-chat` commands, and live-verified `UserPromptSubmit` / `Stop` Chronicle hooks *(Claude `Stop` hook verified & fixed by [@Vldmrkh](https://github.com/Vldmrkh) in [PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1))*. |
-| **Kiro IDE** | ✅ **Read-Only Search** | Incremental read-only parser for `~/.kiro/sessions/` (`session.json` + `messages.jsonl`), `workflow-step` subagent parent links, file signals, and secret redaction *(contributed & verified on 143 real sessions by [@Vldmrkh](https://github.com/Vldmrkh) in [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2))*. |
+| **Kiro IDE** | ✅ **MCP + Hooks + Search** | Incremental parser for `~/.kiro/sessions/` (`session.json` + `messages.jsonl`), `workflow-step` subagent parent links, secret redaction, plus unified MCP & hooks setup *(session parser contributed & verified on 143 real sessions by [@Vldmrkh](https://github.com/Vldmrkh) in [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2))*. |
 
 ---
 

@@ -1,7 +1,7 @@
 # 🧠 CrossMem v1.12 — Единый локальный мозг для всех ваших ИИ-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.12.0-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-84%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Version](https://img.shields.io/badge/version-v1.12.1-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/badge/tests-97%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-поддержка-платформ-и-ide-честный-статус)
@@ -35,6 +35,12 @@
 - **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
 - **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.12** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
 
+### ✨ Новое в v1.12.1 (самодиагностика, паритет 5 сред и хуки Codex)
+- **Встроенная самодиагностика, автопочинка в 1 клик и анонимные баг-репорты:** откройте **Диагностику** в шапке любой IDE или WebUI, чтобы проверить 6 подсистем (демоны, база SQLite, хуки IDE, модели, векторы, последние очищенные ошибки), запустить автопочинку в 1 клик или отправить дважды очищенный отчёт (без API-ключей, переписок и локальных путей) прямо в GitHub Issues даже без аккаунта на GitHub.
+- **Единый реестр 5 сред (`AntiGravity`, `Codex`, `Claude`, `OpenCode`, `Kiro`):** все 5 сред приведены к единому контракту паритета (`ide_registry.js`), синхронизированной настройке MCP и хуков (**Kiro IDE** обновлён до полной связки MCP + хуки + поиск) и общему хранилищу настроек в `~/.crossmem/memory.db`.
+- **Живая 4-статусная проверка доверия хуков Codex Desktop:** в Мастере настройки (шаг «Автоматическая память») и в Диагностике теперь проверяется реальный статус `hooks/list` в `codex app-server` (`не установлены` / `ждут доверия` / `доверие выдано` / `активны`), а запись хуков строго идемпотентна со стабильным путём, чтобы обновления не сбрасывали разовое подтверждение Trust.
+- **Корректная модель в Умном сжатии, закладки Codex и 100% перевод 12 языков:** в окне Умного сжатия отображается реально выбранная модель роутинга, кнопка закладок в Codex аккуратно встраивается в штатную панель `.turn-action-controls` без наезда на текст, а все 12 локалей интерфейса допереведены без пропусков.
+
 ### ✨ Новое в v1.11 и v1.12 (онбординг и первые PR сообщества)
 - **Инкрементальный парсер Kiro IDE (`source: kiro`, [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2) от [@Vldmrkh](https://github.com/Vldmrkh)):** read-only индексация `~/.kiro/sessions/`, связка подзадач `workflow-step` с родительскими сессиями, маркеры медиа, маскировка секретов и фильтрация по `kiro` в MCP и UI.
 - **Исправление хука `Stop` в Claude Code ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1) от [@Vldmrkh](https://github.com/Vldmrkh)):** корректное чтение нативного `session_id` с префиксом `claude:`, чтобы фоновая запись карточек Летописца срабатывала сразу после ответа Claude.
@@ -54,10 +60,10 @@
 | **macOS** | 🧪 **Проверено в CI** | Все автотесты проходят на `macos-latest` (Node 22/24). Шапка Codex Desktop запускается командой `crossmem launch codex` *(будем рады отзывам с живого Mac!)*. |
 | **Linux** | 🧪 **Проверено в CI** | Автотесты проходят на `ubuntu-latest` (Node 22/24). MCP, CLI и WebUI работают нативно *(приложение Codex Desktop существует только под Win/macOS)*. |
 | **Google AntiGravity 2.0** | ✅ **Проверено вживую** | Нативные ID проектов, Sidecar UI, хуки и поиск проверены в работе (входит в AntiGravity Features). |
-| **OpenAI Codex Desktop и CLI** | ✅ **Проверено вживую** | Нативные ID проектов, скилл `$crossmem`, Zero-Patch шапка 1-в-1 и шкалы `5h/1w` проверены в работе. |
+| **OpenAI Codex Desktop и CLI** | ✅ **Проверено вживую** | Нативные ID проектов, скилл `$crossmem`, Zero-Patch шапка 1-в-1, шкалы `5h/1w`, закладки в `.turn-action-controls` и живая 4-статусная проверка доверия `hooks/list`. |
 | **OpenCode Desktop и CLI** | 🧪 **Бета (проверено вживую)** | Нативный парсер `opencode.db`, MCP в `opencode.json`, плагин-хук, единый живой виджет (панель во второй строке + закладки на сообщениях + шкала лимитов в композере) и **полное отсутствие вендор-лока** (работает с любыми из 75+ провайдеров, кастомными OpenAI-совместимыми API и локальной Ollama). |
 | **Claude Desktop / Claude Code** | ✅ **Проверено сообществом (Бета)** | Парсер JSONL-логов, MCP-сервер (`memory_*`), команды `/crossmem` и `/crossmem-chat`, а также проверенные в бою хуки `UserPromptSubmit` и `Stop` *(фикс `Stop` для Claude проверен и внесён [@Vldmrkh](https://github.com/Vldmrkh) в [PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1))*. |
-| **Kiro IDE** | ✅ **Поиск (только чтение)** | Инкрементальный read-only парсер `~/.kiro/sessions/` (`session.json` и `messages.jsonl`), связка саб-агентов `workflow-step`, файловые сигналы и маскировка секретов *(добавлен и проверен на 143 живых сессиях [@Vldmrkh](https://github.com/Vldmrkh) в [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2))*. |
+| **Kiro IDE** | ✅ **MCP + Хуки + Поиск** | Инкрементальный парсер `~/.kiro/sessions/` (`session.json` и `messages.jsonl`), связка саб-агентов `workflow-step`, маскировка секретов, плюс единая настройка MCP и хуков *(парсер сессий добавлен и проверен на 143 живых сессиях [@Vldmrkh](https://github.com/Vldmrkh) в [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2))*. |
 
 ---
 

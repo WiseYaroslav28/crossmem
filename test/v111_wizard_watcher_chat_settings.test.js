@@ -440,8 +440,8 @@ test('v1.11.1 PR #1 regression: Claude Code hooks (--claude) resolve payload.ses
     });
     assert.equal(rawStopOut.trim(), '{}');
     const binSrc = fs.readFileSync(binPath, 'utf8');
-    assert.ok(binSrc.includes("hasFlag('--claude') ? payload.session_id : ''"), 'bin/crossmem.js must read payload.session_id under --claude');
-    assert.ok(binSrc.includes("hasFlag('--claude') ? 'claude' : String(payload.source || 'agy')"), 'Stop hook must pass --source claude to crystallize-turn');
+    assert.ok(binSrc.includes('payload.session_id'), 'bin/crossmem.js must read payload.session_id for Claude/Codex hooks');
+    assert.ok(binSrc.includes("'--source', hookHost"), 'Stop hook must pass normalized hookHost (--source claude/codex/kiro/opencode/agy) to crystallize-turn');
   } finally {
     env.cleanup();
   }
