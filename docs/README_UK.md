@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-підтримка-платформ-та-ide-чесний-статус)
 [![Languages](https://img.shields.io/badge/мови%20UI-12-8b5cf6.svg)](#-4-закладки-чату-zero-patch-шапка-codex-шкали-5h1w-і-12-мов)
 [![Zero Binary Patching](https://img.shields.io/badge/Файли%20IDE-Лише%20читання%20(без%20патчингу)-8b5cf6.svg)](#-приватність-і-безпека)
-[![Donate Tribute](https://img.shields.io/badge/💜_Підтримати-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
+[![Donate Tribute](https://img.shields.io/badge/💜_Підтримати-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
   <strong>🌐 Мови README (12):</strong><br/>
@@ -229,11 +229,11 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 
 Якщо **CrossMem** щодня економить вам час в AntiGravity, Codex і Claude, поставте репозиторію ⭐ **зірку на GitHub** або підтримайте розробку:
 
-[![Підтримати через Tribute Web](https://img.shields.io/badge/💳_Банківські_картки_(Світ)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
-[![Підтримати через Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_і_картки-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+[![Підтримати через Tribute Web](https://img.shields.io/badge/💳_Банківські_картки_(Світ)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/Wiv)
+[![Підтримати через Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_і_картки-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dWiv)
 
-- **💳 Банківські картки (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram (картки та Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💳 Банківські картки (Web):** [https://web.tribute.tg/d/Wiv](https://web.tribute.tg/d/Wiv)
+- **✈️ Telegram (картки та Telegram Stars):** [https://t.me/tribute/app?startapp=dWiv](https://t.me/tribute/app?startapp=dWiv)
 - **💎 Крипта (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 Ліцензія

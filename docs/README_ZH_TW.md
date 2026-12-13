@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-平台與-ide-支援誠實狀態)
 [![Languages](https://img.shields.io/badge/介面語言-12-8b5cf6.svg)](#-4-對話書籤零修補-codex-頂欄5h1w-額度條與-12-種語言)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20程式檔-唯讀%20(零修補)-8b5cf6.svg)](#-隱私與安全)
-[![Donate Tribute](https://img.shields.io/badge/💜_贊助支持-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
+[![Donate Tribute](https://img.shields.io/badge/💜_贊助支持-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
   <strong>🌐 README 語言 (12):</strong><br/>
@@ -229,11 +229,11 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 
 如果 **CrossMem** 每天都在 AntiGravity、Codex 與 Claude 中為您省下寶貴時間，歡迎幫專案按一顆 ⭐ **GitHub Star** 或贊助支持開發：
 
-[![透過 Tribute Web 贊助](https://img.shields.io/badge/💳_銀行卡_(全球)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
-[![透過 Telegram 贊助](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_與卡片-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+[![透過 Tribute Web 贊助](https://img.shields.io/badge/💳_銀行卡_(全球)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/Wiv)
+[![透過 Telegram 贊助](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_與卡片-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dWiv)
 
-- **💳 銀行卡（Web）：** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram（銀行卡與 Telegram Stars）：** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💳 銀行卡（Web）：** [https://web.tribute.tg/d/Wiv](https://web.tribute.tg/d/Wiv)
+- **✈️ Telegram（銀行卡與 Telegram Stars）：** [https://t.me/tribute/app?startapp=dWiv](https://t.me/tribute/app?startapp=dWiv)
 - **💎 加密貨幣（Ethereum `ETH` / `ERC-20` `USDT`、`USDC`）：** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 授權條款

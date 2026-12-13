@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-플랫폼-및-ide-지원-현황-솔직한-상태)
 [![Languages](https://img.shields.io/badge/UI%20언어-12-8b5cf6.svg)](#-4-채팅-북마크-제로-패치-codex-상단-바-5h1w-한도-hud-및-12개-언어)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20바이너리-읽기%20전용%20(제로%20패치)-8b5cf6.svg)](#-개인정보-보호-및-보안)
-[![Donate Tribute](https://img.shields.io/badge/💜_후원하기-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
+[![Donate Tribute](https://img.shields.io/badge/💜_후원하기-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
   <strong>🌐 README 언어 (12):</strong><br/>
@@ -229,11 +229,11 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 
 **CrossMem**이 AntiGravity, Codex, Claude에서 매일 소중한 시간을 아껴주고 있다면 저장소에 ⭐ **GitHub Star**를 눌러주시거나 개발을 후원해 주세요:
 
-[![Tribute Web으로 후원](https://img.shields.io/badge/💳_은행_카드_(글로벌)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
-[![Telegram으로 후원](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_및_카드-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+[![Tribute Web으로 후원](https://img.shields.io/badge/💳_은행_카드_(글로벌)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/Wiv)
+[![Telegram으로 후원](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_및_카드-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dWiv)
 
-- **💳 은행 카드 (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram (카드 & Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💳 은행 카드 (Web):** [https://web.tribute.tg/d/Wiv](https://web.tribute.tg/d/Wiv)
+- **✈️ Telegram (카드 & Telegram Stars):** [https://t.me/tribute/app?startapp=dWiv](https://t.me/tribute/app?startapp=dWiv)
 - **💎 암호화폐 (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 라이선스

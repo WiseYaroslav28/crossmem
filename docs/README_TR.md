@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-platform-ve-ide-desteği-dürüst-durum)
 [![Languages](https://img.shields.io/badge/arayüz%20dili-12-8b5cf6.svg)](#-4-sohbet-yer-imleri-zero-patch-codex-üst-çubuğu-5h1w-kotaları-ve-12-dil)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Dosyaları-Salt%20Okunur%20(Yamasız)-8b5cf6.svg)](#-gizlilik-ve-güvenlik)
-[![Donate Tribute](https://img.shields.io/badge/💜_Destek_Ol-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
+[![Donate Tribute](https://img.shields.io/badge/💜_Destek_Ol-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
   <strong>🌐 README Dilleri (12):</strong><br/>
@@ -229,11 +229,11 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 
 **CrossMem** her gün AntiGravity, Codex ve Claude’da size zaman kazandırıyorsa, depoya bir ⭐ **GitHub Yıldızı** verebilir veya geliştirmeyi destekleyebilirsiniz:
 
-[![Tribute Web ile Bağış Yap](https://img.shields.io/badge/💳_Banka_Kartları_(Global_%26_BDT)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
-[![Telegram ile Bağış Yap](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_%26_Kartlar-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+[![Tribute Web ile Bağış Yap](https://img.shields.io/badge/💳_Banka_Kartları_(Global_%26_BDT)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/Wiv)
+[![Telegram ile Bağış Yap](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_%26_Kartlar-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dWiv)
 
-- **💳 Banka Kartları (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram (Kartlar ve Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💳 Banka Kartları (Web):** [https://web.tribute.tg/d/Wiv](https://web.tribute.tg/d/Wiv)
+- **✈️ Telegram (Kartlar ve Telegram Stars):** [https://t.me/tribute/app?startapp=dWiv](https://t.me/tribute/app?startapp=dWiv)
 - **💎 Kripto (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 Lisans

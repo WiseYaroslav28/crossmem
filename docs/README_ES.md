@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/plataforma-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-compatibilidad-de-plataformas-e-ides-estado-honesto)
 [![Languages](https://img.shields.io/badge/idiomas%20UI-12-8b5cf6.svg)](#-4-marcadores-de-chat-barra-superior-zero-patch-para-codex-cuotas-5h1w-y-12-idiomas)
 [![Zero Binary Patching](https://img.shields.io/badge/Binarios%20IDE-Solo%20lectura%20(Sin%20parches)-8b5cf6.svg)](#-privacidad-y-seguridad)
-[![Donate Tribute](https://img.shields.io/badge/💜_Apoyar-Tribute-a855f7.svg)](https://web.tribute.tg/d/SGR)
+[![Donate Tribute](https://img.shields.io/badge/💜_Apoyar-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
   <strong>🌐 Idiomas del README (12):</strong><br/>
@@ -229,11 +229,11 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 
 Si **CrossMem** te ahorra tiempo cada día en AntiGravity, Codex y Claude, regálale una ⭐ **GitHub Star** al repositorio o apoya su desarrollo:
 
-[![Donar vía Tribute Web](https://img.shields.io/badge/💳_Tarjetas_(Global_%26_CEI)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/SGR)
-[![Donar vía Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_y_Tarjetas-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dSGR)
+[![Donar vía Tribute Web](https://img.shields.io/badge/💳_Tarjetas_(Global_%26_CEI)-Tribute_Web-a855f7?style=for-the-badge)](https://web.tribute.tg/d/Wiv)
+[![Donar vía Telegram](https://img.shields.io/badge/✈️_Telegram_Tribute-Stars_y_Tarjetas-2CA5E0?style=for-the-badge)](https://t.me/tribute/app?startapp=dWiv)
 
-- **💳 Tarjetas bancarias (Web):** [https://web.tribute.tg/d/SGR](https://web.tribute.tg/d/SGR)
-- **✈️ Telegram (Tarjetas y Telegram Stars):** [https://t.me/tribute/app?startapp=dSGR](https://t.me/tribute/app?startapp=dSGR)
+- **💳 Tarjetas bancarias (Web):** [https://web.tribute.tg/d/Wiv](https://web.tribute.tg/d/Wiv)
+- **✈️ Telegram (Tarjetas y Telegram Stars):** [https://t.me/tribute/app?startapp=dWiv](https://t.me/tribute/app?startapp=dWiv)
 - **💎 Cripto (Ethereum `ETH` / `ERC-20` `USDT`, `USDC`):** `0x729D819802EF2B8Eaab8eE7F0431fE1d288E6688`
 
 ## 📄 Licencia
