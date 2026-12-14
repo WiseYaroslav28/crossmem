@@ -690,6 +690,28 @@ Usage:
         try { payload = JSON.parse(rawIn.trim()); } catch {}
       }
       if (!payload || typeof payload !== 'object') payload = {};
+      for (const sub of [
+        payload.common,
+        payload.preInvocationHookArgs,
+        payload.pre_invocation_hook_args,
+        payload.postInvocationHookArgs,
+        payload.post_invocation_hook_args,
+        payload.stopHookArgs,
+        payload.stop_hook_args,
+        payload.sessionStartHookArgs,
+        payload.session_start_hook_args,
+      ]) {
+        if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+        for (const [k, v] of Object.entries(sub)) {
+          if (v !== undefined && payload[k] === undefined) payload[k] = v;
+        }
+      }
+      if (payload.workspacePaths === undefined && Array.isArray(payload.workspace_paths)) payload.workspacePaths = payload.workspace_paths;
+      if (payload.transcriptPath === undefined && payload.transcript_path !== undefined) payload.transcriptPath = payload.transcript_path;
+      if (payload.lastUserInput === undefined && payload.last_user_input !== undefined) payload.lastUserInput = payload.last_user_input;
+      if (payload.invocationNum === undefined && payload.invocation_num !== undefined) payload.invocationNum = payload.invocation_num;
+      if (payload.terminationReason === undefined && payload.termination_reason !== undefined) payload.terminationReason = payload.termination_reason;
+      if (payload.fullyIdle === undefined && payload.fully_idle !== undefined) payload.fullyIdle = payload.fully_idle;
       if (explicitSource === 'codex' && typeof payload.turn_id === 'string'
           && /^[A-Za-z0-9_-]{1,128}$/.test(payload.turn_id)) {
         hookTiming.turnId = payload.turn_id;
@@ -1397,7 +1419,7 @@ Usage:
           if (!semanticEnabled) fallbackReason = 'semantic_disabled';
           else if (remainingMs <= 0) fallbackReason = 'timeout';
           else if (!radarRoute.routing?.byTask?.radar && planOutline) fallbackReason = 'local_plan';
-          else if ((localOnly || triedLocal) && !radarInfo) fallbackReason = 'local_unavailable';
+          else if ((localOnly || (triedLocal && !explicitCliRadar && !radarRoute.chain.includes('byok-gemini'))) && !radarInfo) fallbackReason = 'local_unavailable';
           else if (!explicitCliRadar && !radarRoute.chain.includes('byok-gemini')) fallbackReason = 'no_semantic_provider';
           if (!radarInfo && !fallbackReason && !explicitCliRadar) {
             try {

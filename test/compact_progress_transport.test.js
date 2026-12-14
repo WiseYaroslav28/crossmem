@@ -70,10 +70,11 @@ function sandbox(fetch) {
 
 function desktop(host, ctx) {
   const cdp = host === 'codex';
-  const code = cdp ? buildInjectedTopbarBundle() : buildHttpHostTopbarBundle(host).code;
+  const code = (cdp ? buildInjectedTopbarBundle() : buildHttpHostTopbarBundle(host).code).replace(/\r\n/g, '\n');
   const index = code.indexOf('(function bootstrapCrossmem' + (cdp ? 'Cdp' : 'HttpHost') + 'Topbar()');
-  assert.ok(index >= 0 && code.includes(transport.trim()));
-  vm.runInNewContext(transport + '\n' + code.slice(index), ctx);
+  const normTransport = transport.replace(/\r\n/g, '\n').trim();
+  assert.ok(index >= 0 && code.includes(normTransport));
+  vm.runInNewContext(normTransport + '\n' + code.slice(index), ctx);
   return ctx.window.__crossmemCodexInstance;
 }
 

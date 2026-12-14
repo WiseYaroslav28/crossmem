@@ -220,3 +220,28 @@ test('AntiGravity, Claude, OpenCode and Kiro use one selector with platform-spec
     assert.equal(turn.messages.at(-1).text, 'done');
   }
 });
+
+test('in-flight user steering outside Codex stays grouped with the original prompt and final reply', t => {
+  const { home, db, get, append } = fixture(t);
+  const brainDir = path.join(home, 'brain');
+  const transcript = path.join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl');
+  append(transcript,
+    { type: 'USER_INPUT', content: 'Original AntiGravity request' },
+    { type: 'PLANNER_RESPONSE', content: 'Running tool step', tool_calls: [{ name: 'read_file' }] },
+    { type: 'USER_INPUT', content: 'Mid-turn steering note' },
+    { type: 'PLANNER_RESPONSE', step_index: 9, content: 'Unified final answer', terminationReason: 'NO_TOOL_CALL' });
+  assert.equal(indexAntigravitySessions(db, { brainDir, projectsDir: path.join(home, 'projects') }, cfg, opts).errors, 0);
+  const [agyTurn] = get({ origin: 'stop' }, 'agy').turns;
+  assert.deepEqual(agyTurn.messages.map(m => m.text), [
+    'Original AntiGravity request',
+    'Running tool step',
+    'Mid-turn steering note',
+    'Unified final answer',
+  ]);
+  assert.deepEqual(get({ cursor: 0, resume: true }, 'agy').turns[0].messages.map(m => m.text), [
+    'Original AntiGravity request',
+    'Running tool step',
+    'Mid-turn steering note',
+    'Unified final answer',
+  ]);
+});

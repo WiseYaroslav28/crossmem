@@ -1298,9 +1298,22 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
   // or `moduleTag` of an existing card (prevents Frankenstein card hijacking across unrelated topics!).
   const lockIdentity = Boolean(existing && isAutomated && !params.allowAutomatedRename);
   const kind = lockIdentity ? (existing.kind || 'topic') : (rawKind || existing?.kind || 'topic');
+  let inferredProjectInput = params.workspace || params.projectKey;
+  if (!existing && !inferredProjectInput && params.sessionUid) {
+    const sessRow = db.prepare('SELECT project_key, cwd FROM sessions WHERE session_uid = ? LIMIT 1')
+      .get(String(params.sessionUid).trim());
+    if (sessRow?.project_key && sessRow.project_key !== 'global-unassigned') {
+      const known = db.prepare('SELECT project_key FROM projects WHERE project_key = ? LIMIT 1').get(sessRow.project_key);
+      inferredProjectInput = known
+        ? sessRow.project_key
+        : (sessRow.cwd || upsertProject(db, { projectKey: sessRow.project_key, label: sessRow.project_key }, cfg));
+    } else if (sessRow?.cwd) {
+      inferredProjectInput = sessRow.cwd;
+    }
+  }
   const projectKey = existing
     ? existing.project_key
-    : ensureProject(db, cfg, params.workspace || params.projectKey);
+    : ensureProject(db, cfg, inferredProjectInput);
   const parsedTurnSeq = Number(params.turnSeq);
   const turnSeq = Number.isFinite(parsedTurnSeq) && parsedTurnSeq > 0 ? Math.trunc(parsedTurnSeq) : nextProjectTurnSeq(db, projectKey);
   const savedL3 = existing ? safeJsonParse(existing.layer3_json, {}) : {};
@@ -3165,9 +3178,10 @@ function emptyCoverage() {
 }
 
 function mandatoryCard(c) {
-  if (!c || CLOSED_STATES.has(c.state) || c.epistemicStatus !== 'user_canon') return false;
-  return c.moduleTag === 'rule' || (c.pinned && c.kind === 'decision' &&
-    /(?:запрет|обязател|запрещ|никогда|без соглас|\bmust\b|\bnever\b|\brequired\b)/iu.test(c.title + ' ' + c.layer2Summary));
+  if (!c || CLOSED_STATES.has(c.state) || c.state === 'deferred_backlog' || c.epistemicStatus !== 'user_canon') return false;
+  return /^(?:rule|rules|policy|[a-z0-9_-]+-(?:rule|rules|policy))$/i.test(String(c.moduleTag || ''))
+    || (c.pinned && c.kind === 'decision' &&
+      /(?:запрет|обязател|запрещ|никогда|без соглас|правил|регламент|инвариант|нельзя|строго|пропускать|\bmust\b|\bnever\b|\brequired\b|\brule\b|\bpolicy\b|\bforbid)/iu.test(c.title + ' ' + c.layer2Summary));
 }
 
 // A freshly approved checkpoint is the primary representation of this

@@ -321,3 +321,62 @@ test('Delete rolls back dependent references on failure and legacy unversioned M
   db.exec('DROP TRIGGER fail_delete');
   assert.equal(save({ action: 'delete', topicId: 'target', actor: 'agent', enforceScopeSessionUid: '' }).ok, true);
 });
+
+test('Pinned project rules saved via sessionUid inherit the session project and inject as mandatory rules while pinned backlog stays non-rule', (t) => {
+  const { db, cfg, save } = fixture(t);
+  const sharedSession = 'agy:one';
+  const rule = save({
+    sessionUid: sharedSession,
+    kind: 'decision',
+    moduleTag: 'release-rules',
+    pinned: true,
+    epistemicStatus: 'user_canon',
+    state: 'foreground_active',
+    title: 'Жёсткое правило нумерации версий: без 4, 13, 17 и 666',
+    layer2Summary: 'Постоянное правило оператора: пропускать цифру 4, 13, 17 и 666.',
+    canonFacts: ['После v5.7.3 идёт сразу v5.7.5.'],
+  });
+  assert.equal(rule.ok, true);
+  assert.equal(rule.card.projectKey, projectKey);
+  const backlog = save({
+    sessionUid: sharedSession,
+    kind: 'decision',
+    moduleTag: 'pro-roadmap',
+    pinned: true,
+    epistemicStatus: 'user_canon',
+    state: 'deferred_backlog',
+    title: 'Платная Pro-фича: Remote Control',
+    layer2Summary: 'Идея бэклога.',
+  });
+  assert.equal(backlog.ok, true);
+  assert.equal(backlog.card.projectKey, projectKey);
+  const agyWire = buildChronicleShowcase(db, cfg, {
+    hostSource: 'agy',
+    transportHost: 'agy',
+    sessionUid: sharedSession,
+    workspace: projectKey,
+    preset: 'balanced',
+    stablePrefix: true,
+    radarOverride: { targeted: true, activated: [], exactActivated: [] },
+  });
+  assert.match(agyWire.rendered, /## Plane 1 — Foreground Active[\s\S]*Постоянное правило оператора: пропускать цифру 4, 13, 17 и 666\./);
+  assert.match(agyWire.rendered, /## Plane 3 — Open Radar[\s\S]*Платная Pro-фича: Remote Control/);
+  const filler = save({
+    sessionUid: sharedSession,
+    kind: 'topic',
+    state: 'foreground_active',
+    title: 'Big context filler',
+    layer2Summary: 'Filler '.repeat(450),
+  });
+  const tightWire = buildChronicleShowcase(db, { ...cfg, chronicle: { ...cfg.chronicle, includeExternalSources: true } }, {
+    hostSource: 'kiro',
+    transportHost: 'kiro',
+    sessionUid: 'kiro:one',
+    workspace: projectKey,
+    preset: 'balanced',
+    stablePrefix: true,
+    radarOverride: { targeted: true, activated: [filler.card.topicId], exactActivated: [] },
+  });
+  assert.match(tightWire.rendered, /Rule: Постоянное правило оператора: пропускать цифру 4, 13, 17 и 666\./);
+  assert.doesNotMatch(tightWire.rendered, /Rule: Идея бэклога\./);
+});

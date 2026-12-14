@@ -65,6 +65,23 @@ export function selectCompletedTurns(db, { sessionUid, source, cursor = 0, origi
   if (!start) {
     first = db.prepare("SELECT turn_index FROM messages WHERE session_uid=? AND turn_index<=? AND role='user' " +
       'ORDER BY turn_index DESC LIMIT 1').get(sessionUid, first)?.turn_index ?? first;
+    // Walk back across in-flight user steering messages that preceded any final assistant reply.
+    for (;;) {
+      const prevRow = db.prepare(
+        "SELECT turn_index, role, text, phase, turn_id FROM messages WHERE session_uid=? AND turn_index<? AND role IN ('user','assistant','error') ORDER BY turn_index DESC LIMIT 1"
+      ).get(sessionUid, first);
+      if (!prevRow || prevRow.turn_id || prevRow.role !== 'assistant') break;
+      if (prevRow.phase !== 'commentary' && !/^\[tools: [^\]]*\]$/.test(prevRow.text || '')) break;
+      const prevUser = db.prepare(
+        "SELECT turn_index FROM messages WHERE session_uid=? AND turn_index<? AND role='user' ORDER BY turn_index DESC LIMIT 1"
+      ).get(sessionUid, prevRow.turn_index);
+      if (!prevUser) break;
+      const betweenFinal = db.prepare(
+        "SELECT 1 FROM messages WHERE session_uid=? AND turn_index>? AND turn_index<? AND (role='error' OR (role='assistant' AND phase!='commentary' AND text NOT GLOB '[[]tools: *[]]')) LIMIT 1"
+      ).get(sessionUid, prevUser.turn_index, first);
+      if (betweenFinal) break;
+      first = prevUser.turn_index;
+    }
   }
   const rows = db.prepare(`
     SELECT m.turn_index AS turnIndex, m.role, m.text, m.phase, m.native_step AS nativeStep,
@@ -120,10 +137,15 @@ export function selectCompletedTurns(db, { sessionUid, source, cursor = 0, origi
     prevAssistantText = tail.text;
   }
 
+  const groupHasReply = () => group.some(m =>
+    m.role === 'error' || (m.role === 'assistant' && !!m.text?.trim() && m.phase !== 'commentary' && !/^\[tools: [^\]]*\]$/.test(m.text))
+  );
+  const groupIsInFlightSteering = () => group.some(m => m.role === 'assistant') && !groupHasReply();
   for (const row of rows) {
     // Native IDs keep user steering messages in one chronological exchange.
-    // For adapters without IDs, a new user message starts the next exchange.
-    if (group.length && (row.turnId !== group[0].turnId || (!row.turnId && row.role === 'user'))) {
+    // For adapters without IDs, keep an in-flight prompt+commentary open across user steering,
+    // while still separating bare user prompts whose prior reply simply has not flushed yet.
+    if (group.length && (row.turnId !== group[0].turnId || (!row.turnId && row.role === 'user' && !groupIsInFlightSteering()))) {
       close(false);
       group = [];
     }

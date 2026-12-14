@@ -500,9 +500,18 @@ function mountAgyCrossmemPanel(native) {
             const busy = native.isChatBusy?.();
             if (busy === true) return { ok: false, busy: true };
             // Never replace an unsent draft or send a message automatically.
-            if (busy === false && !toolkit.getActiveComposerText() && toolkit.insertTextIntoActiveComposer(text, { asSlashCompact: true })) {
-                close();
-                return { ok: true, inserted: true };
+            if (busy === false && !toolkit.getActiveComposerText()) {
+                const wasOpen = !host.hidden;
+                if (wasOpen) close();
+                if (toolkit.insertTextIntoActiveComposer(text, { asSlashCompact: true })) {
+                    return { ok: true, inserted: true };
+                }
+                if (wasOpen) {
+                    host.hidden = false;
+                    if (anchor?.id === 'agy-ctx-mini-bar') anchor.setAttribute('aria-expanded', 'true');
+                    position();
+                    window.__agy_sync_portal_overlay?.();
+                }
             }
             await navigator.clipboard.writeText(toolkit.formatAgySlashCompactPaste(text));
             return { ok: true, message: strings().copied };

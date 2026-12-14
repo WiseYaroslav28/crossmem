@@ -250,3 +250,62 @@ test('Codex CLI → actual context, skipped turn, edited card on repeated prompt
     db.close();
   }
 });
+
+test('AntiGravity 2.0 nested protobuf HookArgs injects mandatory release rules once and skips mid-turn invocationNum > 1', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-agy-hookargs-'));
+  const previous = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = path.join(tmp, '.crossmem');
+  t.after(() => {
+    if (previous == null) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = previous;
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    profiles: {},
+    chronicle: { ...DEFAULT_CONFIG.chronicle, injectMode: 'every_turn', provider: 'off', recordEnabled: false, radarSemantic: false },
+  };
+  saveConfig(cfg);
+  const { dbPath } = getPaths();
+  const db = openDatabase(dbPath);
+  try {
+    const projectKey = upsertProject(db, resolveProjectKey(tmp, { skipGit: true }), cfg);
+    saveChronicleCard(db, cfg, {
+      projectKey,
+      source: 'agy',
+      sessionUid: 'agy:nested-1',
+      kind: 'decision',
+      moduleTag: 'release-rules',
+      pinned: true,
+      epistemicStatus: 'user_canon',
+      state: 'foreground_active',
+      title: 'Жёсткое правило нумерации версий: без 4, 13, 17 и 666',
+      layer2Summary: 'Пропускать цифру 4, 13, 17 и 666 в любом сегменте версии.',
+      skipAutoMirror: true,
+    });
+    const bin = fileURLToPath(new URL('../bin/crossmem.js', import.meta.url));
+    const callAgy = (invocationNum) => JSON.parse(execFileSync(
+      process.execPath,
+      ['--no-warnings', bin, 'hook', '--event', 'PreInvocation', '--source', 'agy'],
+      {
+        input: JSON.stringify({
+          common: {
+            conversationId: 'nested-1',
+            workspacePaths: [tmp],
+            lastUserInput: '<USER_REQUEST>Подготовь следующий релиз</USER_REQUEST>',
+          },
+          preInvocationHookArgs: { invocationNum, initialNumSteps: 1 },
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, HOME: tmp, USERPROFILE: tmp, CROSSMEM_NO_AUTO_SYNC: '1', CROSSMEM_INTERNAL_CALL: '', CROSSMEM_SKIP_SEMANTIC_RADAR: '1' },
+      }
+    ).trim());
+    const turn1 = callAgy(1);
+    assert.match(turn1.injectSteps?.[0]?.systemMessage?.systemMessage || '', /Пропускать цифру 4, 13, 17 и 666/);
+    const midTurn = callAgy(2);
+    assert.deepEqual(midTurn, {});
+  } finally {
+    db.close();
+  }
+});
