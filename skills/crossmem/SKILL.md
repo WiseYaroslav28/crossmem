@@ -19,7 +19,7 @@ description: >-
 
 ## 1. Fast Recall Across 5 IDEs + Local Docs (`memory_search` -> `memory_read_turns`)
 1. **Sources:** `sources` / `excludeSources` accept `["agy", "codex", "claude", "opencode", "kiro", "knowledge"]` (`knowledge` = indexed local `.md`, `tasks/`, and Obsidian folders).
-2. **Narrow-first search:** Pass `workspace` (project folder name or path) + `scope: "project"` (`scope: "linked"` for linked repos, `scope: "all"` only across projects; `sessionUid` for one chat). Keep `syncFirst: false` (~10 ms).
+2. **Narrow-First search:** Pass `workspace` (project folder name or path) + `scope: "project"` (`scope: "linked"` for linked repos, `scope: "all"` only across projects; `sessionUid` for one chat). Keep `syncFirst: false` (~10 ms).
 3. **Graph & exact turns:** Call `memory_related({ files: [...] })` (~3 ms) to find cross-IDE sessions touching the same files, and `memory_read_turns({ sessionUid, turnFrom, turnTo, maxChars })` (`maxChars`: `500..48000`, default `12000`) to inspect exact turns.
 4. **Multi-step batching:** Chain `search -> related -> read_turns -> filter` server-side in **one** `memory_pipeline` call.
 

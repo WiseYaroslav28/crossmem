@@ -63,7 +63,6 @@ test('shared local semantic index checks fresh content and visible IDs per reque
     assert.ok(!acceptsCardVectors(manual,'codex'));
   }
   assert.ok(!acceptsCardVectors(cfg,'kiro'));
-  assert.ok(!acceptsCardVectors(cfg,'claude'));
   db.prepare("UPDATE chronicle_topics SET layer2_summary='changed' WHERE topic_id=?").run(allowed[0].topic_id);
   assert.equal(cardScores(file,getRows(),model,vec).size,113);
   db.prepare('DELETE FROM chronicle_topics WHERE topic_id=?').run(foreign.topic_id);
@@ -169,7 +168,7 @@ test('a burst of changes and simultaneous questions uses one encoder, releases w
   assert.equal(service.health().phase,'low_memory');
 });
 
-test('three native hook formats consume an authenticated local match and retain the receipt', async t => {
+test('primary native hook formats consume an authenticated local match and retain the receipt', async t => {
   const {execFile} = await import('node:child_process');
   const {fileURLToPath} = await import('node:url');
   const {createServer} = await import('node:http');
@@ -222,6 +221,7 @@ test('three native hook formats consume an authenticated local match and retain 
   const hooks={
     agy:['PreInvocation',{conversationId:'thread',workspacePaths:[tmp],lastUserInput:prompt,invocationNum:1}],
     codex:['UserPromptSubmit',{session_id:'local:thread',turn_id:'request',hook_event_name:'UserPromptSubmit',prompt}],
+    claude:['UserPromptSubmit',{session_id:'thread',hook_event_name:'UserPromptSubmit',prompt}],
     opencode:['PreInvocation',{conversation_id:'opencode:thread',workspace:tmp,source:'opencode',prompt}],
   };
   const bin=fileURLToPath(new URL('../bin/crossmem.js',import.meta.url));

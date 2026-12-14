@@ -45,7 +45,7 @@ const transport = `
   };
 `;
 
-test('primary release path: Codex to AntiGravity to OpenCode and back, including a private branch and compact recovery',
+test('primary release path: Codex, AntiGravity, Claude and OpenCode, including a private branch and compact recovery',
   t => journey(t, PRIMARY_IDE_IDS));
 test('shared project journeys through Codex, AntiGravity, Claude, OpenCode and Kiro with private branch and compact recovery',
   t => journey(t, ['codex','agy','claude','opencode','kiro']));
@@ -143,8 +143,9 @@ async function journey(t, hosts) {
     assert.ok(!text.includes('copper exception'));
     return text;
   };
-  const primaryOnly = !hosts.includes('claude');
-  const editor = primaryOnly ? 'opencode:thread' : 'claude:thread';
+  const hasClaude = hosts.includes('claude');
+  const hasKiro = hosts.includes('kiro');
+  const editor = hasClaude ? 'claude:thread' : 'opencode:thread';
   const before = visible(hook(editor, { prompt: shared }));
   assert.ok(before.includes(primary) && before.includes(retry));
   assert.equal(await finish(editor, 'workers', title, corrected, primary), primary);
@@ -153,14 +154,17 @@ async function journey(t, hosts) {
   assert.equal(db.prepare('SELECT count(*) n FROM chronicle_topics WHERE title=?').get(title).n, 1);
 
   const expected = [primary, retry];
-  if (!primaryOnly) {
+  if (hasClaude) {
     const edited = visible(hook('opencode:thread', { prompt: shared }));
     assert.ok(edited.includes(corrected) && !edited.includes(initial));
     const metric = await finish('opencode:thread', 'metrics', 'Latency histogram', 'Record the elapsed time per completed batch.');
-    const kiro = visible(hook('kiro:thread', { prompt: shared + ' ' + metric }));
-    assert.ok(kiro.includes(corrected) && kiro.includes(metric));
-    const audit = await finish('kiro:thread', 'audit', 'Audit retention', 'Keep final reports for the audit.');
-    expected.push(metric,audit);
+    expected.push(metric);
+    if (hasKiro) {
+      const kiro = visible(hook('kiro:thread', { prompt: shared + ' ' + metric }));
+      assert.ok(kiro.includes(corrected) && kiro.includes(metric));
+      const audit = await finish('kiro:thread', 'audit', 'Audit retention', 'Keep final reports for the audit.');
+      expected.push(audit);
+    }
   } else {
     const again = visible(hook('agy:thread',{prompt:request}));
     assert.ok(again.includes(corrected) && !again.includes(initial));

@@ -925,32 +925,30 @@ test('setup follows the selected IDE even with a configured provider and resumes
 });
 
 test('beta integrations stay selectable without a setup banner on primary hosts regardless of release channel', async t => {
-  for (const hostSource of ['agy', 'codex', 'opencode']) {
+  for (const hostSource of ['agy', 'codex', 'claude', 'opencode']) {
     const overview = { ok: true, hostSource, uiPrefs: { lang: 'en', updateChannel: hostSource === 'agy' ? 'beta' : 'stable' },
-      desktopApps: { claude: { detected: true, desktopDetected: true, codeDetected: true }, kiro: { detected: true } },
+      desktopApps: { kiro: { detected: true } },
       config: { profiles: { [hostSource]: { ui: { wizardCompleted: true } } }, chronicle: {} } };
     const { root, ui } = await mount(t, hostSource, {
       getOverview: async () => overview, setupIde: () => assert.fail('unexpected setup'),
       getDiagnostics: async () => ({ ok: true, overall: 'ok', checks: [{ id: 'ide_integration', status: 'ok',
-        readiness: Object.fromEntries(['claude', 'claudeDesktop', 'kiro'].map(id => [id, { read: 'missing', write: 'missing' }])) }] }),
+        readiness: Object.fromEntries(['kiro'].map(id => [id, { read: 'missing', write: 'missing' }])) }] }),
     });
     await ui.loadOverview(true);
     root.withAttr('data-page', 'connections')[0].click();
     assert.equal(root.withAttr('data-action', 'connect-new-ides').length, 0);
-    for (const id of ['claude', 'claudeDesktop', 'kiro']) assert.equal(root.withAttr('data-beta-ide', id).length, 1, id);
-    for (const id of ['agy', 'codex', 'opencode']) assert.equal(root.withAttr('data-beta-ide', id).length, 0, id);
+    assert.equal(root.withAttr('data-beta-ide', 'kiro').length, 1, 'kiro');
+    for (const id of ['agy', 'codex', 'claude', 'opencode']) assert.equal(root.withAttr('data-beta-ide', id).length, 0, id);
     ui.setView('settings', { settingsTab: 'maintenance' });
     await settle();
-    for (const id of ['claude', 'claudeDesktop', 'kiro']) {
-      const row = root.withAttr('data-health-ide', id)[0];
-      assert.equal(row.withAttr('data-beta-ide', id).length, 1, id);
-      assert.ok(!row.all().some(node => node.tag === 'button'), id);
-    }
+    const row = root.withAttr('data-health-ide', 'kiro')[0];
+    assert.equal(row.withAttr('data-beta-ide', 'kiro').length, 1, 'kiro');
+    assert.ok(!row.all().some(node => node.tag === 'button'), 'kiro');
     ui.setView('wizard');
     for (const id of ['agy', 'codex', 'opencode', 'claude', 'kiro']) {
       const button = root.withAttr('data-target-ide', id)[0];
       assert.ok(button, id);
-      assert.equal(button.withAttr('data-beta-ide', id).length, Number(['claude', 'kiro'].includes(id)), id);
+      assert.equal(button.withAttr('data-beta-ide', id).length, Number(id === 'kiro'), id);
     }
   }
 });
