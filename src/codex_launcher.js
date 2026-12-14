@@ -84,6 +84,7 @@ import {
   getVectorStatus,
   normalizeEmbeddingProvider,
   normalizeVectorProfile,
+  pruneUnusedVectorModels,
   startVectorInstallAndIndex,
   syncVectorIndex,
   uninstallVectorRuntime,
@@ -666,6 +667,17 @@ export function createCrossmemHostBridge(opts = {}) {
         const geminiEmbedModel = String(p.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001').trim();
         void syncVectorIndex(db, { embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
         return { ok: true, started: true, status: getVectorStatus({ embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) };
+      }
+
+      case 'vectorPrune': {
+        const vecOpts = {
+          embeddingProvider: normalizeEmbeddingProvider(p.embeddingProvider || cfg?.search?.embeddingProvider),
+          modelProfile: normalizeVectorProfile(p.modelProfile || cfg?.search?.vectorModel),
+          ollamaEmbedModel: String(p.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3').trim(),
+          geminiEmbedModel: String(p.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001').trim(),
+        };
+        const r = await pruneUnusedVectorModels(vecOpts);
+        return { ...r, status: getVectorStatus(vecOpts) };
       }
 
       case 'vectorUninstall': {
@@ -1506,7 +1518,7 @@ function composeCdpBundle(hostSource, bundleSig, corePayload) {
     listen();
     return dispose;
   }
-  const LONG_METHODS = new Set(['extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
+  const LONG_METHODS = new Set(['extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'vectorPrune', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
   window.__crossmemCdpProgress = (id, progress) => {
     const request = PENDING.get(id);
     if (!request?.watch) return false;
@@ -1608,6 +1620,7 @@ function composeCdpBundle(hostSource, bundleSig, corePayload) {
     getVectorStatus: (d) => callBridge('getVectorStatus', d),
     vectorInstall: (d) => callBridge('vectorInstall', d),
     vectorSync: (d) => callBridge('vectorSync', d),
+    vectorPrune: (d) => callBridge('vectorPrune', d),
     vectorUninstall: () => callBridge('vectorUninstall', {}),
     exportChatMarkdown: (d) => callBridge('exportChatMarkdown', d),
     getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
@@ -1676,7 +1689,7 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
   const HOST_SOURCE = ${JSON.stringify(host)};
   const BUNDLE_SIG = ${JSON.stringify(sig)};
   const CLIENT_ID = HOST_SOURCE + '-ui-' + Math.random().toString(36).slice(2, 10);
-  const LONG_METHODS = new Set(['extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
+  const LONG_METHODS = new Set(['extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'vectorPrune', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
 
   async function callBridge(method, params, onProgress) {
     if (method === 'compactAnalyze') {
@@ -1801,6 +1814,7 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     getVectorStatus: (d) => callBridge('getVectorStatus', d),
     vectorInstall: (d) => callBridge('vectorInstall', d),
     vectorSync: (d) => callBridge('vectorSync', d),
+    vectorPrune: (d) => callBridge('vectorPrune', d),
     vectorUninstall: () => callBridge('vectorUninstall', {}),
     exportChatMarkdown: (d) => callBridge('exportChatMarkdown', d),
     getChatReceiptData: (d) => callBridge('getChatReceiptData', d),
@@ -2567,9 +2581,207 @@ export function createMacCodexAppBundle(opts = {}) {
   };
 }
 
+const CODEX_SHORTCUT_HEAL_SCHEMA = 'codex-crossmem-ico-v1';
+
+/**
+ * Resolves the highest-resolution unplated PNG or executable icon source from an installed
+ * Windows Codex Desktop app (Microsoft Store MSIX or standalone `.exe`).
+ */
+export function resolveWindowsCodexIconAsset(appInfo) {
+  const exePath = String(appInfo?.exePath || '').trim();
+  if (!exePath || !fs.existsSync(exePath)) return '';
+  const exeDir = path.dirname(exePath);
+  const pkgRoot = path.basename(exeDir).toLowerCase() === 'app' ? path.dirname(exeDir) : exeDir;
+  const assetsDir = path.join(pkgRoot, 'assets');
+  const candidates = [
+    path.join(assetsDir, 'Square44x44Logo.targetsize-256_altform-unplated.png'),
+    path.join(assetsDir, 'Square44x44Logo.targetsize-256_altform-lightunplated.png'),
+    path.join(assetsDir, 'Square44x44Logo.targetsize-256.png'),
+    path.join(assetsDir, 'Square150x150Logo.scale-200.png'),
+    path.join(assetsDir, 'Square150x150Logo.png'),
+    exePath,
+  ];
+  for (const cand of candidates) {
+    try {
+      if (cand && fs.existsSync(cand)) return cand;
+    } catch {}
+  }
+  return exePath;
+}
+
+/**
+ * Builds and persists a permanent multi-DPI (`256, 64, 48, 32, 16` px) branded `.ico` file inside
+ * `~/.crossmem/icons/codex-crossmem.ico` (dark squircle + Codex blossom + emerald CrossMem 3-layer badge).
+ * Because this path lives outside `WindowsApps\OpenAI.Codex_<version>_...`, Microsoft Store updates
+ * can never invalidate `IconLocation` or turn pinned taskbar/desktop shortcuts into blank white icons.
+ */
+export function ensureWindowsCodexCrossmemIcon(appInfo, opts = {}) {
+  if ((opts.platform || process.platform) !== 'win32') return '';
+  const homeDir = opts.homeDir || getPaths().home;
+  const iconsDir = opts.iconsDir || path.join(homeDir, 'icons');
+  const icoPath = opts.icoPath || path.join(iconsDir, 'codex-crossmem.ico');
+  try {
+    if (!opts.forceRebuildIcon && fs.existsSync(icoPath) && fs.statSync(icoPath).size >= 2048) {
+      return icoPath;
+    }
+  } catch {}
+  if (opts.dryRun) return icoPath;
+
+  try {
+    fs.mkdirSync(path.dirname(icoPath), { recursive: true });
+  } catch {}
+
+  const srcAsset = opts.sourceAssetPath || resolveWindowsCodexIconAsset(appInfo);
+  const tmpIco = `${icoPath}.tmp-${process.pid}`;
+  const psLines = [
+    '$ErrorActionPreference = "Stop"',
+    'Add-Type -AssemblyName System.Drawing',
+    `$srcPath = '${String(srcAsset || '').replace(/'/g, "''")}'`,
+    `$outIco = '${String(tmpIco).replace(/'/g, "''")}'`,
+    'function New-RoundedRectPath([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {',
+    '  $gp = New-Object System.Drawing.Drawing2D.GraphicsPath',
+    '  $d = [float]($r * 2.0)',
+    '  $gp.AddArc($x, $y, $d, $d, 180, 90)',
+    '  $gp.AddArc($x + $w - $d, $y, $d, $d, 270, 90)',
+    '  $gp.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)',
+    '  $gp.AddArc($x, $y + $h - $d, $d, $d, 90, 90)',
+    '  $gp.CloseFigure()',
+    '  return $gp',
+    '}',
+    '$master = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)',
+    '$g = [System.Drawing.Graphics]::FromImage($master)',
+    '$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias',
+    '$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic',
+    '$g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality',
+    '$g.Clear([System.Drawing.Color]::Transparent)',
+    '$bgPath = New-RoundedRectPath 10 10 236 236 56',
+    '$bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(',
+    '  (New-Object System.Drawing.PointF(10, 10)),',
+    '  (New-Object System.Drawing.PointF(246, 246)),',
+    '  [System.Drawing.Color]::FromArgb(255, 24, 30, 42),',
+    '  [System.Drawing.Color]::FromArgb(255, 13, 17, 24)',
+    ')',
+    '$g.FillPath($bgBrush, $bgPath)',
+    '$borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(52, 255, 255, 255), 3.0)',
+    '$g.DrawPath($borderPen, $bgPath)',
+    '$drewLogo = $false',
+    'if ($srcPath -and (Test-Path $srcPath)) {',
+    '  try {',
+    '    if ($srcPath.ToLower().EndsWith(".png")) {',
+    '      $srcImg = [System.Drawing.Image]::FromFile($srcPath)',
+    '      $g.DrawImage($srcImg, 38, 38, 172, 172)',
+    '      $srcImg.Dispose()',
+    '      $drewLogo = $true',
+    '    } else {',
+    '      $extIco = [System.Drawing.Icon]::ExtractAssociatedIcon($srcPath)',
+    '      if ($extIco) {',
+    '        $srcBmp = $extIco.ToBitmap()',
+    '        $g.DrawImage($srcBmp, 44, 44, 164, 164)',
+    '        $srcBmp.Dispose()',
+    '        $extIco.Dispose()',
+    '        $drewLogo = $true',
+    '      }',
+    '    }',
+    '  } catch {}',
+    '}',
+    'if (-not $drewLogo) {',
+    '  $ringPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(235, 255, 255, 255), 14.0)',
+    '  $g.DrawEllipse($ringPen, 62, 62, 124, 124)',
+    '  $ringPen.Dispose()',
+    '}',
+    '[float]$bx = 140.0; [float]$by = 140.0; [float]$bs = 108.0; [float]$br = 28.0',
+    '$shadowPath = New-RoundedRectPath ($bx - 5.0) ($by - 5.0) ($bs + 10.0) ($bs + 10.0) ($br + 4.0)',
+    '$shadowBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(225, 10, 14, 20))',
+    '$g.FillPath($shadowBrush, $shadowPath)',
+    '$badgePath = New-RoundedRectPath $bx $by $bs $bs $br',
+    '$badgeBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(',
+    '  (New-Object System.Drawing.PointF($bx, $by)),',
+    '  (New-Object System.Drawing.PointF(($bx + $bs), ($by + $bs))),',
+    '  [System.Drawing.Color]::FromArgb(255, 16, 185, 129),',
+    '  [System.Drawing.Color]::FromArgb(255, 5, 150, 105)',
+    ')',
+    '$g.FillPath($badgeBrush, $badgePath)',
+    '$badgePen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(95, 255, 255, 255), 2.5)',
+    '$g.DrawPath($badgePen, $badgePath)',
+    '[float]$cx = $bx + ($bs / 2.0)',
+    '$layerPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 5.5)',
+    '$layerPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round',
+    '$layerPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round',
+    '$layerPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round',
+    '[float]$topCy = $by + 37.0; [float]$rx = 26.0; [float]$ry = 12.5',
+    '$topPts = [System.Drawing.PointF[]]@(',
+    '  (New-Object System.Drawing.PointF($cx, ($topCy - $ry))),',
+    '  (New-Object System.Drawing.PointF(($cx + $rx), $topCy)),',
+    '  (New-Object System.Drawing.PointF($cx, ($topCy + $ry))),',
+    '  (New-Object System.Drawing.PointF(($cx - $rx), $topCy))',
+    ')',
+    '$fillWhite = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(52, 255, 255, 255))',
+    '$g.FillPolygon($fillWhite, $topPts)',
+    '$g.DrawPolygon($layerPen, $topPts)',
+    'foreach ($ly in @(($by + 55.0), ($by + 72.0))) {',
+    '  $pts = [System.Drawing.PointF[]]@(',
+    '    (New-Object System.Drawing.PointF(($cx - $rx), [float]$ly)),',
+    '    (New-Object System.Drawing.PointF($cx, ([float]$ly + $ry))),',
+    '    (New-Object System.Drawing.PointF(($cx + $rx), [float]$ly))',
+    '  )',
+    '  $g.DrawLines($layerPen, $pts)',
+    '}',
+    '$sizes = @(256, 64, 48, 32, 16)',
+    '$pngFrames = New-Object System.Collections.Generic.List[byte[]]',
+    'foreach ($sz in $sizes) {',
+    '  $frame = New-Object System.Drawing.Bitmap($sz, $sz, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)',
+    '  $fg = [System.Drawing.Graphics]::FromImage($frame)',
+    '  $fg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias',
+    '  $fg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic',
+    '  $fg.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality',
+    '  $fg.Clear([System.Drawing.Color]::Transparent)',
+    '  $fg.DrawImage($master, 0, 0, $sz, $sz)',
+    '  $fg.Dispose()',
+    '  $msFrame = New-Object System.IO.MemoryStream',
+    '  $frame.Save($msFrame, [System.Drawing.Imaging.ImageFormat]::Png)',
+    '  $pngFrames.Add($msFrame.ToArray())',
+    '  $msFrame.Dispose()',
+    '  $frame.Dispose()',
+    '}',
+    '$g.Dispose(); $master.Dispose()',
+    '$icoStream = New-Object System.IO.MemoryStream',
+    '$bw = New-Object System.IO.BinaryWriter($icoStream)',
+    '$bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]$sizes.Count)',
+    '$offset = 6 + (16 * $sizes.Count)',
+    'for ($i = 0; $i -lt $sizes.Count; $i++) {',
+    '  $sz = $sizes[$i]; $bytes = $pngFrames[$i]',
+    '  $dimByte = if ($sz -ge 256) { [byte]0 } else { [byte]$sz }',
+    '  $bw.Write($dimByte); $bw.Write($dimByte); $bw.Write([byte]0); $bw.Write([byte]0)',
+    '  $bw.Write([uint16]1); $bw.Write([uint16]32)',
+    '  $bw.Write([uint32]$bytes.Length); $bw.Write([uint32]$offset)',
+    '  $offset += $bytes.Length',
+    '}',
+    'for ($i = 0; $i -lt $sizes.Count; $i++) { $bw.Write($pngFrames[$i]) }',
+    '$bw.Flush()',
+    '[System.IO.File]::WriteAllBytes($outIco, $icoStream.ToArray())',
+    '$bw.Dispose(); $icoStream.Dispose()',
+  ];
+  try {
+    const encoded = Buffer.from(psLines.join('\n'), 'utf16le').toString('base64');
+    execFileSync('powershell.exe', [...BACKGROUND_PS_ARGS, '-EncodedCommand', encoded], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 12000,
+    });
+    if (fs.existsSync(tmpIco) && fs.statSync(tmpIco).size >= 2048) {
+      fs.renameSync(tmpIco, icoPath);
+      return icoPath;
+    }
+  } catch {}
+  try { if (fs.existsSync(tmpIco)) fs.unlinkSync(tmpIco); } catch {}
+  return fs.existsSync(icoPath) ? icoPath : '';
+}
+
 /**
  * Creates a clean 1-click `Codex (CrossMem)` launcher:
- * - Windows: Desktop & Start Menu `.lnk` shortcuts via hidden VBS (zero console, zero WindowsApps edits).
+ * - Windows: Desktop & Start Menu `.lnk` shortcuts (+ updates pinned Taskbar `.lnk` if already pinned)
+ *   using a permanent multi-DPI `~/.crossmem/icons/codex-crossmem.ico` so Store MSIX updates never turn it white.
  * - macOS: Native `~/Applications/Codex (CrossMem).app` bundle (Spotlight/Applications/Dock, zero Codex.app edits).
  */
 export function createCodexDesktopShortcut(opts = {}) {
@@ -2587,7 +2799,9 @@ export function createCodexDesktopShortcut(opts = {}) {
   }
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
-  const { locksDir } = getPaths();
+  const paths = getPaths();
+  const locksDir = opts.locksDir || paths.locksDir;
+  const homeDir = opts.homeDir || paths.home;
   fs.mkdirSync(locksDir, { recursive: true });
   const vbsPath = path.join(locksDir, 'launch-codex-crossmem.vbs');
   const nodeExe = process.execPath;
@@ -2598,52 +2812,230 @@ export function createCodexDesktopShortcut(opts = {}) {
   ].join('\r\n');
   fs.writeFileSync(vbsPath, vbsBody, 'utf8');
 
-  const appInfo = discoverCodexDesktopApp();
-  const iconLoc = appInfo?.exePath && fs.existsSync(appInfo.exePath) ? `${appInfo.exePath},0` : '';
+  const appInfo = typeof opts.appInfo === 'object' && opts.appInfo ? opts.appInfo : discoverCodexDesktopApp();
+  const permanentIco = ensureWindowsCodexCrossmemIcon(appInfo, {
+    platform: effectivePlatform,
+    homeDir,
+    icoPath: opts.icoPath,
+    forceRebuildIcon: Boolean(opts.forceRebuildIcon),
+    dryRun: Boolean(opts.dryRun),
+  });
+  const iconLoc = permanentIco && (opts.dryRun || fs.existsSync(permanentIco))
+    ? `${permanentIco},0`
+    : (appInfo?.exePath && fs.existsSync(appInfo.exePath) ? `${appInfo.exePath},0` : '');
+  const msixAumid = (appInfo?.platform === 'win32-msix' && appInfo?.packageFamilyName)
+    ? `${appInfo.packageFamilyName}!${appInfo.appId || 'App'}`
+    : '';
+  const updateExistingOnly = Boolean(opts.updateExistingOnly);
   const created = [];
+  let iconRefreshed = false;
   if (!opts.dryRun) {
-    // Resolve the REAL Windows Desktop (`[Environment]::GetFolderPath('Desktop')`) and Start Menu inside PowerShell
-    // so OneDrive-redirected & localized Desktops (e.g. `OneDrive\Рабочий стол`, `OneDrive\桌面`) ALWAYS get the shortcut!
+    // Resolve the REAL Windows Desktop (`[Environment]::GetFolderPath('Desktop')`), Start Menu,
+    // and existing User Pinned TaskBar `.lnk` inside PowerShell so OneDrive-redirected & localized
+    // Desktops (e.g. `OneDrive\Рабочий стол`, `OneDrive\桌面`) ALWAYS stay crisp!
+    const deskExpr = opts.desktopDir
+      ? `'${String(opts.desktopDir).replace(/'/g, "''")}'`
+      : '[Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)';
+    const progsExpr = opts.programsDir
+      ? `'${String(opts.programsDir).replace(/'/g, "''")}'`
+      : '[Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)';
+    const tbDirExpr = opts.taskbarPinnedDir
+      ? `'${String(opts.taskbarPinnedDir).replace(/'/g, "''")}'`
+      : '(Join-Path $env:APPDATA "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")';
     const psLines = [
       '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
       '$ws = New-Object -ComObject WScript.Shell',
-      '$desk = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)',
-      '$sm = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)) "Codex (CrossMem).lnk"',
+      `$deskDir = ${deskExpr}`,
+      `$progsDir = ${progsExpr}`,
+      `$tbDir = ${tbDirExpr}`,
+      `$updateOnly = $${updateExistingOnly ? 'true' : 'false'}`,
       '$targets = @()',
-      'if ($desk) { $targets += (Join-Path $desk "Codex (CrossMem).lnk") }',
-      'if ($sm) { $targets += $sm }',
+      'if ($deskDir) {',
+      '  $deskLnk = Join-Path $deskDir "Codex (CrossMem).lnk"',
+      '  if (-not $updateOnly -or (Test-Path $deskLnk)) { $targets += $deskLnk }',
+      '}',
+      'if ($progsDir) {',
+      '  $smLnk = Join-Path $progsDir "Codex (CrossMem).lnk"',
+      '  if (-not $updateOnly -or (Test-Path $smLnk)) { $targets += $smLnk }',
+      '}',
+      'if ($tbDir) {',
+      '  $tbLnk = Join-Path $tbDir "Codex (CrossMem).lnk"',
+      '  if (Test-Path $tbLnk) { $targets += $tbLnk }',
+      '}',
+      `$desiredIcon = '${iconLoc.replace(/'/g, "''")}'`,
+      `$aumid = '${msixAumid.replace(/'/g, "''")}'`,
+      '$iconChanged = $false',
       '$out = @()',
+      'if ($aumid) {',
+      '  try {',
+      '    Add-Type -TypeDefinition @"',
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public static class CmLnkAumid {',
+      '  [StructLayout(LayoutKind.Sequential, Pack = 4)]',
+      '  public struct PROPERTYKEY { public Guid fmtid; public uint pid; }',
+      '  [StructLayout(LayoutKind.Explicit, Size = 24)]',
+      '  public struct PROPVARIANT {',
+      '    [FieldOffset(0)] public ushort vt;',
+      '    [FieldOffset(8)] public IntPtr pszVal;',
+      '  }',
+      '  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
+      '  public interface IPropertyStore {',
+      '    int GetCount(out uint cProps);',
+      '    int GetAt(uint iProp, out PROPERTYKEY pkey);',
+      '    int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);',
+      '    int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);',
+      '    int Commit();',
+      '  }',
+      '  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]',
+      '  public static extern int SHGetPropertyStoreFromParsingName(string pszPath, IntPtr pbc, int flags, ref Guid riid, out IPropertyStore ppv);',
+      '  [DllImport("ole32.dll")]',
+      '  public static extern int PropVariantClear(ref PROPVARIANT pvar);',
+      '  [DllImport("shell32.dll")]',
+      '  public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);',
+      '  public static bool SetAumid(string lnkPath, string val) {',
+      '    Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");',
+      '    IPropertyStore store;',
+      '    if (SHGetPropertyStoreFromParsingName(lnkPath, IntPtr.Zero, 2, ref iid, out store) != 0 || store == null) return false;',
+      '    PROPERTYKEY pk = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };',
+      '    PROPVARIANT pv = new PROPVARIANT { vt = 31, pszVal = Marshal.StringToCoTaskMemUni(val) };',
+      '    int hr = store.SetValue(ref pk, ref pv);',
+      '    if (hr == 0) hr = store.Commit();',
+      '    PropVariantClear(ref pv);',
+      '    return hr == 0;',
+      '  }',
+      '  public static void NotifyShell() {',
+      '    SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);',
+      '  }',
+      '}',
+      '"@ -ErrorAction SilentlyContinue',
+      '  } catch {}',
+      '}',
       'foreach ($lnk in $targets) {',
       '  try {',
+      '    $existed = Test-Path $lnk',
       '    $dir = Split-Path -Parent $lnk',
       '    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }',
       '    $s = $ws.CreateShortcut($lnk)',
+      '    $prevIcon = [string]$s.IconLocation',
       "    $s.TargetPath = 'wscript.exe'",
       `    $s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
       `    $s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
       "    $s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
-      ...(iconLoc ? [`    $s.IconLocation = '${iconLoc.replace(/'/g, "''")}'`] : []),
+      '    if ($desiredIcon) {',
+      '      if (-not $existed -or $prevIcon -ne $desiredIcon) { $iconChanged = $true }',
+      '      $s.IconLocation = $desiredIcon',
+      '    }',
       '    $s.Save()',
+      '    if ($aumid -and ("CmLnkAumid" -as [type])) {',
+      '      try { [void][CmLnkAumid]::SetAumid($lnk, $aumid) } catch {}',
+      '    }',
       '    $out += $lnk',
       '  } catch {}',
       '}',
-      '$out | ConvertTo-Json -Compress',
+      `if ($iconChanged -or $${opts.refreshShellCache ? 'true' : 'false'}) {`,
+      '  try {',
+      '    if (-not ("CmLnkAumid" -as [type])) {',
+      '      Add-Type -Namespace CmShell -Name Native -MemberDefinition \'[DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);\' -ErrorAction SilentlyContinue',
+      '      [CmShell.Native]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)',
+      '    } else {',
+      '      [CmLnkAumid]::NotifyShell()',
+      '    }',
+      '  } catch {}',
+      '  try { Start-Process -FilePath "ie4uinit.exe" -ArgumentList "-show" -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null } catch {}',
+      '}',
+      '@{ shortcuts = $out; iconChanged = $iconChanged } | ConvertTo-Json -Compress',
     ];
     try {
       const encoded = Buffer.from(psLines.join('\n'), 'utf16le').toString('base64');
       const rawOut = execFileSync('powershell.exe', [...BACKGROUND_PS_ARGS, '-EncodedCommand', encoded], {
         encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
-        timeout: 8000,
+        timeout: 12000,
       }).trim();
       if (rawOut) {
         const parsed = JSON.parse(rawOut);
-        if (Array.isArray(parsed)) created.push(...parsed);
-        else if (typeof parsed === 'string') created.push(parsed);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.shortcuts) ? parsed.shortcuts : (typeof parsed === 'string' ? [parsed] : []));
+        created.push(...list);
+        iconRefreshed = Boolean(parsed?.iconChanged || opts.refreshShellCache);
       }
     } catch {}
+    try {
+      const markerPath = path.join(locksDir, 'codex-shortcut-heal.json');
+      fs.writeFileSync(markerPath, JSON.stringify({
+        schema: CODEX_SHORTCUT_HEAL_SCHEMA,
+        icoPath: permanentIco || '',
+        iconLocation: iconLoc,
+        aumid: msixAumid,
+        shortcuts: created,
+        updatedAt: Date.now(),
+      }, null, 2) + '\n', 'utf8');
+    } catch {}
   }
-  return { ok: true, vbsPath, shortcuts: created, dryRun: Boolean(opts.dryRun) };
+  return {
+    ok: true,
+    vbsPath,
+    icoPath: permanentIco || '',
+    iconLocation: iconLoc,
+    aumid: msixAumid,
+    iconRefreshed,
+    shortcuts: created,
+    dryRun: Boolean(opts.dryRun),
+  };
+}
+
+/**
+ * Fast, idempotent Windows shortcut self-healer (`<1ms` pure-Node check when already healed).
+ * Upgrades legacy `Codex (CrossMem).lnk` shortcuts (including pinned Taskbar shortcuts) that pointed
+ * to deleted `WindowsApps\OpenAI.Codex_<oldVersion>_...\app\ChatGPT.exe,0` paths onto the permanent
+ * `~/.crossmem/icons/codex-crossmem.ico` icon without recreating deleted Desktop shortcuts.
+ */
+export function healWindowsCodexShortcutsIfNeeded(opts = {}) {
+  try {
+    const effectivePlatform = opts.platform || process.platform;
+    if (effectivePlatform !== 'win32') {
+      return { ok: true, skipped: true, reason: 'not-win32' };
+    }
+    const paths = getPaths();
+    const homeDir = opts.homeDir || paths.home;
+    const locksDir = opts.locksDir || paths.locksDir;
+    const vbsPath = path.join(locksDir, 'launch-codex-crossmem.vbs');
+    const icoPath = opts.icoPath || path.join(homeDir, 'icons', 'codex-crossmem.ico');
+    const markerPath = path.join(locksDir, 'codex-shortcut-heal.json');
+
+    if (!opts.force && !opts.createIfMissing && !fs.existsSync(vbsPath)) {
+      return { ok: true, skipped: true, reason: 'no-launcher-installed' };
+    }
+    if (!opts.force && fs.existsSync(icoPath) && fs.existsSync(vbsPath) && fs.existsSync(markerPath)) {
+      try {
+        const st = fs.statSync(icoPath);
+        const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+        if (st.size >= 2048 && marker?.schema === CODEX_SHORTCUT_HEAL_SCHEMA) {
+          return { ok: true, skipped: true, reason: 'already-healed', icoPath };
+        }
+      } catch {}
+    }
+    const cfg = opts.cfg || loadConfig();
+    const effCodex = resolveEffectiveConfig(cfg, 'codex');
+    if (effCodex?.ui?.overlayEnabled === false) {
+      return { ok: true, skipped: true, reason: 'overlay-disabled' };
+    }
+    const appInfo = typeof opts.appInfo === 'object' && opts.appInfo ? opts.appInfo : discoverCodexDesktopApp();
+    if (!appInfo?.found) {
+      return { ok: true, skipped: true, reason: 'codex-desktop-not-found' };
+    }
+    return createCodexDesktopShortcut({
+      ...opts,
+      appInfo,
+      homeDir,
+      locksDir,
+      icoPath,
+      updateExistingOnly: !opts.createIfMissing,
+    });
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
 }
 
 /**

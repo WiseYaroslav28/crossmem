@@ -20,6 +20,7 @@ import {
   DEFAULT_CODEX_CDP_PORT,
   discoverCodexDesktopApp,
   getHostWidgetBundleMeta,
+  healWindowsCodexShortcutsIfNeeded,
   launchCodexWithTopbar,
   probeCodexCdp,
   refreshHostWidgetI18n,
@@ -1437,6 +1438,14 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   }
   if (!process.env.CROSSMEM_HOME && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && opts.skipSkillSync !== true) {
     try { syncBundledCrossmemSkills(); } catch {}
+    if (process.platform === 'win32') {
+      const healTimer = setTimeout(() => {
+        if (!closing) {
+          try { healWindowsCodexShortcutsIfNeeded(); } catch {}
+        }
+      }, 2200);
+      healTimer.unref?.();
+    }
   }
 
   // Self-healing Codex Desktop auto-attach: if Codex is already running with CDP (e.g. daemon respawned),

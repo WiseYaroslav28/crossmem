@@ -327,7 +327,7 @@ export function rankLocalFallback(db, {
 // attachment, new assistant reply or visibility change must invalidate reuse.
 export function radarInputHash({ rows, projectKey, queryHash, prevAssistantText, cfg }) {
   const hash = crypto.createHash('sha256').update(JSON.stringify([
-    'vector-card-v3', cfg.search?.vectorModel, cfg.search?.vectorEnabled, projectKey, queryHash, prevAssistantText, cfg.chronicle?.provider, cfg.chronicle?.routing,
+    'vector-card-v4', cfg.search?.embeddingProvider || 'onnx', cfg.search?.vectorModel, cfg.search?.ollamaEmbedModel, cfg.search?.vectorEnabled, projectKey, queryHash, prevAssistantText, cfg.chronicle?.provider, cfg.chronicle?.routing,
   ]));
   for (const row of rows || []) hash.update(JSON.stringify(row));
   return hash.digest('hex');

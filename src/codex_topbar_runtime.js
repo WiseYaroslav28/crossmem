@@ -2032,19 +2032,20 @@
       updateHeaderButtons();
     }
 
-    function openOrToggleView(view, anchorEl) {
+    function openOrToggleView(view, anchorEl, viewOpts = null) {
       langMenuOpen = false;
       langPop.classList.remove('open');
       if (activeSubPop) closeSubPop();
-      if (popoverOpen && lastSnap.view === view) {
+      if (!viewOpts?.forceOpen && popoverOpen && lastSnap.view === view) {
         closePopover();
         return;
       }
       popoverOpen = true;
       activeAnchorEl = anchorEl || strip;
       syncTheme();
-      controller.setView(view, view === 'settings' ? { settingsTab: lastSnap.defaultSettingsTab || 'memory' }
-        : { fromContext: view === 'compact' && anchorEl === btnCtx });
+      controller.setView(view, view === 'settings'
+        ? { settingsTab: lastSnap.defaultSettingsTab || 'memory', ...(viewOpts || {}) }
+        : { fromContext: view === 'compact' && anchorEl === btnCtx && !viewOpts?.fromSlashCommand, ...(viewOpts || {}) });
       positionCard(activeAnchorEl, popCard, 560);
       popCard.classList.add('open');
       updateHeaderButtons();
@@ -2616,6 +2617,261 @@
         updateHeaderButtons();
       }
     };
+    const SMART_COMPACT_CMD_RE = /^\/smart-?compact(?:\s+(auto|now|fast|авто))?\s*$/i;
+    function matchSmartCompactSlashPrefix(rawText) {
+      const s = String(rawText || '').replace(/\u200B/g, '').trim();
+      if (!s.startsWith('/') || s.length < 3 || /\r|\n/.test(s)) return null;
+      const parts = s.slice(1).split(/\s+/);
+      if (parts.length > 2) return null;
+      const cmd = parts[0].toLowerCase().replace(/-/g, '');
+      if (!cmd.startsWith('sm') || !'smartcompact'.startsWith(cmd)) return null;
+      if (parts.length === 1) return { exact: cmd === 'smartcompact', defaultIdx: 0 };
+      const arg = parts[1].toLowerCase();
+      const autoWords = ['auto', 'авто', 'now', 'fast'];
+      if (!autoWords.some((w) => w.startsWith(arg))) return null;
+      return { exact: cmd === 'smartcompact' && autoWords.includes(arg), defaultIdx: 1 };
+    }
+    function readRawEditorText(ed) {
+      if (!ed || lastSnap.modules?.smartCompactEnabled === false) return null;
+      if (ed.closest('#crossmem-codex-popover-host, [data-crossmem-popover], #crossmem-codex-topbar-host')) return null;
+      if (hostSource === 'codex') {
+        if (ed.closest(CODEX_INACTIVE)) return null;
+        const content = compactComposerContent(ed);
+        if (content.protectedContent) return null;
+        return String(content.text || '');
+      }
+      return typeof ed.value === 'string' ? ed.value : String(ed.innerText || ed.textContent || '');
+    }
+    function readSlashCommandFromEditor(ed) {
+      const raw = readRawEditorText(ed);
+      if (raw == null) return null;
+      const m = raw.replace(/\u200B/g, '').trim().match(SMART_COMPACT_CMD_RE);
+      return m ? { auto: Boolean(m[1]) } : null;
+    }
+    const slashMenuEl = document.createElement('div');
+    slashMenuEl.setAttribute('role', 'listbox');
+    slashMenuEl.setAttribute('data-cm-slash-menu', '1');
+    slashMenuEl.style.cssText = [
+      'position:fixed', 'z-index:2147483647', 'display:none', 'flex-direction:column', 'gap:3px',
+      'padding:6px', 'border-radius:12px', 'background:#141822', 'color:#e6edf3',
+      'border:1px solid rgba(52,211,153,0.42)', 'box-shadow:0 16px 40px rgba(0,0,0,0.55)',
+      'font:12.5px/1.38 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+      'box-sizing:border-box', 'pointer-events:auto', 'user-select:none',
+    ].join(';');
+    popShadow.appendChild(slashMenuEl);
+    let slashMenuVisible = false;
+    let slashMenuIdx = 0;
+    let slashDismissedRaw = '';
+    let slashLastRaw = '';
+    let slashTargetEd = null;
+    function hideSlashMenu() {
+      slashMenuVisible = false;
+      slashTargetEd = null;
+      slashMenuEl.style.display = 'none';
+    }
+    function clearComposerEditor(ed) {
+      if (!ed) return;
+      try {
+        ed.focus();
+        if (typeof ed.value === 'string') {
+          const proto = Object.getOwnPropertyDescriptor(
+            ed.tagName === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype,
+            'value',
+          );
+          if (proto && proto.set) proto.set.call(ed, '');
+          else ed.value = '';
+          ed.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        try {
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(ed);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          if (document.execCommand) {
+            document.execCommand('selectAll', false);
+            document.execCommand('delete', false);
+          }
+        } catch {}
+        const remaining = hostSource === 'codex'
+          ? String(compactComposerContent(ed).text || '').replace(/\u200B/g, '').trim()
+          : String(ed.innerText || ed.textContent || '').replace(/\u200B/g, '').trim();
+        if (remaining) {
+          ed.textContent = '';
+          ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+        }
+      } catch {}
+    }
+    const runSlashSmartCompact = (ed, autoMode) => {
+      hideSlashMenu();
+      slashDismissedRaw = '';
+      clearComposerEditor(ed);
+      const anchor = (btnCtx && btnCtx.style.display !== 'none') ? btnCtx : strip;
+      openOrToggleView('compact', anchor, {
+        forceOpen: true,
+        fromSlashCommand: true,
+        autoSubmit: Boolean(autoMode),
+      });
+    };
+    function renderSlashMenu(ed) {
+      slashTargetEd = ed;
+      const ru = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      const items = [
+        {
+          icon: '✂',
+          cmd: '/smartcompact',
+          desc: ru ? 'Умное сжатие чата CrossMem (выбор тезисов и сжатие в 1 клик)' : 'CrossMem Smart Compact (review theses & compact in 1 click)',
+          auto: false,
+        },
+        {
+          icon: '⚡',
+          cmd: '/smartcompact auto',
+          desc: ru ? 'Проанализировать и сразу автоматически сжать чат' : 'Analyze and automatically compact this chat immediately',
+          auto: true,
+        },
+      ];
+      slashMenuEl.replaceChildren();
+      items.forEach((it, idx) => {
+        const active = idx === slashMenuIdx;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(active));
+        row.setAttribute('data-cm-slash-opt', it.auto ? 'auto' : 'review');
+        row.style.cssText = [
+          'display:flex', 'align-items:center', 'justify-content:space-between', 'gap:10px',
+          'width:100%', 'padding:7px 10px', 'border-radius:8px', 'border:none', 'cursor:pointer',
+          'text-align:left', 'font:inherit', 'color:#e6edf3',
+          active ? 'background:rgba(16,185,129,0.18);outline:1px solid rgba(52,211,153,0.42)' : 'background:transparent',
+        ].join(';');
+        const left = document.createElement('span');
+        left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;';
+        const badge = document.createElement('span');
+        badge.textContent = it.icon;
+        badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;background:rgba(16,185,129,0.16);color:#34d399;font-size:11.5px;flex-shrink:0;';
+        const title = document.createElement('strong');
+        title.textContent = it.cmd;
+        title.style.cssText = 'color:#ecfdf5;font-weight:600;white-space:nowrap;flex-shrink:0;';
+        const desc = document.createElement('span');
+        desc.textContent = it.desc;
+        desc.style.cssText = 'color:#94a3b8;font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        left.append(badge, title, desc);
+        const kbd = document.createElement('span');
+        kbd.textContent = active ? '↵' : '';
+        kbd.style.cssText = 'color:#34d399;font-size:11.5px;font-weight:700;flex-shrink:0;';
+        row.append(left, kbd);
+        row.addEventListener('pointerenter', () => {
+          if (slashMenuIdx !== idx) { slashMenuIdx = idx; renderSlashMenu(ed); }
+        });
+        row.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+        row.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          runSlashSmartCompact(ed, it.auto);
+        });
+        slashMenuEl.appendChild(row);
+      });
+      const frame = ed.closest('[data-codex-composer-root], ' + CODEX_FORM + ', form') || ed;
+      const anchorRect = frame.getBoundingClientRect();
+      let topEdge = anchorRect.top;
+      for (const pop of document.querySelectorAll('[role="listbox"], [role="menu"]')) {
+        if (pop.closest('#crossmem-codex-popover-host, [data-crossmem-popover]')) continue;
+        const r = pop.getBoundingClientRect();
+        if (r.width > 180 && r.height > 24 && r.bottom <= anchorRect.top + 18 && r.bottom >= anchorRect.top - 48) {
+          topEdge = Math.min(topEdge, r.top);
+        }
+      }
+      const width = Math.min(540, Math.max(300, Math.round(anchorRect.width)));
+      const leftPx = Math.max(10, Math.min(Math.round(anchorRect.left), window.innerWidth - width - 10));
+      const bottomPx = Math.max(12, Math.round(window.innerHeight - topEdge + 6));
+      slashMenuEl.style.width = `${width}px`;
+      slashMenuEl.style.left = `${leftPx}px`;
+      slashMenuEl.style.bottom = `${bottomPx}px`;
+      slashMenuEl.style.top = 'auto';
+      slashMenuEl.style.display = 'flex';
+      slashMenuVisible = true;
+    }
+    const syncComposerSlashMenu = (targetEl = null) => {
+      if (bmDisposed || lastSnap.modules?.smartCompactEnabled === false) { hideSlashMenu(); return; }
+      const sel = hostSource === 'codex' ? CODEX_INPUT : 'textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]';
+      const ed = targetEl?.closest?.(sel)
+        || (hostSource === 'codex'
+          ? compactEditor(currentRoute().isSideChat ? selectedSidePane : null)
+          : [...document.querySelectorAll(sel)].find(isVisibleElement));
+      const raw = readRawEditorText(ed);
+      if (raw == null) { hideSlashMenu(); return; }
+      const trimmed = raw.replace(/\u200B/g, '').trim();
+      if (slashDismissedRaw && trimmed !== slashDismissedRaw) slashDismissedRaw = '';
+      if (slashDismissedRaw && trimmed === slashDismissedRaw) { hideSlashMenu(); return; }
+      const hit = matchSmartCompactSlashPrefix(raw);
+      if (!hit) { slashLastRaw = ''; hideSlashMenu(); return; }
+      if (trimmed !== slashLastRaw) { slashLastRaw = trimmed; slashMenuIdx = hit.defaultIdx; }
+      if (document.body && popHost.parentElement !== document.body) document.body.appendChild(popHost);
+      renderSlashMenu(ed);
+    };
+    const triggerInterceptedSmartCompact = (e, ed, cmd) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      runSlashSmartCompact(ed, Boolean(cmd.auto));
+    };
+    const onComposerSlashInput = (e) => syncComposerSlashMenu(e?.target || null);
+    const onComposerSlashKeyDown = (e) => {
+      if (bmDisposed || !e || e.isComposing || e.keyCode === 229) return;
+      if (slashMenuVisible && slashTargetEd) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation?.();
+          slashMenuIdx = slashMenuIdx === 0 ? 1 : 0;
+          renderSlashMenu(slashTargetEd);
+          return;
+        }
+        if (e.key === 'Escape') {
+          const raw = readRawEditorText(slashTargetEd);
+          slashDismissedRaw = String(raw || '').replace(/\u200B/g, '').trim();
+          hideSlashMenu();
+          return;
+        }
+        if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          triggerInterceptedSmartCompact(e, slashTargetEd, { auto: slashMenuIdx === 1 });
+          return;
+        }
+      }
+      if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+      const sel = hostSource === 'codex' ? CODEX_INPUT : 'textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]';
+      const ed = e.target?.closest?.(sel);
+      if (!ed) return;
+      const cmd = readSlashCommandFromEditor(ed);
+      if (cmd) triggerInterceptedSmartCompact(e, ed, cmd);
+    };
+    const onComposerSendClick = (e) => {
+      if (bmDisposed || !e || !e.target?.closest) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      if (path.includes(slashMenuEl)) return;
+      if (path.includes(barHost) || path.includes(popHost) || path.includes(composerQuotaHost) || path.includes(bmStageHost)) return;
+      const btn = e.target.closest('button, [role="button"]');
+      if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+        if (slashMenuVisible && slashTargetEd && !slashTargetEd.contains(e.target)) hideSlashMenu();
+        return;
+      }
+      const lbl = [btn.getAttribute('aria-label'), btn.title, btn.getAttribute('data-testid')].filter(Boolean).join(' ');
+      const isSend = btn.matches('button[type="submit"], [data-composer-navigation-target="send"], [data-testid*="send" i], [data-testid*="submit" i]')
+        || /^(?:send|submit|отправить)\b/i.test(lbl.trim());
+      if (!isSend || /stop|cancel|voice|dictat|record|останов|отмен|диктов|запис/i.test(lbl)) return;
+      const ed = hostSource === 'codex'
+        ? compactEditor(currentRoute().isSideChat ? selectedSidePane : null)
+        : (btn.closest('form')?.querySelector('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]')
+          || [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"]')].find(isVisibleElement));
+      const cmd = readSlashCommandFromEditor(ed) || (slashMenuVisible ? { auto: slashMenuIdx === 1 } : null);
+      if (cmd && ed) triggerInterceptedSmartCompact(e, ed, cmd);
+    };
+    window.addEventListener('input', onComposerSlashInput, true);
+    window.addEventListener('keyup', onComposerSlashInput, true);
+    window.addEventListener('keydown', onComposerSlashKeyDown, true);
+    window.addEventListener('click', onComposerSendClick, true);
+
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || '').toLowerCase() === 'f') {
         if (lastSnap.modules?.smartSearch !== false) {
@@ -3005,6 +3261,10 @@
       document.removeEventListener('input', onComposerInput, true);
       document.removeEventListener('pointerdown', onPaneFocus, true);
       document.removeEventListener('focusin', onPaneFocus, true);
+      window.removeEventListener('input', onComposerSlashInput, true);
+      window.removeEventListener('keyup', onComposerSlashInput, true);
+      window.removeEventListener('keydown', onComposerSlashKeyDown, true);
+      window.removeEventListener('click', onComposerSendClick, true);
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       barResize?.disconnect();

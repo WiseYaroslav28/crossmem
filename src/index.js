@@ -198,19 +198,37 @@ export {
 } from './codex_launcher.js';
 export {
   acquireOnnxIndexLock,
+  cardFingerprint,
   DEFAULT_GEMINI_EMBED_MODEL,
   DEFAULT_OLLAMA_EMBED_MODELS,
+  describeCardTopic,
   disposeLoadedPipeline,
+  embedQueryVector,
   embedTextsWithGeminiApi,
   embedTextsWithOllama,
+  getOllamaModelProfile,
   getOnnxIndexLockStatus,
   getVectorStatus,
+  isLowSignalVectorChunk,
+  listVectorModelStats,
   normalizeEmbeddingProvider,
+  pruneUnusedVectorModels,
   releaseOnnxIndexLock,
   resolveEmbeddingModelKey,
   searchVectorsLocal,
   syncVectorIndex,
 } from './vectors.js';
+export {
+  acceptsCardVectors,
+  cardScores,
+  indexedQuery,
+  openCardIndex,
+  radarHosts,
+  resolveCardProfile,
+  resolveCardVectorSpec,
+  searchCardVectorsLocal,
+  storeVector,
+} from './card_vectors.js';
 export { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 export { readCodexLiveQuota } from './quota.js';
 export {

@@ -13,9 +13,10 @@ import uiBundle from './ui_bundle.cjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLED_SKILL_DIR = path.resolve(__dirname, '..', 'skills', 'crossmem');
 const BUNDLED_SKILL_PATH = path.join(BUNDLED_SKILL_DIR, 'SKILL.md');
+const BUNDLED_SMARTCOMPACT_SKILL_PATH = path.resolve(__dirname, '..', 'skills', 'smartcompact', 'SKILL.md');
 const BUNDLED_REFS_DIR = path.join(BUNDLED_SKILL_DIR, 'references');
 const BUNDLED_PROMPT_PATH = path.join(BUNDLED_SKILL_DIR, 'prompts', 'crossmem.md');
-const BUNDLED_EXTRA_PROMPTS = Object.freeze(['crossmem-setup.md', 'crossmem-chat.md']);
+const BUNDLED_EXTRA_PROMPTS = Object.freeze(['crossmem-setup.md', 'crossmem-chat.md', 'smartcompact.md']);
 
 /**
  * Resolves a stable, update-invariant path to `bin/crossmem.js` so IDE hook definitions
@@ -126,23 +127,29 @@ export function syncBundledCrossmemSkills(opts = {}) {
 
   const agySkillsRoot = path.join(home, '.gemini', 'config', 'skills');
   if (opts.forceAll || loc.agy.exists || fs.existsSync(path.join(home, '.gemini', 'config'))) {
-    out.synced.antigravity = syncSkillFile(path.join(agySkillsRoot, 'crossmem', 'SKILL.md'), dryRun);
+    const sk = syncSkillFile(path.join(agySkillsRoot, 'crossmem', 'SKILL.md'), dryRun);
+    const sc = syncExactFile(BUNDLED_SMARTCOMPACT_SKILL_PATH, path.join(agySkillsRoot, 'smartcompact', 'SKILL.md'), dryRun);
+    out.synced.antigravity = { ...sk, changed: Boolean(sk.changed || sc.changed), smartCompactSkill: sc };
   }
   const codexHome = opts.codexHome || loc.codex.home;
   if (codexHome && (opts.forceAll || loc.codex.exists || fs.existsSync(codexHome))) {
-    out.synced.codex = syncCodexSkillBundle(codexHome, dryRun);
+    const cx = syncCodexSkillBundle(codexHome, dryRun);
+    const sc = syncExactFile(BUNDLED_SMARTCOMPACT_SKILL_PATH, path.join(codexHome, 'skills', 'smartcompact', 'SKILL.md'), dryRun);
+    out.synced.codex = { ...cx, changed: Boolean(cx.changed || sc.changed), smartCompactSkill: sc };
   }
   const claudeDir = opts.claudeConfigDir || loc.claude.configDir;
   if (claudeDir && (opts.forceAll || !IDE_CAPABILITIES.claude.beta || opts.claudeConfigDir) && (opts.forceAll || fs.existsSync(claudeDir))) {
     const sk = syncSkillFile(path.join(claudeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+    const sc = syncExactFile(BUNDLED_SMARTCOMPACT_SKILL_PATH, path.join(claudeDir, 'skills', 'smartcompact', 'SKILL.md'), dryRun);
     const cmd = syncSlashPrompts(path.join(claudeDir, 'commands'), dryRun);
-    out.synced.claude = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
+    out.synced.claude = { ...sk, changed: Boolean(sk.changed || sc.changed || cmd.changed), slashCommand: cmd, smartCompactSkill: sc };
   }
   const opencodeDir = opts.opencodeConfigDir || loc.opencode?.configDir;
   if (opencodeDir && (opts.forceAll || loc.opencode?.exists || fs.existsSync(opencodeDir))) {
     const sk = syncSkillFile(path.join(opencodeDir, 'skills', 'crossmem', 'SKILL.md'), dryRun);
+    const sc = syncExactFile(BUNDLED_SMARTCOMPACT_SKILL_PATH, path.join(opencodeDir, 'skills', 'smartcompact', 'SKILL.md'), dryRun);
     const cmd = syncSlashPrompts(path.join(opencodeDir, 'command'), dryRun);
-    out.synced.opencode = { ...sk, changed: Boolean(sk.changed || cmd.changed), slashCommand: cmd };
+    out.synced.opencode = { ...sk, changed: Boolean(sk.changed || sc.changed || cmd.changed), slashCommand: cmd, smartCompactSkill: sc };
   }
   const kiroHome = opts.kiroConfigDir || loc.kiro?.home;
   if (kiroHome && (opts.forceAll || !IDE_CAPABILITIES.kiro.beta || opts.kiroConfigDir) && (opts.forceAll || loc.kiro?.exists || fs.existsSync(kiroHome))) {

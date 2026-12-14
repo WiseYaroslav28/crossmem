@@ -331,7 +331,12 @@ function checkSearchIndexHealth(db, cfg) {
     const msgRow = db.prepare('SELECT COUNT(*) AS c FROM messages').get();
     const ftsCount = Number(msgRow?.c || 0);
     const vecOn = Boolean(cfg?.search?.vectorEnabled);
-    const vecSt = vecOn ? getVectorStatus({ modelProfile: cfg?.search?.vectorModel }) : null;
+    const vecSt = vecOn ? getVectorStatus({
+      embeddingProvider: cfg?.search?.embeddingProvider,
+      modelProfile: cfg?.search?.vectorModel,
+      ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+      geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+    }) : null;
     if (vecOn && vecSt?.lastError) {
       return {
         id: 'search_index',

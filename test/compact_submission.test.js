@@ -351,3 +351,28 @@ test('a public short handoff copies a verified reference on every host without t
     assert.equal(f.ui.state.compactShowRaw, true);
   }
 });
+
+test('/smartcompact auto runs fresh analysis when missing/stale and auto-submits with autoSend', async t => {
+  const fCodex = await mount(t, { host: 'codex' });
+  assert.equal(fCodex.calls.analyses, 1);
+  // 1) Fresh plan already exists -> autoSubmit delivers immediately without a duplicate LLM call
+  fCodex.ui.setView('compact', { fromSlashCommand: true, autoSubmit: true });
+  await settle();
+  await settle();
+  assert.equal(fCodex.calls.analyses, 1);
+  assert.equal(fCodex.calls.saves.length, 1);
+  assert.equal(fCodex.calls.sends.length, 1);
+  assert.equal(fCodex.calls.sends[0].autoSend, true);
+
+  // 2) Forced refresh + autoSubmit runs analyze -> compile -> auto-submit end-to-end
+  const fAgy = await mount(t, { host: 'agy', send: () => ({ ok: true, inserted: false }) });
+  assert.equal(fAgy.calls.analyses, 1);
+  fAgy.ui.setView('compact', { fromSlashCommand: true, forceRefresh: true, autoSubmit: true });
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(fAgy.calls.analyses, 2);
+  assert.equal(fAgy.calls.sends.length, 1);
+  assert.equal(fAgy.calls.sends[0].autoSend, true);
+  assert.equal(fAgy.calls.sends[0].text, '/compact fixture');
+});

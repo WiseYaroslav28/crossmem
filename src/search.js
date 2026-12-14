@@ -1,9 +1,19 @@
+import fs from 'node:fs';
 import { expandLinkedTopics } from './chronicle.js';
+import { searchCardVectorsLocal } from './card_vectors.js';
+import { getPaths } from './config.js';
 import { getGraphBoostMap } from './graph.js';
 import { resolveProjectKey } from './project_key.js';
 import { normalizeFsPathSafe } from './projects.js';
 import { normalizeRerankEngine, rerankSearchHits } from './providers.js';
-import { normalizeEmbeddingProvider, normalizeVectorProfile, searchVectorsLocal } from './vectors.js';
+import {
+  embedQueryVector,
+  listVectorModelStats,
+  normalizeEmbeddingProvider,
+  normalizeVectorProfile,
+  resolveEmbeddingModelKey,
+  searchVectorsLocal,
+} from './vectors.js';
 
 const RU_SUFFIX_RE = /(?:иями|ями|ами|ого|ему|ому|ыми|ими|его|ей|ой|ий|ый|ое|ее|ые|ие|ов|ев|ом|ем|ам|ям|ах|ях|ую|юю|ия|ья|ие|ье|ть|ти|ся|сь|ет|ут|ют|ат|ят|ил|ал|ел|ла|ло|ли|а|я|о|е|у|ю|ы|и|ь)$/i;
 const EN_SUFFIX_RE = /(?:ations|ation|ments|ment|ingly|edly|iness|ness|ities|ity|ings|ing|ers|ies|ied|es|ed|ly|s)$/i;
@@ -560,61 +570,176 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
   const rerankEngine = normalizeRerankEngine(params.rerankEngine || cfg?.search?.rerankEngine);
 
   let hits = Array.isArray(base.hits) ? [...base.hits] : [];
+  let chronicleHits = Array.isArray(base.chronicleHits) ? [...base.chronicleHits] : [];
   let vectorUsed = false;
+  let cardVectorUsed = false;
   let rerankUsed = false;
 
-  // Layer 3: Semantic Vector RRF fusion (ONNX CPU / Ollama GPU / Gemini Embedding API)
-  // Respects Narrow-First filters (sessionUid, project scope, role, multi-IDE sources, subagents)!
+  // Layer 3: Semantic Vector RRF fusion over BOTH chats (`vector_docs`) AND Chronicle cards (`card_vectors`)
+  // (ONNX CPU / Ollama GPU / Gemini Embedding API). Single query embedding reused across both indexes!
   if (vectorOn && query.length >= 2) {
     try {
-      const vecRes = await searchVectorsLocal({
-        query,
+      const vDbPath = params.vectorsDbPath || getPaths().vectorsDbPath;
+      const allowedProjectKeys = (projFilter.scope === 'project' || projFilter.scope === 'linked') ? projFilter.allowedKeys : null;
+      const scopeBlocked = allowedSources?.size === 0 || allowedProjectKeys?.size === 0;
+      const modelProfile = normalizeVectorProfile(params.vectorModel || cfg?.search?.vectorModel);
+      const embOpts = {
         embeddingProvider,
-        modelProfile: normalizeVectorProfile(params.vectorModel || cfg?.search?.vectorModel),
+        modelProfile,
         ollamaEmbedModel,
         geminiEmbedModel,
-        allowedSources,
-        allowedProjectKeys: (projFilter.scope === 'project' || projFilter.scope === 'linked') ? projFilter.allowedKeys : null,
-        isolatedKeys: projFilter.scope === 'all' ? projFilter.isolatedKeys : null,
-        activeProjectKey: projFilter.activeKey,
-        sessionUid: sessionFilter,
-        role: roleFilter,
-        includeSubagents: Boolean(params.includeSubagents ?? cfg?.search?.includeSubagents),
-        limit: Math.max(10, limit),
-        vectorsDbPath: params.vectorsDbPath,
+        vectorsDbPath: vDbPath,
+        runtimeDir: params.runtimeDir,
         fetchImpl: params.fetchImpl,
         providersOverride: params.providersOverride,
-      });
-      if (vecRes?.ok && vecRes.available && Array.isArray(vecRes.results) && vecRes.results.length) {
-        vectorUsed = true;
-        const RRF_K = 40;
-        const fused = new Map();
-        const keyOf = (item) => (sessionFilter ? `${item.sessionUid}#${item.turnIndex}` : item.sessionUid);
-        hits.forEach((h, i) => {
-          fused.set(keyOf(h), { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
-        });
-        // Vector docs can predate a project move or session deletion. Check the
-        // authoritative row before a candidate can be sent to the reranker.
-        const checkSession = db.prepare('SELECT source, project_key, is_subagent FROM sessions WHERE session_uid = ?');
-        vecRes.results.forEach((v, i) => {
-          const live = checkSession.get(v.sessionUid);
-          if (!live || live.source !== v.source || (live.project_key || '') !== v.projectKey ||
-              !allowsProject(projFilter, live.project_key) ||
-              (live.is_subagent && !(params.includeSubagents ?? cfg?.search?.includeSubagents))) return;
-          const k = keyOf(v);
-          const prev = fused.get(k);
-          if (prev) {
-            prev.rrf += 1.15 / (RRF_K + i + 1);
-            prev.item.semanticBoost = true;
-            prev.item.cosine = v.cosine;
-          } else {
-            fused.set(k, { item: { ...v, semanticBoost: true }, rrf: 0.95 / (RRF_K + i + 1) });
+      };
+      const embSpec = resolveEmbeddingModelKey(embOpts);
+
+      if (!scopeBlocked && vDbPath && fs.existsSync(vDbPath)) {
+        const modelStats = listVectorModelStats(vDbPath, embSpec.modelKey);
+        const wantCards = params.includeChronicle !== false && modelStats.activeCards > 0;
+        const wantDocs = modelStats.activeChunks > 0;
+        const embedded = (wantDocs || wantCards) ? await embedQueryVector(query, embOpts) : null;
+        const queryVector = embedded?.ok ? embedded.vector : null;
+
+        if (queryVector && wantDocs) {
+          // 3A. Semantic chat chunk retrieval
+          const vecRes = await searchVectorsLocal({
+            ...embOpts,
+            query,
+            queryVector,
+            allowedSources,
+            allowedProjectKeys,
+            isolatedKeys: projFilter.scope === 'all' ? projFilter.isolatedKeys : null,
+            activeProjectKey: projFilter.activeKey,
+            sessionUid: sessionFilter,
+            role: roleFilter,
+            includeSubagents: Boolean(params.includeSubagents ?? cfg?.search?.includeSubagents),
+            limit: Math.max(10, limit),
+          });
+          if (vecRes?.ok && vecRes.available && Array.isArray(vecRes.results) && vecRes.results.length) {
+            vectorUsed = true;
+            const RRF_K = 40;
+            const fused = new Map();
+            const keyOf = (item) => (sessionFilter ? `${item.sessionUid}#${item.turnIndex}` : item.sessionUid);
+            hits.forEach((h, i) => {
+              fused.set(keyOf(h), { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
+            });
+            // Vector docs can predate a project move or session deletion. Check the
+            // authoritative row before a candidate can be sent to the reranker.
+            const checkSession = db.prepare('SELECT source, project_key, is_subagent FROM sessions WHERE session_uid = ?');
+            vecRes.results.forEach((v, i) => {
+              const live = checkSession.get(v.sessionUid);
+              if (!live || live.source !== v.source || (live.project_key || '') !== v.projectKey ||
+                  !allowsProject(projFilter, live.project_key) ||
+                  (live.is_subagent && !(params.includeSubagents ?? cfg?.search?.includeSubagents))) return;
+              const k = keyOf(v);
+              const prev = fused.get(k);
+              if (prev) {
+                prev.rrf += 1.15 / (RRF_K + i + 1);
+                prev.item.semanticBoost = true;
+                prev.item.cosine = v.cosine;
+              } else {
+                fused.set(k, { item: { ...v, semanticBoost: true }, rrf: 0.95 / (RRF_K + i + 1) });
+              }
+            });
+            hits = [...fused.values()]
+              .sort((a, b) => b.rrf - a.rrf)
+              .slice(0, Math.max(limit, 12))
+              .map((x) => x.item);
           }
-        });
-        hits = [...fused.values()]
-          .sort((a, b) => b.rrf - a.rrf)
-          .slice(0, Math.max(limit, 12))
-          .map((x) => x.item);
+        }
+
+        if (queryVector && wantCards) {
+          // 3B. Semantic Chronicle card retrieval (so synonyms like "мыло" find "email" cards)
+          try {
+            const callerSess = sessionFilter;
+            const eligibleCards = db.prepare(`
+              SELECT topic_id, project_key, kind, module_tag, title, state,
+                     epistemic_status, layer2_summary, layer3_json, last_source,
+                     scope_session_uid, updated_at
+              FROM chronicle_topics
+              WHERE state NOT IN ('superseded_archived', 'rejected_obsolete')
+            `).all().filter((c) => {
+              const cs = String(c.scope_session_uid || '').trim();
+              if (cs && cs !== callerSess) return false;
+              if (sessionFilter && cs !== sessionFilter) return false;
+              return allowsProject(projFilter, c.project_key);
+            });
+            const cardVecRes = searchCardVectorsLocal({
+              vectorsDbPath: vDbPath,
+              queryVector,
+              embSpec,
+              rows: eligibleCards,
+              limit: Math.min(8, Math.max(4, limit)),
+            });
+            if (cardVecRes.available && cardVecRes.results.length) {
+              vectorUsed = true;
+              cardVectorUsed = true;
+              const RRF_K = 40;
+              const fusedCards = new Map();
+              chronicleHits.forEach((h, i) => {
+                fusedCards.set(h.topicId, { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
+              });
+              const addedSemanticIds = [];
+              cardVecRes.results.forEach(({ row: c, cosine }, i) => {
+                const cosRounded = Number(cosine.toFixed(4));
+                const prev = fusedCards.get(c.topic_id);
+                if (prev) {
+                  prev.rrf += 1.15 / (RRF_K + i + 1);
+                  prev.item.semanticBoost = true;
+                  prev.item.cosine = cosRounded;
+                } else {
+                  addedSemanticIds.push(c.topic_id);
+                  fusedCards.set(c.topic_id, {
+                    item: {
+                      topicId: c.topic_id,
+                      projectKey: c.project_key,
+                      kind: c.kind,
+                      moduleTag: c.module_tag,
+                      title: c.title,
+                      state: c.state,
+                      epistemicStatus: c.epistemic_status,
+                      summary: String(c.layer2_summary || '').slice(0, 220),
+                      lastSource: c.last_source,
+                      updatedAt: c.updated_at,
+                      cosine: cosRounded,
+                      semanticBoost: true,
+                      linkedTopics: [],
+                    },
+                    rrf: 0.95 / (RRF_K + i + 1),
+                  });
+                }
+              });
+              const maxCards = Math.min(6, Math.max(4, limit));
+              chronicleHits = [...fusedCards.values()]
+                .sort((a, b) => b.rrf - a.rrf)
+                .slice(0, maxCards)
+                .map((x) => x.item);
+              if (addedSemanticIds.length) {
+                const allowedKeys = (projFilter.scope === 'project' || projFilter.scope === 'linked') && projFilter.allowedKeys.size
+                  ? projFilter.allowedKeys
+                  : null;
+                const exp = expandLinkedTopics(db, chronicleHits.map((h) => h.topicId), { allowedKeys });
+                const scopeCheckStmt = db.prepare('SELECT scope_session_uid, project_key FROM chronicle_topics WHERE topic_id = ?');
+                for (const h of chronicleHits) {
+                  if (h.linkedTopics?.length) continue;
+                  const rels = (exp.bySeed.get(h.topicId) || [])
+                    .filter((x) => {
+                      const sr = scopeCheckStmt.get(x.topicId);
+                      const rs = String(sr?.scope_session_uid || '').trim();
+                      return sr && allowsProject(projFilter, sr.project_key)
+                        && (sessionFilter ? rs === sessionFilter : !rs || rs === callerSess);
+                    })
+                    .slice(0, 3);
+                  h.linkedTopics = rels.map((x) => ({ topicId: x.topicId, title: x.title, relation: x.relation, state: x.state }));
+                  const supBy = rels.find((x) => x.relation === 'supersedes' && x.direction === 'in');
+                  if (supBy) h.supersededByActive = { topicId: supBy.topicId, title: supBy.title };
+                }
+              }
+            }
+          } catch {}
+        }
       }
     } catch {}
   }
@@ -644,17 +769,21 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
     hits = hits.slice(0, limit);
   }
 
+  const hasAny = hits.length > 0 || chronicleHits.length > 0 || (base.mediaHits || []).length > 0;
   return {
     ...base,
     elapsedMs: Date.now() - t0,
     layers: {
       ...(base.layers || {}),
       vector: vectorUsed,
+      cardVector: cardVectorUsed,
       embeddingProvider: vectorUsed ? embeddingProvider : '',
       rerank: rerankUsed,
       rerankEngine: rerankUsed ? rerankEngine : '',
     },
     hits,
+    chronicleHits,
+    notice: hasAny ? '' : base.notice,
   };
 }
 

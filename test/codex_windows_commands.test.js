@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULT_CONFIG } from '../src/config.js';
+import { createCodexDesktopShortcut, ensureWindowsCodexCrossmemIcon, healWindowsCodexShortcutsIfNeeded } from '../src/codex_launcher.js';
 import { codexHookCommand, configureCodexHooks, getCodexHookStatus, probeCodexHooksVerification } from '../src/setup.js';
 
 function tempDir(t) {
@@ -94,4 +95,83 @@ test('reinstall replaces all four legacy commands once, preserving foreign hooks
   assert.deepEqual(fs.readFileSync(hooksPath), written);
   assert.deepEqual(fs.readFileSync(first.backupPath), original);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['hooks.json', path.basename(first.backupPath)].sort());
+});
+
+test('Windows Codex shortcut uses permanent multi-DPI .ico, heals pinned taskbar .lnk, and skips recreating deleted desktop .lnk on heal', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const dir = tempDir(t);
+  const homeDir = path.join(dir, 'home');
+  const locksDir = path.join(homeDir, 'locks');
+  const desktopDir = path.join(dir, 'Desktop');
+  const programsDir = path.join(dir, 'Programs');
+  const taskbarDir = path.join(dir, 'TaskBar');
+  fs.mkdirSync(desktopDir, { recursive: true });
+  fs.mkdirSync(programsDir, { recursive: true });
+  fs.mkdirSync(taskbarDir, { recursive: true });
+
+  const fakeAppInfo = {
+    found: true,
+    platform: 'win32-msix',
+    packageFamilyName: 'OpenAI.Codex_2p2nqsd0c76g0',
+    appId: 'App',
+    exePath: '',
+  };
+  const icoPath = ensureWindowsCodexCrossmemIcon(fakeAppInfo, { homeDir });
+  assert.ok(icoPath.endsWith('codex-crossmem.ico'));
+  const icoBuf = fs.readFileSync(icoPath);
+  assert.ok(icoBuf.length >= 2048);
+  assert.equal(icoBuf.readUInt16LE(0), 0);
+  assert.equal(icoBuf.readUInt16LE(2), 1);
+  assert.equal(icoBuf.readUInt16LE(4), 5);
+
+  // Create initial Desktop & Start Menu shortcuts (no pinned taskbar shortcut yet -> must NOT auto-pin)
+  const created = createCodexDesktopShortcut({
+    appInfo: fakeAppInfo,
+    homeDir,
+    locksDir,
+    desktopDir,
+    programsDir,
+    taskbarPinnedDir: taskbarDir,
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.iconLocation, `${icoPath},0`);
+  assert.equal(created.aumid, 'OpenAI.Codex_2p2nqsd0c76g0!App');
+  assert.ok(fs.existsSync(path.join(desktopDir, 'Codex (CrossMem).lnk')));
+  assert.ok(fs.existsSync(path.join(programsDir, 'Codex (CrossMem).lnk')));
+  assert.equal(fs.existsSync(path.join(taskbarDir, 'Codex (CrossMem).lnk')), false);
+
+  // Simulate user deleting Desktop shortcut after pinning an older broken shortcut to Taskbar
+  fs.copyFileSync(path.join(desktopDir, 'Codex (CrossMem).lnk'), path.join(taskbarDir, 'Codex (CrossMem).lnk'));
+  fs.unlinkSync(path.join(desktopDir, 'Codex (CrossMem).lnk'));
+  fs.unlinkSync(path.join(locksDir, 'codex-shortcut-heal.json'));
+
+  const healed = healWindowsCodexShortcutsIfNeeded({
+    appInfo: fakeAppInfo,
+    cfg: DEFAULT_CONFIG,
+    homeDir,
+    locksDir,
+    desktopDir,
+    programsDir,
+    taskbarPinnedDir: taskbarDir,
+  });
+  assert.equal(healed.ok, true);
+  assert.equal(healed.skipped, undefined);
+  assert.equal(fs.existsSync(path.join(desktopDir, 'Codex (CrossMem).lnk')), false);
+  assert.ok(fs.existsSync(path.join(programsDir, 'Codex (CrossMem).lnk')));
+  assert.ok(fs.existsSync(path.join(taskbarDir, 'Codex (CrossMem).lnk')));
+
+  // Second call returns fast <1ms already-healed skip
+  const secondHeal = healWindowsCodexShortcutsIfNeeded({
+    appInfo: fakeAppInfo,
+    cfg: DEFAULT_CONFIG,
+    homeDir,
+    locksDir,
+    desktopDir,
+    programsDir,
+    taskbarPinnedDir: taskbarDir,
+  });
+  assert.equal(secondHeal.ok, true);
+  assert.equal(secondHeal.skipped, true);
+  assert.equal(secondHeal.reason, 'already-healed');
 });

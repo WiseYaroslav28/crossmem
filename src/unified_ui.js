@@ -1861,7 +1861,7 @@
         compactModes: {}, compactEditedTitles: {}, compactEditedDetails: {},
         compactDeletedIds: [], compactCustomNotes: [], compactEditingId: '',
         compactShowAddNote: false, compactShowMedia: false, compactShowRaw: false,
-        compactShortRelay: false, compactCompiled: '', compactHandoff: '',
+        compactShortRelay: false, compactCompiled: '', compactDirect: '', compactHandoff: '',
         compactDraft: null, compactRelay: '', action: {}, startedAt: 0,
       };
     }
@@ -2282,6 +2282,7 @@
         if (d?.ok) {
           job.compactStats = d.stats || job.compactStats;
           job.compactCompiled = String(d.compactPrompt || d.rendered || '');
+          job.compactDirect = String(d.compactDirectPrompt || '');
           job.compactHandoff = String(d.handoffMarkdown || '');
           job.compactDraft = d.handoffDraft || null;
           job.compactRelay = String(d.mcpRelayPrompt || '');
@@ -2290,7 +2291,7 @@
       } catch (error) { edit.error = error || {}; }
     }
 
-    async function runCompactAnalyze(forceSessionUid = '', forceRefresh = false) {
+    async function runCompactAnalyze(forceSessionUid = '', forceRefresh = false, analyzeOpts = {}) {
       if (disposed || compactAction.pending || blockBusyCompact()) return;
       const ov = state.overview || {};
       const sessUid = forceSessionUid || state.compactSessionUid || state.sessionUid
@@ -2345,6 +2346,7 @@
         }
         job.compactStats = d.stats || null;
         job.compactCompiled = String(d.compiled || d.compactPrompt || '');
+        job.compactDirect = String(d.compactDirectPrompt || '');
         job.compactHandoff = String(d.handoffMarkdown || '');
         job.compactDraft = d.handoffDraft || plan.handoffDraft || null;
         job.compactRelay = String(d.mcpRelayPrompt || '');
@@ -2365,6 +2367,9 @@
           compactBackground = false;
           render();
           if (reopen) opts.onCompactReady?.();
+          if (analyzeOpts?.autoSubmit && state.view === 'compact' && job.compactData?.ok && job.compactCompiled && !compactIsStale()) {
+            void submitCompact(false, { autoSend: true });
+          }
         }
       }
     }
@@ -3268,8 +3273,24 @@
         else if (v === 'search' && state.searchScope === 'media') void loadMedia();
         else if (v === 'compact') {
           const ov = state.overview || {};
-          if (!state.compactData && !state.compactLoading && !state.switchingChat && !ov.activeSession?.isNewEmptyChat && (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'))) {
-            void runCompactAnalyze();
+          const autoSubmit = Boolean(viewOpts.autoSubmit);
+          const forceRefresh = Boolean(viewOpts.forceRefresh);
+          const staleOrMissing = !state.compactData?.ok || compactIsStale() || forceRefresh;
+          const canRun = !state.compactLoading && !state.switchingChat && !ov.activeSession?.isNewEmptyChat
+            && (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'));
+          if (staleOrMissing && canRun) {
+            void runCompactAnalyze('', forceRefresh, { autoSubmit });
+          } else if (!staleOrMissing && autoSubmit && !state.compactLoading) {
+            void submitCompact(false, { autoSend: true });
+          } else if (!state.overview && (autoSubmit || viewOpts.fromSlashCommand)) {
+            void loadOverview(true, { join: true }).then(() => {
+              if (!disposed && state.view === 'compact' && !state.compactLoading) {
+                const ov2 = state.overview || {};
+                if (!ov2.activeSession?.isNewEmptyChat && (ov2.hasAiProvider || (ov2.provider?.mode && ov2.provider.mode !== 'off'))) {
+                  void runCompactAnalyze('', false, { autoSubmit });
+                }
+              }
+            });
           }
         }
       },

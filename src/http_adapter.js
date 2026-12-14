@@ -83,6 +83,7 @@ function createCrossmemHttpAdapter(api, origin = '') {
     },
     vectorInstall: (d) => api('/api/vectors/install', 'POST', d || {}),
     vectorSync: (d) => api('/api/vectors/sync', 'POST', d || {}),
+    vectorPrune: (d) => api('/api/vectors/prune', 'POST', d || {}),
     vectorUninstall: () => api('/api/vectors/uninstall', 'POST', {}),
     saveConnection: (d) => api('/api/connections/save', 'POST', d),
     refreshCliStatus: () => api('/api/cli/status?force=1'),

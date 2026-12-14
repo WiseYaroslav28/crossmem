@@ -77,6 +77,7 @@ import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.j
 import {
   getVectorStatus,
   normalizeVectorProfile,
+  pruneUnusedVectorModels,
   startVectorInstallAndIndex,
   syncVectorIndex,
   uninstallVectorRuntime,
@@ -445,7 +446,10 @@ export function createWebUiServer(opts = {}) {
         const targetIde = normalizeIdeProfileKey(body?.targetIde);
         if (targetIde) patchIdeProfile(targetIde, vectorPatch);
         else patchConfig(vectorPatch);
-        void startVectorInstallAndIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
+        opts.onProfileChanged?.();
+        void startVectorInstallAndIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel })
+          .then(() => opts.onProfileChanged?.())
+          .catch(() => {});
         return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) });
       }
       if (method === 'POST' && pathname === '/api/vectors/sync') {
@@ -455,8 +459,23 @@ export function createWebUiServer(opts = {}) {
         const embeddingProvider = String(body?.embeddingProvider || cfg?.search?.embeddingProvider || 'onnx');
         const ollamaEmbedModel = String(body?.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3');
         const geminiEmbedModel = String(body?.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001');
-        void syncVectorIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
+        void syncVectorIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel })
+          .then(() => opts.onProfileChanged?.())
+          .catch(() => {});
         return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) });
+      }
+      if (method === 'POST' && pathname === '/api/vectors/prune') {
+        const body = await readJsonBody(req);
+        const cfg = getCfg();
+        const vecOpts = {
+          embeddingProvider: body?.embeddingProvider || cfg?.search?.embeddingProvider,
+          modelProfile: normalizeVectorProfile(body?.modelProfile || body?.vectorModel || cfg?.search?.vectorModel),
+          ollamaEmbedModel: body?.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel,
+          geminiEmbedModel: body?.geminiEmbedModel || cfg?.search?.geminiEmbedModel,
+        };
+        const r = await pruneUnusedVectorModels(vecOpts);
+        if (r.ok) opts.onProfileChanged?.();
+        return sendJson(res, r.ok ? 200 : (r.busy ? 409 : 400), { ...r, status: getVectorStatus(vecOpts) });
       }
       if (method === 'POST' && pathname === '/api/vectors/uninstall') {
         const body = await readJsonBody(req);
@@ -468,11 +487,12 @@ export function createWebUiServer(opts = {}) {
             && resolveEffectiveConfig(cfg, key).search?.vectorEnabled);
           const r = shared ? { ok: true, retainedForOtherIde: true } : await uninstallVectorRuntime();
           if (r.ok) patchIdeProfile(targetIde, { search: { vectorEnabled: false } });
-          return sendJson(res, 200, { ...r, status: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }) });
+          return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: cfg?.search?.embeddingProvider, modelProfile: cfg?.search?.vectorModel, ollamaEmbedModel: cfg?.search?.ollamaEmbedModel, geminiEmbedModel: cfg?.search?.geminiEmbedModel }) });
         }
         const r = await uninstallVectorRuntime();
         patchConfig({ search: { vectorEnabled: false } });
-        return sendJson(res, 200, { ...r, status: getVectorStatus({ modelProfile: getCfg()?.search?.vectorModel }) });
+        const afterCfg = getCfg();
+        return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: afterCfg?.search?.embeddingProvider, modelProfile: afterCfg?.search?.vectorModel, ollamaEmbedModel: afterCfg?.search?.ollamaEmbedModel, geminiEmbedModel: afterCfg?.search?.geminiEmbedModel }) });
       }
 
       if (method === 'GET' && pathname === '/api/update/check') {
@@ -550,7 +570,12 @@ export function createWebUiServer(opts = {}) {
           uiPrefs,
           searchPrefs: cfg.search || {},
           modules: cfg.modules || {},
-          vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
+          vectorStatus: getVectorStatus({
+            embeddingProvider: cfg?.search?.embeddingProvider,
+            modelProfile: cfg?.search?.vectorModel,
+            ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+            geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+          }),
           desktopApps: detectDesktopApps(cfg),
           ideCapabilities: IDE_CAPABILITIES,
           hookStatus: getIdeHookStatus(reqHostSource || activeSession?.source || 'agy', { cfg }),

@@ -490,21 +490,39 @@ function mountAgyCrossmemPanel(native) {
             await navigator.clipboard.writeText(text);
             return { ok: true };
         },
-        compactDelivery: 'draft',
+        async saveCard(patch) {
+            if (patch?.checkpoint && compactRequest && !compactRequest.core) {
+                const res = await hostApi('compact/save-handoff', { handoffDraft: patch });
+                if (res?.ok && !res.card) return { ...res, card: { layer3: { fullText: patch.fullText } } };
+                return res;
+            }
+            return shared.saveCard(patch);
+        },
+        compactDelivery: 'native',
         isChatBusy(uid) {
             if (uid && uid !== sessionUid()) return undefined;
             return native.isChatBusy?.();
         },
-        async sendToChat(text) {
+        async sendToChat(text, meta = {}) {
             if (!activeUid || activeUid !== sessionUid()) return { ok: false, error: strings().cmCtxTitle };
             const busy = native.isChatBusy?.();
             if (busy === true) return { ok: false, busy: true };
-            // Never replace an unsent draft or send a message automatically.
+            // Never replace an unsent draft. When composer is empty, compact in 1 click!
             if (busy === false && !toolkit.getActiveComposerText()) {
+                const autoSend = meta?.autoSend !== false;
                 const wasOpen = !host.hidden;
                 if (wasOpen) close();
-                if (toolkit.insertTextIntoActiveComposer(text, { asSlashCompact: true })) {
-                    return { ok: true, inserted: true };
+                if (toolkit.insertTextIntoActiveComposer(text, { asSlashCompact: true, autoSend })) {
+                    const lang = String(getSavedLanguage() || '').toLowerCase();
+                    const ru = lang.startsWith('ru') || lang.startsWith('uk');
+                    return {
+                        ok: true,
+                        inserted: !autoSend,
+                        triggered: autoSend,
+                        message: autoSend
+                            ? (ru ? 'Чекпоинт сохранён в памяти, команда /compact отправлена.' : 'Checkpoint saved to memory, /compact sent.')
+                            : undefined,
+                    };
                 }
                 if (wasOpen) {
                     host.hidden = false;
@@ -513,7 +531,7 @@ function mountAgyCrossmemPanel(native) {
                     window.__agy_sync_portal_overlay?.();
                 }
             }
-            await navigator.clipboard.writeText(toolkit.formatAgySlashCompactPaste(text));
+            await navigator.clipboard.writeText(toolkit.formatAgySlashCompactPaste(meta?.fullPromptText || text));
             return { ok: true, message: strings().copied };
         },
         checkUpdate: native.checkUpdate,
@@ -567,7 +585,7 @@ function mountAgyCrossmemPanel(native) {
     }
     async function open(view, trigger, options = {}) {
         onRouteChange();
-        if (isOpen(view) && trigger === anchor && (!options.settingsTab || options.settingsTab === controller.state.settingsTab)) { close(); return; }
+        if (!options.forceOpen && isOpen(view) && trigger === anchor && (!options.settingsTab || options.settingsTab === controller.state.settingsTab)) { close(); return; }
         toolkit.closePopovers();
         anchor = trigger || document.getElementById('antigravity-version-btn');
         host.hidden = false;

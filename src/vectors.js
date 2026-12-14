@@ -21,19 +21,138 @@ export function normalizeEmbeddingProvider(raw) {
   return EMBEDDING_PROVIDERS.includes(s) ? s : 'onnx';
 }
 
+export function getOllamaModelProfile(modelName) {
+  const raw = String(modelName || 'bge-m3').trim() || 'bge-m3';
+  const low = raw.toLowerCase();
+  if (/^qwen3[-_]?embed/i.test(low) || low.includes('qwen3-embedding')) {
+    return {
+      modelName: raw,
+      minCosine: 0.48,
+      strongCosine: 0.55,
+      maxGapFromTop: 0.14,
+      formatQuery: (q) => `Instruct: Given a search query, retrieve relevant passages that answer the query\nQuery: ${q}`,
+      formatDoc: (title, body) => `${title ? title + '. ' : ''}${body}`,
+    };
+  }
+  if (/^nomic[-_]?embed/i.test(low)) {
+    return {
+      modelName: raw,
+      minCosine: 0.50,
+      strongCosine: 0.57,
+      maxGapFromTop: 0.15,
+      formatQuery: (q) => `search_query: ${q}`,
+      formatDoc: (title, body) => `search_document: ${title ? title + '. ' : ''}${body}`,
+    };
+  }
+  if (/^mxbai[-_]?embed/i.test(low)) {
+    return {
+      modelName: raw,
+      minCosine: 0.50,
+      strongCosine: 0.57,
+      maxGapFromTop: 0.15,
+      formatQuery: (q) => `Represent this sentence for searching relevant passages: ${q}`,
+      formatDoc: (title, body) => `${title ? title + '. ' : ''}${body}`,
+    };
+  }
+  if (/(?:^|\/)(?:multilingual-)?e5[-_]/i.test(low)) {
+    return {
+      modelName: raw,
+      minCosine: 0.78,
+      strongCosine: 0.83,
+      maxGapFromTop: 0.07,
+      formatQuery: (q) => `query: ${q}`,
+      formatDoc: (title, body) => `passage: ${title ? title + '. ' : ''}${body}`,
+    };
+  }
+  return {
+    modelName: raw,
+    minCosine: 0.46,
+    strongCosine: 0.53,
+    maxGapFromTop: 0.15,
+    formatQuery: (q) => String(q || ''),
+    formatDoc: (title, body) => `${title ? title + '. ' : ''}${body}`,
+  };
+}
+
 export function resolveEmbeddingModelKey(opts = {}) {
   const provider = normalizeEmbeddingProvider(opts.embeddingProvider);
   if (provider === 'ollama') {
-    const m = String(opts.ollamaEmbedModel || 'bge-m3').trim() || 'bge-m3';
-    return { provider, modelKey: `ollama:${m}`, modelName: m, minCosine: 0.44, maxGapFromTop: 0.16 };
+    const prof = getOllamaModelProfile(opts.ollamaEmbedModel);
+    return {
+      provider,
+      modelKey: `ollama:${prof.modelName}`,
+      modelName: prof.modelName,
+      minCosine: prof.minCosine,
+      strongCosine: prof.strongCosine,
+      maxGapFromTop: prof.maxGapFromTop,
+      formatQuery: prof.formatQuery,
+      formatDoc: prof.formatDoc,
+    };
   }
   if (provider === 'gemini') {
     const m = String(opts.geminiEmbedModel || DEFAULT_GEMINI_EMBED_MODEL).trim() || DEFAULT_GEMINI_EMBED_MODEL;
-    return { provider, modelKey: `gemini:${m}`, modelName: m, minCosine: 0.50, maxGapFromTop: 0.16 };
+    return {
+      provider,
+      modelKey: `gemini:${m}`,
+      modelName: m,
+      minCosine: 0.50,
+      strongCosine: 0.56,
+      maxGapFromTop: 0.16,
+      formatQuery: (q) => String(q || ''),
+      formatDoc: (title, body) => `${title ? title + '. ' : ''}${body}`,
+    };
   }
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
   const prof = VECTOR_PROFILES[pid];
-  return { provider: 'onnx', modelKey: pid, modelName: pid, minCosine: prof.minCosine, maxGapFromTop: prof.maxGapFromTop };
+  return {
+    provider: 'onnx',
+    modelKey: pid,
+    modelName: pid,
+    dim: prof.dim,
+    minCosine: prof.minCosine,
+    strongCosine: prof.strongCosine,
+    maxGapFromTop: prof.maxGapFromTop,
+    formatQuery: prof.formatQuery,
+    formatDoc: prof.formatDoc,
+  };
+}
+
+const LOW_SIGNAL_SLASH_RE = /^\/(?:clear|compact|resume|help|model|status|exit|quit|reset|init|login|logout|cost|doctor|memory|config|bug|review)\b/i;
+
+export function isLowSignalVectorChunk(bodyText, titleText = '') {
+  const cleaned = String(bodyText || '')
+    .replace(/<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|system-reminder)[^>]*>[\s\S]*?<\/(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|system-reminder)>/gi, ' ')
+    .replace(/\[(?:tool_use|tool_result|tool_call|thinking|redacted)[^\]]*\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+  if (LOW_SIGNAL_SLASH_RE.test(cleaned) && cleaned.length < 48) return true;
+  const words = cleaned.match(/[\p{L}\d]{2,}/gu) || [];
+  if (words.length < 3) {
+    const hasTechId = /(?:https?:\/\/|[\w-]+\/[\w.-]+|\b[A-Z]{2,5}-[A-Z0-9]{4,}\b|[\w.-]+\.(?:js|ts|tsx|py|go|rs|md|json|sql|yml|yaml|css|html)\b)/i.test(cleaned);
+    if (!hasTechId) return true;
+  }
+  const alphaLen = (cleaned.match(/[\p{L}\d]/gu) || []).length;
+  if (alphaLen < 20) return true;
+  const uniqueChars = new Set(cleaned.toLowerCase().replace(/\s+/g, '')).size;
+  if (uniqueChars <= 4 && alphaLen < 80) return true;
+  // Also skip trivial slash-only titled stubs if body barely repeats the title
+  const cleanTitle = String(titleText || '').trim();
+  if (cleanTitle && LOW_SIGNAL_SLASH_RE.test(cleanTitle) && alphaLen < 32) return true;
+  return false;
+}
+
+export function cardFingerprint(row) {
+  return crypto.createHash('sha256').update(JSON.stringify(['cards-v1', row.title, row.module_tag,
+    row.layer2_summary, row.layer3_json])).digest('hex');
+}
+
+export function describeCardTopic(row) {
+  let detail;
+  try { detail = JSON.parse(row.layer3_json || '{}'); } catch {}
+  const text = row.layer2_summary || detail?.goal || detail?.fullText ||
+    (Array.isArray(detail?.canonFacts) && detail.canonFacts.map((f) => f?.text || f).join(' ')) || '';
+  return [row.module_tag, text].filter(Boolean).join(' · ');
 }
 
 function l2NormalizeFloat32(arr) {
@@ -407,7 +526,7 @@ function openVectorsDb(vectorsDbPath, readOnly = false) {
   fs.mkdirSync(path.dirname(vectorsDbPath), { recursive: true });
   const vDb = new DatabaseSync(vectorsDbPath, readOnly ? { readOnly: true } : {});
   if (!readOnly) {
-    vDb.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    vDb.exec('PRAGMA busy_timeout = 1500; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
     vDb.exec(`
       CREATE TABLE IF NOT EXISTS vector_docs (
         doc_id TEXT NOT NULL,
@@ -427,9 +546,24 @@ function openVectorsDb(vectorsDbPath, readOnly = false) {
         PRIMARY KEY (doc_id, model_id)
       );
       CREATE INDEX IF NOT EXISTS idx_vdocs_model_sess ON vector_docs(model_id, session_uid);
+      CREATE TABLE IF NOT EXISTS card_vectors (
+        model TEXT NOT NULL,
+        topic_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        vec BLOB NOT NULL,
+        PRIMARY KEY(model, topic_id)
+      ) WITHOUT ROWID;
     `);
   }
   return vDb;
+}
+
+function hasSqliteTable(vDb, tableName) {
+  try {
+    return Boolean(vDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(tableName));
+  } catch {
+    return false;
+  }
 }
 
 function countIndexedDocs(vectorsDbPath, profileId) {
@@ -437,10 +571,146 @@ function countIndexedDocs(vectorsDbPath, profileId) {
   let vDb = null;
   try {
     vDb = openVectorsDb(vectorsDbPath, true);
+    if (!hasSqliteTable(vDb, 'vector_docs')) return 0;
     const r = vDb.prepare('SELECT COUNT(*) AS c FROM vector_docs WHERE model_id = ?').get(profileId);
     return Number(r?.c || 0);
   } catch {
     return 0;
+  } finally {
+    try { vDb?.close(); } catch {}
+  }
+}
+
+function countIndexedCards(vectorsDbPath, modelKey) {
+  if (!vectorsDbPath || !fs.existsSync(vectorsDbPath)) return 0;
+  let vDb = null;
+  try {
+    vDb = openVectorsDb(vectorsDbPath, true);
+    if (!hasSqliteTable(vDb, 'card_vectors')) return 0;
+    const r = vDb.prepare('SELECT COUNT(*) AS c FROM card_vectors WHERE model = ?').get(modelKey);
+    return Number(r?.c || 0);
+  } catch {
+    return 0;
+  } finally {
+    try { vDb?.close(); } catch {}
+  }
+}
+
+export function listVectorModelStats(vectorsDbPath, activeModelKey = '') {
+  const empty = {
+    models: [],
+    activeModel: activeModelKey,
+    activeChunks: 0,
+    activeCards: 0,
+    unusedModels: [],
+    unusedCount: 0,
+    unusedChunks: 0,
+    unusedCards: 0,
+    unusedBytes: 0,
+  };
+  if (!vectorsDbPath || !fs.existsSync(vectorsDbPath)) return empty;
+  let vDb = null;
+  try {
+    vDb = openVectorsDb(vectorsDbPath, true);
+    const byModel = new Map();
+    const touch = (m) => {
+      const key = String(m || '').trim();
+      if (!key) return null;
+      let entry = byModel.get(key);
+      if (!entry) {
+        entry = { model: key, chunks: 0, cards: 0, bytes: 0, active: key === activeModelKey };
+        byModel.set(key, entry);
+      }
+      return entry;
+    };
+    if (hasSqliteTable(vDb, 'vector_docs')) {
+      for (const r of vDb.prepare('SELECT model_id AS model, COUNT(*) AS chunks, COALESCE(SUM(LENGTH(vec)), 0) AS bytes FROM vector_docs GROUP BY model_id').all()) {
+        const entry = touch(r.model);
+        if (!entry) continue;
+        entry.chunks += Number(r.chunks || 0);
+        entry.bytes += Number(r.bytes || 0);
+      }
+    }
+    if (hasSqliteTable(vDb, 'card_vectors')) {
+      for (const r of vDb.prepare('SELECT model, COUNT(*) AS cards, COALESCE(SUM(LENGTH(vec)), 0) AS bytes FROM card_vectors GROUP BY model').all()) {
+        const entry = touch(r.model);
+        if (!entry) continue;
+        entry.cards += Number(r.cards || 0);
+        entry.bytes += Number(r.bytes || 0);
+      }
+    }
+    const models = [...byModel.values()].sort((a, b) => Number(b.active) - Number(a.active) || (b.chunks + b.cards) - (a.chunks + a.cards));
+    const active = models.find((m) => m.active);
+    const unusedModels = models.filter((m) => !m.active);
+    return {
+      models,
+      activeModel: activeModelKey,
+      activeChunks: active?.chunks || 0,
+      activeCards: active?.cards || 0,
+      unusedModels,
+      unusedCount: unusedModels.length,
+      unusedChunks: unusedModels.reduce((s, m) => s + m.chunks, 0),
+      unusedCards: unusedModels.reduce((s, m) => s + m.cards, 0),
+      unusedBytes: unusedModels.reduce((s, m) => s + m.bytes, 0),
+    };
+  } catch {
+    return empty;
+  } finally {
+    try { vDb?.close(); } catch {}
+  }
+}
+
+export async function pruneUnusedVectorModels(opts = {}) {
+  const { vectorsDbPath } = getPaths();
+  const vDbPath = opts.vectorsDbPath || vectorsDbPath;
+  if (__indexPromise || __installPromise) {
+    return { ok: false, busy: true, error: 'Vector indexing is currently in progress.' };
+  }
+  const embSpec = resolveEmbeddingModelKey(opts);
+  const keepSet = new Set([embSpec.modelKey]);
+  if (Array.isArray(opts.keepModels)) {
+    for (const m of opts.keepModels) {
+      const k = String(m || '').trim();
+      if (k) keepSet.add(k);
+    }
+  }
+  const keepList = [...keepSet];
+  if (!vDbPath || !fs.existsSync(vDbPath)) {
+    return { ok: true, removedModels: [], removedChunks: 0, removedCards: 0, freedBytes: 0, keptModels: keepList };
+  }
+  const before = listVectorModelStats(vDbPath, embSpec.modelKey);
+  const toRemove = before.models.filter((m) => !keepSet.has(m.model));
+  if (!toRemove.length) {
+    return { ok: true, removedModels: [], removedChunks: 0, removedCards: 0, freedBytes: 0, keptModels: keepList };
+  }
+  let vDb = null;
+  try {
+    vDb = openVectorsDb(vDbPath, false);
+    const placeholders = keepList.map(() => '?').join(',');
+    let removedChunks = 0;
+    let removedCards = 0;
+    if (hasSqliteTable(vDb, 'vector_docs')) {
+      const r = vDb.prepare(`DELETE FROM vector_docs WHERE model_id NOT IN (${placeholders})`).run(...keepList);
+      removedChunks = Number(r?.changes || 0);
+    }
+    if (hasSqliteTable(vDb, 'card_vectors')) {
+      const r = vDb.prepare(`DELETE FROM card_vectors WHERE model NOT IN (${placeholders})`).run(...keepList);
+      removedCards = Number(r?.changes || 0);
+    }
+    try {
+      vDb.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
+    } catch {}
+    invalidateVectorCache();
+    return {
+      ok: true,
+      removedModels: toRemove.map((m) => m.model),
+      removedChunks,
+      removedCards,
+      freedBytes: toRemove.reduce((s, m) => s + m.bytes, 0),
+      keptModels: keepList,
+    };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
   } finally {
     try { vDb?.close(); } catch {}
   }
@@ -568,13 +838,15 @@ export function getVectorStatus(opts = {}) {
   const modelCached = embSpec.provider === 'onnx'
     ? (rtInstalled && isModelCachedLocally(runtimeDir, pid))
     : (embSpec.provider === 'gemini' ? Boolean(pickActiveGeminiKeyForEmbed(opts)) : true);
-  const indexedDocs = countIndexedDocs(vDbPath, embSpec.modelKey);
+  const modelStats = listVectorModelStats(vDbPath, embSpec.modelKey);
+  const indexedDocs = modelStats.activeChunks;
+  const indexedCards = modelStats.activeCards;
   const busy = Boolean(__installPromise || __indexPromise);
   let phase = runtimeState.phase;
   if (!busy) {
     if (phase === 'error' && runtimeState.lastError) {
       // keep error visible until next action
-    } else if (modelCached && indexedDocs > 0) {
+    } else if (modelCached && (indexedDocs > 0 || indexedCards > 0)) {
       phase = 'ready';
     } else if (modelCached) {
       phase = 'cached';
@@ -597,18 +869,26 @@ export function getVectorStatus(opts = {}) {
     modelCached,
     sharedWithAgy,
     indexedDocs: busy ? Math.max(indexedDocs, runtimeState.indexedDocs) : indexedDocs,
+    indexedCards,
     totalDocs: runtimeState.totalDocs,
     downloadPct: runtimeState.downloadPct,
     downloadFile: runtimeState.downloadFile,
     indexPct: runtimeState.indexPct,
     lastError: runtimeState.lastError,
     lastSyncAt: runtimeState.lastSyncAt,
+    storedModels: modelStats.models,
+    unusedModels: modelStats.unusedModels,
+    unusedModelsCount: modelStats.unusedCount,
+    unusedChunks: modelStats.unusedChunks,
+    unusedCards: modelStats.unusedCards,
+    unusedBytes: modelStats.unusedBytes,
     profiles: Object.values(VECTOR_PROFILES).map((p) => ({
       id: p.id,
       label: p.label,
       approxMB: p.approxMB,
       cached: rtInstalled && isModelCachedLocally(runtimeDir, p.id),
       indexedDocs: countIndexedDocs(vDbPath, p.id),
+      indexedCards: countIndexedCards(vDbPath, p.id),
     })),
   };
 }
@@ -676,17 +956,21 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
       `);
 
       const toEmbed = [];
+      const scannedSessions = new Set();
+      const validDocIds = new Set();
       const maxChunks = Number.isSafeInteger(opts.maxChunks) && opts.maxChunks > 0 ? opts.maxChunks : Infinity;
+      const cappedRun = Number.isSafeInteger(opts.maxChunks) && opts.maxChunks > 0;
       for (const s of sessions) {
         if (opts.allowedSources instanceof Set && !opts.allowedSources.has(s.source)) continue;
         if (toEmbed.length >= maxChunks) break;
         const msgs = msgStmt.all(s.session_uid);
         if (!msgs.length) continue;
+        scannedSessions.add(s.session_uid);
         // Pack up to 3 semantic chunks per session (opening + middle + latest) so every chat is searchable by meaning!
         const chunks = [];
         const takeChunk = (slice, idx) => {
           const text = slice.map((m) => String(m.text || '').trim()).filter(Boolean).join('\n').replace(/\s+/g, ' ').trim();
-          if (text.length < 24) return;
+          if (text.length < 24 || isLowSignalVectorChunk(text, s.title)) return;
           const body = text.slice(0, 720);
           const docId = `${s.session_uid}#c${idx}`;
           const hash = crypto.createHash('sha1').update(`${s.title}|${body}`).digest('hex').slice(0, 16);
@@ -709,11 +993,22 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
         if (msgs.length > 6) takeChunk(msgs.slice(Math.floor(msgs.length / 2) - 1, Math.floor(msgs.length / 2) + 3), 1);
         if (msgs.length > 4) takeChunk(msgs.slice(-4), 2);
         for (const ch of chunks) {
+          validDocIds.add(ch.docId);
           if (toEmbed.length >= maxChunks) break;
           const prev = existingMap.get(ch.docId);
           if (prev?.content_hash !== ch.hash) toEmbed.push(ch);
           else if (prev.project_key !== ch.projectKey || prev.is_subagent !== ch.isSubagent) {
             moveDoc.run(ch.projectKey, ch.isSubagent, ch.docId, modelId);
+          }
+        }
+      }
+      if (!cappedRun && scannedSessions.size) {
+        const delDoc = vDb.prepare('DELETE FROM vector_docs WHERE doc_id = ? AND model_id = ?');
+        for (const [docId] of existingMap) {
+          const sessUid = docId.split('#c')[0];
+          if (scannedSessions.has(sessUid) && !validDocIds.has(docId)) {
+            delDoc.run(docId, modelId);
+            existingMap.delete(docId);
           }
         }
       }
@@ -754,7 +1049,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
         for (let i = 0; i < toEmbed.length; i += batchSize) {
           if (runtimeState.abortRequested) break;
           const slice = toEmbed.slice(i, i + batchSize);
-          const inputs = slice.map((d) => `${d.title ? d.title + '. ' : ''}${d.body}`);
+          const inputs = slice.map((d) => embSpec.formatDoc(d.title, d.body));
           const vecs = embSpec.provider === 'ollama'
             ? await embedTextsWithOllama(inputs, opts)
             : await embedTextsWithGeminiApi(inputs, { ...opts, taskType: 'RETRIEVAL_DOCUMENT' });
@@ -775,10 +1070,71 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
         }
       }
 
+      // Sync Chronicle card vectors for the active model so semantic search & local Radar cover cards too.
+      let addedCards = 0;
+      let indexedCards = 0;
+      if (opts.syncCards !== false && !cappedRun && !runtimeState.abortRequested) {
+        try {
+          const cardRows = crossmemDb.prepare(`
+            SELECT topic_id, title, module_tag, layer2_summary, layer3_json
+            FROM chronicle_topics
+            ORDER BY pinned DESC, updated_at DESC
+          `).all();
+          const existingCards = new Map(
+            vDb.prepare('SELECT topic_id, fingerprint FROM card_vectors WHERE model = ?')
+              .all(modelId)
+              .map((r) => [r.topic_id, r.fingerprint])
+          );
+          const cardsToEmbed = [];
+          for (const row of cardRows) {
+            const fp = cardFingerprint(row);
+            if (existingCards.get(row.topic_id) !== fp) cardsToEmbed.push({ row, fp });
+            existingCards.delete(row.topic_id);
+          }
+          if (existingCards.size) {
+            vDb.prepare('DELETE FROM card_vectors WHERE model = ? AND topic_id IN (SELECT value FROM json_each(?))')
+              .run(modelId, JSON.stringify([...existingCards.keys()]));
+          }
+          const upsertCard = vDb.prepare('INSERT OR REPLACE INTO card_vectors(model, topic_id, fingerprint, vec) VALUES (?, ?, ?, ?)');
+          if (embSpec.provider === 'onnx') {
+            for (let i = 0; i < cardsToEmbed.length; i++) {
+              if (runtimeState.abortRequested) break;
+              const { row, fp } = cardsToEmbed[i];
+              const out = await extractor(embSpec.formatDoc(row.title, describeCardTopic(row)), { pooling: 'mean', normalize: true, truncation: true });
+              const unit = l2NormalizeFloat32(out.data);
+              upsertCard.run(modelId, row.topic_id, fp, Buffer.from(unit.buffer));
+              addedCards++;
+              if (i % 6 === 5) await new Promise((r) => setTimeout(r, Number(opts.yieldMs ?? 10)));
+            }
+          } else {
+            const cBatch = embSpec.provider === 'gemini' ? 16 : 8;
+            for (let i = 0; i < cardsToEmbed.length; i += cBatch) {
+              if (runtimeState.abortRequested) break;
+              const slice = cardsToEmbed.slice(i, i + cBatch);
+              const inputs = slice.map(({ row }) => embSpec.formatDoc(row.title, describeCardTopic(row)));
+              const vecs = embSpec.provider === 'ollama'
+                ? await embedTextsWithOllama(inputs, opts)
+                : await embedTextsWithGeminiApi(inputs, { ...opts, taskType: 'RETRIEVAL_DOCUMENT' });
+              for (let j = 0; j < slice.length; j++) {
+                const vFloat = vecs[j];
+                if (!vFloat || !vFloat.length) continue;
+                const unit = l2NormalizeFloat32(vFloat);
+                upsertCard.run(modelId, slice[j].row.topic_id, slice[j].fp, Buffer.from(unit.buffer));
+                addedCards++;
+              }
+              if (i + cBatch < cardsToEmbed.length) await new Promise((r) => setTimeout(r, Number(opts.yieldMs ?? 15)));
+            }
+          }
+          indexedCards = Number(vDb.prepare('SELECT COUNT(*) AS c FROM card_vectors WHERE model = ?').get(modelId)?.c || 0);
+        } catch {}
+      } else {
+        indexedCards = countIndexedCards(vDbPath, modelId);
+      }
+
       invalidateVectorCache();
       runtimeState.lastSyncAt = Date.now();
-      runtimeState.phase = runtimeState.indexedDocs > 0 ? 'ready' : 'idle';
-      return { ok: true, embeddingProvider: embSpec.provider, modelProfile: pid, modelId, added, indexedDocs: runtimeState.indexedDocs, elapsedMs: Date.now() - t0 };
+      runtimeState.phase = (runtimeState.indexedDocs > 0 || indexedCards > 0) ? 'ready' : 'idle';
+      return { ok: true, embeddingProvider: embSpec.provider, modelProfile: pid, modelId, added, addedCards, indexedDocs: runtimeState.indexedDocs, indexedCards, elapsedMs: Date.now() - t0 };
     } catch (err) {
       runtimeState.lastError = String(err?.message || err);
       runtimeState.phase = 'error';
@@ -869,6 +1225,35 @@ function loadVectorCache(vectorsDbPath, modelId) {
   }
 }
 
+export async function embedQueryVector(query, opts = {}) {
+  const q = String(query || '').trim();
+  if (!q) return { ok: false, vector: null, embSpec: resolveEmbeddingModelKey(opts) };
+  const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+  const embSpec = resolveEmbeddingModelKey(opts);
+  const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
+  if (embSpec.provider === 'onnx' && (!isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid))) {
+    return { ok: false, vector: null, embSpec };
+  }
+  try {
+    let qFloat = null;
+    if (embSpec.provider === 'onnx') {
+      const extractor = await ensurePipelineLoaded(runtimeDir, pid);
+      const out = await extractor(embSpec.formatQuery(q), { pooling: 'mean', normalize: true, truncation: true });
+      qFloat = l2NormalizeFloat32(out.data);
+    } else if (embSpec.provider === 'ollama') {
+      const vecs = await embedTextsWithOllama([embSpec.formatQuery(q)], opts);
+      qFloat = vecs[0] || null;
+    } else if (embSpec.provider === 'gemini') {
+      const vecs = await embedTextsWithGeminiApi([embSpec.formatQuery(q)], { ...opts, taskType: 'RETRIEVAL_QUERY' });
+      qFloat = vecs[0] || null;
+    }
+    if (!qFloat || !qFloat.length) return { ok: false, vector: null, embSpec };
+    return { ok: true, vector: qFloat, embSpec };
+  } catch (err) {
+    return { ok: false, vector: null, embSpec, error: String(err?.message || err) };
+  }
+}
+
 export async function searchVectorsLocal(opts = {}) {
   const t0 = Date.now();
   // null means unrestricted. An explicit empty set means nothing is allowed.
@@ -883,33 +1268,25 @@ export async function searchVectorsLocal(opts = {}) {
   const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
   const embSpec = resolveEmbeddingModelKey(opts);
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
-  const prof = VECTOR_PROFILES[pid];
   const limit = Math.max(1, Math.min(30, Number(opts.limit || 12)));
 
-  if (!query || !fs.existsSync(vDbPath)) {
+  if ((!query && !opts.queryVector) || !fs.existsSync(vDbPath)) {
     return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
   }
-  if (embSpec.provider === 'onnx' && (!isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid))) {
+  if (!opts.queryVector && embSpec.provider === 'onnx' && (!isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid))) {
     return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
   }
   const rows = loadVectorCache(vDbPath, embSpec.modelKey);
   if (!rows.length) return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
 
   try {
-    let qFloat = null;
-    if (embSpec.provider === 'onnx') {
-      const extractor = await ensurePipelineLoaded(runtimeDir, pid);
-      const out = await extractor(prof.formatQuery(query), { pooling: 'mean', normalize: true, truncation: true });
-      qFloat = out.data;
-    } else if (embSpec.provider === 'ollama') {
-      const vecs = await embedTextsWithOllama([query], opts);
-      qFloat = vecs[0] || null;
-    } else if (embSpec.provider === 'gemini') {
-      const vecs = await embedTextsWithGeminiApi([query], { ...opts, taskType: 'RETRIEVAL_QUERY' });
-      qFloat = vecs[0] || null;
-    }
-    if (!qFloat || !qFloat.length) {
-      return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
+    let qFloat = opts.queryVector || null;
+    if (!qFloat) {
+      const embedded = await embedQueryVector(query, { ...opts, runtimeDir });
+      if (!embedded.ok || !embedded.vector) {
+        return { ok: false, available: false, error: embedded.error, results: [], elapsedMs: Date.now() - t0 };
+      }
+      qFloat = embedded.vector;
     }
     const dim = qFloat.length;
     const isolatedKeys = opts.isolatedKeys instanceof Set ? opts.isolatedKeys : null;
@@ -919,6 +1296,9 @@ export async function searchVectorsLocal(opts = {}) {
     const invScale = 1 / 32767;
 
     const scored = [];
+    let evalCount = 0;
+    let evalSum = 0;
+    let evalSumSq = 0;
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (r.dim !== dim) continue;
@@ -928,15 +1308,30 @@ export async function searchVectorsLocal(opts = {}) {
       if (isolatedKeys?.has(r.projectKey) && opts.activeProjectKey !== r.projectKey) continue;
       if (roleFilter && r.role !== roleFilter) continue;
       if (!includeSubagents && r.isSubagent) continue;
+      if (isLowSignalVectorChunk(r.snippet, r.title)) continue;
       let dot = 0;
       const v = r.vec;
       for (let k = 0; k < dim; k++) dot += qFloat[k] * v[k];
       const cosine = dot * invScale;
+      evalCount++;
+      evalSum += cosine;
+      evalSumSq += cosine * cosine;
       if (cosine >= embSpec.minCosine) scored.push({ cosine, row: r });
     }
     scored.sort((a, b) => b.cosine - a.cosine);
     const topCos = scored[0]?.cosine || 0;
-    const floor = Math.max(embSpec.minCosine, topCos - embSpec.maxGapFromTop);
+    let adaptiveFloor = embSpec.minCosine;
+    if (evalCount >= 25) {
+      const mean = evalSum / evalCount;
+      const std = Math.sqrt(Math.max(0, evalSumSq / evalCount - mean * mean));
+      if (std >= 0.015) {
+        if (topCos < mean + 1.4 * std && topCos < embSpec.strongCosine) {
+          return { ok: true, available: true, embeddingProvider: embSpec.provider, modelProfile: pid, modelId: embSpec.modelKey, indexedDocs: rows.length, results: [], elapsedMs: Date.now() - t0 };
+        }
+        adaptiveFloor = Math.max(embSpec.minCosine, Math.min(embSpec.strongCosine + 0.08, mean + 1.6 * std));
+      }
+    }
+    const floor = Math.max(adaptiveFloor, topCos - embSpec.maxGapFromTop);
     const seen = new Set();
     const results = [];
     for (const s of scored) {

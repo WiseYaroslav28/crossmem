@@ -122,7 +122,7 @@
       const source = state.hostSource;
       const projectKey = state.projectKey || state.overview?.projectKey || draft?.projectKey;
       if (!source || !targetUid?.startsWith(source + ':') || !projectKey || typeof adapter.saveCard !== 'function'
-          || !draft?.fullText?.trim() || draft.sessionUid !== targetUid
+          || !draft?.fullText?.trim() || (draft.sessionUid && draft.sessionUid !== targetUid)
           || (draft.projectKey && draft.projectKey !== projectKey)
           || (draft.source && draft.source !== source)
           || (draft.scopeSessionUid && draft.scopeSessionUid !== targetUid)) return false;
@@ -151,7 +151,7 @@
       return false;
     }
 
-    async function submitCompact(move = false) {
+    async function submitCompact(move = false, submitOpts = {}) {
       const action = compactAction;
       if (disposed || action.pending || state.compactEditingId || compactIsStale()) return;
       if (blockBusyCompact()) return;
@@ -163,6 +163,7 @@
       const initialSwitch = chatSwitchSeq;
       const current = () => !disposed && action === compactAction && initialSwitch === chatSwitchSeq && !compactIsStale();
       const codex = state.hostSource === 'codex';
+      const agyNative = state.hostSource === 'agy' && compactAvailability() === 'native';
       action.pending = true;
       action.notice = '';
       action.manualText = '';
@@ -197,7 +198,7 @@
         // Native Codex /compact accepts no custom text. Persist the selected points
         // separately and reuse only a confirmed, identical checkpoint on a retry.
         const saveOnly = !move && compactAvailability() === 'checkpoint';
-        if (move ? relay && adapter.handoffDelivery !== 'checkpoint-copy' : saveOnly || codex && compactAvailability() !== 'copy') {
+        if (move ? relay && adapter.handoffDelivery !== 'checkpoint-copy' : saveOnly || ((codex || agyNative) && compactAvailability() !== 'copy')) {
           const saved = await saveCompactCheckpoint(action, targetUid);
           if (!current() || action.edit !== edit || state.compactDraft !== draft) return;
           if (!saved) { action.notice = 'scCheckpointFailed'; return; }
@@ -227,10 +228,13 @@
         }
         if (hasInput()) return;
         let result;
+        const sendPrompt = (agyNative && action.saved && state.compactDirect) ? state.compactDirect : promptText;
         try {
-          result = await adapter.sendToChat(promptText, {
+          result = await adapter.sendToChat(sendPrompt, {
             sessionUid: targetUid, handoffMarkdown: codex ? draft.fullText : handoffMarkdown,
+            fullPromptText: promptText,
             checkpointSaved: Boolean(action.saved), hostSource: state.hostSource || '',
+            autoSend: Boolean(agyNative || submitOpts?.autoSend),
           });
         } catch {
           if (!current()) return;

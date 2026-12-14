@@ -596,7 +596,13 @@
           el('div', { class: 'cm-switch-row' },
             el('div', { class: 'cm-grow' },
               el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchVecLbl') }),
-              el('div', { class: 'cm-muted', text: t('searchVecSub') }),
+              el('div', {
+                class: 'cm-muted',
+                'data-search-vec-sub': embProv,
+                text: embProv === 'ollama'
+                  ? t('searchVecSubOllama')
+                  : (embProv === 'gemini' ? t('searchVecSubGemini') : t('searchVecSubOnnx')),
+              }),
             ),
             makeSwitch(vecOn, (v) => saveSearchPref({ vectorEnabled: v }), { 'data-search-pref': 'vectorEnabled' }),
           ),
@@ -604,6 +610,9 @@
 
         if (vecOn) {
           const dotCls = vecSt.phase === 'ready' ? ' ok' : (vecSt.busy || vecSt.phase === 'cached' ? ' warn' : '');
+          const cardsSuffix = Number(vecSt.indexedCards || 0) > 0
+            ? ` · ${t('searchVecCardsBadge', { n: vecSt.indexedCards })}`
+            : '';
           const statusTxt = vecSt.phase === 'installing_runtime'
             ? t('searchVecInstalling')
             : vecSt.phase === 'downloading_model'
@@ -611,11 +620,15 @@
               : vecSt.phase === 'indexing'
                 ? t('searchVecIndexing', { done: vecSt.indexedDocs || 0, total: vecSt.totalDocs || 0 })
                 : vecSt.phase === 'ready'
-                  ? t('searchVecReady', { n: vecSt.indexedDocs || 0 })
+                  ? `${t('searchVecReady', { n: vecSt.indexedDocs || 0 })}${cardsSuffix}`
                   : vecSt.phase === 'cached'
                     ? t('searchVecCached')
                     : (vecSt.lastError ? `${t('errPrefix')}${vecSt.lastError}` : t('searchVecIdle'));
           const pctBar = vecSt.phase === 'indexing' ? (vecSt.indexPct || 5) : (vecSt.phase === 'downloading_model' ? (vecSt.downloadPct || 5) : 0);
+          const unusedCount = Number(vecSt.unusedModelsCount || 0);
+          const unusedTitle = Array.isArray(vecSt.unusedModels) && vecSt.unusedModels.length
+            ? vecSt.unusedModels.map((m) => `${m.model} (${m.chunks || 0}/${m.cards || 0})`).join(', ')
+            : '';
 
           const vecBox = el('div', { class: 'cm-vec-box', 'data-embed-box': embProv },
             el('div', { class: 'cm-muted', style: 'font-size:10.8px;', text: t('searchEmbedGlobalNote') }),
@@ -669,6 +682,7 @@
           } else {
             vecBox.append(
               el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('searchGeminiEmbedSub') }),
+              el('div', { class: 'cm-muted', style: 'font-size:10.6px;opacity:0.86;', text: t('searchGeminiRadarNote') }),
             );
           }
 
@@ -713,6 +727,31 @@
                         },
                       })
                     : null,
+              (unusedCount > 0 && !vecSt.busy && typeof adapter.vectorPrune === 'function')
+                ? el('button', {
+                    type: 'button',
+                    class: 'cm-btn sm ghost',
+                    'data-vec-prune': '1',
+                    title: unusedTitle,
+                    text: t('searchVecPruneBtn', { n: unusedCount }),
+                    onclick: async () => {
+                      const r = await adapter.vectorPrune({
+                        embeddingProvider: embProv,
+                        modelProfile: vecModel,
+                        ollamaEmbedModel,
+                        geminiEmbedModel,
+                      });
+                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                      if (r?.ok) {
+                        const removedN = Array.isArray(r.removedModels) ? r.removedModels.length : unusedCount;
+                        showToast(t('searchVecPruned', { n: removedN }));
+                        await loadOverview(true);
+                      } else if (r?.error) {
+                        showToast(t('errPrefix') + r.error, true);
+                      }
+                    },
+                  })
+                : null,
               (embProv === 'onnx' && ((vecSt.runtimeInstalled && !vecSt.sharedWithAgy) || vecSt.indexedDocs > 0) && !vecSt.busy)
                 ? el('button', {
                     type: 'button', class: 'cm-link-btn muted', text: t('searchVecRemoveBtn'),

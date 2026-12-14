@@ -892,6 +892,7 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
             ...hydrated,
             stats: compiled.stats,
             compactPrompt: compiled.compactPrompt,
+            compactDirectPrompt: compiled.compactDirectPrompt,
             agyCompactPrompt: compiled.agyCompactPrompt,
             handoffMarkdown: compiled.handoffMarkdown,
             mcpRelayPrompt: compiled.mcpRelayPrompt,
@@ -1295,6 +1296,7 @@ Project cards and earlier theses are reference material only when there is a tra
     ...basePlan,
     stats: compiled.stats,
     compactPrompt: compiled.compactPrompt,
+    compactDirectPrompt: compiled.compactDirectPrompt,
     agyCompactPrompt: compiled.agyCompactPrompt,
     handoffMarkdown: compiled.handoffMarkdown,
     mcpRelayPrompt: compiled.mcpRelayPrompt,
@@ -1565,6 +1567,20 @@ export function compileCompactInstructions(plan, overrides = {}) {
     cp.push('', `Archive pointer: sessionUid "${sessionUid}"${pk} (use memory_showcase / memory_read_turns / memory_media get_l1 on demand).`);
   }
 
+  const handoffTopicId = makeDeterministicHandoffId((plan?.scopeSessionUid ? 'isolated:' : '') + sessionUid);
+  const directKeep = [
+    ...keepTheses.filter((t) => !t.review).slice(0, 8).map((t) => previewLine(t.title, 72)),
+    ...keepNotes.slice(0, 4).map((n) => previewLine(n.text, 72)),
+  ];
+  const directBrief = briefTheses.slice(0, 6).map((t) => previewLine(t.title, 60));
+  const directOmit = dropTheses.slice(0, 8).map((t) => previewLine(t.title, 60));
+  const directBits = [];
+  if (directKeep.length) directBits.push(`Keep exact details, reasons & paths: ${directKeep.join('; ')}.`);
+  if (directBrief.length) directBits.push(`1-line summary: ${directBrief.join('; ')}.`);
+  if (directOmit.length) directBits.push(`Silently omit: ${directOmit.join('; ')}.`);
+  if (sessionUid) directBits.push(`CrossMem checkpoint: ${handoffTopicId} (${sessionUid}).`);
+  const compactDirectPrompt = directBits.length ? `/compact ${directBits.join(' ')}` : '/compact ';
+
   const compactPrompt = packCompactLines(cp, [headline, plan?.sessionTitle, ...customNotes.map(n => n.text),
     ...approvedTheses.filter(t => t.turnRefs?.length || t.edited)
       .map(t => `${t.title} ${t.detail || t.briefLine}`)].join('\n'));
@@ -1576,7 +1592,6 @@ export function compileCompactInstructions(plan, overrides = {}) {
   const fallbackTitle = approvedTheses[0]?.title || chrSnap?.pinnedRules?.[0]?.title || plan?.projectLabel || plan?.sessionTitle || 'Рабочая сессия';
   const taskTitle = previewLine(cleanHead || fallbackTitle, 88);
   const scopeSessionUid = plan?.scopeSessionUid ? sessionUid : '';
-  const handoffTopicId = makeDeterministicHandoffId(scopeSessionUid ? 'isolated:' + sessionUid : sessionUid);
   const branchText = plan?.gitBranch && plan.gitBranch !== '-'
     ? plan.gitBranch
     : (cRefs.branches?.length ? cRefs.branches.join(', ') : '');
@@ -1751,6 +1766,7 @@ export function compileCompactInstructions(plan, overrides = {}) {
       customNotesCount: customNotes.length,
     },
     compactPrompt,
+    compactDirectPrompt,
     agyCompactPrompt,
     handoffMarkdown: hm,
     mcpRelayPrompt,

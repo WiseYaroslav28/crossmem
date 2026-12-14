@@ -1,8 +1,8 @@
 import {fork} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {loadConfig, getPaths, resolveEffectiveConfig, systemMemoryPressure} from './config.js';
-import {isModelCachedLocally, isVectorRuntimeInstalled, normalizeVectorProfile, resolveVectorRuntimeDir} from './vectors.js';
-import {acceptsCardVectors, radarHosts} from './card_vectors.js';
+import {isModelCachedLocally, isVectorRuntimeInstalled, resolveVectorRuntimeDir} from './vectors.js';
+import {acceptsCardVectors, radarHosts, resolveCardVectorSpec} from './card_vectors.js';
 
 // Single owner. SQLite rows survive restarts. Inference does not block the UI
 // bridge and no request can launch its own model, daemon or MCP client.
@@ -11,7 +11,7 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
   installed = (dir, model) => isVectorRuntimeInstalled(dir) && isModelCachedLocally(dir, model),
   pressure = () => systemMemoryPressure().lowSystemMemory} = {}) {
   let child, status = {phase:'off'}, stopped = false, changing = false, wakeTimer, retryTimer;
-  let seq = 0, pending = null, lastFailure = 0, model = '', watchdog;
+  let seq = 0, pending = null, lastFailure = 0, model = '', provider = 'onnx', watchdog;
   const reply = data => {
     if (!pending) return;
     clearTimeout(pending.timer);
@@ -34,15 +34,21 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
   function check() {
     if (stopped || changing) return;
     const cfg = config();
-    if (!radarHosts.some(h => acceptsCardVectors(resolveEffectiveConfig(cfg,h),h))) return terminate('off');
-    if (pressure()) return terminate('low_memory');
-    const next = normalizeVectorProfile(cfg.search?.vectorModel);
-    const dir = runtime();
-    if (!installed(dir, next)) return terminate('not_installed');
-    if (child && next !== model) return terminate('switching');
+    const activeHost = radarHosts.find(h => acceptsCardVectors(resolveEffectiveConfig(cfg, h), h));
+    if (!activeHost) return terminate('off');
+    const eff = resolveEffectiveConfig(cfg, activeHost);
+    const spec = resolveCardVectorSpec(eff);
+    if (!spec) return terminate('off');
+    if (spec.provider === 'onnx' && pressure()) return terminate('low_memory');
+    const next = spec.modelKey;
+    const nextProvider = spec.provider;
+    const dir = nextProvider === 'onnx' ? runtime() : '';
+    if (nextProvider === 'onnx' && !installed(dir, next)) return terminate('not_installed');
+    if (child && (next !== model || nextProvider !== provider)) return terminate('switching');
     if (child) { dispatch({type:'refresh'}); return; }
     if (Date.now() - lastFailure < 60_000) return;
     model = next;
+    provider = nextProvider;
     const local = spawn(fileURLToPath(new URL('./card_vector_worker.js',import.meta.url)),[],{
       windowsHide:true, stdio:['ignore','ignore','ignore','ipc'],
       execArgv:['--no-warnings','--max-old-space-size=256'],
@@ -50,13 +56,13 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
         CROSSMEM_NO_AUTO_SYNC:'1', CROSSMEM_CLI_CHILD:'1', HF_HUB_OFFLINE:'1' },
     });
     child = local;
-    status = {model,phase:'loading',indexed:0,total:0};
+    status = {model,provider,phase:'loading',indexed:0,total:0};
     const reset = () => {
       if (child !== local) return;
       const retry = status.phase === 'switching';
       if (!changing) {
         lastFailure = Date.now();
-        status = {model,phase:'error',reason:status.reason || 'child_exit'};
+        status = {model,provider,phase:'error',reason:status.reason || 'child_exit'};
       }
       clearTimeout(watchdog);
       reply(null);
@@ -80,14 +86,21 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
       }
       status = {...status,...data};
       arm();
-      if (data.phase === 'busy') {
+      if (data.phase === 'busy' || data.phase === 'offline') {
         clearTimeout(retryTimer);
-        retryTimer = setTimeout(schedule,5000);
+        retryTimer = setTimeout(schedule, data.phase === 'offline' ? 30_000 : 5000);
         retryTimer.unref?.();
       }
     });
     arm();
-    dispatch({dbPath, vectorsDbPath:paths().vectorsDbPath, runtimeDir:dir, model});
+    dispatch({
+      dbPath,
+      vectorsDbPath: paths().vectorsDbPath,
+      runtimeDir: dir,
+      provider: nextProvider,
+      model,
+      ollamaEmbedModel: nextProvider === 'ollama' ? spec.modelName : undefined,
+    });
   }
   function schedule() {
     if (stopped || wakeTimer) return;
@@ -98,7 +111,7 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     wakeTimer.unref?.();
   }
   async function query({host,text,model:requested,budgetMs}) {
-    if (stopped || changing || pressure() || typeof text !== 'string' || !text.trim() || pending) return null;
+    if (stopped || changing || (provider === 'onnx' && pressure()) || typeof text !== 'string' || !text.trim() || pending) return null;
     if (!radarHosts.includes(host) || !acceptsCardVectors(resolveEffectiveConfig(config(),host),host)) return null;
     if (!child || requested !== model) { schedule(); return null; }
     if (!['ready','indexing'].includes(status.phase) || !status.indexed) return null;
@@ -110,6 +123,6 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     });
   }
   return {schedule,query,health:()=>({...status, pid:child?.pid || 0,querying:!!pending}),
-    relieve(){ if (pressure() && child) terminate('low_memory'); },
+    relieve(){ if (provider === 'onnx' && pressure() && child) terminate('low_memory'); },
     stop(){ stopped=true;clearTimeout(wakeTimer);clearTimeout(retryTimer);terminate('stopped'); }};
 }
