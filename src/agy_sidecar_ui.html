@@ -38,8 +38,11 @@
       }
       return d;
     },
-    getChronicle: async ({ projectKey } = {}) => {
+    getChronicle: async ({ projectKey, ...view } = {}) => {
       const p = new URLSearchParams();
+      for (const key of ['viewScope','viewPlane','viewSource','viewPinned','viewQuery','offset','limit','cardId','sourceAnchorIndex','sourceOffset']) {
+        if (view[key] != null) p.set(key, String(view[key]));
+      }
       if (currentConvId) p.set('conversationId', currentConvId);
       if (projectKey) p.set('projectKey', projectKey);
       const d = await api('/api/state?' + p.toString());
@@ -62,6 +65,7 @@
     },
     savePolicy: (patch) => api('/api/chronicle/policy', 'POST', withConv(patch)),
     saveCard: (card) => api('/api/chronicle/save', 'POST', card),
+    historySync: (data) => api('/api/chronicle/history-sync', 'POST', data),
     extractChronicle: (d) => api('/api/chronicle/extract', 'POST', withConv(d)),
     previewBranchMerge: (d) => api('/api/chronicle/branch-merge-preview', 'POST', withConv(d)),
     mergeBranch: (d) => api('/api/chronicle/branch-merge', 'POST', withConv(d)),

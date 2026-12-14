@@ -119,8 +119,8 @@ export function indexClaudeSessions(db, location, cfg, opts = {}) {
       last_activity_at = excluded.last_activity_at
   `);
   const insertMsg = db.prepare(`
-    INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at, phase)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const filePath of files) {
@@ -180,11 +180,13 @@ export function indexClaudeSessions(db, location, cfg, opts = {}) {
         const extracted = extractClaudeBlocks(msg.content);
         if (!extracted.text && !extracted.tools.length) continue;
 
-        const clean = redactText(extracted.text || `[tools: ${extracted.tools.join(', ')}]`, { maxLen: 16000 });
+        const clean = redactText(extracted.text || `[tools: ${extracted.tools.join(', ')}]`);
         newMessages.push({
           turnIndex: turnIdx++,
           nativeStep: lineNo,
           role: o.type,
+          phase: o.type !== 'assistant' ? '' : extracted.tools.length || msg.stop_reason === 'tool_use'
+            ? 'commentary' : ['end_turn', 'stop_sequence'].includes(msg.stop_reason) ? 'final_answer' : '',
           text: clean,
           toolSummary: extracted.tools.length ? [...new Set(extracted.tools)].join(', ') : '',
           extraFiles: extracted.files,
@@ -221,7 +223,7 @@ export function indexClaudeSessions(db, location, cfg, opts = {}) {
       const aggEntities = new Set();
       const aggCitations = new Set();
       for (const m of newMessages) {
-        insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt);
+        insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt, m.phase || '');
         const sig = extractSignalsFromText(m.text, m.extraFiles);
         for (const f of sig.files) aggFiles.add(f);
         for (const e of sig.entities) aggEntities.add(e);

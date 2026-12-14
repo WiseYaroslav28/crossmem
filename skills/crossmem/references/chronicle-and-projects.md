@@ -1,24 +1,59 @@
-# Chronicle Planes, Native Projects & Branch Merge
+# 3-Plane Chronicle, Auto-Inject Delta & Project Isolation
 
-Read this reference when managing project boundaries, cross-IDE links, isolated chat branches, or Chronicle memory modes.
+Read this reference when working with Chronicle project memory (`memory_showcase`, `memory_save`), auto-injected `# CrossMem Memory Delta` blocks, multi-IDE project linking, isolated chats, or local Markdown/Obsidian knowledge folders.
 
-## 1. Three-Plane Memory Architecture
-- **Plane 1 (Focus):** Active tasks, bugs, hard rules, and recently touched topics (`<= 3` turns). Delivered with full Layer 3 depth (canon facts, adopted/rejected option branches, known defects, file anchors).
-- **Plane 2 (Background):** Warm medium summaries (`4..8` turns). Shown as concise 2-line radar entries; drill down with `memory_showcase(focusItemId="<topicId>")` only if touched.
-- **Plane 3 (Deferred Radar):** Older open topics (`9..15` turns) kept as 1-line anchors so forgotten requirements stay discoverable at minimal token cost.
-- **Quarantine & Archive:** Completed/superseded topics cool into quarantine (`10` steps) then deep archive. Non-mutating Pre-Turn Radar can temporarily resurface an archived topic if the user mentions it again.
+## 1. 3-Plane Chronicle & Auto-Inject Delta Architecture
+- **Plane 1 (Foreground Active):** Full Layer 3 depth (goal, rationale, `[F1]..[FN]` canonical facts, option branches, open defects, next steps) for hot topics, pinned (`📌`) cards, and Pre-Turn Radar revivals (`[RADAR_LIFTED]`).
+- **Plane 2 (Recent Context & Parents):** Medium Layer 2 summaries + parent context cards (`PARENT_CONTEXT`).
+- **Plane 3 (Open Radar — No Open Topic Left Behind):** Compact Layer 1 TOC lines for every remaining open/parked/deferred topic so unfinished tasks never vanish behind a hard card cap.
+- **Auto-Inject & Delta Showcase (`every_turn` / `session_start`):**
+  - Turn 1 injects the baseline `# CrossMem Chronicle Showcase`. Subsequent turns inject only `# CrossMem Memory Delta` (changed/new/revived cards + `Additional High-Match Pointers`), or `0` tokens when unchanged (including on `claude --resume`).
+  - **Never** re-call bare `memory_showcase()` when a Showcase or Delta block is already present in `<SYSTEM_MESSAGE>`.
+- **Batch Lazy Drill-Down (`focusItemIds`):**
+  - Expand multiple Plane 2/3 items or `Additional High-Match Pointers` in **one** tool call:
+    ```json
+    { "focusItemIds": ["TOP-A1B2C3D4", "DEC-E5F60718"], "sessionUid": "claude:..." }
+    ```
+  - Pass `sessionUid` whenever the chat uses isolated (`chat`) memory scope so private branch cards resolve cleanly.
+- **Presets & Scopes:** `preset`: `"compact"` (~1.4K tok) | `"balanced"` (~3.5K, default) | `"deep"` (~7K). `scope`: `"project"` | `"chat"` / `"session"` | `"active-chats"` | `"compact-prep"`.
 
-## 2. Native Multi-Folder Projects & Isolation
-- CrossMem recognizes native project entities from both **AntiGravity** (`agy:<projectId>`) and **Codex Desktop** (`codex:<projectId>`, including modern `.codex-global-state.sqlite` multi-folder projects) plus user-created **`manual:<slug>`** projects.
-- **Cross-IDE Auto-Linking:** Projects across *different* IDEs that share overlapping canonical folders or matching git remotes auto-link so AntiGravity and Codex share one project Chronicle seamlessly. Distinct projects inside the *same* IDE are never merged automatically.
-- **Strict Projectless Isolation:** Standalone chats outside any project (`global-unassigned`) are strictly isolated per `sessionUid` by default — unrelated standalone chats never share cards.
-- **Project vs Isolated Chat Scope:** Users can toggle any chat between **Whole Project** (with optional per-IDE toggles for `+ Codex` / `+ Claude` / `+ AntiGravity`) and **Chat Only** (private branch isolated to this conversation).
-- **Branch Merge:** When work in an isolated chat branch finishes, the user can merge branch cards back into the shared project Chronicle via the UI (with conflict preview & per-topic resolution).
+## 2. Surgical `memory_save` Operations & Epistemic Hygiene
+- **Card `kind`:** `decision` | `topic` | `fact` | `handoff` | `exploration`.
+- **Trust (`epistemicStatus`):**
+  - `user_canon`: explicit user decision or constraint.
+  - `verified`: confirmed by passing tests, build output, or live runtime check.
+  - `unverified`: working hypothesis or automated draft (verify against live files or `memory_read_turns` before acting).
+  - `disputed` / `refuted`: contradicted or disproven claim (keep recorded so future sessions avoid repeating dead ends).
+- **Surgical Slot Edits (`factOperations`) — preferred over rewriting `canonFacts`:**
+  ```json
+  {
+    "action": "upsert",
+    "topicId": "DEC-A1B2C3D4",
+    "expectedVersion": 4,
+    "factOperations": [
+      { "op": "UPDATE", "targetId": "F2", "text": "Port changed from 39220 to 39229 across all 5 IDEs." },
+      { "op": "ADD", "text": "Claude Code auto-opens Web UI on 127.0.0.1:39229 when memory_app_open is called." },
+      { "op": "DELETE", "targetIds": ["F5"] }
+    ],
+    "changeReason": "Updated port and Claude Code UI behavior"
+  }
+  ```
+- **Defect Lifecycle (`resolve_defect` / `set_defect_status`):**
+  ```json
+  {
+    "action": "resolve_defect",
+    "topicId": "EXP-552EDECE",
+    "defectTitle": "Duplicate child cards across multi-page batches",
+    "resolutionNote": "Fixed via tokenized matchDuplicate signature in providers.js"
+  }
+  ```
+- **Card Linking, State Changes & Safe Undo:**
+  - Link related cards: `{ "action": "link", "fromTopicId": "EXP-1", "toTopicId": "TOP-2", "relation": "subtopic_of" }` (`interacts | subtopic_of | depends_on | supersedes | contradicts`).
+  - Close or park: `{ "action": "set_state", "topicId": "TOP-2", "state": "completed_archived" }` (`foreground_active | active_defect_subtask | parked_needs_return | deferred_backlog | disputed_awaiting_proof | completed_archived | superseded_archived | rejected_obsolete`).
+  - Undo to previous or specific revision: `{ "action": "undo", "topicId": "TOP-2", "expectedVersion": 5, "restoreVersion": 3 }`.
+  - Pinned cards (`pinned = 1`) are user-owned canon and protected against automated overwrites.
 
-## 3. Memory Modes & Agent Behavior
-- **Record + Auto-inject (`every_turn` / `session_start`):** Background Stop hook crystallizes facts after completed turns; PreInvocation hook injects only compact deltas when topics change.
-- **Record-only (`on_demand`):** Chronicle still records cards after turns, but nothing is auto-injected into prompts. In this mode, call `memory_showcase(workspace="...", sessionUid="...")` explicitly whenever prior project context would help.
-- **Anti-Spam Write Rules (`memory_save`):**
-  - Prefer updating an existing `topicId` over spawning near-duplicate topics.
-  - Set `supersedesTopicId` when a new decision replaces an older one so the rejected option stays traceable.
-  - Never request or assume automated pinning — only humans pin cards.
+## 3. Multi-IDE Projects, Isolated Chats & Local Knowledge Base
+- **5 IDEs + Local Knowledge (`sources`):** `agy` (AntiGravity), `codex` (Codex Desktop/CLI), `claude` (Claude Code/Desktop), `opencode` (OpenCode), `kiro` (Kiro IDE/CLI), and `knowledge` (local Markdown, `tasks/`, and Obsidian folders managed via UI or `crossmem kb add --dir <path> [--project <key>]`).
+- **Auto-Linked Multi-IDE Projects:** Workspaces sharing canonical folder paths across AntiGravity, Codex, Claude, OpenCode, and Kiro automatically share `scope: "project"` search and Chronicle visibility unless restricted by per-project source toggles.
+- **Projectless & Isolated (`chat`) Scope:** Chats outside a project (`global-unassigned`) or switched to **Only this chat** (`/crossmem-chat` / `tab: "chat-settings"`) keep private cards (`scope_session_uid`) with zero cross-chat leakage, and can later be promoted via **Branch Merge** in the UI.

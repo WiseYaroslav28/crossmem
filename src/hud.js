@@ -3,10 +3,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { listChronicleCardsByPlanes, reassignSessionProject, saveChronicleCard } from './chronicle.js';
-import { compileCompactInstructions, extractSmartCompactPlan, seedChronicleFromSession } from './compact.js';
+import { chronicleViewOptions } from './chronicle_view.js';
+import { seedChronicleFromSession } from './compact.js';
+import { analyzeCompact, compileCompact, compactOptions } from './compact_api.js';
 import { discoverSourceLocations, ensureCrossmemDirs, getPaths, loadConfig, saveConfig } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import { getMediaL1, registerMedia } from './media.js';
@@ -947,19 +950,13 @@ export function createHudServer(opts = {}) {
         const body = await readJsonBody(req);
         const db = openDatabase(dbPath);
         try {
-          const src = String(body.source || '').trim();
-          const indexSrc = ['agy', 'codex', 'claude'].includes(src) ? [src] : ['codex', 'claude', 'agy'];
-          try { indexAllSources(db, cfg, { sources: indexSrc, skipGit: true }); } catch {}
-          try { scanMediaSources(db, cfg, { sources: indexSrc }); } catch {}
-          const plan = await extractSmartCompactPlan(db, cfg, {
-            sessionUid: String(body.sessionUid || '').trim(),
-            lang: String(body.lang || 'ru'),
-            fullSession: Boolean(body.fullSession),
-            forceRefresh: Boolean(body.forceRefresh),
-            autoDescribeMedia: body.autoDescribeMedia !== false,
-            mediaEnrichLimit: body.mediaEnrichLimit !== undefined ? Number(body.mediaEnrichLimit) : 24,
-            useDecisionTriage: false,
-          });
+          const { hostSource } = compactOptions(body);
+          const indexSrc = hostSource ? [hostSource] : ['codex', 'claude', 'agy'];
+          if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
+            try { indexAllSources(db, cfg, { sources: indexSrc, skipGit: true }); } catch {}
+            try { scanMediaSources(db, cfg, { sources: indexSrc }); } catch {}
+          }
+          const plan = await analyzeCompact(db, cfg, { ...body, lang: body.lang || 'ru' });
           if (plan && plan.ok) plan.usageReport = getGeminiUsageReport(cfg);
           sendJson(res, plan.ok ? 200 : 400, plan);
         } finally {
@@ -974,11 +971,8 @@ export function createHudServer(opts = {}) {
     if (pathname === '/api/hud/compact/compile' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        if (!body.plan) {
-          sendJson(res, 400, { ok: false, error: 'plan is required' });
-          return;
-        }
-        sendJson(res, 200, { ok: true, ...compileCompactInstructions(body.plan, body.overrides || {}) });
+        const result = compileCompact(body);
+        sendJson(res, result.ok ? 200 : 400, result);
       } catch (err) {
         sendJson(res, 400, { ok: false, error: err.message });
       }
@@ -1079,7 +1073,8 @@ export function createHudServer(opts = {}) {
             proj = shellState.activeProjectKey || 'global-unassigned';
           }
         }
-        const data = listChronicleCardsByPlanes(db, { projectKey: proj, sessionUid: sessUid, cfg });
+        const data = listChronicleCardsByPlanes(db, {
+          ...chronicleViewOptions(reqUrl.searchParams), projectKey: proj, sessionUid: sessUid, cfg });
         const routeInfo = readLiveCodexActiveRoute(cfg);
         const friendlyLabel = (proj !== 'all' && routeInfo.projectNameByKey?.[data.filterProjectKey])
           || data.filterProjectLabel
@@ -1264,9 +1259,8 @@ export function spawnWindowsHudCompanion(opts = {}) {
   const psExe = fs.existsSync(fullPsExe) ? fullPsExe : 'powershell.exe';
   const port = Number(opts.port || DEFAULT_HUD_PORT);
   const psArgs = [
-    '-NoProfile',
+    ...BACKGROUND_PS_ARGS,
     '-ExecutionPolicy', 'Bypass',
-    '-WindowStyle', 'Hidden',
     '-File', psScript,
     '-Port', String(port),
     '-LogPath', logPath,

@@ -68,169 +68,7 @@
       margin: 0 4px 0 3px;
       flex-shrink: 0;
     }
-    .cm-circle {
-      appearance: none;
-      display: inline-flex; align-items: center; justify-content: center;
-      width: 26px; height: 26px; padding: 0; border-radius: 9999px;
-      border: 1px solid var(--cm-pill-bd);
-      background: var(--cm-pill-bg);
-      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
-      transition: background .14s, border-color .14s, color .14s;
-    }
-    .cm-circle:hover { background: var(--cm-pill-hover); border-color: rgba(255,255,255,0.26); }
-    .cm-circle[aria-pressed="true"] {
-      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
-    }
-    .cm-chr {
-      appearance: none;
-      position: relative;
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-      height: 26px; padding: 0 9px 0 7px; border-radius: 9999px;
-      border: 1px solid var(--cm-pill-bd);
-      background: var(--cm-pill-bg);
-      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
-      font: 700 11px/1 inherit; font-variant-numeric: tabular-nums;
-      transition: background .14s, border-color .14s, color .14s;
-    }
-    .cm-chr:hover { background: var(--cm-pill-hover); border-color: rgba(255,255,255,0.26); }
-    .cm-chr[aria-pressed="true"] {
-      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #ffffff;
-    }
-    :host([data-theme="light"]) .cm-chr[aria-pressed="true"] { color: #065f46; }
-    .cm-dossier .cm-nib { stroke: var(--cm-emerald); transition: stroke .15s; }
-    .cm-chr.mode-rec .cm-dossier .cm-nib { stroke: #e2e8f0; }
-    .cm-chr.mode-pause .cm-dossier .cm-nib { stroke: var(--cm-muted); }
-    .cm-chr.rec-sync .cm-dossier .cm-nib { stroke: var(--cm-amber); animation: cm-chr-pulse 1s ease-in-out infinite; }
-    .cm-chr.rec-pulse { animation: cm-chr-halo 1.8s ease-out 2; }
-    .cm-chr-busy-spin {
-      display: none;
-      position: absolute; top: -3px; right: -3px;
-      width: 13px; height: 13px; border-radius: 9999px;
-      background: #14161c; border: 1px solid rgba(251, 191, 36, 0.72);
-      color: var(--cm-amber);
-      align-items: center; justify-content: center;
-      pointer-events: none;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-    }
-    :host([data-theme="light"]) .cm-chr-busy-spin { background: #ffffff; }
-    .cm-chr.rec-sync .cm-chr-busy-spin { display: inline-flex; }
-    .cm-chr.rec-sync .cm-chr-busy-spin svg { animation: cm-chr-flip 1.6s ease-in-out infinite; }
-    @keyframes cm-chr-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
-    @keyframes cm-chr-flip { 0%, 15% { transform: rotate(0deg); } 45%, 65% { transform: rotate(180deg); } 95%, 100% { transform: rotate(360deg); } }
-    @keyframes cm-chr-halo {
-      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.52); }
-      70% { box-shadow: 0 0 0 6px rgba(52, 211, 153, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
-    }
-
-    .cm-bm {
-      appearance: none;
-      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-      min-width: 26px; height: 26px; padding: 0 7px; border-radius: 9999px;
-      border: 1px solid var(--cm-pill-bd);
-      background: var(--cm-pill-bg);
-      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
-      font: 700 11px/1 inherit; font-variant-numeric: tabular-nums;
-      transition: background .14s, border-color .14s, color .14s;
-    }
-    .cm-bm:hover { background: var(--cm-pill-hover); border-color: rgba(255,255,255,0.26); }
-    .cm-bm[aria-pressed="true"] {
-      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
-    }
-    .cm-bm.has-items svg { stroke: var(--cm-amber); }
-
-    .cm-ctx {
-      appearance: none;
-      display: inline-flex; align-items: center; gap: 6px;
-      height: 26px; padding: 0 9px; border-radius: 9999px;
-      border: 1px solid var(--cm-pill-bd);
-      background: var(--cm-ctx-bg);
-      color: var(--cm-muted); cursor: pointer; flex-shrink: 0;
-      font: 600 11px/1 inherit; font-variant-numeric: tabular-nums;
-      transition: background .15s, border-color .15s, box-shadow .15s, color .15s;
-    }
-    .cm-ctx:hover { border-color: rgba(255,255,255,0.28); color: var(--cm-fg); }
-    .cm-ctx[aria-pressed="true"] { border-color: var(--cm-emerald-bd); background: var(--cm-emerald-bg); }
-    .cm-ctx-track {
-      display: block; width: 24px; height: 5px; border-radius: 9999px;
-      background: rgba(148, 163, 184, 0.24); overflow: hidden; flex-shrink: 0;
-    }
-    .cm-ctx-fill {
-      display: block; height: 100%; border-radius: 9999px;
-      background: var(--cm-emerald); transition: width .25s ease, background-color .2s ease;
-    }
-    .cm-ctx.lvl-warn { border-color: rgba(251, 191, 36, 0.48); color: var(--cm-amber); }
-    .cm-ctx.lvl-warn .cm-ctx-fill { background: var(--cm-amber); }
-    .cm-ctx.lvl-crit {
-      border-color: rgba(248, 113, 113, 0.58); color: var(--cm-danger);
-      box-shadow: 0 0 0 2.5px rgba(248, 113, 113, 0.16);
-      animation: cm-pulse 2.2s ease-in-out infinite;
-    }
-    .cm-ctx.lvl-crit .cm-ctx-fill { background: var(--cm-danger); }
-    @keyframes cm-pulse {
-      0%, 100% { box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.14); }
-      50% { box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.28); }
-    }
-    @keyframes cm-load-fade {
-      0%, 100% { opacity: 0.55; }
-      50% { opacity: 0.92; }
-    }
-    @keyframes cm-load-slide {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(240%); }
-    }
-    .cm-chr.is-loading,
-    .cm-bm.is-loading,
-    .cm-ctx.is-loading {
-      color: var(--cm-muted) !important;
-      border-color: var(--cm-pill-bd) !important;
-      box-shadow: none !important;
-      animation: cm-load-fade 1.05s ease-in-out infinite !important;
-    }
-    .cm-ctx.is-loading .cm-ctx-fill {
-      width: 42% !important;
-      background: rgba(148, 163, 184, 0.65) !important;
-      animation: cm-load-slide 1.1s ease-in-out infinite;
-    }
-
-    .cm-info {
-      appearance: none;
-      position: relative;
-      display: inline-flex; align-items: center; justify-content: center;
-      width: 26px; height: 26px; padding: 0; border-radius: 9999px;
-      border: 1px solid var(--cm-pill-bd); background: var(--cm-pill-bg);
-      color: var(--cm-fg); cursor: pointer; flex-shrink: 0;
-      transition: background .14s, border-color .14s, color .14s;
-    }
-    .cm-info:hover { background: var(--cm-pill-hover); border-color: rgba(255,255,255,0.26); }
-    .cm-info[aria-pressed="true"] {
-      background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: var(--cm-emerald);
-    }
-    .cm-info.has-upd { border-color: rgba(251, 191, 36, 0.48); }
-    .cm-info.has-warn { border-color: rgba(251, 191, 36, 0.72); color: #fde68a; }
-    .cm-info.has-err { border-color: rgba(248, 113, 113, 0.72); color: #fca5a5; }
-    .cm-idot {
-      display: none;
-      position: absolute; top: 2.5px; right: 2.5px;
-      width: 6px; height: 6px; border-radius: 9999px;
-      background: var(--cm-amber);
-      box-shadow: 0 0 6px rgba(251, 191, 36, 0.9);
-      pointer-events: none;
-    }
-    .cm-info.has-upd .cm-idot { display: block; }
-    .cm-info.has-warn .cm-idot {
-      display: block;
-      background: var(--cm-amber);
-      box-shadow: 0 0 8px rgba(251, 191, 36, 0.95);
-      animation: cm-pulse 2.2s ease-in-out infinite;
-    }
-    .cm-info.has-err .cm-idot {
-      display: block;
-      background: #ef4444;
-      box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
-      animation: cm-pulse 1.5s ease-in-out infinite;
-    }
-
+    ${globalScope.crossmemDesktop.barCss}
     .cm-lang {
       display: inline-flex; align-items: center; gap: 1px;
       height: 26px; padding: 2px; border-radius: 9999px;
@@ -282,6 +120,7 @@
       box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
     }
     .cm-pop-card.open { display: block; animation: cm-pop-in .14s cubic-bezier(.16,1,.3,1); }
+    .cm-pop-card:has(.cm-panel.cm-sc-ready) { overflow: hidden; }
     @keyframes cm-pop-in {
       from { opacity: 0; transform: translateY(-5px) scale(0.985); }
       to { opacity: 1; transform: translateY(0) scale(1); }
@@ -380,88 +219,7 @@
       background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.36); color: #34d399;
     }
     .cm-sp-muted { font-size: 11.5px; color: #94a3b8; line-height: 1.4; }
-    .cm-bm-add { display: flex; gap: 6px; align-items: center; }
-    .cm-bm-inp {
-      flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 9px; border-radius: 8px;
-      border: 1px solid rgba(160, 174, 192, 0.22); background: rgba(255,255,255,0.04);
-      color: inherit; font: 500 12px/1 inherit; outline: none;
-    }
-    .cm-bm-inp:focus { border-color: rgba(52, 211, 153, 0.55); }
-    .cm-bm-btn {
-      appearance: none; height: 30px; padding: 0 11px; border-radius: 8px;
-      border: 1px solid rgba(52, 211, 153, 0.48); background: rgba(16, 185, 129, 0.18);
-      color: #6ee7b7; font: 600 11.5px/1 inherit; cursor: pointer; white-space: nowrap;
-    }
-    .cm-bm-btn:hover { background: rgba(16, 185, 129, 0.28); }
-    .cm-bm-list { display: flex; flex-direction: column; gap: 6px; }
-    .cm-bm-item {
-      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
-      padding: 8px 10px; border-radius: 9px;
-      border: 1px solid rgba(160, 174, 192, 0.16); background: rgba(255,255,255,0.025);
-      cursor: pointer; transition: border-color .13s, background .13s;
-    }
-    .cm-bm-item:hover { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.06); }
-    .cm-bm-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-    .cm-bm-note { font-size: 12px; font-weight: 600; color: inherit; }
-    .cm-bm-snip { font-size: 11.2px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-    .cm-bm-del {
-      appearance: none; border: 0; background: transparent; color: #94a3b8;
-      width: 22px; height: 22px; border-radius: 6px; cursor: pointer; flex-shrink: 0;
-      font-size: 14px; line-height: 1;
-    }
-    .cm-bm-del:hover { color: #f87171; background: rgba(248, 113, 113, 0.14); }
-    .cm-q-row {
-      display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; border-radius: 9px;
-      border: 1px solid rgba(160, 174, 192, 0.16); background: rgba(255,255,255,0.025);
-    }
-    .cm-q-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
-    .cm-q-cap { display: flex; flex-direction: column; gap: 2px; width: 100%; }
-    .cm-q-bar { width: 100%; height: 5px; border-radius: 999px; background: rgba(148,163,184,0.22); overflow: hidden; }
-    .cm-q-fill { height: 100%; border-radius: 999px; background: #34d399; transition: width .25s ease; }
-    .cm-q-fill.warn { background: #fbbf24; }
-    .cm-q-fill.crit { background: #f87171; }
-    .cm-q-time { width: 100%; height: 2px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; }
-    .cm-q-time-fill { height: 100%; border-radius: 999px; background: #818cf8; transition: width .25s ease; }
-    .cm-ibm-editor {
-      position: fixed;
-      pointer-events: auto !important;
-      z-index: 2147483635;
-      width: 276px;
-      padding: 8px;
-      border-radius: 10px;
-      border: 1px solid rgba(160, 174, 192, 0.24);
-      background: rgba(17, 19, 25, 0.97);
-      color: #e4e4e7;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
-      display: none;
-      flex-direction: column;
-      gap: 6px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    :host([data-theme="light"]) .cm-ibm-editor {
-      background: #ffffff;
-      color: #0f172a;
-      border-color: rgba(15, 23, 42, 0.16);
-      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
-    }
-    .cm-ibm-editor.open { display: flex; }
-    .cm-ibm-ed-inp {
-      width: 100%; height: 28px; padding: 0 8px; border-radius: 7px;
-      border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(255, 255, 255, 0.05);
-      color: inherit; font: 500 11.5px/1 inherit; outline: none; box-sizing: border-box;
-    }
-    .cm-ibm-ed-inp:focus { border-color: rgba(52, 211, 153, 0.6); }
-    .cm-ibm-ed-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .cm-ibm-ed-btn {
-      appearance: none; height: 24px; padding: 0 9px; border-radius: 6px;
-      border: 1px solid rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.16);
-      color: #34d399; font: 600 11px/1 inherit; cursor: pointer;
-    }
-    .cm-ibm-ed-del {
-      appearance: none; height: 24px; padding: 0 8px; border-radius: 6px;
-      border: 1px solid rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.1);
-      color: #f87171; font: 600 11px/1 inherit; cursor: pointer;
-    }
+    ${globalScope.crossmemDesktop.quotaCss}
     .cm-codex-star-toast {
       position: fixed;
       right: 18px;
@@ -487,81 +245,7 @@
       box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
     }
     .cm-codex-star-toast.open { display: flex; }
-    .cm-cst-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .cm-cst-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12.6px; font-weight: 700; }
-    .cm-cst-body { font-size: 11.5px; line-height: 1.42; color: #94a3b8; }
-    :host([data-theme="light"]) .cm-cst-body { color: #475569; }
-    .cm-cst-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    .cm-cst-x {
-      appearance: none; border: 0; background: transparent; color: #94a3b8;
-      width: 22px; height: 22px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1;
-    }
-    .cm-cst-x:hover { color: inherit; background: rgba(148, 163, 184, 0.14); }
-    .cm-cst-btn {
-      appearance: none; height: 27px; padding: 0 10px; border-radius: 7px;
-      border: 1px solid rgba(148, 163, 184, 0.28); background: rgba(255, 255, 255, 0.04);
-      color: inherit; font: 600 11.4px/1 inherit; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 5px;
-    }
-    .cm-cst-btn:hover { background: rgba(148, 163, 184, 0.14); }
-    .cm-cst-btn.star {
-      border-color: rgba(251, 191, 36, 0.45);
-      background: rgba(251, 191, 36, 0.14);
-      color: #fde68a;
-    }
-    :host([data-theme="light"]) .cm-cst-btn.star {
-      background: rgba(245, 158, 11, 0.14);
-      color: #b45309;
-    }
-    .cm-cst-btn.star:hover { background: rgba(251, 191, 36, 0.24); }
-    .cm-ctx-alert-toast {
-      position: fixed;
-      top: 44px;
-      right: 18px;
-      pointer-events: auto !important;
-      z-index: 2147483630;
-      width: min(334px, calc(100vw - 28px));
-      padding: 12px 13px;
-      border-radius: 13px;
-      border: 1px solid rgba(248, 113, 113, 0.45);
-      background: rgba(17, 19, 25, 0.96);
-      color: #e4e4e7;
-      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
-      display: none;
-      flex-direction: column;
-      gap: 8px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    :host([data-theme="light"]) .cm-ctx-alert-toast {
-      background: #ffffff;
-      color: #0f172a;
-      border-color: rgba(220, 38, 38, 0.35);
-      box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
-    }
-    .cm-ctx-alert-toast.open { display: flex; }
-    .cm-ctx-alert-dot {
-      display: inline-block;
-      width: 8px; height: 8px; border-radius: 9999px;
-      background: #f87171; flex-shrink: 0;
-    }
-    .cm-ctx-alert-bar {
-      width: 100%; height: 6px; border-radius: 9999px;
-      background: rgba(148, 163, 184, 0.22); overflow: hidden;
-    }
-    .cm-ctx-alert-fill {
-      height: 100%; border-radius: 9999px; background: #f87171;
-      transition: width .25s ease;
-    }
-    .cm-cst-btn.primary {
-      border-color: rgba(52, 211, 153, 0.48);
-      background: rgba(16, 185, 129, 0.18);
-      color: #6ee7b7;
-    }
-    :host([data-theme="light"]) .cm-cst-btn.primary {
-      background: rgba(16, 185, 129, 0.14);
-      color: #047857;
-    }
-    .cm-cst-btn.primary:hover { background: rgba(16, 185, 129, 0.28); }
+    ${globalScope.crossmemDesktop.alertCss}
   `;
 
   // 1-in-1 AntiGravity Features bottom-composer 5h/1w Quota HUD (mounts next to Codex's model selector!)
@@ -605,75 +289,18 @@
       border-color: var(--cm-hover-bd);
     }
     .cm-cq-btn.hidden { display: none; }
-    .cm-cq-dual {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 2px;
+    :host([data-fit]) {
+      flex: none !important;
+      position: static !important;
+      margin-inline-end: 6px !important;
+      min-width: max-content !important;
+      align-self: center;
+      white-space: nowrap;
     }
-    .cm-cq-line {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      height: 10px;
-      line-height: 1;
-    }
-    .cm-cq-tag {
-      min-width: 16px;
-      font-size: 8.6px;
-      font-weight: 700;
-      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-      letter-spacing: -0.02em;
-      color: var(--cm-muted);
-      text-align: end;
-      flex-shrink: 0;
-    }
-    .cm-cq-cap {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 1px;
-      width: 26px;
-      height: 7px;
-      flex-shrink: 0;
-    }
-    .cm-cq-rem {
-      width: 100%;
-      height: 4px;
-      border-radius: 9999px;
-      background: rgba(128, 128, 128, 0.24);
-      overflow: hidden;
-    }
-    .cm-cq-rem-fill {
-      display: block;
-      height: 100%;
-      border-radius: 9999px;
-      transition: width .22s ease, background-color .22s ease;
-    }
-    .cm-cq-time {
-      width: 100%;
-      height: 2px;
-      border-radius: 9999px;
-      background: rgba(128, 128, 128, 0.16);
-      overflow: hidden;
-    }
-    .cm-cq-time-fill {
-      display: block;
-      height: 100%;
-      border-radius: 9999px;
-      background: #818cf8;
-      transition: width .22s ease;
-    }
-    .cm-cq-pct {
-      min-width: 24px;
-      font-size: 9px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      line-height: 1;
-      text-align: end;
-      color: var(--cm-fg);
-      flex-shrink: 0;
-    }
+    :host([data-fit="compact"]) .cm-cq-cap { display: none; }
+    :host([data-fit="compact"]) .cm-cq-btn { padding-inline: 4px; }
+    :host([data-fit="hidden"]) { display: none !important; }
+    ${globalScope.crossmemDesktop.quotaCss}
   `;
 
   // Floating per-message inline Bookmark stage (1-in-1 AntiGravity Features: zero mutation of Codex React DOM!)
@@ -713,188 +340,17 @@
       color: #334155;
       box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
     }
-    .cm-ibm-flag:hover {
-      opacity: 1;
-      border-color: rgba(251, 191, 36, 0.65);
-      color: #fde68a;
-      transform: translateY(-1px);
-    }
-    :host([data-theme="light"]) .cm-ibm-flag:hover { color: #b45309; }
-    .cm-ibm-flag.saved {
-      opacity: 1;
-      border-color: rgba(251, 191, 36, 0.56);
-      background: rgba(251, 191, 36, 0.14);
-      color: #fbbf24;
-    }
-    :host([data-theme="light"]) .cm-ibm-flag.saved {
-      background: rgba(251, 191, 36, 0.18);
-      color: #b45309;
-    }
-    .cm-ibm-flag.saved svg { fill: rgba(251, 191, 36, 0.28); stroke: currentColor; }
-    .cm-ibm-note-txt {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 120px;
-    }
-    .cm-ibm-editor {
-      position: fixed;
-      pointer-events: auto !important;
-      z-index: 2147483610;
-      width: 268px;
-      padding: 8px;
-      border-radius: 10px;
-      border: 1px solid rgba(160, 174, 192, 0.24);
-      background: rgba(17, 19, 25, 0.97);
-      color: #e4e4e7;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
-      display: none;
-      flex-direction: column;
-      gap: 6px;
-    }
-    :host([data-theme="light"]) .cm-ibm-editor {
-      background: #ffffff;
-      color: #0f172a;
-      border-color: rgba(15, 23, 42, 0.16);
-      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
-    }
-    .cm-ibm-editor.open { display: flex; }
-    .cm-ibm-ed-inp {
-      width: 100%;
-      height: 28px;
-      padding: 0 8px;
-      border-radius: 7px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(255, 255, 255, 0.05);
-      color: inherit;
-      font: 500 11.5px/1 inherit;
-      outline: none;
-    }
-    .cm-ibm-ed-inp:focus { border-color: rgba(52, 211, 153, 0.6); }
-    .cm-ibm-ed-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .cm-ibm-ed-btn {
-      appearance: none;
-      height: 24px;
-      padding: 0 9px;
-      border-radius: 6px;
-      border: 1px solid rgba(52, 211, 153, 0.45);
-      background: rgba(16, 185, 129, 0.16);
-      color: #34d399;
-      font: 600 11px/1 inherit;
-      cursor: pointer;
-    }
-    .cm-ibm-ed-del {
-      appearance: none;
-      height: 24px;
-      padding: 0 8px;
-      border-radius: 6px;
-      border: 1px solid rgba(248, 113, 113, 0.35);
-      background: rgba(248, 113, 113, 0.1);
-      color: #f87171;
-      font: 600 11px/1 inherit;
-      cursor: pointer;
-    }
+    .cm-ibm-flag:hover, .cm-ibm-flag.saved { opacity: 1; }
+    .cm-ibm-flag:hover svg { stroke: var(--cm-bm-gold,#facc15); }
+    .cm-ibm-flag.saved svg { fill: var(--cm-bm-gold,#facc15); stroke: var(--cm-bm-gold,#facc15); }
+    .cm-ibm-flag[aria-busy="true"] { cursor: progress; }
+    .cm-ibm-flag:focus-visible { outline: 2px solid var(--cm-bm-gold,#facc15); outline-offset: 2px; }
+    .cm-ibm-note-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
   `;
 
-  function createSvg(kind) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('width', kind === 'dossier' ? '14' : '13');
-    svg.setAttribute('height', kind === 'dossier' ? '14' : '13');
-    svg.style.flexShrink = '0';
-    if (kind === 'search') {
-      const c = document.createElementNS(ns, 'circle');
-      c.setAttribute('cx', '11'); c.setAttribute('cy', '11'); c.setAttribute('r', '7');
-      const l = document.createElementNS(ns, 'line');
-      l.setAttribute('x1', '21'); l.setAttribute('y1', '21'); l.setAttribute('x2', '16.65'); l.setAttribute('y2', '16.65');
-      svg.append(c, l);
-    } else if (kind === 'dossier') {
-      svg.setAttribute('class', 'cm-dossier');
-      const p1 = document.createElementNS(ns, 'path');
-      p1.setAttribute('d', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9');
-      const p2 = document.createElementNS(ns, 'path');
-      p2.setAttribute('d', 'M8 10h4');
-      const p3 = document.createElementNS(ns, 'path');
-      p3.setAttribute('d', 'M8 14h3');
-      const nib = document.createElementNS(ns, 'path');
-      nib.setAttribute('class', 'cm-nib');
-      nib.setAttribute('d', 'M18.5 2.5a2.1 2.1 0 0 1 3 3L14 13l-4 1 1-4 7.5-7.5z');
-      svg.append(p1, p2, p3, nib);
-    } else if (kind === 'bookmark') {
-      const p = document.createElementNS(ns, 'path');
-      p.setAttribute('d', 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z');
-      svg.append(p);
-    } else if (kind === 'sliders') {
-      svg.setAttribute('width', '13.5');
-      svg.setAttribute('height', '13.5');
-      const segs = [
-        ['4', '8.5', '7.1', '8.5'],
-        ['11.9', '8.5', '20', '8.5'],
-        ['4', '15.5', '12.1', '15.5'],
-        ['16.9', '15.5', '20', '15.5'],
-      ];
-      for (const [x1, y1, x2, y2] of segs) {
-        const l = document.createElementNS(ns, 'line');
-        l.setAttribute('x1', x1); l.setAttribute('y1', y1);
-        l.setAttribute('x2', x2); l.setAttribute('y2', y2);
-        svg.append(l);
-      }
-      const c1 = document.createElementNS(ns, 'circle');
-      c1.setAttribute('cx', '9.5'); c1.setAttribute('cy', '8.5'); c1.setAttribute('r', '2.4');
-      const c2 = document.createElementNS(ns, 'circle');
-      c2.setAttribute('cx', '14.5'); c2.setAttribute('cy', '15.5'); c2.setAttribute('r', '2.4');
-      svg.append(c1, c2);
-    } else if (kind === 'hourglass') {
-      svg.setAttribute('width', '9.5');
-      svg.setAttribute('height', '9.5');
-      svg.setAttribute('stroke-width', '2.4');
-      const p1 = document.createElementNS(ns, 'path');
-      p1.setAttribute('d', 'M5 22h14M5 2h14');
-      const p2 = document.createElementNS(ns, 'path');
-      p2.setAttribute('d', 'M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22');
-      const p3 = document.createElementNS(ns, 'path');
-      p3.setAttribute('d', 'M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2');
-      svg.append(p1, p2, p3);
-    }
-    return svg;
-  }
+  const desktop = globalScope.crossmemDesktop;
+  const { createSvg } = desktop;
 
-  function quotaRemainColor(pct) {
-    const p = Number(pct ?? 100);
-    if (p <= 15) return '#f87171';
-    if (p <= 35) return '#fbbf24';
-    return '#34d399';
-  }
-
-  /**
-   * Computes exact remaining time % for a 5h (300m) or 1w (10080m) quota window
-   * directly from `resetsAtMs` & `windowMinutes` (always accurate even if daemon cached older shape!).
-   */
-  function computeWindowTimePct(w) {
-    const nowMs = Date.now();
-    const resetsAtMs = Number(w?.resetsAtMs || 0);
-    const windowMs = Number(w?.windowMinutes || 0) * 60_000;
-    if (resetsAtMs > 0 && windowMs > 0) {
-      if (resetsAtMs <= nowMs) return 0;
-      return Math.max(2, Math.min(100, Math.round(((resetsAtMs - nowMs) / windowMs) * 100)));
-    }
-    if (Number.isFinite(Number(w?.timeRemainingPercent))) {
-      return Math.max(0, Math.min(100, Number(w.timeRemainingPercent)));
-    }
-    return 100;
-  }
-
-  /**
-   * Locates Codex Desktop's bottom composer toolbar right next to the model selector
-   * (`button[data-composer-navigation-target="reasoning"]`) so the 5h/1w Quota HUD sits
-   * in the exact same spot as in AntiGravity Features — never cluttering the top header!
-   */
   /**
    * Locates OpenCode Desktop's bottom composer toolbar right beside the model picker
    * (`+  Build v  Big Pickle v   [CrossMem Limits]   [↑]`) on BOTH open chats and the welcome screen.
@@ -950,33 +406,50 @@
     return null;
   }
 
-  function findCodexComposerQuotaTarget() {
-    const vh = window.innerHeight || 800;
-    let modelBtn = [...document.querySelectorAll('button[data-composer-navigation-target="reasoning"]')].find(isVisibleElement) || null;
-    if (!modelBtn) {
-      const btns = [...document.querySelectorAll('button')];
-      modelBtn = btns.find((b) => {
-        if (!isVisibleElement(b)) return false;
-        const r = b.getBoundingClientRect();
-        return r.width > 40 && r.height > 18 && r.top > vh * 0.52 && /GPT-|o3|o4|Astra|Spark|Codex/i.test(b.textContent || '');
-      }) || null;
-    }
-    if (!modelBtn) return null;
+  const CODEX_MODEL = 'button:is([data-composer-navigation-target="reasoning"],[data-composer-navigation-target="model"])';
+  const CODEX_FOOTER = '[data-composer-footer-responsive]';
+  const CODEX_FORM = 'form,[data-composer-root],[data-testid="composer"]';
+  const NON_COMPOSER = 'aside,nav,header,[role="navigation"],[role="dialog"],[role="menu"],' +
+    '[data-app-shell-sidebar],[data-app-action-sidebar-thread-id],[data-testid="sidebar"],[data-transcript-key]';
 
-    // Walk up past the model button's internal wrapper spans (`display:contents` or single-child flex wrappers)
-    // until we reach the horizontal composer footer row that contains sibling controls (+ / Approve / Model / Mic / Send).
-    let child = modelBtn;
-    let parent = child.parentElement;
-    for (let depth = 0; depth < 14 && parent && parent !== document.body; depth++) {
-      const cs = getComputedStyle(parent);
-      const isContents = cs.display === 'contents';
-      const isSingleChild = parent.children.length <= 1;
-      const isModelInnerSpan = parent.tagName === 'SPAN' && parent.children.length <= 2;
-      if (!isContents && !isSingleChild && !isModelInnerSpan && cs.display.includes('flex') && cs.flexDirection !== 'column') {
-        return { parent, before: child };
+  // Dictation can replace only the editor, only the controls, or the entire
+  // composer. Never infer an anchor from model names in conversation titles.
+  function findCodexComposerQuotaTarget(pane) {
+    const visible = el => {
+      if (el.closest(CODEX_INACTIVE + ',' + NON_COMPOSER) || el.closest(CODEX_SIDE_PANE) !== pane) return false;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) return false;
+      return el.checkVisibility ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : isVisibleElement(el);
+    };
+    for (const model of document.querySelectorAll(CODEX_MODEL)) {
+      if (!visible(model)) continue;
+      const footer = model.closest(CODEX_FOOTER);
+      const form = model.closest(CODEX_FORM);
+      if (!footer && !form) continue;
+      let row = null;
+      for (let child = model; child.parentElement; child = child.parentElement) {
+        const root = child.parentElement;
+        if (root.matches('body,main,[role="main"],[role="tabpanel"],[data-app-shell-main-pane]')) break;
+        if (!row && (!footer || footer.contains(root))) {
+          const css = getComputedStyle(root);
+          // The model name, icon and reasoning control may be separate
+          // children of a fixed-width flex wrapper. Keep them together.
+          if (css.display.includes('flex') && css.flexDirection === 'row' &&
+              !root.matches('button,[role="button"]') && !child.matches('[data-crossmem-composer-quota]') &&
+              [...root.querySelectorAll('button,[role="button"]')].some(el =>
+                !child.contains(el) && !el.matches(CODEX_MODEL) && visible(el))) {
+            row = { parent: root, before: child, model, footer: footer || root };
+          }
+        }
+        // Some versions render the footer just outside the editor's form.
+        // Stop at the closest composer boundary, even if it is empty.
+        if (row && (root === form || (footer && root.contains(footer)))) {
+          const editor = [...root.querySelectorAll(CODEX_INPUT)].find(el => visible(el) && el.getAttribute('aria-disabled') !== 'true' &&
+            (el.isContentEditable || el.matches('textarea:enabled')) && (!form || el.closest(CODEX_FORM) === form));
+          if (editor) return { ...row, editor };
+        }
+        if (root === form) break;
       }
-      child = parent;
-      parent = parent.parentElement;
     }
     return null;
   }
@@ -988,122 +461,254 @@
       .trim();
   }
 
-  /**
-   * Inserts text cleanly into Codex Desktop's ProseMirror composer (`Работайте с Codex`),
-   * focusing the editor and triggering native input events so Enter/Send works immediately.
-   */
-  function insertTextIntoCodexComposer(text) {
-    const str = String(text || '');
-    if (!str) return false;
-    const ed = [...document.querySelectorAll('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea')].find(isVisibleElement)
-      || document.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea');
-    if (!ed) return false;
-    try {
-      ed.focus();
-      if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        if (setter) setter.call(ed, str);
-        else ed.value = str;
-        ed.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
-      }
-      // ProseMirror / contenteditable: select existing text & run native insertText command
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(ed);
-      sel.removeAllRanges();
-      sel.addRange(range);
-      let ok = false;
-      try { ok = document.execCommand('insertText', false, str); } catch {}
-      if (!ok || !(ed.textContent || '').trim()) {
-        ed.textContent = str;
-        ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: str }));
-      }
-      ed.focus();
-      return true;
-    } catch {
-      return false;
-    }
+  function compactVisible(el) {
+    return isVisibleElement(el) && !el.closest(CODEX_INACTIVE)
+      && (!el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
   }
 
-  /**
-   * Triggers Codex Desktop's genuine native `/compact` slash command (`thread/compact/start`).
-   * Codex registers `id: "compact"` with `requiresEmptyComposer: true` and accepts ZERO extra text:
-   * pasting `/compact \n<instructions>` sends it as a normal chat prompt instead of compacting!
-   * Therefore we clear the composer, type strictly `/compact`, wait for the native slash listbox,
-   * and click the Compact option so Codex actually compacts the thread context.
-   */
-  async function triggerNativeCodexCompact() {
-    const ed = [...document.querySelectorAll('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea')].find(isVisibleElement)
-      || document.querySelector('div.ProseMirror[role="textbox"], [contenteditable="true"][role="textbox"], textarea');
-    if (!ed) return { inserted: false, triggered: false };
+  function compactEditor(pane) {
+    const candidates = [...(pane || document).querySelectorAll(CODEX_INPUT)].filter(ed => {
+      if (ed.closest(CODEX_SIDE_PANE) !== pane || ed.closest(NON_COMPOSER) || !compactVisible(ed)) return false;
+      const r = ed.getBoundingClientRect();
+      return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    });
+    return candidates.find(ed => ed === document.activeElement) || (candidates.length === 1 ? candidates[0] : null);
+  }
+
+  // React can share a child between two renders without rewriting its
+  // return pointer. Flipping only the leaf to .alternate in that case reads
+  // stale response state in both directions. Validate each reused child
+  // by walking down from the committed root.
+  function committedComposerPath(fiber) {
+    const path = [];
+    const seen = new Set();
+    for (let node = fiber; node; node = node.return) {
+      if (seen.has(node)) return [];
+      seen.add(node);
+      path.push(node);
+    }
+    const top = path.at(-1);
+    const committed = top.stateNode?.current;
+    if (!committed) return path;
+    if (committed !== top && committed !== top.alternate) return [];
+    path[path.length - 1] = committed;
+    for (let i = path.length - 2; i >= 0; i--) {
+      const node = path[i];
+      let child = path[i + 1].child;
+      while (child && child !== node && child !== node.alternate) child = child.sibling;
+      if (!child) return []; // Detached editor, e.g. while switching threads.
+      path[i] = child;
+    }
+    return path;
+  }
+
+  function composerReactPath(root, pane) {
+    // The editor can be mounted in a separate React root. Join only
+    // committed paths for its own DOM ancestors, stopping at the pane.
+    const path = [], seen = new Set();
+    for (let el = root; el && el !== document.body; el = el.parentElement) {
+      const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+      if (key && el[key] && !seen.has(el[key])) {
+        const branch = committedComposerPath(el[key]);
+        if (!branch.length) return [];
+        for (const node of branch) {
+          if (seen.has(node)) break;
+          seen.add(node);
+          if (node.alternate) seen.add(node.alternate);
+          path.push(node);
+        }
+      }
+      if (el === pane) break;
+    }
+    return path;
+  }
+
+  // The native /compact option can remain enabled until it is clicked.
+  // Read the same response flag from the *committed* composer for this thread.
+  // Treat a changed or inaccessible host implementation as unknown.
+  function nativeResponseInProgress(editor, pane, threadId) {
+    if (!threadId) return null;
     try {
-      ed.focus();
-      // 1. Clear composer completely (required because `requiresEmptyComposer: true`)
-      if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        if (setter) setter.call(ed, '');
-        else ed.value = '';
-        ed.dispatchEvent(new Event('input', { bubbles: true }));
-      } else {
-        const sel = window.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(ed);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        try { document.execCommand('delete', false); } catch {}
+      const roots = editor ? [editor] : (pane || document).querySelectorAll('[data-codex-composer-root]');
+      for (const root of roots) {
+        if (!editor && (root.closest(CODEX_SIDE_PANE) !== pane || !compactVisible(root))) continue;
+        let fallback = null;
+        for (const node of composerReactPath(root, pane)) {
+          const props = node.memoizedProps;
+          const status = props?.input?.status || props;
+          if (typeof status?.isResponseInProgress !== 'boolean' || !status.conversationId) continue;
+          if (codexRealId(status.conversationId) !== threadId) {
+            fallback = null;
+            break;
+          }
+          if (status !== props) return status.isResponseInProgress;
+          // A nested action can retain the preceding render's props. Prefer
+          // the editor input's own status and keep direct props for older hosts.
+          fallback ??= status.isResponseInProgress;
+        }
+        if (fallback !== null) return fallback;
       }
-      await new Promise((r) => setTimeout(r, 35));
+    } catch {}
+    return null;
+  }
 
-      // 2. Insert strictly `/compact` (zero trailing newline or prompt text!)
-      let inserted = false;
-      if (ed.tagName === 'TEXTAREA' || ed.tagName === 'INPUT') {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        if (setter) setter.call(ed, '/compact');
-        else ed.value = '/compact';
-        ed.dispatchEvent(new Event('input', { bubbles: true }));
-        inserted = true;
-      } else {
-        ed.focus();
-        try { inserted = document.execCommand('insertText', false, '/compact'); } catch {}
-        if (!inserted || (ed.textContent || '').trim() !== '/compact') {
-          ed.textContent = '/compact';
-          ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '/compact' }));
-          inserted = true;
+  function compactComposerBusy(ed, threadId, pane = ed?.closest(CODEX_SIDE_PANE) || null,
+      response = nativeResponseInProgress(ed, pane, threadId)) {
+    if (response === true) return true;
+    if (!ed) return false;
+    const form = ed.closest(CODEX_FORM);
+    const composer = ed.closest('[data-codex-composer-root]');
+    const area = composer || form || ed.parentElement;
+    const active = '[data-state="streaming"],[data-state="generating"],[data-is-streaming="true"]';
+    if (ed.matches(active) || area?.matches(active)) return true;
+    // aria-busy also covers unrelated attachment, model and UI work.
+    if (response !== false && (ed.matches('[aria-busy="true"]') || area?.matches('[aria-busy="true"]'))) return true;
+    // A footer can be adjacent to the editor. Don't treat a control in the
+    // transcript, a different form or the other pane as this chat's stop button.
+    const owner = pane || ed.closest('[data-app-shell-main-pane],main,[role="main"]') || area;
+    const roots = composer ? [composer] : new Set([area, ...owner.querySelectorAll(CODEX_FOOTER)]);
+    for (const root of roots) {
+      for (const el of root.querySelectorAll('button,[role="button"],[role="progressbar"],[data-testid="composer-progress"],[data-response-starting][role="status"]')) {
+        if (el.closest(CODEX_SIDE_PANE) !== pane || el.closest(NON_COMPOSER + ',[role="listbox"]')
+          || (el.closest(CODEX_FORM) && el.closest(CODEX_FORM) !== form) || !compactVisible(el)) continue;
+        const portal = el.closest('[data-above-composer-conversation-id]');
+        const portalId = codexRealId(portal?.getAttribute('data-above-composer-conversation-id'));
+        if (portalId && portalId !== threadId) continue;
+        // Codex also marks historical activity, including a finished web
+        // search, with data-response-starting. It is not a thread-wide flag.
+        if (el.matches('[data-response-starting][role="status"]')) {
+          const history = el.closest('.thread-scroll-container,[data-thread-find-target="conversation"]');
+          if (el.getAttribute('data-response-starting') !== 'false' &&
+              (!history || history.contains(ed)) &&
+              (portal || composer || form || el.closest(CODEX_FOOTER))) return true;
+          continue;
+        }
+        const labels = [el.getAttribute('aria-label'), el.title, el.textContent].filter(Boolean);
+        if (labels.some(t => /запис|диктов|микрофон|record|dictat|microphone|voice/i.test(t))) continue;
+        if (el.matches('[data-testid="stop-button"],[data-testid="stop-generating-button"],[data-composer-navigation-target="stop"],[data-testid="composer-progress"]')
+          || labels.some(t => /^(?:stop(?: (?:turn|streaming|response|answer|generation|generating|working|task))?|остановить(?: (?:ответ|ход|работу|генерацию|выполнение|задачу))?)(?:\s*\(?esc(?:ape)?\)?)?$/i.test(t.trim()))) return true;
+        if (el.matches('[role="progressbar"]') && labels.some(t => /generating|streaming|генераци|формирование ответа/i.test(t))) return true;
+      }
+    }
+    return false;
+  }
+
+  // Codex 26.1209 renders its predicted follow-up inside the empty editor as a
+  // ProseMirror decoration. Accepted suggestions become ordinary editable text.
+  function compactComposerContent(ed) {
+    const composer = ed.closest('[data-codex-composer-root]');
+    const attachments = '[data-composer-attachments][data-visible-attachments],button[data-composer-attachment-pill],[data-appshot-capture-request-id]';
+    const result = { text: '', protectedContent: false };
+    if (composer) {
+      result.protectedContent = [...composer.querySelectorAll(attachments)].some(el =>
+        !ed.contains(el) && el.closest('[data-codex-composer-root]') === composer &&
+        !el.closest('[hidden],[inert],[role="alert"]'));
+    }
+    if (typeof ed.value === 'string') {
+      result.text = ed.value;
+      return result;
+    }
+    const widget = 'span[data-cumberbatch].ProseMirror-widget[inert][aria-hidden="true"][contenteditable="false"]';
+    const nodes = document.createTreeWalker(ed, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node => {
+      if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+      if (node.matches(widget) && node.querySelector('.cumberbatch-content')) return NodeFilter.FILTER_REJECT;
+      // ProseMirror adds a source-less IMG *beside* the widget for Chromium's
+      // caret. Skip only the editor's own spacer, never an image with a payload.
+      if (node.matches('img.ProseMirror-separator[alt=""]:not([src],[srcset],[data-attachment-id],[data-appshot-capture-request-id])')
+          && (node.nextSibling?.matches?.('br.ProseMirror-trailingBreak') || node.hasAttribute('mark-placeholder'))) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      if (node.matches('img,[contenteditable="false"],[data-attachment-id]')) result.protectedContent = true;
+      return NodeFilter.FILTER_SKIP;
+    });
+    for (let node; (node = nodes.nextNode());) {
+      result.text += node.data;
+    }
+    return result;
+  }
+
+  function compactInputIssueFor(ed) {
+    const content = compactComposerContent(ed);
+    return content.protectedContent ? 'attachment' : content.text ? 'draft' : '';
+  }
+
+  // Codex Desktop 26.1209 registers its own asynchronous slash action beside
+  // the composer. The action awaits compactThread(threadId). Calling it keeps
+  // the editor, clipboard and chat message queue untouched, in every locale.
+  // Resolve only within the committed editor's command group. If the host
+  // changes shape, leave the checkpoint available and ask for a manual action.
+  function nativeCompactAction(ed, threadId, probe = {}) {
+    const pane = ed.closest(CODEX_SIDE_PANE);
+    const surface = composerReactPath(ed, pane).find(node => node.memoizedProps?.commands?.modes);
+    const props = surface?.memoizedProps;
+    probe.state = surface ? 'different-thread' : 'no-surface';
+    if (codexRealId(props?.conversationId) !== threadId) return null;
+    probe.state = 'disabled';
+    if (!props?.interactionsEnabled ||
+        !props.commands.modes.standardThreadActionsAvailable || props.isDictationActive) return null;
+    const matches = new Set();
+    probe.state = 'no-group';
+    for (let group = surface.child; group; group = group.sibling) {
+      if (!group.memoizedProps?.standardThreadActionsAvailable) continue;
+      if (probe.state === 'no-group') probe.state = 'no-action';
+      for (let node = group.child; node; node = node.sibling) {
+        const state = node.memoizedProps;
+        if (state?.conversationId !== props.conversationId) continue;
+        // React Compiler stores the original registration object, including
+        // the captured conversation and response state, in the memo cache.
+        // Never rely on minified names, localized titles or fixed slot numbers.
+        const rows = node.updateQueue?.memoCache?.data;
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          if (!Array.isArray(row)) continue;
+          for (const item of row) {
+            if (item?.id !== 'compact') continue;
+            // The host also memoizes a dependency-free copy of this
+            // registration. It must not hide the verified original.
+            if (probe.state === 'no-action') probe.state = 'unverified';
+            if (item.requiresEmptyComposer !== true ||
+                typeof item.onSelect !== 'function' || !Array.isArray(item.dependencies)) continue;
+            const [, conversationId, , busy] = item.dependencies;
+            if (conversationId !== state.conversationId) continue;
+            if (state.isResponseInProgress === true && busy === true) probe.state = 'registered-busy';
+            if (item.enabled === true && state.isResponseInProgress === false && busy === false) matches.add(item.onSelect);
+          }
         }
       }
+    }
+    if (matches.size) probe.state = matches.size === 1 ? 'registered' : 'ambiguous';
+    return matches.size === 1 ? matches.values().next().value : null;
+  }
 
-      // 3. Poll briefly for Codex's native slash-command listbox (`[role="listbox"] [role="option"]`) and click Compact!
-      const findCompactOption = () => {
-        const listboxes = [...document.querySelectorAll('[role="listbox"]')].filter(isVisibleElement);
-        for (const lb of listboxes) {
-          const opts = [...lb.querySelectorAll('[role="option"], button')].filter(isVisibleElement);
-          const match = opts.find((o) => {
-            const t = (o.textContent || '').toLowerCase();
-            return /\bcompact\b|компакт|сжать|сжатие|контекст.*%|context.*%/i.test(t);
-          });
-          if (match) return match;
-          // When composer holds strictly `/compact`, Codex filters the slash listbox down to just the Compact command
-          if (opts.length === 1) return opts[0];
-        }
-        return null;
-      };
-
-      for (let attempt = 0; attempt < 6; attempt++) {
-        await new Promise((r) => setTimeout(r, 70));
-        const opt = findCompactOption();
-        if (opt) {
-          try {
-            opt.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
-            opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-            opt.click();
-            return { inserted: true, triggered: true };
-          } catch {}
-        }
-      }
-      return { inserted, triggered: false };
+  const pendingNativeCompacts = new Set();
+  async function triggerNativeCodexCompact(ed, threadId, isCurrent) {
+    const unconfirmed = { triggered: false, unconfirmed: true, rejected: true };
+    if (!ed || !isCurrent() || ed.matches(':disabled,[readonly],[aria-disabled="true"],[contenteditable="false"]')) return unconfirmed;
+    if (pendingNativeCompacts.has(threadId) || compactComposerBusy(ed, threadId)) return { triggered: false, busy: true };
+    const inputIssue = compactInputIssueFor(ed);
+    if (inputIssue) return { triggered: false, inputIssue };
+    if (nativeResponseInProgress(ed, ed.closest(CODEX_SIDE_PANE), threadId) !== false) return unconfirmed;
+    const select = nativeCompactAction(ed, threadId);
+    if (!select || !isCurrent()) return unconfirmed;
+    pendingNativeCompacts.add(threadId);
+    let timer;
+    try {
+      const request = select();
+      if (typeof request?.then !== 'function') return unconfirmed;
+      // A timeout is not acceptance. Keep the duplicate guard until the
+      // original request settles, even if the user reopens the popup.
+      const sent = Promise.resolve(request).then(
+        () => ({ triggered: true }),
+        () => ({ triggered: false, rejected: true }),
+      ).finally(() => pendingNativeCompacts.delete(threadId));
+      return await Promise.race([sent, new Promise(resolve => {
+        timer = setTimeout(() => resolve(unconfirmed), 15000);
+      })]);
     } catch {
-      return { inserted: false, triggered: false };
+      return { triggered: false, rejected: true };
+    } finally {
+      clearTimeout(timer);
+      if (!timer) pendingNativeCompacts.delete(threadId);
     }
   }
 
@@ -1126,7 +731,7 @@
     return document.querySelector('[data-scrollable]') || document.querySelector('main') || null;
   }
 
-  function collectCodexChatMessages() {
+  function collectCodexChatMessages(sidePane = null) {
     // 1. OpenCode Desktop default timeline DOM (`[data-slot="user-message-body"]` + `[data-slot="session-turn-assistant-content"]`)
     const ocDefaultNodes = [...document.querySelectorAll('[data-slot="user-message-body"], [data-slot="session-turn-assistant-content"]')];
     if (ocDefaultNodes.length) {
@@ -1143,7 +748,7 @@
         if (text.length < 2) continue;
         const slotName = String(el.getAttribute('data-slot') || '');
         const role = slotName === 'user-message-body' ? 'user' : 'assistant';
-        items.push({ el, turnIndex: idx++, role, anchorText: text.slice(0, 260) });
+        items.push({ el, rect: r, turnIndex: idx++, role, anchorText: text.slice(0, 260) });
       }
       return { scroller: ocScroller, items };
     }
@@ -1165,12 +770,12 @@
         const msgId = String(el.getAttribute('data-message-id') || '');
         const isUser = rowKind === 'UserMessage';
         if (isUser) {
-          items.push({ el, role: 'user', anchorText: text.slice(0, 260), msgId });
+          items.push({ el, rect: r, role: 'user', anchorText: text.slice(0, 260), msgId });
         } else {
           // Keep the richest/last assistant text row per OpenCode message ID (skip duplicate thinking/tool sub-rows)
           const prev = msgId ? byAssistantMsgId.get(msgId) : null;
           if (!prev || text.length >= prev.anchorText.length) {
-            const rec = { el, role: 'assistant', anchorText: text.slice(0, 260), msgId };
+            const rec = { el, rect: r, role: 'assistant', anchorText: text.slice(0, 260), msgId };
             if (msgId) byAssistantMsgId.set(msgId, rec);
             if (!prev) items.push(rec);
             else Object.assign(prev, rec);
@@ -1179,16 +784,18 @@
       }
       return {
         scroller: ocScroller,
-        items: items.map((it, idx) => ({ el: it.el, turnIndex: idx, role: it.role, anchorText: it.anchorText })),
+        items: items.map((it, idx) => ({ ...it, turnIndex: idx })),
       };
     }
 
-    const scroller = [...document.querySelectorAll('.thread-scroll-container')].find(isVisibleElement)
-      || [...document.querySelectorAll('main')].find((m) => isVisibleElement(m) && m.getBoundingClientRect().width > 200)
-      || document.querySelector('.thread-scroll-container');
-    const root = scroller || document;
+    const scope = sidePane || document;
+    const inPane = (el) => el.closest(CODEX_SIDE_PANE) === sidePane && !el.closest(CODEX_INACTIVE);
+    const scroller = [...scope.querySelectorAll('.thread-scroll-container')].find((el) => inPane(el) && isVisibleElement(el))
+      || [...scope.querySelectorAll('main')].find((m) => inPane(m) && isVisibleElement(m) && m.getBoundingClientRect().width > 200)
+      || sidePane;
+    const root = scroller || scope;
     const primarySel = '[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]';
-    let nodes = [...root.querySelectorAll(primarySel)];
+    let nodes = [...root.querySelectorAll(primarySel)].filter(inPane);
     if (!nodes.length) {
       const fallbackSels = [
         '[data-final-response="true"]',
@@ -1196,7 +803,7 @@
         'article',
       ];
       for (const sel of fallbackSels) {
-        nodes = [...root.querySelectorAll(sel)];
+        nodes = [...root.querySelectorAll(sel)].filter(inPane);
         if (nodes.length) break;
       }
     }
@@ -1211,45 +818,46 @@
       const roleAttr = String(el.getAttribute('data-message-author-role') || '').toLowerCase();
       const role = tKey.startsWith('user-item') || roleAttr === 'user' ? 'user' : 'assistant';
       const anchorText = text.slice(0, 260);
-      items.push({ el, turnIndex: idx++, role, anchorText });
+      items.push({ el, rect: r, turnIndex: idx++, role, anchorText });
     }
     return { scroller, items };
   }
 
-  function findVisibleCodexMessages() {
-    return collectCodexChatMessages().items.map((x) => x.el);
-  }
-
-  function captureActiveViewportMessage() {
-    const { items } = collectCodexChatMessages();
-    if (!items.length) return null;
-    const midY = (window.innerHeight || 800) * 0.45;
-    let best = items[items.length - 1];
+  function captureActiveViewportMessage(sidePane) {
+    const { items, scroller } = collectCodexChatMessages(sidePane);
+    if (!items.length || !scroller) return null;
+    const vp = scroller.getBoundingClientRect();
+    const top = Math.max(0, vp.top);
+    const bottom = Math.min(window.innerHeight, vp.bottom);
+    const midY = (top + bottom) / 2;
+    let best = null;
     let bestDist = Infinity;
     for (const it of items) {
-      const r = it.el.getBoundingClientRect();
-      if (r.bottom < 40 || r.top > (window.innerHeight || 800)) continue;
+      const r = it.rect;
+      if (r.bottom <= top || r.top >= bottom) continue;
       const d = Math.abs((r.top + r.bottom) / 2 - midY);
       if (d < bestDist) { bestDist = d; best = it; }
     }
-    return {
+    return best && {
       turnIndex: best.turnIndex,
       role: best.role,
       anchorText: best.anchorText,
     };
   }
 
-  function scrollToCodexBookmark(item) {
-    const { items } = collectCodexChatMessages();
-    if (!items.length) return false;
-    const needle = cleanCodexMsgText(item?.anchorText || '').slice(0, 64).toLowerCase();
-    let hit = null;
-    if (needle) {
-      hit = items.find((m) => m.anchorText.toLowerCase().includes(needle));
-    }
-    if (!hit && Number.isInteger(item?.turnIndex) && item.turnIndex >= 0 && item.turnIndex < items.length) {
-      hit = items[item.turnIndex];
-    }
+  // Virtualized transcripts can shift turn indexes. Never jump to a different
+  // message just because it occupies the same position in the current DOM.
+  function bookmarkMessage(item, items) {
+    const anchor = cleanCodexMsgText(item.anchorText).toLowerCase();
+    const matches = msg => msg?.role === item.role && (!anchor || msg.anchorText.toLowerCase().startsWith(anchor.slice(0, 260)));
+    const indexed = items[item.turnIndex];
+    if (matches(indexed)) return indexed;
+    return anchor ? items.find(matches) : null;
+  }
+
+  function scrollToCodexBookmark(item, sidePane) {
+    const { items } = collectCodexChatMessages(sidePane);
+    const hit = bookmarkMessage(item, items);
     const target = hit?.el || null;
     if (!target) return false;
     try {
@@ -1420,6 +1028,227 @@
     return true;
   }
 
+  // Exact accessibility labels from Codex Desktop, independent of CrossMem's language.
+  // Never search chat text, press a permission button or select anything in a dialog.
+  const REVIEW_HOOKS_LABELS = new Set([
+    'Review hooks', 'Проверить хуки', 'Переглянути хуки', 'Hooks prüfen', 'Revisar hooks',
+    'Examiner les hooks', 'Rever hooks', 'Kancaları incele', '审查钩子', '檢閱 hook',
+    '審核 hook', 'フックを確認', '훅 검토',
+  ]);
+  const REVIEW_HOOKS_TITLES = new Set([...REVIEW_HOOKS_LABELS, 'Проверка хуков', 'フックの確認']);
+  const HOOK_SETTINGS_PATH = '/settings/hooks-settings';
+  const HOOK_SETTINGS_DESTINATION = HOOK_SETTINGS_PATH + '?hostId=local&source=user';
+  const HOOK_OVERLAYS = '[role="dialog"],dialog[open],.settings-dialog';
+  const COMPOSER_CONTROL = 'button[data-composer-navigation-target], div.ProseMirror[role="textbox"]';
+
+  function findHookReviewButton() {
+    const matches = [...document.querySelectorAll('button[aria-label]')].filter((button) => {
+      if (!REVIEW_HOOKS_LABELS.has(button.getAttribute('aria-label')) || !isVisibleElement(button)) return false;
+      if (button.disabled || (button.form && button.type !== 'button')
+          || button.closest('[inert],[aria-disabled="true"],[role="dialog"],[data-transcript-key],[contenteditable="true"]')) return false;
+      // Desktop can render the review icon outside the editor's form.
+      if (button.closest('[data-composer-footer-responsive]')
+          || button.querySelector?.('span[aria-hidden="true"].bg-yellow.rounded-full')) return true;
+      for (let root = button.parentElement, depth = 0; root && depth < 12; root = root.parentElement, depth++) {
+        if (root === document.body || root.matches('main, [role="main"]')) break;
+        if (root.querySelector(COMPOSER_CONTROL)) return true;
+      }
+      return false;
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  // The composer caches its hook list. After first installation its action may be
+  // missing. Use only the local settings page, which refreshes that list on mount.
+  // codex://settings/... doesn't support Hooks. Fail closed on a different router.
+  function findCodexSettingsRouter() {
+    const control = [...document.querySelectorAll(COMPOSER_CONTROL)].find(isVisibleElement);
+    if (!control) return null;
+    const key = Object.keys(control).find((name) => name.startsWith('__reactFiber$'));
+    if (!key) return null;
+    const hasHooksPage = (routes) => Array.isArray(routes) && routes.some((route) =>
+      route.path === HOOK_SETTINGS_PATH
+      || (route.path === '/settings' && route.children?.some((item) => item.path === 'hooks-settings'))
+      || hasHooksPage(route.children));
+    for (let fiber = control[key], i = 0; fiber && i < 250; fiber = fiber.return, i++) {
+      const value = fiber.memoizedProps?.value;
+      const router = value?.router;
+      if (value?.navigator && router?.state?.location && typeof router.navigate === 'function'
+          && typeof router.subscribe === 'function' && hasHooksPage(router.routes)) return router;
+    }
+    return null;
+  }
+
+  // Codex Desktop opens Settings via its own command-menu navigation. The
+  // dialog has an independent history, so the chat pathname can stay unchanged.
+  // This message has one constant local destination, no command or trust action.
+  function canOpenDesktopSettings() {
+    return window === window.top && Boolean(window.electronBridge) && typeof window.postMessage === 'function';
+  }
+
+  function createCodexHookReview() {
+    let cancel = null;
+    function open({ onReturn, onLeave, onRestore, refreshHooks = false } = {}) {
+      cancel?.();
+      return new Promise((resolve) => {
+        let dialog = null;
+        let router = null;
+        let unsubscribeRouter = null;
+        let deadline = null;
+        let retry = null;
+        let dialogObserver = null;
+        let active = true;
+        let left = false;
+        const visibleDialogs = () => [...document.querySelectorAll(HOOK_OVERLAYS)]
+          .filter(el => isVisibleElement(el) && el.getAttribute('data-state') !== 'closed');
+        const isSettings = el => el.matches?.('.settings-dialog')
+          || Boolean(el.querySelector('.settings-dialog, [data-settings-search-entry="hooks-from-config"]'));
+        const reviewTitle = el => REVIEW_HOOKS_TITLES.has(el.querySelector('h1,h2,h3,[role="heading"]')?.textContent?.trim());
+        const existing = new Set(visibleDialogs());
+        const notify = () => { Promise.resolve().then(() => onReturn?.()).catch(() => {}); };
+        function stopWaiting() {
+          clearTimeout(deadline);
+          clearTimeout(retry);
+        }
+        function finish(recheck, restore) {
+          if (!active) return;
+          active = false;
+          dialogObserver?.disconnect();
+          unsubscribeRouter?.();
+          stopWaiting();
+          window.removeEventListener('focus', notify);
+          cancel = null;
+          if (restore && left) onRestore?.();
+          if (recheck) notify();
+          resolve(false);
+        }
+        cancel = () => finish(false, false);
+        function check() {
+          if (!active) return;
+          const location = router?.state?.location;
+          const inSettings = location?.pathname === HOOK_SETTINGS_PATH
+            && new URLSearchParams(location.search).get('source') === 'user';
+          if (dialog) {
+            if (!dialog.isConnected || dialog.hidden || dialog.getAttribute('data-state') === 'closed'
+                || (dialog.matches?.('dialog') && !dialog.open)
+                || (router && !inSettings && !isSettings(dialog))) finish(true, true);
+            return;
+          }
+          for (const el of visibleDialogs()) {
+            if (existing.has(el) || !(isSettings(el) || inSettings || reviewTitle(el))) continue;
+            dialog = el;
+            stopWaiting();
+            window.addEventListener('focus', notify);
+            resolve(true);
+            return;
+          }
+        }
+        function navigate() {
+          if (!active || dialog) return;
+          try {
+            if (canOpenDesktopSettings()) {
+              // '/' restricts delivery to the current origin, including the app protocol.
+              window.postMessage({ type: 'navigate-to-route', path: HOOK_SETTINGS_DESTINATION }, '/');
+            } else if (router) {
+              Promise.resolve(router.navigate(HOOK_SETTINGS_DESTINATION)).catch(() => finish(false, true));
+            } else {
+              finish(false, true);
+              return;
+            }
+            check();
+          } catch { finish(false, true); }
+        }
+        try {
+          // Some desktop layouts keep non-modal role=dialog panels around the
+          // composer. Do not let those hide the entry point or count as success.
+          if ([...existing].some(el => isSettings(el) || reviewTitle(el)
+              || el.getAttribute('aria-modal') === 'true' || el.matches?.('dialog[open]'))) {
+            finish(false, false);
+            return;
+          }
+          const button = findHookReviewButton();
+          const desktop = canOpenDesktopSettings();
+          if (!desktop) router = findCodexSettingsRouter();
+          if (!button && !desktop && !router) { finish(false, false); return; }
+          left = true;
+          onLeave?.();
+          deadline = setTimeout(() => finish(false, true), 3000);
+          // Settings may close by unmounting the dialog, changing its state,
+          // or navigating away. Listen only for this review's lifetime.
+          if (typeof MutationObserver === 'function' && document.body) {
+            dialogObserver = new MutationObserver(check);
+            dialogObserver.observe(document.body, {
+              childList: true, subtree: true, attributeFilter: ['data-state', 'hidden', 'open'],
+            });
+          }
+          if (router?.subscribe) unsubscribeRouter = router.subscribe(check);
+          if (!button || (refreshHooks && (desktop || router))) {
+            navigate();
+          } else {
+            button.click();
+            check();
+            // The composer can retain a stale control. Try the settings page
+            // only if the click left the UI unchanged and no modal appeared.
+            if (!dialog && (desktop || router)) retry = setTimeout(() => {
+              check();
+              if (!dialog && !visibleDialogs().some(el => !existing.has(el))) navigate();
+            }, 850);
+          }
+        } catch { finish(false, true); }
+      });
+    }
+    return { open, destroy: () => cancel?.() };
+  }
+
+  // A side chat lives in a native tab panel. The sidebar stays on the main
+  // conversation. Only the settled tab ID names a session, never a loading ID.
+  const CODEX_SIDE_PANE = '[role="tabpanel"][data-app-shell-tab-panel-controller]:is([data-tab-id^="sidechat:"],[data-tab-id^="sidechat-loading:"])';
+  const CODEX_INACTIVE = '[inert],[hidden],[aria-hidden="true"],[data-codex-inactive-chat-pane]';
+  const CODEX_INPUT = 'div.ProseMirror[role="textbox"],[contenteditable="true"][role="textbox"],textarea[data-conversation-id]';
+  function codexRealId(value) {
+    const id = typeof value === 'string' ? value.replace(/^local:/, '') : '';
+    return id.match(CODEX_UUID_RE)?.[1] === id ? id.toLowerCase() : '';
+  }
+  function visibleSidePane(pane) {
+    return pane?.matches(CODEX_SIDE_PANE) && !pane.closest(CODEX_INACTIVE) && isVisibleElement(pane);
+  }
+  function sidePaneInfo(pane) {
+    const tabId = pane.getAttribute('data-tab-id') || '';
+    const labelledBy = pane.getAttribute('aria-labelledby');
+    const title = pane.getAttribute('aria-label') || (labelledBy && document.getElementById(labelledBy)?.textContent) || '';
+    const tid = tabId.startsWith('sidechat:') ? codexRealId(tabId.slice('sidechat:'.length)) : '';
+    return { key: tid ? 'side:' + tid : 'side-pending:' + tabId, threadId: tid, isNewEmptyChat: !tid,
+      isSideChat: true, split: true, title: title.trim(), source: 'sidechat' };
+  }
+
+  // Some temporary side chats have no local rollout. The native context
+  // indicator, when enabled in Codex, still carries that pane's token totals.
+  function sideIndicatorUsage(pane) {
+    if (!visibleSidePane(pane)) return null;
+    const indicators = pane.querySelectorAll('span[role="img"][aria-label]');
+    for (const icon of indicators) {
+      if (icon.closest(CODEX_SIDE_PANE) !== pane || icon.closest(CODEX_INACTIVE)
+          || icon.closest('[data-transcript-key]') || !isVisibleElement(icon)) continue;
+      const key = Object.keys(icon).find(k => k.startsWith('__reactFiber$'));
+      if (!key) continue;
+      let fiber = icon[key];
+      for (let depth = 0; fiber && depth < 8 && fiber.stateNode !== pane; depth++, fiber = fiber.return) {
+        const usage = fiber.memoizedProps?.contextUsage;
+        if (!usage) continue;
+        const { usedTokens, contextWindow, percent } = usage;
+        if (!Number.isSafeInteger(usedTokens) || usedTokens < 0 || !Number.isSafeInteger(contextWindow)
+            || contextWindow <= 0 || !Number.isFinite(percent) || percent < 0 || percent > 100
+            || Math.abs(percent - 100 * usedTokens / contextWindow) > 1) continue;
+        // React may keep the previous render on the alternate fiber.
+        const shown = icon.getAttribute('aria-label').match(/(\d+)\s*%/);
+        if (shown && Number(shown[1]) !== Math.round(percent)) continue;
+        return { available: true, hasExactTokens: true, indicatorOnly: true,
+          tokensUsed: usedTokens, contextLimit: contextWindow, percent: Math.round(percent) };
+      }
+    }
+    return null;
+  }
+
   /**
    * Walks React fiber from visible `[data-transcript-key]` turns anywhere in the document
    * (Codex Desktop renders multiple `<main>` containers; the active chat is often NOT the first `<main>`!).
@@ -1427,7 +1256,7 @@
   function extractCodexFiberThread() {
     try {
       const visibleTKeys = [...document.querySelectorAll('[data-transcript-key]')].filter((el) => {
-        if (!isVisibleElement(el)) return false;
+        if (!isVisibleElement(el) || el.closest(CODEX_SIDE_PANE) || el.closest(CODEX_INACTIVE)) return false;
         const r = el.getBoundingClientRect();
         return r.width > 80 && r.height > 10;
       });
@@ -1460,7 +1289,7 @@
    *   3. React fiber `conversationId` inside ANY visible `[data-transcript-key]` (works with multiple `<main>` elements & collapsed sidebar)
    *   4. Visible composer with 0 transcript turns -> honest New Empty Chat (`0%`)
    */
-  function detectLiveCodexRoute() {
+  function detectMainCodexRoute() {
     const pathRoute = parseLiveCodexPathname(location.pathname);
     if (pathRoute.threadId) {
       return { key: `thread:${pathRoute.threadId}`, threadId: pathRoute.threadId, isNewEmptyChat: false, source: 'pathname' };
@@ -1471,7 +1300,7 @@
       if (activeRow) {
         const rawId = String(activeRow.getAttribute('data-app-action-sidebar-thread-id') || '');
         const isTempClientId = /client-new-thread/i.test(rawId);
-        const rowTitle = String(activeRow.getAttribute('data-app-action-sidebar-thread-title') || document.title || '');
+        const rowTitle = String(activeRow.getAttribute('data-app-action-sidebar-thread-title') || '');
         if (!isTempClientId) {
           const m = rawId.match(CODEX_UUID_RE);
           if (m) {
@@ -1515,6 +1344,19 @@
       return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'pathname-new' };
     }
     return { key: `title:${document.title || ''}`, threadId: '', isNewEmptyChat: false, source: 'unknown' };
+  }
+
+  function detectLiveCodexRoute(preferredPane) {
+    if (visibleSidePane(preferredPane)) return sidePaneInfo(preferredPane);
+    const split = [...document.querySelectorAll(CODEX_SIDE_PANE)].some(visibleSidePane);
+    const main = detectMainCodexRoute();
+    if (main.threadId && !main.title) {
+      const row = document.querySelector('[data-app-action-sidebar-thread-active="true"]');
+      if (codexRealId(row?.getAttribute('data-app-action-sidebar-thread-id')) === main.threadId) {
+        main.title = row.getAttribute('data-app-action-sidebar-thread-title') || '';
+      }
+    }
+    return { ...main, split, isSideChat: false };
   }
 
   function detectCodexNativeLocale() {
@@ -1590,24 +1432,42 @@
 
     const hostSource = opts.hostSource || 'codex';
     const managedSlots = Boolean(opts.managedSlots);
+    // Moving focus to the CrossMem toolbar must not select the parent composer.
+    let selectedSidePane = document.activeElement?.closest(CODEX_SIDE_PANE) || null;
+    function currentRoute() {
+      if (hostSource === 'opencode') return detectLiveOpenCodeRoute();
+      if (selectedSidePane && !visibleSidePane(selectedSidePane)) {
+        // The shell can replace the loading panel instead of renaming it.
+        const wasLoading = selectedSidePane.getAttribute('data-tab-id')?.startsWith('sidechat-loading:');
+        const replacements = wasLoading ? [...document.querySelectorAll(CODEX_SIDE_PANE)].filter(visibleSidePane) : [];
+        selectedSidePane = replacements.length === 1 ? replacements[0] : null;
+      }
+      return detectLiveCodexRoute(selectedSidePane);
+    }
+    function liveIdentity(route, sampleIndicator = true) {
+      if (hostSource !== 'codex') return null;
+      return {
+        sessionUid: route.threadId ? 'codex:' + route.threadId : '',
+        title: route.title || '', split: !!route.split, isSideChat: !!route.isSideChat,
+        nativeUsage: route.isSideChat && route.threadId && sampleIndicator ? sideIndicatorUsage(selectedSidePane) : null,
+      };
+    }
     // Codex Desktop already ships 65+ native UI languages; keep header ultra-clean (4 controls: Search, Memory, Context %, Info)
-    // and auto-sync CrossMem language with Codex's active UI locale (manual override remains in `i -> Info`).
+    // and auto-sync CrossMem language with Codex's active UI locale.
     const showLangPill = Boolean(opts.showLangPill);
     let popoverOpen = false;
     let activeSubPop = ''; // '' | 'bookmarks' | 'quota'
     let langMenuOpen = false;
     let lastNativeLocale = '';
     let activeAnchorEl = null;
-    let liveBookmarks = [];
-    let liveBookmarksLoaded = false;
+    const bmFlags = new Map();
+    let bmEpoch = 0;
+    let bmDisposed = false;
     let liveQuota = null;
     let chatSwitching = false;
     let chatSwitchSafetyTimer = null;
-    const dismissedCtxAlerts = new Set();
-    let activeCtxAlertKey = '';
-    let lastHookInjectSeenTs = 0;
-    let chrPulseActive = false;
-    let chrPulseTimer = null;
+
+
     let lastSnap = {
       view: 'chronicle',
       lang: 'en',
@@ -1625,7 +1485,7 @@
       labels: {
         navSearch: 'Search',
         navMemory: 'Project Memory',
-        navSettings: 'Settings & Info',
+        navSettings: 'Settings',
         langMenuTitle: 'Language',
       },
     };
@@ -1639,60 +1499,13 @@
     barHost.style.cssText = BAR_INLINE_STYLE;
     const barShadow = barHost.attachShadow({ mode: 'open' });
     const barStyle = document.createElement('style');
-    barStyle.textContent = BAR_STYLES;
+    barStyle.textContent = BAR_STYLES + (globalScope.crossmemBookmarkTheme || '');
     const strip = document.createElement('div');
     strip.className = 'cm-strip';
     strip.setAttribute('role', 'toolbar');
     strip.setAttribute('aria-label', 'CrossMem');
 
-    const btnSearch = document.createElement('button');
-    btnSearch.type = 'button';
-    btnSearch.className = 'cm-circle';
-    btnSearch.setAttribute('data-cm-btn', 'search');
-    btnSearch.appendChild(createSvg('search'));
-
-    const btnChr = document.createElement('button');
-    btnChr.type = 'button';
-    btnChr.className = 'cm-chr';
-    btnChr.setAttribute('data-cm-btn', 'chronicle');
-    const chrCountEl = document.createElement('span');
-    chrCountEl.textContent = '0';
-    const chrBusySpin = document.createElement('span');
-    chrBusySpin.className = 'cm-chr-busy-spin';
-    chrBusySpin.setAttribute('aria-hidden', 'true');
-    chrBusySpin.appendChild(createSvg('hourglass'));
-    btnChr.append(createSvg('dossier'), chrCountEl, chrBusySpin);
-
-    const btnBm = document.createElement('button');
-    btnBm.type = 'button';
-    btnBm.className = 'cm-bm';
-    btnBm.setAttribute('data-cm-btn', 'bookmarks');
-    const bmCountEl = document.createElement('span');
-    bmCountEl.style.display = 'none';
-    btnBm.append(createSvg('bookmark'), bmCountEl);
-
-    const btnCtx = document.createElement('button');
-    btnCtx.type = 'button';
-    btnCtx.className = 'cm-ctx';
-    btnCtx.setAttribute('data-cm-btn', 'compact');
-    const ctxTrack = document.createElement('span');
-    ctxTrack.className = 'cm-ctx-track';
-    const ctxFill = document.createElement('span');
-    ctxFill.className = 'cm-ctx-fill';
-    ctxFill.style.width = '6%';
-    ctxTrack.appendChild(ctxFill);
-    const ctxPctEl = document.createElement('span');
-    ctxPctEl.textContent = '0%';
-    btnCtx.append(ctxTrack, ctxPctEl);
-
-    const btnInfo = document.createElement('button');
-    btnInfo.type = 'button';
-    btnInfo.className = 'cm-info';
-    btnInfo.setAttribute('data-cm-btn', 'settings');
-    const idot = document.createElement('span');
-    idot.className = 'cm-idot';
-    idot.setAttribute('aria-hidden', 'true');
-    btnInfo.append(createSvg('sliders'), idot);
+    const { controls, btnSearch, btnChr, btnBm, btnCtx, btnInfo, chrCountEl, bmCountEl, ctxPanes } = desktop.createButtons();
 
     const langBox = document.createElement('div');
     langBox.className = 'cm-lang';
@@ -1715,7 +1528,7 @@
     sep.setAttribute('aria-hidden', 'true');
 
     langBox.style.display = showLangPill ? '' : 'none';
-    strip.append(btnSearch, btnChr, btnBm, btnCtx, btnInfo, langBox, sep);
+    strip.append(...controls, langBox, sep);
     barShadow.append(barStyle, strip);
 
     // 1b. Build 1-in-1 AntiGravity Composer Quota HUD (mounts in bottom composer next to model selector!)
@@ -1724,6 +1537,15 @@
     composerQuotaHost.className = 'no-drag pointer-events-auto';
     composerQuotaHost.setAttribute('data-crossmem-composer-quota', '1');
     composerQuotaHost.style.cssText = 'pointer-events:auto !important;-webkit-app-region:no-drag !important;';
+    let quotaAnchor = null, quotaLayout = null, quotaFrame = 0;
+    const quotaResize = hostSource === 'codex' && typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+        if (bmDisposed || quotaFrame) return;
+        quotaFrame = requestAnimationFrame(() => {
+          quotaFrame = 0;
+          if (!bmDisposed) ensureComposerQuotaMounted();
+        });
+      }) : null;
     const composerQuotaShadow = composerQuotaHost.attachShadow({ mode: 'open' });
     const composerQuotaStyle = document.createElement('style');
     composerQuotaStyle.textContent = COMPOSER_QUOTA_STYLES;
@@ -1731,9 +1553,7 @@
     btnQuota.type = 'button';
     btnQuota.className = 'cm-cq-btn hidden';
     btnQuota.setAttribute('data-cm-btn', 'quota');
-    const quotaDualWrap = document.createElement('div');
-    quotaDualWrap.className = 'cm-cq-dual';
-    btnQuota.appendChild(quotaDualWrap);
+
     composerQuotaShadow.append(composerQuotaStyle, btnQuota);
 
     // 1c. Build Floating Per-Message Inline Bookmark Stage (1-in-1 AntiGravity Features: hover any chat message!)
@@ -1742,24 +1562,9 @@
     bmStageHost.setAttribute('data-crossmem-bm-stage', '1');
     const bmStageShadow = bmStageHost.attachShadow({ mode: 'open' });
     const bmStageStyle = document.createElement('style');
-    bmStageStyle.textContent = INLINE_BM_STAGE_STYLES;
+    bmStageStyle.textContent = INLINE_BM_STAGE_STYLES + (globalScope.crossmemBookmarkTheme || '');
     const bmBadgesLayer = document.createElement('div');
     bmBadgesLayer.style.cssText = 'position:relative;width:100%;height:100%;pointer-events:none;';
-    const bmInlineEditor = document.createElement('div');
-    bmInlineEditor.className = 'cm-ibm-editor';
-    const bmEdInput = document.createElement('input');
-    bmEdInput.type = 'text';
-    bmEdInput.className = 'cm-ibm-ed-inp';
-    const bmEdRow = document.createElement('div');
-    bmEdRow.className = 'cm-ibm-ed-row';
-    const bmEdSave = document.createElement('button');
-    bmEdSave.type = 'button';
-    bmEdSave.className = 'cm-ibm-ed-btn';
-    const bmEdDel = document.createElement('button');
-    bmEdDel.type = 'button';
-    bmEdDel.className = 'cm-ibm-ed-del';
-    bmEdRow.append(bmEdSave, bmEdDel);
-    bmInlineEditor.append(bmEdInput, bmEdRow);
     bmStageShadow.append(bmStageStyle, bmBadgesLayer);
 
     // 2. Build Overlay Shadow Host (Floating Popover + Bookmarks/Quota Sub-popovers + 12-Lang Dropdown)
@@ -1768,7 +1573,7 @@
     popHost.setAttribute('data-crossmem-popover', '1');
     const popShadow = popHost.attachShadow({ mode: 'open' });
     const popShellStyle = document.createElement('style');
-    popShellStyle.textContent = POPOVER_SHELL_STYLES;
+    popShellStyle.textContent = POPOVER_SHELL_STYLES + (globalScope.crossmemBookmarkCss || '');
 
     const popCard = document.createElement('div');
     popCard.className = 'cm-pop-card';
@@ -1781,6 +1586,8 @@
     const subPop = document.createElement('div');
     subPop.className = 'cm-subpop';
     subPop.setAttribute('role', 'dialog');
+    // Quota refreshes replace all their children. Keep the bookmark draft mounted separately.
+    const quotaPop = subPop.cloneNode(false);
 
     const langPop = document.createElement('div');
     langPop.className = 'cm-lang-pop';
@@ -1819,44 +1626,34 @@
     cstActions.append(cstStarBtn, cstAlreadyBtn);
     starToastEl.append(cstHead, cstBody, cstActions);
 
-    // 1-in-1 AntiGravity Context Auto-Alert Toast (fires when chat context hits user's ctxAlertThreshold)
-    const ctxAlertEl = document.createElement('div');
-    ctxAlertEl.className = 'cm-ctx-alert-toast';
-    ctxAlertEl.setAttribute('role', 'alert');
-    ctxAlertEl.setAttribute('data-cm-ctx-alert-toast', '1');
-    const caHead = document.createElement('div');
-    caHead.className = 'cm-cst-head';
-    const caTitle = document.createElement('span');
-    caTitle.className = 'cm-cst-title';
-    const caDot = document.createElement('span');
-    caDot.className = 'cm-ctx-alert-dot';
-    const caTitleTxt = document.createElement('span');
-    caTitle.append(caDot, caTitleTxt);
-    const caX = document.createElement('button');
-    caX.type = 'button';
-    caX.className = 'cm-cst-x';
-    caX.setAttribute('aria-label', 'Close');
-    caX.textContent = '✕';
-    caHead.append(caTitle, caX);
-    const caBar = document.createElement('div');
-    caBar.className = 'cm-ctx-alert-bar';
-    const caFill = document.createElement('div');
-    caFill.className = 'cm-ctx-alert-fill';
-    caBar.appendChild(caFill);
-    const caBody = document.createElement('div');
-    caBody.className = 'cm-cst-body';
-    const caActions = document.createElement('div');
-    caActions.className = 'cm-cst-actions';
-    const caCompactBtn = document.createElement('button');
-    caCompactBtn.type = 'button';
-    caCompactBtn.className = 'cm-cst-btn primary';
-    const caDismissBtn = document.createElement('button');
-    caDismissBtn.type = 'button';
-    caDismissBtn.className = 'cm-cst-btn';
-    caActions.append(caCompactBtn, caDismissBtn);
-    ctxAlertEl.append(caHead, caBar, caBody, caActions);
+    const meterAlert = desktop.contextAlert(null, () => openOrToggleView('compact', btnCtx), false,
+      hostSource === 'codex' ? uid => !chatSwitching && uid === lastSnap.sessionUid
+        && compactGuard(uid) === 'idle' : null, btnCtx);
+    const ctxAlertEl = meterAlert.el;
 
-    popShadow.append(popShellStyle, popCard, subPop, langPop, bmInlineEditor, starToastEl, ctxAlertEl);
+    popShadow.append(popShellStyle, popCard, subPop, quotaPop, langPop, starToastEl, ctxAlertEl);
+
+    const bookmarks = globalScope.createCrossmemBookmarkStore({
+      adapter, source: hostSource,
+      current: sid => !bmDisposed && sid === getActiveBookmarkSessionUid(),
+      changed(key, item, pending) {
+        const flag = bmFlags.get(key);
+        if (flag) paintBookmarkFlag(flag, item, pending);
+        syncBookmarkUi();
+      },
+      onError(code, kind) {
+        if (kind !== 'read' || activeSubPop === 'bookmarks') bp.error(code);
+      },
+    });
+    const bp = globalScope.createCrossmemBookmarks({
+      store: bookmarks, container: subPop, lang: () => lastSnap.lang, onClose: closeSubPop,
+      onJump(item) {
+        if (item.scope !== getActiveBookmarkSessionUid() || !scrollToCodexBookmark(item, selectedSidePane)) return false;
+        closeSubPop();
+        return true;
+      },
+      capture: () => bookmarkMessageData(captureActiveViewportMessage(selectedSidePane)),
+    });
 
     function syncTheme() {
       const th = detectCodexTheme();
@@ -1869,6 +1666,10 @@
     syncTheme();
 
     function positionCard(anchorEl, cardEl, preferredWidth = 560) {
+      if (cardEl === popCard) {
+        if (lastSnap.view === 'context') preferredWidth = 420;
+        cardEl.style.width = `min(${preferredWidth}px, calc(100vw - 24px))`;
+      }
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
       const pad = 12;
@@ -1891,6 +1692,10 @@
         cardEl.style.bottom = 'auto';
         cardEl.style.top = `${top}px`;
         cardEl.style.maxHeight = `${Math.max(240, vh - top - 16)}px`;
+      }
+      if (cardEl === popCard) {
+        // Leave room for the popover frame and padding. Only the thesis list scrolls.
+        cardEl.style.setProperty('--cm-compact-height', `calc(${cardEl.style.maxHeight} - 20px)`);
       }
     }
 
@@ -1959,7 +1764,8 @@
       // Explicit MCP + Web UI Only mode: hide all IDE overlay widgets cleanly while leaving MCP + 127.0.0.1:39229 live!
       if (up.overlayEnabled === false) {
         barHost.style.display = 'none';
-        composerQuotaHost.style.display = 'none';
+        btnQuota.className = 'cm-cq-btn hidden';
+        ensureComposerQuotaMounted();
         bmStageHost.style.display = 'none';
         try { ctxAlertEl.classList.remove('open'); } catch {}
         return;
@@ -1967,11 +1773,12 @@
       barHost.style.display = '';
 
       // Apply live Chat & Module visibility toggles 1-in-1 with AntiGravity Features!
-      btnSearch.style.display = mod.smartSearch !== false ? '' : 'none';
-      btnChr.style.display = mod.projectMemoryEnabled !== false ? '' : 'none';
-      btnBm.style.display = up.bookmarksEnabled !== false ? '' : 'none';
-      btnCtx.style.display = (up.ctxEnabled !== false && up.ctxTopbarIndicator !== false && mod.smartCompactEnabled !== false) ? '' : 'none';
-      langBox.style.display = (showLangPill || up.showLangPill === true) ? '' : 'none';
+      btnSearch.style.display = up.showSearchButton !== false && mod.smartSearch !== false ? '' : 'none';
+      btnChr.style.display = up.showMemoryButton !== false && mod.projectMemoryEnabled !== false ? '' : 'none';
+      btnBm.style.display = up.showBookmarksButton !== false ? '' : 'none';
+      btnCtx.style.display = (up.showContextButton !== false && up.ctxEnabled !== false && up.ctxTopbarIndicator !== false) ? '' : 'none';
+      desktop.paintPane(ctxPanes, s.hasChatSplit, s.isSideChat);
+      langBox.style.display = (up.showLangPill ?? showLangPill) ? '' : 'none';
       applyCodexChatWidth(up.chatWidth || 'default');
       if (up.bookmarksEnabled === false) {
         bmStageHost.style.display = 'none';
@@ -1989,6 +1796,7 @@
         btnChr.title = isRu ? 'Обновление памяти чата…' : 'Updating chat memory…';
         btnChr.setAttribute('aria-label', btnChr.title);
         btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
+        chrCountEl.style.display = '';
         chrCountEl.textContent = '…';
 
         btnBm.className = 'cm-bm is-loading';
@@ -1998,12 +1806,8 @@
         bmCountEl.textContent = '';
         bmCountEl.style.display = 'none';
 
-        btnCtx.className = 'cm-ctx is-loading';
-        btnCtx.title = isRu ? 'Загрузка контекста чата…' : 'Loading chat context…';
-        btnCtx.setAttribute('aria-label', btnCtx.title);
-        btnCtx.setAttribute('aria-pressed', String(popoverOpen && s.view === 'compact'));
-        ctxFill.style.width = '42%';
-        ctxPctEl.textContent = '…';
+        desktop.paintMeter(btnCtx, { loading:true, title:isRu ? 'Загрузка контекста чата…' : 'Loading chat context…' });
+        btnCtx.setAttribute('aria-pressed', String(popoverOpen && (s.view === 'context' || s.view === 'compact')));
         bmStageHost.style.display = 'none';
       } else {
         const chrPending = Boolean(s.chronicleLoading && !s.hasChronicle);
@@ -2015,100 +1819,59 @@
           chrCountEl.textContent = '…';
         } else {
           const isBusy = Boolean(s.chronicleBusy);
-          const pulseNow = Boolean(chrPulseActive);
-          btnChr.className = 'cm-chr' + (s.chrModeCls ? ` ${s.chrModeCls}` : '') + (isBusy ? ' rec-sync' : '') + (pulseNow ? ' rec-pulse' : '');
+          desktop.paintMemory(btnChr, {count:s.focusCount, mode:s.chrModeCls, busy:isBusy, hookTs:s.lastHookInjectionTs});
           const busyNote = isBusy ? (isRu ? ' · идёт разбор…' : ' · analyzing…') : '';
           btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}${busyNote}`;
           btnChr.setAttribute('aria-label', btnChr.title);
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
-          chrCountEl.textContent = String(s.focusCount || 0);
+
         }
 
-        const bmCnt = liveBookmarksLoaded ? liveBookmarks.length : Number(controller.state?.overview?.bookmarksCount || 0);
-        btnBm.className = 'cm-bm' + (bmCnt > 0 ? ' has-items' : '');
-        btnBm.title = isRu ? `Закладки чата (${bmCnt})` : `Chat Bookmarks (${bmCnt})`;
-        btnBm.setAttribute('aria-label', btnBm.title);
-        btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
-        bmCountEl.textContent = bmCnt > 0 ? String(bmCnt) : '';
-        bmCountEl.style.display = bmCnt > 0 ? 'inline' : 'none';
+        // Give the existing memory control a name until Codex has reviewed it.
+        if (s.awaitingMemoryReview) {
+          btnChr.className = 'cm-chr cm-permission';
+          chrCountEl.style.display = '';
+          chrCountEl.textContent = lbl.menuMemory;
+          btnChr.title = [lbl.navMemory, lbl.autoConfirm].join(' · ');
+          btnChr.setAttribute('aria-label', btnChr.title);
+        }
+        updateBookmarkCount();
 
         const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
-        const thresh = Math.max(50, Math.min(95, Number(up.ctxAlertThreshold || 80)));
-        const warnAt = Math.max(45, thresh - 15);
-        const lvl = pct >= thresh ? ' lvl-crit' : (pct >= warnAt ? ' lvl-warn' : '');
-        btnCtx.className = 'cm-ctx' + lvl;
-        btnCtx.title = s.ctxTooltip || `Context: ${pct}%`;
-        btnCtx.setAttribute('aria-label', btnCtx.title);
-        btnCtx.setAttribute('aria-pressed', String(popoverOpen && s.view === 'compact'));
-        ctxFill.style.width = `${pct > 0 ? Math.max(8, pct) : 6}%`;
-        ctxPctEl.textContent = `${pct}%`;
+        desktop.paintMeter(btnCtx, {
+          percent: pct, threshold: up.ctxAlertThreshold, unavailable: s.ctxUnavailable, analyzing: s.compactLoading,
+          title: [s.hasChatSplit && (s.isSideChat ? lbl.sideChat : lbl.mainChat),
+            s.activeTitle, s.compactLoading && lbl.scProgressTitle,
+            s.ctxUnavailable ? lbl.noContext : (s.ctxTooltip || 'Context ' + pct + '%')].filter(Boolean).join(' · '),
+        });
+        btnCtx.setAttribute('aria-pressed', String(popoverOpen && (s.view === 'context' || s.view === 'compact')));
       }
 
       // Live Codex Quota HUD in bottom composer bar (1-in-1 AntiGravity 5h/1w dual-track bars!)
       const quotaVisible = up.overlayEnabled !== false && up.quotaEnabled !== false && mod.quotaEnabled !== false;
       const q = liveQuota || controller.state?.overview?.quota || null;
-      if (quotaVisible && q && q.available && Array.isArray(q.windows) && q.windows.length > 0) {
-        const ordered = [];
-        if (q.fiveHour) ordered.push(q.fiveHour);
-        if (q.weekly && q.weekly !== q.fiveHour) ordered.push(q.weekly);
-        if (!ordered.length) ordered.push(...q.windows.slice(0, 2));
+      const ordered = quotaWindows(q);
+      if (quotaVisible && q?.available && ordered.length) {
 
         btnQuota.className = 'cm-cq-btn';
         btnQuota.setAttribute('aria-pressed', String(activeSubPop === 'quota'));
-        quotaDualWrap.innerHTML = '';
-        for (const w of ordered) {
-          const line = document.createElement('div');
-          line.className = 'cm-cq-line';
-          line.setAttribute('data-quota-win', w.shortLabel);
-          const tag = document.createElement('span');
-          tag.className = 'cm-cq-tag';
-          tag.textContent = w.shortLabel;
-          const cap = document.createElement('span');
-          cap.className = 'cm-cq-cap';
-          const remTrack = document.createElement('span');
-          remTrack.className = 'cm-cq-rem';
-          const remFill = document.createElement('span');
-          remFill.className = 'cm-cq-rem-fill';
-          remFill.style.width = `${Math.max(w.remainingPercent > 0 ? 3 : 0, Math.min(100, w.remainingPercent))}%`;
-          remFill.style.background = quotaRemainColor(w.remainingPercent);
-          remTrack.appendChild(remFill);
-          const timeTrack = document.createElement('span');
-          timeTrack.className = 'cm-cq-time';
-          const timeFill = document.createElement('span');
-          timeFill.className = 'cm-cq-time-fill';
-          const tPct = computeWindowTimePct(w);
-          timeFill.style.width = `${Math.max(2, Math.min(100, tPct))}%`;
-          timeFill.style.opacity = w.resetsAtMs ? '0.92' : '0.32';
-          timeTrack.appendChild(timeFill);
-          cap.append(remTrack, timeTrack);
-          const pctSpan = document.createElement('span');
-          pctSpan.className = 'cm-cq-pct';
-          pctSpan.textContent = `${w.remainingPercent}%`;
-          line.append(tag, cap, pctSpan);
-          quotaDualWrap.appendChild(line);
-        }
-        const parts = ordered.map((w) => `${w.shortLabel}: ${w.remainingPercent}%${w.resetsIn ? ` (${w.resetsIn})` : ''}`);
+        desktop.quotaPill(btnQuota, ordered);
         const hostTitle = hostSource === 'opencode'
-          ? (isRu ? 'Лимиты OpenCode' : 'OpenCode Limits')
-          : (isRu ? 'Квота Codex' : 'Codex Quota');
-        const legend = (hostSource === 'opencode' && q.limitMode === 'context_limit')
-          ? (isRu ? 'верхняя полоска = остаток окна модели · нижняя = запас до автосжатия' : 'top bar = model context remaining · bottom = headroom before auto-compact')
-          : (isRu ? 'верхняя полоска = остаток · нижняя индиго = время до сброса' : 'top bar = remaining · bottom indigo = time until reset');
-        btnQuota.title = `${hostTitle} · ${parts.join(' · ')} · ${legend}`;
+          ? (isRu ? 'Лимиты OpenCode' : 'OpenCode limits')
+          : (isRu ? 'Лимиты Codex' : 'Codex limits');
+        btnQuota.title = [hostTitle, ...ordered.map(w => {
+          const { name, left, reset } = desktop.quotaLabels(w, isRu);
+          return [name, left, reset].filter(Boolean).join(' · ');
+        })].join('\n');
         btnQuota.setAttribute('aria-label', btnQuota.title);
-        ensureComposerQuotaMounted();
       } else {
         btnQuota.className = 'cm-cq-btn hidden';
       }
+      ensureComposerQuotaMounted();
 
-      const hasDiagErr = s.diagOverall === 'error';
-      const hasTrustWarn = Boolean(s.codexTrustPending);
-      btnInfo.className = 'cm-info' + (hasDiagErr ? ' has-err' : (hasTrustWarn ? ' has-warn' : (s.hasUpdate ? ' has-upd' : '')));
-      btnInfo.title = hasDiagErr
-        ? (isRu ? '⚠ Обнаружен сбой — нажмите для самодиагностики' : '⚠ Issue detected — click for Self-Diagnostics')
-        : (hasTrustWarn
-          ? (s.codexTrustTip || (isRu ? '🔐 Автопамять Codex ждёт 1 клик Trust — нажмите для инструкции' : '🔐 Codex auto-memory needs 1-click Trust — click for steps'))
-          : (lbl.navSettings || 'Settings & Info'));
+      btnInfo.title = [lbl.navSettings || 'Settings', s.setupPending && lbl.setupPending].filter(Boolean).join(' · ');
+      btnInfo.classList.toggle('has-error', s.diagOverall === 'error');
+      btnInfo.classList.toggle('has-update', Boolean(s.setupPending || s.hasUpdate));
       btnInfo.setAttribute('aria-label', btnInfo.title);
       btnInfo.setAttribute('aria-pressed', String(popoverOpen && s.view === 'settings'));
 
@@ -2120,11 +1883,13 @@
       btnCaret.title = lbl.langMenuTitle || 'Language';
       btnCaret.setAttribute('aria-expanded', String(langMenuOpen));
       if (langMenuOpen) renderLangDropdown();
+      syncCtxAlertToast();
     }
 
     function closeSubPop() {
       activeSubPop = '';
       subPop.classList.remove('open');
+      quotaPop.classList.remove('open');
       updateHeaderButtons();
     }
 
@@ -2135,245 +1900,111 @@
       updateHeaderButtons();
     }
 
-    let bmReqSeq = 0;
-    async function refreshBookmarks() {
-      if (typeof adapter.getBookmarks !== 'function') return;
-      const myBmSeq = ++bmReqSeq;
-      const sid = controller.state?.sessionUid || '';
-      if (!sid) { liveBookmarks = []; liveBookmarksLoaded = true; updateHeaderButtons(); return; }
-      try {
-        const res = await adapter.getBookmarks({ sessionUid: sid });
-        if (myBmSeq !== bmReqSeq) return;
-        liveBookmarks = Array.isArray(res?.items) ? res.items : [];
-        liveBookmarksLoaded = true;
-      } catch {
-        if (myBmSeq !== bmReqSeq) return;
-        liveBookmarks = [];
-      }
-      updateHeaderButtons();
-      if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
-      renderInlineBmStageNow();
+    function updateBookmarkCount() {
+      desktop.paintBookmarks(btnBm, bookmarks.items.length, bp.label('title'), activeSubPop === 'bookmarks');
+      btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
     }
 
+    function bindBookmarks(scope) {
+      ++bmEpoch;
+      bp.reset();
+      bookmarks.bind(scope);
+      hoveredMsgEl = null;
+      hoverTargets = [];
+      boundScroller?.removeEventListener('scroll', scheduleInlineBmSync);
+      boundScroller = null;
+      bmFlags.clear();
+      bmBadgesLayer.replaceChildren();
+      bmStageHost.style.display = 'none';
+    }
+
+    function syncBookmarkUi() {
+      if (bmDisposed) return;
+      if (!chatSwitching && !lastSnap.switchingChat) updateBookmarkCount();
+      if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
+      scheduleInlineBmSync();
+    }
+
+    function refreshBookmarks() {
+      if (bmDisposed) return;
+      const sid = getActiveBookmarkSessionUid();
+      if (sid !== bookmarks.scope) {
+        bindBookmarks(sid);
+        if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
+      }
+      return bookmarks.refresh();
+    }
+
+    function bookmarkMessageData(msg) {
+      if (!msg || chatSwitching) return null;
+      return {
+        scope: bookmarks.scope, role: msg.role, turnIndex: msg.turnIndex,
+        anchorText: msg.anchorText, projectKey: controller.state?.projectKey || '',
+      };
+    }
+
+    let quotaChangeTimer;
+    let readingQuota = false;
+    let quotaQueued = false;
+    function scheduleQuotaRefresh() {
+      clearTimeout(quotaChangeTimer);
+      quotaChangeTimer = setTimeout(() => { void refreshQuota(false); }, 1200);
+    }
     async function refreshQuota(force = false) {
-      if (typeof adapter.getQuota !== 'function') return;
+      if (bmDisposed || typeof adapter.getQuota !== 'function' || lastSnap.uiPrefs?.quotaEnabled === false
+          || lastSnap.modules?.quotaEnabled === false || lastSnap.uiPrefs?.overlayEnabled === false) return;
+      if (readingQuota) { quotaQueued = true; return; }
+      const sessionUid = controller.state.sessionUid || '';
+      const scope = bmEpoch;
+      readingQuota = true;
       try {
-        const res = await adapter.getQuota({
-          source: hostSource,
-          sessionUid: controller.state?.sessionUid || '',
-          force,
-        });
-        if (res && res.available) liveQuota = res;
-      } catch {}
-      updateHeaderButtons();
-      if (activeSubPop === 'quota') renderQuotaSubPop();
+        const res = await adapter.getQuota({ source: hostSource, sessionUid, force });
+        if (bmDisposed || scope !== bmEpoch || sessionUid !== controller.state.sessionUid) return;
+        if (res?.available) liveQuota = res;
+        updateHeaderButtons();
+        if (activeSubPop === 'quota') renderQuotaSubPop();
+      } catch {} finally {
+        readingQuota = false;
+        if (quotaQueued) { quotaQueued = false; void refreshQuota(activeSubPop === 'quota'); }
+      }
     }
 
     function renderBookmarksSubPop() {
-      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
-      const sid = controller.state?.sessionUid || '';
-      subPop.innerHTML = '';
-      const head = document.createElement('div');
-      head.className = 'cm-sp-head';
-      const title = document.createElement('div');
-      title.className = 'cm-sp-title';
-      title.append(createSvg('bookmark'), document.createTextNode(isRu ? 'Закладки чата' : 'Chat Bookmarks'));
-      const badge = document.createElement('span');
-      badge.className = 'cm-sp-badge';
-      badge.textContent = String(liveBookmarks.length);
-      head.append(title, badge);
-      subPop.appendChild(head);
-
-      if (chatSwitching || lastSnap.switchingChat || (!liveBookmarksLoaded && sid)) {
-        const loading = document.createElement('div');
-        loading.className = 'cm-sp-muted';
-        loading.textContent = isRu ? 'Обновление закладок чата…' : 'Updating chat bookmarks…';
-        subPop.appendChild(loading);
-        return;
-      }
-
-      if (!sid) {
-        const empty = document.createElement('div');
-        empty.className = 'cm-sp-muted';
-        empty.textContent = isRu
+      const { scope, items, loaded } = bookmarks;
+      const loading = chatSwitching || lastSnap.switchingChat || !loaded;
+      const messages = !loading && items.length ? collectCodexChatMessages(selectedSidePane).items : [];
+      bp.render({
+        scope, loading,
+        empty: scope ? undefined : (/^(ru|uk)$/.test(lastSnap.lang)
           ? 'Откройте диалог с сообщениями, чтобы сохранять закладки.'
-          : 'Open a chat with messages to save bookmarks.';
-        subPop.appendChild(empty);
-        return;
-      }
+          : 'Open a chat with messages to save bookmarks.'),
+        items: loading ? [] : items.map(item => ({
+          ...item, preview: cleanCodexMsgText(item.anchorText), orphan: !bookmarkMessage(item, messages),
+        })),
+      });
+    }
 
-      const addRow = document.createElement('div');
-      addRow.className = 'cm-bm-add';
-      const inp = document.createElement('input');
-      inp.type = 'text';
-      inp.className = 'cm-bm-inp';
-      inp.placeholder = isRu ? 'Заметка (необяз.)…' : 'Note (optional)…';
-      const addBtn = document.createElement('button');
-      addBtn.type = 'button';
-      addBtn.className = 'cm-bm-btn';
-      addBtn.textContent = isRu ? '+ Закладка' : '+ Bookmark';
-      const doSave = async () => {
-        const cap = captureActiveViewportMessage();
-        const anchor = cap?.anchorText || (isRu ? 'Позиция в чате' : 'Chat position');
-        await adapter.saveBookmark({
-          sessionUid: sid,
-          source: hostSource,
-          projectKey: controller.state?.projectKey || '',
-          turnIndex: cap ? cap.turnIndex : -1,
-          role: cap ? cap.role : 'assistant',
-          anchorText: anchor,
-          note: inp.value.trim(),
-        });
-        inp.value = '';
-        await refreshBookmarks();
-      };
-      addBtn.addEventListener('click', (e) => { e.stopPropagation(); void doSave(); });
-      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void doSave(); } });
-      addRow.append(inp, addBtn);
-      subPop.appendChild(addRow);
-
-      if (!liveBookmarks.length) {
-        const hint = document.createElement('div');
-        hint.className = 'cm-sp-muted';
-        hint.textContent = isRu
-          ? 'Закладок в этом чате пока нет. Прокрутите к нужному ответу и нажмите «+ Закладка» — они сохранятся в общей базе CrossMem.'
-          : 'No bookmarks in this chat yet. Scroll to any message and click "+ Bookmark" — stored in shared CrossMem DB.';
-        subPop.appendChild(hint);
-        return;
-      }
-
-      const list = document.createElement('div');
-      list.className = 'cm-bm-list';
-      for (const bm of liveBookmarks) {
-        const row = document.createElement('div');
-        row.className = 'cm-bm-item';
-        const body = document.createElement('div');
-        body.className = 'cm-bm-body';
-        if (bm.note) {
-          const n = document.createElement('div');
-          n.className = 'cm-bm-note';
-          n.textContent = bm.note;
-          body.appendChild(n);
-        }
-        const sn = document.createElement('div');
-        sn.className = 'cm-bm-snip';
-        const cleanSnip = cleanCodexMsgText(bm.anchorText || '');
-        sn.textContent = (bm.role === 'user' ? '👤 ' : '🤖 ') + (cleanSnip || `#${bm.turnIndex + 1}`);
-        body.appendChild(sn);
-        row.addEventListener('click', (e) => {
-          e.stopPropagation();
-          scrollToCodexBookmark(bm);
-          closeSubPop();
-        });
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'cm-bm-del';
-        del.title = isRu ? 'Удалить закладку' : 'Delete bookmark';
-        del.textContent = '×';
-        del.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          await adapter.deleteBookmark({ id: bm.id });
-          await refreshBookmarks();
-        });
-        row.append(body, del);
-        list.appendChild(row);
-      }
-      subPop.appendChild(list);
+    function quotaWindows(q) {
+      // Aliases only exist for 5h and weekly. Never drop a reported daily,
+      // monthly or custom window when it is paired with a familiar one.
+      const windows = Array.isArray(q?.windows) && q.windows.length ? q.windows : [q?.fiveHour, q?.weekly];
+      return windows.filter(Boolean).sort((a,b) => (a.windowMinutes || Infinity) - (b.windowMinutes || Infinity));
     }
 
     function renderQuotaSubPop() {
       const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
       const q = liveQuota || controller.state?.overview?.quota || null;
       const isOc = hostSource === 'opencode';
-      subPop.innerHTML = '';
-      const head = document.createElement('div');
-      head.className = 'cm-sp-head';
-      const title = document.createElement('div');
-      title.className = 'cm-sp-title';
-      title.textContent = isOc
-        ? (isRu ? 'Лимиты OpenCode' : 'OpenCode Limits')
-        : (isRu ? 'Лимиты Codex' : 'Codex Rate Limits');
-      const badge = document.createElement('span');
-      badge.className = 'cm-sp-badge';
-      badge.textContent = String(q?.planType || (isOc ? 'opencode' : 'codex')).slice(0, 26).toUpperCase();
-      head.append(title, badge);
-      subPop.appendChild(head);
-
-      const wins = Array.isArray(q?.windows) ? q.windows : [];
-      for (const w of wins) {
-        const card = document.createElement('div');
-        card.className = 'cm-q-row';
-        const top = document.createElement('div');
-        top.className = 'cm-q-top';
-        const name = w.kind === '5h'
-          ? (isRu ? '5-часовой лимит (5h)' : '5-hour window (5h)')
-          : (w.kind === '1w'
-            ? (isRu ? 'Недельный лимит (1w)' : 'Weekly limit (1w)')
-            : (w.kind === '30d'
-              ? (isRu ? 'Месячный лимит (30d)' : 'Monthly limit (30d)')
-              : (w.kind === 'budget'
-                ? (isRu ? 'Бюджет провайдера' : 'Provider budget')
-                : (w.kind === 'ctx'
-                  ? (isRu ? 'Остаток окна контекста (ctx)' : 'Context window remaining (ctx)')
-                  : `${w.shortLabel}`))));
-        const leftLbl = document.createElement('span');
-        leftLbl.textContent = name;
-        const pctLbl = document.createElement('span');
-        pctLbl.textContent = isRu ? `Осталось ${w.remainingPercent}%` : `${w.remainingPercent}% left`;
-        top.append(leftLbl, pctLbl);
-
-        const cap = document.createElement('div');
-        cap.className = 'cm-q-cap';
-        const bar = document.createElement('div');
-        bar.className = 'cm-q-bar';
-        const fill = document.createElement('div');
-        const fillCls = w.remainingPercent <= 15 ? ' crit' : (w.remainingPercent <= 35 ? ' warn' : '');
-        fill.className = 'cm-q-fill' + fillCls;
-        fill.style.width = `${Math.max(3, w.remainingPercent)}%`;
-        bar.appendChild(fill);
-        const tBar = document.createElement('div');
-        tBar.className = 'cm-q-time';
-        const tFill = document.createElement('div');
-        tFill.className = 'cm-q-time-fill';
-        const tPct = computeWindowTimePct(w);
-        tFill.style.width = `${Math.max(2, Math.min(100, tPct))}%`;
-        tBar.appendChild(tFill);
-        cap.append(bar, tBar);
-
-        const meta = document.createElement('div');
-        meta.className = 'cm-sp-muted';
-        if (w.kind === 'ctx') {
-          const remStr = fmtTok(w.remainingTokens || Math.max(0, (w.contextWindow || 0) - (w.usedTokens || 0)));
-          const limStr = fmtTok(w.contextWindow || 0);
-          const trigStr = w.compactionTrigger ? ` · ${isRu ? 'автосжатие при' : 'auto-compact at'} ${fmtTok(w.compactionTrigger)}` : '';
-          meta.textContent = isRu
-            ? `Свободно ${remStr} из ${limStr} токенов${trigStr}`
-            : `${remStr} of ${limStr} tokens free${trigStr}`;
-        } else {
-          const winSpan = w.kind === '5h' ? '5h' : (w.kind === '1w' ? '7d' : (w.kind === '30d' ? '30d' : w.shortLabel));
-          meta.textContent = (isRu ? `Использовано ${w.usedPercent}%` : `Used ${w.usedPercent}%`)
-            + (w.resetsIn ? (isRu ? ` · сброс через ${w.resetsIn} (${tPct}% от ${winSpan})` : ` · resets in ${w.resetsIn} (${tPct}% of ${winSpan})`) : '');
-        }
-        card.append(top, cap, meta);
-        subPop.appendChild(card);
-      }
-
-      const foot = document.createElement('div');
-      foot.className = 'cm-sp-muted';
-      if (isOc && q?.limitMode === 'context_limit') {
-        foot.textContent = isRu
-          ? 'Текущий провайдер в OpenCode не передаёт 5h/1w квоту — показан точный остаток окна модели. При переключении на провайдера с квотой 5h/1w появятся автоматически.'
-          : 'Current OpenCode provider does not report 5h/1w rate limits — showing exact model context remaining. Switching to a rate-limited provider shows 5h/1w windows automatically.';
-      } else if (isOc) {
-        foot.textContent = isRu
-          ? 'Верхняя полоска = остаток · нижняя индиго = время до сброса. Читается напрямую из локального сервиса OpenCode.'
-          : 'Top bar = remaining · bottom indigo = time until reset. Read directly from local OpenCode service.';
-      } else {
-        foot.textContent = isRu
-          ? 'Верхняя полоска = остаток · нижняя индиго = время до сброса. Читается локально из Codex (0 запросов к OpenAI).'
-          : 'Top bar = remaining · bottom indigo = time until reset. Read locally from Codex telemetry (0 OpenAI calls).';
-      }
-      subPop.appendChild(foot);
+      const hint = isOc && q?.limitMode === 'context_limit'
+        ? (isRu ? 'Провайдер передаёт только размер контекста.' : 'The provider only reports context usage.') : '';
+      const plan = String(q?.planType || '').trim();
+      desktop.quotaPanel(quotaPop, {
+        title: isOc ? (isRu ? 'Лимиты OpenCode' : 'OpenCode limits') : (isRu ? 'Лимиты Codex' : 'Codex limits'),
+        badge: plan.toLowerCase() === hostSource ? '' : plan.slice(0,26).toUpperCase(), isRu, hint,
+        groups: [{ windows:quotaWindows(q) }],
+        refresh: { label: isRu ? 'Обновить' : 'Refresh', run:() => refreshQuota(true) },
+        close: { label: lastSnap.labels?.close || 'Close', run: closeSubPop },
+      });
     }
 
     function toggleSubPop(kind, anchorEl) {
@@ -2394,8 +2025,10 @@
         renderQuotaSubPop();
         void refreshQuota(true);
       }
-      positionCard(activeAnchorEl, subPop, 390);
-      subPop.classList.add('open');
+      const isBookmark = kind === 'bookmarks';
+      positionCard(activeAnchorEl, isBookmark ? subPop : quotaPop, isBookmark ? 360 : 390);
+      subPop.classList.toggle('open', isBookmark);
+      quotaPop.classList.toggle('open', !isBookmark);
       updateHeaderButtons();
     }
 
@@ -2410,7 +2043,8 @@
       popoverOpen = true;
       activeAnchorEl = anchorEl || strip;
       syncTheme();
-      controller.setView(view);
+      controller.setView(view, view === 'settings' ? { settingsTab: lastSnap.defaultSettingsTab || 'memory' }
+        : { fromContext: view === 'compact' && anchorEl === btnCtx });
       positionCard(activeAnchorEl, popCard, 560);
       popCard.classList.add('open');
       updateHeaderButtons();
@@ -2418,145 +2052,135 @@
 
     // 3. Mount Unified CrossMem UI inside the floating Shadow-DOM popover
     //    with native Codex composer integration for Smart /compact & New-Chat Handoff!
+    // Keep hook review renderer-local for both CDP and Codex++. A renderer callback
+    // must never be serialized or made callable as a daemon command.
+    const hookReview = hostSource === 'codex' ? createCodexHookReview() : null;
+    function compactGuard(expectedUid) {
+      if (hostSource !== 'codex') return 'unsupported';
+      const route = currentRoute();
+      if (expectedUid && expectedUid !== 'codex:' + route.threadId) return 'unknown';
+      const pane = route.isSideChat ? selectedSidePane : null;
+      const editor = compactEditor(pane);
+      if (expectedUid && (!editor || editor.matches(':disabled,[aria-disabled="true"],[contenteditable="false"]'))) return 'unknown';
+      const response = nativeResponseInProgress(editor, pane, route.threadId);
+      if (response === true) return 'responding';
+      if (compactComposerBusy(editor, route.threadId, pane, response)) return 'busy-control';
+      return response === false ? 'idle' : 'unknown';
+    }
     const wrappedAdapter = {
       ...adapter,
+      openHiddenTool(tool) {
+        if (tool === 'bookmarks') toggleSubPop('bookmarks', btnInfo);
+        else if (['search','chronicle','context'].includes(tool)) openOrToggleView(tool, btnInfo);
+        else return {ok:false};
+        return {ok:true};
+      },
+      compactDelivery: hostSource === 'codex' ? 'native' : hostSource === 'opencode' ? 'checkpoint' : 'draft',
+      isChatBusy(uid) {
+        const status = compactGuard(uid);
+        return status === 'idle' ? false : status === 'responding' || status === 'busy-control' ? true : undefined;
+      },
+      compactInputIssue(uid) {
+        const route = currentRoute();
+        if (hostSource !== 'codex' || uid !== 'codex:' + route.threadId) return '';
+        const editor = compactEditor(route.isSideChat ? selectedSidePane : null);
+        return editor ? compactInputIssueFor(editor) : '';
+      },
+      openCodexHookReview: hookReview ? async ({ onReturn, refreshHooks } = {}) => {
+        if (!popoverOpen || globalScope.__crossmemCodexMountEpoch !== mountEpoch) return false;
+        const anchor = activeAnchorEl;
+        return hookReview.open({
+          onReturn,
+          refreshHooks,
+          onLeave: closePopover,
+          onRestore: () => {
+            if (popoverOpen || activeSubPop || globalScope.__crossmemCodexMountEpoch !== mountEpoch) return;
+            // Keep the mounted view and its scroll position, including the setup wizard.
+            popoverOpen = true;
+            activeAnchorEl = anchor?.isConnected ? anchor : btnInfo;
+            positionCard(activeAnchorEl, popCard, 560);
+            popCard.classList.add('open');
+            updateHeaderButtons();
+          },
+        });
+      } : undefined,
       async sendToChat(promptText, meta = {}) {
         const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
         const txt = String(promptText || '').trim();
         if (!txt) return { ok: false, message: isRu ? 'Пустая инструкция сжатия.' : 'Empty compact prompt.' };
-        closePopover();
-        await new Promise((r) => setTimeout(r, 80));
 
-        // Codex Desktop's `/compact` (`requiresEmptyComposer: true` -> `thread/compact/start`) takes NO text instructions!
-        // Pasting `/compact \n<3KB>` sends it as a normal user prompt instead of compacting the thread.
         if (hostSource === 'codex') {
-          const backupTxt = String(meta?.handoffMarkdown || txt).trim();
-          try { await navigator.clipboard?.writeText?.(backupTxt); } catch {}
-          const res = await triggerNativeCodexCompact();
-          if (res.triggered) {
-            return {
-              ok: true,
-              inserted: true,
-              triggered: true,
-              message: isRu
-                ? (meta?.checkpointSaved
-                  ? '✓ Тезисы сохранены в память проекта · запущено нативное сжатие Codex (/compact)!'
-                  : '✓ Запущено нативное сжатие Codex (/compact)!')
-                : (meta?.checkpointSaved
-                  ? '✓ Checkpoint saved to Project Memory · native Codex /compact triggered!'
-                  : '✓ Native Codex /compact triggered!'),
-            };
-          }
+          const route = currentRoute();
+          const target = meta.sessionUid || lastSnap.sessionUid;
+          const pane = route.isSideChat ? selectedSidePane : null;
+          const editor = compactEditor(pane);
+          const sameChat = () => !bmDisposed && !chatSwitching && !!route.threadId && target === 'codex:' + route.threadId
+            && currentRoute().key === route.key && (!pane || pane === selectedSidePane);
+          const isCurrent = () => sameChat() && !!editor && compactEditor(pane) === editor;
+          const changed = { ok: false, triggered: false, message: isRu
+            ? 'Не удалось подтвердить активный чат. Проверьте состояние чата в Codex.'
+            : 'Could not verify the active chat. Check its status in Codex.' };
+          if (!isCurrent()) return changed;
+          if (compactComposerBusy(editor, route.threadId)) return { ok: false, busy: true, triggered: false };
+          const inputIssue = compactInputIssueFor(editor);
+          if (inputIssue) return { ok: false, triggered: false, inputIssue };
+          const res = await triggerNativeCodexCompact(editor, route.threadId, isCurrent);
+          if (!sameChat()) return changed;
+          if (!res.triggered) return { ok: false, ...res };
+          if (popoverOpen && lastSnap.view === 'compact') closePopover();
           return {
             ok: true,
-            inserted: res.inserted,
-            triggered: false,
-            message: isRu
-              ? '✓ Тезисы сохранены · выберите «Компактизировать» (/compact) в пустом поле ввода и нажмите Enter'
-              : '✓ Checkpoint saved · select Compact (/compact) from the empty composer slash menu and press Enter',
+            ...res,
+            message: isRu ? 'Команда /compact передана Codex.' : 'Sent /compact to Codex.',
           };
         }
 
-        try { await navigator.clipboard?.writeText?.(txt); } catch {}
-        const inserted = insertTextIntoCodexComposer(txt);
-        return {
-          ok: true,
-          inserted,
-          message: inserted
-            ? (isRu ? '✓ Инструкция /compact вставлена в поле ввода — нажмите Enter (↑)' : '✓ /compact inserted into composer — press Enter (↑)')
-            : (isRu ? '✓ Инструкция /compact скопирована — вставьте (Ctrl+V) в поле ввода' : '✓ /compact copied — paste (Ctrl+V) into composer'),
-        };
+        // No reliable OpenCode turn signal. Do not touch a live composer.
+        await navigator.clipboard.writeText(txt);
+        return { ok: true, message: isRu ? 'Инструкция /compact скопирована.' : '/compact copied.' };
       },
       async moveToNewChat(handoffText) {
         const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
         const txt = String(handoffText || '').trim();
         if (!txt) return { ok: false, message: isRu ? 'Пустой конспект.' : 'Empty handoff brief.' };
-        try { await navigator.clipboard?.writeText?.(txt); } catch {}
-        closePopover();
+        const origin = currentRoute();
+        const uid = lastSnap.sessionUid;
+        await navigator.clipboard.writeText(txt);
+        // A brand new thread has no verifiable ID or idle signal. Leave its
+        // composer untouched. Never paste into the previous editor on a delay.
+        if (bmDisposed || chatSwitching || !uid || origin.key !== currentRoute().key || compactGuard(uid) !== 'idle') {
+          return { ok: true, inserted: false, message: isRu ? 'Конспект скопирован.' : 'Handoff copied.' };
+        }
         const newChatRe = /^(?:Новый чат|Новая тема|Новый поток|New chat|New thread)$/i;
         const newChatBtn = [...document.querySelectorAll('button, a')].find((b) => {
+          if (!isVisibleElement(b) || b.closest('[data-transcript-key], [role="dialog"],[aria-disabled="true"],:disabled')) return false;
           const candidates = [b.textContent, b.getAttribute?.('aria-label'), b.getAttribute?.('title')];
           return candidates.some((c) => newChatRe.test(String(c || '').trim()));
         });
         if (newChatBtn) {
+          closePopover();
           try { newChatBtn.click(); } catch {}
-          await new Promise((r) => setTimeout(r, 480));
-          const inserted = insertTextIntoCodexComposer(txt);
-          if (inserted) {
-            return {
-              ok: true,
-              inserted: true,
-              message: isRu ? '✓ Открыт новый чат — конспект вставлен в поле ввода' : '✓ New chat opened — handoff brief inserted',
-            };
-          }
         }
         return {
           ok: true,
           inserted: false,
-          message: isRu ? '✓ Конспект скопирован — откройте «Новый чат» и нажмите Ctrl+V' : '✓ Handoff copied — open New chat and press Ctrl+V',
+          message: isRu ? 'Конспект скопирован. Вставьте его в новый чат.' : 'Handoff copied. Paste it in the new chat.',
         };
       },
     };
 
-    const fmtTok = (n) => {
-      const v = Number(n || 0);
-      if (v >= 100000) return `${Math.round(v / 1000)}k`;
-      if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-      return String(Math.round(v));
-    };
-
-    const syncCtxAlertToast = () => {
+    function syncCtxAlertToast() {
       const s = lastSnap || {};
       const up = s.uiPrefs || {};
-      const mod = s.modules || {};
-      const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
-      const thresh = Math.max(50, Math.min(95, Number(up.ctxAlertThreshold || 80)));
-      const isSwitching = chatSwitching || Boolean(s.switchingChat);
-      const shouldShow = (
-        up.overlayEnabled !== false
-        && up.ctxEnabled !== false
-        && up.ctxAutoAlert !== false
-        && mod.smartCompactEnabled !== false
-        && !isSwitching
-        && !s.isNewEmptyChat
-        && !popoverOpen
-        && pct >= thresh
-      );
-      if (!shouldShow) {
-        ctxAlertEl.classList.remove('open');
-        return;
-      }
-      const key = `${s.sessionUid || 'chat'}:${thresh}:${Math.floor(pct / 10)}`;
-      if (dismissedCtxAlerts.has(key)) {
-        ctxAlertEl.classList.remove('open');
-        return;
-      }
-      activeCtxAlertKey = key;
-      const lbl = s.labels || {};
-      const color = pct >= Math.min(95, thresh + 8) ? '#f87171' : '#fbbf24';
-      caDot.style.background = color;
-      caFill.style.background = color;
-      caFill.style.width = `${pct}%`;
-      caTitleTxt.textContent = String(lbl.ctxAlertTitle || 'Chat context at {pct}%').replace(/\{pct\}/g, String(pct));
-      caBody.textContent = String(lbl.ctxAlertBody || '{used} / {limit} tokens used. Run Smart /compact to keep replies sharp.')
-        .replace(/\{used\}/g, fmtTok(s.ctxTokensUsed))
-        .replace(/\{limit\}/g, fmtTok(s.ctxLimit || 258400));
-      caCompactBtn.textContent = `✂ ${lbl.ctxAlertCompact || 'Smart /compact'}`;
-      caDismissBtn.textContent = lbl.ctxAlertDismiss || 'Later';
-      caX.setAttribute('aria-label', lbl.close || (s.lang === 'ru' ? 'Закрыть' : 'Close'));
-      ctxAlertEl.classList.add('open');
-    };
-    const dismissCtxAlert = () => {
-      if (activeCtxAlertKey) dismissedCtxAlerts.add(activeCtxAlertKey);
-      ctxAlertEl.classList.remove('open');
-    };
-    caX.addEventListener('click', (e) => { e.stopPropagation(); dismissCtxAlert(); });
-    caDismissBtn.addEventListener('click', (e) => { e.stopPropagation(); dismissCtxAlert(); });
-    caCompactBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      dismissCtxAlert();
-      openOrToggleView('compact', btnCtx);
-    });
+      meterAlert.update({
+        uid:s.sessionUid, threshold: Number(up.ctxAlertThreshold || 80), pct:s.ctxPct,
+        used:s.ctxTokensUsed, limit:s.ctxLimit, labels:s.labels,
+        enabled:up.overlayEnabled !== false && up.ctxEnabled !== false && up.ctxAutoAlert !== false
+          && s.modules?.smartCompactEnabled !== false && s.compactConfigured && !s.compactLoading
+          && !popoverOpen && !activeSubPop && !langMenuOpen,
+        available:!chatSwitching && !s.switchingChat && !s.isNewEmptyChat && !s.ctxUnavailable,
+      });
+    }
 
     const syncStarToast = () => {
       const due = Boolean(lastSnap?.starPromptDue);
@@ -2584,43 +2208,55 @@
       allowSessionPicker: false,
       initialTab: 'chronicle',
       onClose: closePopover,
+      onCompactReady: () => {
+        if (popoverOpen || activeSubPop || langMenuOpen || chatSwitching || lastSnap.view !== 'compact'
+            || globalScope.__crossmemCodexMountEpoch !== mountEpoch) return;
+        // The controller has already rendered the finished plan or the retry action.
+        // Showing it must not call setView/compactAnalyze a second time.
+        popoverOpen = true;
+        activeAnchorEl = btnCtx;
+        syncTheme();
+        positionCard(activeAnchorEl, popCard);
+        popCard.scrollTop = 0;
+        popCard.classList.add('open');
+        updateHeaderButtons();
+      },
       onStateSync: (snap) => {
-        lastSnap = snap;
-        const hookTs = Number(snap?.lastHookInjectionTs || 0);
-        if (hookTs > 0 && lastHookInjectSeenTs > 0 && hookTs > lastHookInjectSeenTs) {
-          chrPulseActive = true;
-          if (chrPulseTimer) clearTimeout(chrPulseTimer);
-          chrPulseTimer = setTimeout(() => {
-            chrPulseActive = false;
-            chrPulseTimer = null;
-            updateHeaderButtons();
-          }, 3600);
+        const changed = lastSnap.view !== snap.view;
+        const bookmarkUiChanged = lastSnap.lang !== snap.lang
+          || lastSnap.uiPrefs?.bookmarksEnabled !== snap.uiPrefs?.bookmarksEnabled
+          || lastSnap.uiPrefs?.overlayEnabled !== snap.uiPrefs?.overlayEnabled;
+        if (snap.sessionUid && snap.sessionUid === lastSnap.sessionUid && !snap.switchingChat
+            && !snap.ctxUnavailable && snap.ctxTokensUsed !== lastSnap.ctxTokensUsed) {
+          scheduleQuotaRefresh();
         }
-        if (hookTs > 0) lastHookInjectSeenTs = hookTs;
-        if (snap && snap.switchingChat === false && chatSwitching) {
+        lastSnap = snap;
+        if (changed && popoverOpen) {
+          popCard.scrollTop = 0;
+          positionCard(activeAnchorEl, popCard);
+        }
+        const switched = chatSwitching && snap.switchingChat === false;
+        if (switched) {
           chatSwitching = false;
           if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
         }
+        if (switched || (bookmarkUiChanged && bookmarks.scope)) syncBookmarkUi();
         updateHeaderButtons();
         syncStarToast();
-        syncCtxAlertToast();
       },
     });
 
-    btnSearch.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('search', btnSearch); });
-    btnChr.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('chronicle', btnChr); });
-    btnBm.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('bookmarks', btnBm); });
-    btnCtx.addEventListener('click', (e) => { e.stopPropagation(); openOrToggleView('compact', btnCtx); });
-    btnQuota.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('quota', btnQuota); });
-    btnInfo.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (lastSnap.diagOverall === 'error') {
-        controller.setView('settings', { settingsTab: 'info' });
-        if (!popoverOpen) openOrToggleView('settings', btnInfo);
-        return;
-      }
-      openOrToggleView('settings', btnInfo);
+    const topbarActions = globalScope.bindCrossmemTopbar({
+      buttons: { search: btnSearch, chronicle: btnChr, bookmarks: btnBm, context: btnCtx, settings: btnInfo },
+      handlers: {
+        search: btn => openOrToggleView('search', btn),
+        chronicle: btn => openOrToggleView('chronicle', btn),
+        bookmarks: btn => toggleSubPop('bookmarks', btn),
+        context: btn => { syncLiveRoute(); openOrToggleView('context', btn); },
+        settings: btn => openOrToggleView('settings', btn),
+      },
     });
+    btnQuota.addEventListener('click', (e) => { e.stopPropagation(); toggleSubPop('quota', btnQuota); });
     btnEn.addEventListener('click', (e) => { e.stopPropagation(); langMenuOpen = false; langPop.classList.remove('open'); controller.setLang('en'); });
     btnSec.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2644,95 +2280,17 @@
 
     // 3b. Floating per-message Bookmark Flags inside Codex chat (hover ANY message to bookmark 1-in-1!)
     let hoveredMsgEl = null;
-    let inlineEdState = null; // { msg, bm }
+    let hoverTargets = [];
     let bmSyncRaf = 0;
     let boundScroller = null;
 
-    function closeInlineBmEditor() {
-      inlineEdState = null;
-      bmInlineEditor.classList.remove('open');
-    }
-
-    function matchBookmarkForMessage(msg) {
-      if (!liveBookmarks.length || !msg) return null;
-      const needle = msg.anchorText.slice(0, 48).toLowerCase();
-      for (const bm of liveBookmarks) {
-        if (Number.isInteger(bm.turnIndex) && bm.turnIndex >= 0 && bm.turnIndex === msg.turnIndex && bm.role === msg.role) {
-          return bm;
-        }
-        const bmNorm = cleanCodexMsgText(bm.anchorText || '').slice(0, 48).toLowerCase();
-        if (bmNorm && needle && (needle.startsWith(bmNorm.slice(0, 32)) || bmNorm.startsWith(needle.slice(0, 32)))) {
-          return bm;
-        }
-      }
-      return null;
-    }
-
-    function openInlineBmEditor(msg, bm, anchorRectOrEl) {
-      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
-      inlineEdState = { msg, bm };
-      bmEdInput.placeholder = isRu ? 'Заметка к закладке (необяз.)…' : 'Bookmark note (optional)…';
-      bmEdInput.value = String(bm?.note || '');
-      bmEdSave.textContent = isRu ? 'Сохранить' : 'Save';
-      bmEdDel.textContent = isRu ? 'Удалить' : 'Remove';
-      const r = (anchorRectOrEl && typeof anchorRectOrEl.getBoundingClientRect === 'function')
-        ? anchorRectOrEl.getBoundingClientRect()
-        : (anchorRectOrEl || { left: 400, right: 440, top: 140, bottom: 164 });
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 800;
-      // Place directly BESIDE the clicked [🔖] flag (to its left so it sits right next to the mouse cursor!)
-      const edW = 276;
-      const preferLeft = Math.round(r.left - edW - 8);
-      const left = preferLeft >= 12 ? preferLeft : Math.max(12, Math.min(vw - edW - 12, Math.round(r.right - edW)));
-      const top = Math.max(46, Math.min(vh - 104, Math.round(r.top - 4)));
-      bmInlineEditor.style.left = `${left}px`;
-      bmInlineEditor.style.top = `${top}px`;
-      bmInlineEditor.classList.add('open');
-      setTimeout(() => { try { bmEdInput.focus(); bmEdInput.select(); } catch {} }, 10);
-    }
-
     function getActiveBookmarkSessionUid() {
-      const live = hostSource === 'opencode' ? detectLiveOpenCodeRoute() : detectLiveCodexRoute();
+      const live = currentRoute();
       if (live.isNewEmptyChat) return '';
       if (live.threadId) return `${hostSource}:${live.threadId}`;
       const s = String(controller.state?.sessionUid || '').trim();
       return s;
     }
-
-    async function saveInlineBmNote() {
-      if (!inlineEdState) return;
-      const sid = getActiveBookmarkSessionUid();
-      if (!sid) { closeInlineBmEditor(); return; }
-      const { msg, bm } = inlineEdState;
-      const note = bmEdInput.value.trim();
-      closeInlineBmEditor();
-      await adapter.saveBookmark({
-        id: bm?.id || '',
-        sessionUid: sid,
-        source: hostSource,
-        projectKey: controller.state?.projectKey || '',
-        turnIndex: msg.turnIndex,
-        role: msg.role,
-        anchorText: msg.anchorText,
-        note,
-      });
-      await refreshBookmarks();
-    }
-
-    bmEdSave.addEventListener('click', (e) => { e.stopPropagation(); void saveInlineBmNote(); });
-    bmEdInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); void saveInlineBmNote(); }
-      else if (e.key === 'Escape') { e.stopPropagation(); closeInlineBmEditor(); }
-    });
-    bmEdDel.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const id = inlineEdState?.bm?.id || '';
-      closeInlineBmEditor();
-      if (id) {
-        await adapter.deleteBookmark({ id });
-        await refreshBookmarks();
-      }
-    });
 
     // Locate native message action bar (Codex `.turn-action-controls` Copy/Branch/Like/Dislike row,
     // Codex user Copy/Edit row, or OpenCode bottom Copy row) so narrow layouts dock [🔖] right beside native actions.
@@ -2886,16 +2444,63 @@
       return null;
     }
 
+    function paintBookmarkFlag(btn, item, pending) {
+      btn.cmBookmark = item;
+      btn.classList.toggle('saved', !!item);
+      btn.setAttribute('data-cm-ibm-saved', item ? '1' : '0');
+      btn.setAttribute('aria-pressed', String(!!item));
+      btn.setAttribute('aria-busy', String(pending));
+      btn.title = item?.canCancel ? bp.label('saving') + ' · ' + bp.label('undo')
+        : bp.label(pending ? 'saving' : item ? 'remove' : 'add');
+      btn.setAttribute('aria-label', btn.title);
+      const label = btn.lastElementChild;
+      const note = item?.note || '';
+      label.hidden = !note;
+      if (label.textContent !== note) label.textContent = note;
+    }
+
+    function makeBookmarkFlag(key, sid) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cm-ibm-flag';
+      const note = document.createElement('span');
+      note.className = 'cm-ibm-note-txt';
+      btn.append(createSvg('bookmark'), note);
+      // Keep keyboard focus (and any selection) in the native composer.
+      btn.addEventListener('mousedown', e => {
+        e.preventDefault();
+        clearTimeout(bmHoverHideTimer);
+        bmHoverHideTimer = null;
+        hoveredMsgEl = btn.cmMessage.el;
+      });
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        if (chatSwitching || (btn.getAttribute('aria-busy') === 'true' && !btn.cmBookmark?.canCancel) || sid !== bookmarks.scope
+            || sid !== getActiveBookmarkSessionUid() || !btn.cmMessage.el.isConnected) return;
+        void bp.toggle(btn.cmBookmark, bookmarkMessageData(btn.cmMessage), e.detail);
+      });
+      bmFlags.set(key, btn);
+      bmBadgesLayer.appendChild(btn);
+      return btn;
+    }
+
     function renderInlineBmStageNow() {
       bmSyncRaf = 0;
-      const sid = getActiveBookmarkSessionUid();
-      const { scroller, items } = collectCodexChatMessages();
+      hoverTargets = [];
+      const sid = bookmarks.scope;
+      if (bmDisposed || !sid || !bookmarks.loaded || chatSwitching || lastSnap.switchingChat
+          || sid !== getActiveBookmarkSessionUid() || lastSnap.uiPrefs?.overlayEnabled === false
+          || lastSnap.uiPrefs?.bookmarksEnabled === false) {
+        bmStageHost.style.display = 'none';
+        return;
+      }
+      const { scroller, items } = collectCodexChatMessages(selectedSidePane);
       if (scroller && scroller !== boundScroller) {
         if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }
         boundScroller = scroller;
         boundScroller.addEventListener('scroll', scheduleInlineBmSync, { passive: true });
       }
-      if (!sid || !scroller || !items.length || lastSnap.uiPrefs?.overlayEnabled === false || lastSnap.uiPrefs?.bookmarksEnabled === false) {
+      if (!scroller || !items.length) {
         bmStageHost.style.display = 'none';
         return;
       }
@@ -2913,71 +2518,45 @@
       bmStageHost.style.width = `${Math.round(vp.width)}px`;
       bmStageHost.style.height = `${Math.round(vp.height)}px`;
 
-      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
-      bmBadgesLayer.innerHTML = '';
-
+      // Reuse the actual buttons. Replacing them between mousedown and mouseup
+      // cancels clicks whenever a scroll or transcript mutation schedules a frame.
+      const visible = new Set();
+      const byMessage = new Map();
+      for (const item of bookmarks.items) {
+        const message = bookmarkMessage(item, items);
+        if (message) byMessage.set(message, item);
+      }
       for (const msg of items) {
-        const bm = matchBookmarkForMessage(msg);
-        const isHovered = Boolean(hoveredMsgEl && (hoveredMsgEl === msg.el || msg.el.contains(hoveredMsgEl)));
-        if (!bm && !isHovered) continue;
-        const r = msg.el.getBoundingClientRect();
+        const r = msg.rect;
         if (r.bottom < vp.top + 8 || r.top > vp.bottom - 8) continue;
-
-        const estBtnW = (bm && bm.note) ? Math.min(168, 34 + bm.note.length * 6.5) : 28;
-        const estBtnH = 24;
-        const pos = computeCodexBookmarkPlacement(msg, r, vp, estBtnW, estBtnH);
+        hoverTargets.push({ el: msg.el, rect: r });
+        const bm = byMessage.get(msg);
+        const key = bookmarks.key(msg);
+        const write = bookmarks.pending(bm || msg);
+        const pending = !!write && !write.cancelled;
+        if (!bm && !pending && hoveredMsgEl !== msg.el && !msg.el.contains(hoveredMsgEl)) continue;
+        const width = bm?.note ? Math.min(168, 34 + bm.note.length * 6.5) : 30;
+        const pos = computeCodexBookmarkPlacement(msg, r, vp, width, 24);
         if (!pos) continue;
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'cm-ibm-flag' + (bm ? ' saved' : '');
+        visible.add(key);
+        const btn = bmFlags.get(key) || makeBookmarkFlag(key, sid);
+        btn.cmMessage = msg;
         btn.setAttribute('data-cm-ibm-turn', String(msg.turnIndex));
-        btn.setAttribute('data-cm-ibm-saved', bm ? '1' : '0');
         btn.setAttribute('data-cm-ibm-mode', pos.mode);
-        btn.title = bm
-          ? (isRu ? 'Редактировать / удалить закладку' : 'Edit / remove bookmark')
-          : (isRu ? 'Добавить сообщение в закладки' : 'Bookmark message');
-        btn.appendChild(createSvg('bookmark'));
-        if (bm && bm.note) {
-          const nt = document.createElement('span');
-          nt.className = 'cm-ibm-note-txt';
-          nt.textContent = bm.note;
-          btn.appendChild(nt);
-        }
-
-        if (typeof pos.left === 'number') btn.style.left = `${pos.left}px`;
-        if (typeof pos.right === 'number') btn.style.right = `${pos.right}px`;
-        btn.style.top = `${pos.top}px`;
-
-        btn.addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          // Capture anchor rect BEFORE await refreshBookmarks() destroys & recreates `btn`!
-          const br = btn.getBoundingClientRect();
-          const snapRect = { left: br.left, right: br.right, top: br.top, bottom: br.bottom };
-          if (bm) {
-            openInlineBmEditor(msg, bm, snapRect);
-            return;
-          }
-          const saved = await adapter.saveBookmark({
-            sessionUid: sid,
-            source: hostSource,
-            projectKey: controller.state?.projectKey || '',
-            turnIndex: msg.turnIndex,
-            role: msg.role,
-            anchorText: msg.anchorText,
-            note: '',
-          });
-          await refreshBookmarks();
-          if (saved?.ok && saved.item) {
-            openInlineBmEditor(msg, saved.item, snapRect);
-          }
-        });
-        bmBadgesLayer.appendChild(btn);
+        paintBookmarkFlag(btn, bm, pending);
+        btn.style.left = pos.left == null ? '' : pos.left + 'px';
+        btn.style.right = pos.right == null ? '' : pos.right + 'px';
+        btn.style.top = pos.top + 'px';
+      }
+      for (const [key, btn] of bmFlags) {
+        if (visible.has(key)) continue;
+        btn.remove();
+        bmFlags.delete(key);
       }
     }
 
     function scheduleInlineBmSync() {
-      if (bmSyncRaf) return;
+      if (bmSyncRaf || bmDisposed) return;
       bmSyncRaf = requestAnimationFrame(renderInlineBmStageNow);
     }
 
@@ -2992,30 +2571,17 @@
       let msgEl = tgt && typeof tgt.closest === 'function'
         ? (tgt.closest('[data-slot="user-message-body"], [data-slot="session-turn-assistant-content"], [data-timeline-row][data-message-id]')
           || tgt.closest('[data-transcript-key^="user-item"], [data-transcript-key="assistant-item"][data-local-conversation-final-assistant="true"]')
-          || tgt.closest('[data-final-response="true"]'))
+          || tgt.closest('[data-final-response="true"], [data-message-author-role], article'))
         : null;
-      // Margin-friendly fallback (hovering right beside, just below in action row, or just above any chat message keeps [🔖] active!)
-      if (!msgEl && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
-        const { scroller, items } = collectCodexChatMessages();
-        if (scroller && items.length) {
-          const vp = scroller.getBoundingClientRect();
-          const cx = e.clientX;
-          const cy = e.clientY;
-          if (cx >= vp.left && cx <= vp.right && cy >= vp.top && cy <= vp.bottom) {
-            let bestEl = null;
-            let bestDist = Infinity;
-            for (const it of items) {
-              const r = it.el.getBoundingClientRect();
-              if (cy >= r.top - 32 && cy <= r.bottom + 36 && cx >= r.left - 24 && cx <= r.right + 84) {
-                const dist = cy < r.top ? (r.top - cy) : (cy > r.bottom ? (cy - r.bottom) : 0);
-                if (dist < bestDist) {
-                  bestDist = dist;
-                  bestEl = it.el;
-                }
-              }
-            }
-            msgEl = bestEl;
-          }
+      // Hit-test only visible rows measured in the last frame. Mouse moves
+      // over the gutter must not re-read every message in a long transcript.
+      if (!msgEl && boundScroller?.contains(tgt)) {
+        const { clientX: x, clientY: y } = e;
+        let bestDist = Infinity;
+        for (const { el, rect: r } of hoverTargets) {
+          if (y < r.top - 32 || y > r.bottom + 36 || x < r.left - 24 || x > r.right + 84) continue;
+          const d = Math.max(0, r.top - y, y - r.bottom);
+          if (d < bestDist) { bestDist = d; msgEl = el; }
         }
       }
       if (msgEl) {
@@ -3039,11 +2605,10 @@
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
       const insideBar = path.includes(barHost) || path.includes(composerQuotaHost);
       const insidePop = path.includes(popHost);
-      const insideBmStage = path.includes(bmStageHost);
-      const insideBmEd = path.includes(bmInlineEditor);
-      if (!insideBmStage && !insideBmEd && inlineEdState) closeInlineBmEditor();
+      if (path.includes(bmStageHost) || path.some(el => el?.hasAttribute?.('data-cm-bm-surface'))) return;
       if (!insideBar && !insidePop) {
-        if (popoverOpen || activeSubPop) closePopover();
+        const analyzing = popoverOpen && lastSnap.view === 'compact' && lastSnap.compactLoading;
+        if ((popoverOpen || activeSubPop) && !analyzing) closePopover();
         if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
       } else if (!path.includes(langBox) && !path.includes(langPop) && langMenuOpen) {
         langMenuOpen = false;
@@ -3061,21 +2626,26 @@
         return;
       }
       if (e.key === 'Escape') {
-        if (inlineEdState) closeInlineBmEditor();
-        else if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
+        // The nested view handles its own Escape before the host closes the panel.
+        if (e.composedPath().some(el => el?.hasAttribute?.('data-cm-bm-surface') || el?.hasAttribute?.('data-pm-drawer'))) return;
+        if (langMenuOpen) { langMenuOpen = false; langPop.classList.remove('open'); updateHeaderButtons(); }
         else if (activeSubPop) closeSubPop();
         else if (popoverOpen) closePopover();
       }
     };
     const onResize = () => {
+      syncCtxAlertToast();
       if (popoverOpen) positionCard(activeAnchorEl || strip, popCard, 560);
-      if (activeSubPop) positionCard(activeAnchorEl || strip, subPop, 390);
+      if (activeSubPop === 'bookmarks') positionCard(activeAnchorEl || strip, subPop, 360);
+      if (activeSubPop === 'quota') positionCard(activeAnchorEl || strip, quotaPop, 390);
       if (langMenuOpen) positionCard(langBox, langPop, 224);
       scheduleInlineBmSync();
     };
     document.addEventListener('click', onDocClick, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onResize);
+    const barResize = typeof ResizeObserver === 'function' ? new ResizeObserver(syncCtxAlertToast) : null;
+    barResize?.observe(barHost);
 
     // 4. Mount into Codex DOM (either standalone auto-anchor OR managed Codex++ slots)
     function ensureMountedInHeader() {
@@ -3093,7 +2663,9 @@
         barHost.style.cssText = `position:fixed;top:46px;right:18px;z-index:2147483590;${BAR_INLINE_STYLE}`;
         if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
       } else if (target.mode === 'fixed') {
-        barHost.style.cssText = `position:fixed;top:6px;right:152px;z-index:2147483590;${BAR_INLINE_STYLE}`;
+        // A narrow fallback header cannot fit all tools alongside the window controls.
+        const compact = window.innerWidth < 460;
+        barHost.style.cssText = `position:fixed;top:${compact ? 46 : 6}px;right:${compact ? 12 : 152}px;z-index:2147483590;${BAR_INLINE_STYLE}`;
         if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
       } else {
         barHost.style.cssText = BAR_INLINE_STYLE;
@@ -3110,6 +2682,62 @@
       }
     }
 
+    function fitComposerQuota(target, moved) {
+      const { model, before, footer, editor } = target;
+      const changed = moved || !quotaAnchor || quotaAnchor.model !== model || quotaAnchor.footer !== footer ||
+        quotaAnchor.editor !== editor || quotaAnchor.before !== before;
+      if (changed) {
+        quotaResize?.disconnect();
+        quotaAnchor = target;
+        for (const el of new Set([footer, model, editor])) quotaResize?.observe(el);
+      }
+      // Measure the native label as well as its hit area. Some versions
+      // draw the label in a sibling span extending outside the button.
+      const box = footer.getBoundingClientRect();
+      const bounds = box.width ? box : editor.getBoundingClientRect();
+      let measuredGap = null;
+      const measure = () => {
+        const pill = btnQuota.getBoundingClientRect();
+        if (!pill.width || !pill.height) return null;
+        const mr = model.getBoundingClientRect();
+        if (mr.bottom <= pill.top || mr.top >= pill.bottom) return null;
+        let edge = mr.left;
+        const range = document.createRange();
+        range.selectNodeContents(before);
+        for (const rect of range.getClientRects()) {
+          if (rect.width && rect.bottom > pill.top && rect.top < pill.bottom) edge = Math.min(edge, rect.left);
+        }
+        measuredGap = Math.round(edge - pill.right);
+        if (edge - pill.right < 3.5 || pill.left < Math.max(0, bounds.left) - 1 ||
+            pill.right > Math.min(innerWidth, bounds.right) + 1) return null;
+        for (const control of footer.querySelectorAll('button,[role="button"]')) {
+          const rect = control.getBoundingClientRect();
+          if (!rect.width || rect.bottom <= pill.top || rect.top >= pill.bottom) continue;
+          if (rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
+              (rect.right > pill.left && rect.left < pill.right)) return null;
+        }
+        return measuredGap;
+      };
+      const signature = [bounds.width, editor.clientWidth, model.offsetWidth, before.textContent, btnQuota.dataset.cmQuota].join('|');
+      const retry = changed || signature !== quotaLayout?.signature;
+      const previous = composerQuotaHost.dataset.fit;
+      if (!retry && previous === 'hidden') return;
+      const modes = !retry && previous === 'compact' ? ['compact'] : ['full', 'compact'];
+      for (const mode of modes) {
+        if (composerQuotaHost.dataset.fit !== mode) composerQuotaHost.dataset.fit = mode;
+        const gap = measure();
+        if (gap !== null) {
+          quotaLayout = { signature, mode, gap };
+          return;
+        }
+      }
+      // Keep the anchor without consuming any space. A resize can restore
+      // it without remove/insert mutations triggering another measurement.
+      composerQuotaHost.dataset.fit = 'hidden';
+      quotaLayout = { signature, mode: 'hidden', gap: measuredGap };
+      if (activeSubPop === 'quota') closeSubPop();
+    }
+
     function ensureComposerQuotaMounted() {
       if (globalScope.__crossmemCodexMountEpoch !== mountEpoch) {
         cleanup();
@@ -3118,16 +2746,26 @@
       for (const el of document.querySelectorAll('#crossmem-codex-composer-quota-host, [data-crossmem-composer-quota]')) {
         if (el !== composerQuotaHost) { try { el.remove(); } catch {} }
       }
-      if (btnQuota.classList.contains('hidden')) return;
-      const target = hostSource === 'opencode' ? findOpenCodeComposerQuotaTarget() : findCodexComposerQuotaTarget();
-      if (!target?.parent) return;
-      if (composerQuotaHost.parentElement !== target.parent || (target.before && composerQuotaHost.nextSibling !== target.before)) {
+      const target = btnQuota.classList.contains('hidden') ? null :
+        hostSource === 'opencode' ? findOpenCodeComposerQuotaTarget() : findCodexComposerQuotaTarget(selectedSidePane);
+      if (!target?.parent) {
+        quotaResize?.disconnect();
+        quotaAnchor = quotaLayout = null;
+        composerQuotaHost.remove();
+        if (activeAnchorEl === btnQuota) activeAnchorEl = null;
+        if (activeSubPop === 'quota') closeSubPop();
+        return;
+      }
+      const moved = composerQuotaHost.parentElement !== target.parent || (target.before && composerQuotaHost.nextSibling !== target.before);
+      if (moved) {
         if (target.before && target.before.parentElement === target.parent) {
           target.parent.insertBefore(composerQuotaHost, target.before);
         } else {
           target.parent.appendChild(composerQuotaHost);
         }
       }
+      if (hostSource === 'codex') fitComposerQuota(target, moved);
+      if (moved && activeSubPop === 'quota') positionCard(btnQuota, quotaPop, 390);
     }
 
     // 5. Live Codex route & native-locale watcher (instant sync on chat switch, /new, or Codex UI language change!)
@@ -3144,9 +2782,7 @@
     let lastRouteKey = '';
     const beginChatSwitchLoading = (routeChanged = false) => {
       chatSwitching = true;
-      liveBookmarks = [];
-      liveBookmarksLoaded = false;
-      closeInlineBmEditor();
+      if (routeChanged) bindBookmarks('');
       bmStageHost.style.display = 'none';
       if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
       // Safety net: if user clicked the already-active sidebar item (route never changes), auto-clear after 850ms
@@ -3155,7 +2791,7 @@
         if (chatSwitching && !controller.state?.switchingChat) {
           chatSwitching = false;
           updateHeaderButtons();
-          scheduleInlineBmSync();
+          syncBookmarkUi();
         }
       }, routeChanged ? 4500 : 850);
       updateHeaderButtons();
@@ -3165,7 +2801,8 @@
       const tgt = e.target;
       if (!tgt || typeof tgt.closest !== 'function') return;
       const row = tgt.closest('[data-app-action-sidebar-thread-id], a[href*="/local/"]');
-      if (row) {
+      if (row && !row.closest(CODEX_SIDE_PANE)) {
+        selectedSidePane = null;
         const rawId = String(row.getAttribute('data-app-action-sidebar-thread-id') || row.getAttribute('href') || '');
         const m = /client-new-thread/i.test(rawId) ? null : rawId.match(CODEX_UUID_RE);
         const clickedKey = m ? `thread:${m[1].toLowerCase()}` : '';
@@ -3176,78 +2813,150 @@
       }
       const btn = tgt.closest('button, a');
       if (btn && /^(?:Новый чат|New chat|New thread)$/i.test((btn.textContent || '').trim()) && lastRouteKey !== 'new-empty') {
+        selectedSidePane = null;
         beginChatSwitchLoading(false);
       }
     };
     document.addEventListener('click', onSidebarNavClick, true);
 
-    const syncLiveRoute = (force = false) => {
-      const parsed = hostSource === 'opencode' ? detectLiveOpenCodeRoute() : detectLiveCodexRoute();
-      if (!force && parsed.key === lastRouteKey) return;
+    const syncLiveRoute = (force = false, sampleIndicator = false) => {
+      const parsed = currentRoute();
+      const sample = sampleIndicator || force || parsed.key !== lastRouteKey;
+      const liveChat = liveIdentity(parsed, sample);
+      if (!force && parsed.key === lastRouteKey) {
+        // The overview may supply a session later if there was no native thread ID.
+        if (!chatSwitching && !parsed.threadId && !parsed.isNewEmptyChat
+            && bookmarks.scope !== String(controller.state.sessionUid || '')) void refreshBookmarks();
+        const prev = controller.state.liveChat;
+        if (liveChat && !sample) liveChat.nativeUsage = prev?.nativeUsage;
+        if (liveChat && (prev?.title !== liveChat.title || prev?.split !== liveChat.split
+            || prev?.nativeUsage?.tokensUsed !== liveChat.nativeUsage?.tokensUsed
+            || prev?.nativeUsage?.contextLimit !== liveChat.nativeUsage?.contextLimit)) {
+          controller.state.liveChat = liveChat;
+          controller.render();
+        }
+        return;
+      }
       lastRouteKey = parsed.key;
+      clearTimeout(quotaChangeTimer);
+      liveQuota = null;
       beginChatSwitchLoading(true);
       if (!managedSlots) {
         ensureMountedInHeader();
         ensureComposerQuotaMounted();
       }
       if (parsed.isNewEmptyChat) {
-        controller.setContext({ sessionUid: '', isNewEmptyChat: true, hostSource });
-        liveBookmarks = [];
-        liveBookmarksLoaded = true;
-        updateHeaderButtons();
-        scheduleInlineBmSync();
+        controller.setContext({ sessionUid: '', isNewEmptyChat: true, hostSource, liveChat });
+        syncBookmarkUi();
       } else if (parsed.threadId) {
-        controller.setContext({ sessionUid: `${hostSource}:${parsed.threadId}`, isNewEmptyChat: false, hostSource });
-        liveBookmarksLoaded = false;
+        controller.setContext({ sessionUid: `${hostSource}:${parsed.threadId}`, isNewEmptyChat: false, hostSource, liveChat });
         void refreshBookmarks();
-        scheduleInlineBmSync();
       } else {
+        controller.state.liveChat = liveChat;
+        controller.state.pinnedLiveRoute = false;
+        controller.state.liveIsNewEmptyChat = false;
+        const epoch = bmEpoch;
         void controller.loadOverview(true).finally(() => {
+          if (bmDisposed || epoch !== bmEpoch || lastRouteKey !== parsed.key) return;
           chatSwitching = false;
           updateHeaderButtons();
+          void refreshBookmarks();
         });
       }
-      void refreshQuota(false);
     };
 
-    let mutObs = null;
+    const onComposerInput = (event) => {
+      if (popoverOpen && lastSnap.view === 'compact' && event.target?.closest?.(CODEX_INPUT)) {
+        controller.refreshCompactAction?.();
+      }
+    };
+    // A response can finish without a mutation in the observed light DOM.
+    // Re-read on approach, even when the disabled button cannot receive a click.
+    const syncCompactControls = () => {
+      if (!bmDisposed && popoverOpen && (lastSnap.view === 'compact' || lastSnap.view === 'context')) {
+        controller.refreshCompactAction?.();
+      }
+    };
+    const onPaneFocus = (e) => {
+      const target = e.target;
+      if (!target?.closest || target === barHost || target === popHost || target === composerQuotaHost
+          || target === bmStageHost || target.closest(CODEX_INACTIVE)) return;
+      const side = target.closest(CODEX_SIDE_PANE);
+      if (side ? !visibleSidePane(side) : !target.closest(
+        '[data-app-shell-main-pane],[data-thread-find-target="conversation"],[data-transcript-key],' + CODEX_INPUT
+      )) return;
+      if (side === selectedSidePane) return;
+      selectedSidePane = side;
+      syncLiveRoute();
+    };
+    if (hostSource === 'codex') {
+      popCard.addEventListener('pointerover', syncCompactControls, true);
+      popCard.addEventListener('pointerdown', syncCompactControls, true);
+      popCard.addEventListener('focusin', syncCompactControls, true);
+      document.addEventListener('input', onComposerInput, true);
+      document.addEventListener('pointerdown', onPaneFocus, true);
+      document.addEventListener('focusin', onPaneFocus, true);
+    }
+
     if (!managedSlots) {
       ensureMountedInHeader();
       ensureComposerQuotaMounted();
-      mutObs = new MutationObserver(() => {
-        if (!barHost.isConnected || !isVisibleElement(barHost) || barHost.style.position === 'fixed') {
-          ensureMountedInHeader();
+    }
+    // OpenCode does not emit Codex token_count events. Both of its native
+    // timelines insert message rows. Use the existing observer and wait for
+    // the burst of rendered content to settle before refreshing limits.
+    const messageRow = '[data-slot="session-turn-assistant-content"],[data-timeline-row][data-message-id]';
+    const stopSurface = desktop.observeSurface({
+      onMutations: hostSource === 'opencode' ? records => {
+        if (bmDisposed || chatSwitching || !lastSnap.sessionUid) return;
+        const changed = records.some(r => r.type === 'childList' && (
+          r.target.closest?.(messageRow) || [...r.addedNodes].some(node =>
+            node.matches?.(messageRow) || node.querySelector?.(messageRow))));
+        if (changed) scheduleQuotaRefresh();
+      } : null,
+      attributes: ['data-app-action-sidebar-thread-active', 'data-app-action-sidebar-thread-selected',
+        'data-app-action-sidebar-thread-title','data-app-action-sidebar-thread-id','data-tab-id',
+        'aria-current','aria-label','aria-hidden','inert','hidden','data-codex-inactive-chat-pane',
+        'style','lang','dir','data-theme','class','contenteditable','role','disabled','aria-disabled',
+        'aria-busy','data-state','data-testid','data-is-streaming','data-response-starting','data-above-composer-conversation-id',
+        'data-composer-voice-start','data-dictation-button',
+        'data-cumberbatch','data-visible-attachments','data-attachment-id','data-composer-attachments','data-composer-attachment-pill','data-appshot-capture-request-id',
+        'data-composer-navigation-target','data-composer-footer-responsive','data-composer-root','data-codex-composer-root'],
+      ignore: record => {
+        const target = record.target;
+        if ([barHost, composerQuotaHost, popHost, bmStageHost].includes(target)) return true;
+        if (record.attributeName === 'style' || record.attributeName === 'class') {
+          if (hostSource === 'codex' && (target.closest?.(CODEX_FORM + ',' + CODEX_FOOTER + ',[data-codex-composer-root]')
+              || target.matches?.(CODEX_INPUT + ',' + CODEX_MODEL)
+              || target.querySelector?.(CODEX_MODEL + ',' + CODEX_INPUT))) return false;
+          return target !== document.documentElement && target !== document.body &&
+            !target.closest?.(CODEX_SIDE_PANE) && !target.matches?.('header,[data-testid="app-header"]');
         }
-        if (!composerQuotaHost.isConnected || !isVisibleElement(composerQuotaHost) || document.querySelectorAll('#crossmem-codex-composer-quota-host, [data-crossmem-composer-quota]').length > 1) {
+        return false;
+      },
+      update() {
+        if (bmDisposed) return;
+        if (!managedSlots && (!barHost.isConnected || !isVisibleElement(barHost) || barHost.style.position === 'fixed')) ensureMountedInHeader();
+        syncNativeLocale();
+        syncLiveRoute(false,true);
+        if (hostSource === 'codex') syncCompactControls();
+        if (!popoverOpen) syncCtxAlertToast();
+        // React can leave the old row connected and visible while it records.
+        if (hostSource === 'codex' || !composerQuotaHost.isConnected || !isVisibleElement(composerQuotaHost)) {
           ensureComposerQuotaMounted();
         }
-        syncLiveRoute(false);
         scheduleInlineBmSync();
         syncTheme();
-      });
-      if (document.body) {
-        mutObs.observe(document.body, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['data-app-action-sidebar-thread-active', 'data-app-action-sidebar-thread-selected', 'aria-current'],
-        });
-      }
-    }
-    const routeTimer = setInterval(() => {
-      if (!managedSlots && (!barHost.isConnected || !isVisibleElement(barHost))) ensureMountedInHeader();
-      if (!composerQuotaHost.isConnected || !isVisibleElement(composerQuotaHost)) ensureComposerQuotaMounted();
-      syncTheme();
-      syncNativeLocale();
-      syncLiveRoute(false);
-    }, 550);
-    const quotaPollTimer = setInterval(() => { void refreshQuota(false); }, 30_000);
-    window.addEventListener('popstate', () => syncLiveRoute(true));
+      },
+    });
+    const onPopState = () => syncLiveRoute(true);
+    window.addEventListener('popstate', onPopState);
 
     // Initial data load (detect active Codex chat FIRST so initial render matches the open chat immediately!)
     const initTimer = setTimeout(() => {
-      const initRoute = hostSource === 'opencode' ? detectLiveOpenCodeRoute() : detectLiveCodexRoute();
+      const initRoute = currentRoute();
       lastRouteKey = initRoute.key;
+      controller.state.liveChat = liveIdentity(initRoute);
       if (initRoute.isNewEmptyChat) {
         controller.state.pinnedLiveRoute = true;
         controller.state.liveIsNewEmptyChat = true;
@@ -3257,29 +2966,50 @@
         controller.state.liveIsNewEmptyChat = false;
         controller.state.sessionUid = `${hostSource}:${initRoute.threadId}`;
       }
+      // A known route can fetch flags immediately, independently of the slower overview.
+      if (initRoute.threadId) void refreshBookmarks();
       void controller.init(null).then(() => {
+        if (bmDisposed) return;
         syncNativeLocale();
-        void refreshQuota(false);
-        void refreshBookmarks();
+        if (!controller.state.overview?.quota) void refreshQuota(false);
+        if (!initRoute.threadId && initRoute.key === lastRouteKey) void refreshBookmarks();
         scheduleInlineBmSync();
       });
     }, 60);
 
     const cleanup = () => {
+      if (bmDisposed) return;
+      bmDisposed = true;
+      ++bmEpoch;
+      bp.destroy();
+      bmFlags.clear();
+      topbarActions.dispose();
+      hookReview?.destroy();
+      controller.dispose?.();
       clearTimeout(initTimer);
       if (chatSwitchSafetyTimer) { clearTimeout(chatSwitchSafetyTimer); chatSwitchSafetyTimer = null; }
-      if (chrPulseTimer) { clearTimeout(chrPulseTimer); chrPulseTimer = null; }
-      clearInterval(routeTimer);
-      clearInterval(quotaPollTimer);
+
+      stopSurface();
+      quotaResize?.disconnect();
+      if (quotaFrame) cancelAnimationFrame(quotaFrame);
+      clearTimeout(quotaChangeTimer);
       if (bmSyncRaf) cancelAnimationFrame(bmSyncRaf);
       if (bmHoverHideTimer) { clearTimeout(bmHoverHideTimer); bmHoverHideTimer = null; }
       if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }
-      try { mutObs?.disconnect(); } catch {}
+
       document.removeEventListener('mousemove', onChatMouseMove);
       document.removeEventListener('click', onSidebarNavClick, true);
+      popCard.removeEventListener('pointerover', syncCompactControls, true);
+      popCard.removeEventListener('pointerdown', syncCompactControls, true);
+      popCard.removeEventListener('focusin', syncCompactControls, true);
+      document.removeEventListener('input', onComposerInput, true);
+      document.removeEventListener('pointerdown', onPaneFocus, true);
+      document.removeEventListener('focusin', onPaneFocus, true);
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
+      barResize?.disconnect();
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('popstate', onPopState);
       try { document.getElementById('crossmem-codex-width-override')?.remove(); } catch {}
       try { barHost.remove(); } catch {}
       try { composerQuotaHost.remove(); } catch {}
@@ -3294,6 +3024,18 @@
     return {
       barHost,
       composerQuotaHost,
+      getCompactGuard: compactGuard,
+      // Diagnostics only. No identifiers, keystrokes, editor text or commands.
+      getCompactCapability() {
+        if (hostSource !== 'codex') return 'unsupported';
+        const route = currentRoute();
+        const ed = compactEditor(route.isSideChat ? selectedSidePane : null);
+        if (!route.threadId || !ed) return 'unknown';
+        const probe = {};
+        nativeCompactAction(ed, route.threadId, probe);
+        return probe.state;
+      },
+      getQuotaLayout: () => ({ mode: quotaLayout?.mode || 'unmounted', gap: quotaLayout?.gap ?? null }),
       bmStageHost,
       popHost,
       controller,

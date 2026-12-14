@@ -58,6 +58,17 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session_turn ON messages(session_uid, turn_index);
 
+-- Lifecycle belongs to a native turn, which can begin or end in a separate
+-- incremental indexing pass without adding any new messages.
+CREATE TABLE IF NOT EXISTS native_turns (
+  session_uid TEXT NOT NULL REFERENCES sessions(session_uid) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL,
+  start_index INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (session_uid, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_native_turns_latest ON native_turns(session_uid, start_index DESC);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   text,
   session_title,
@@ -208,6 +219,27 @@ CREATE TABLE IF NOT EXISTS bookmarks (
 CREATE INDEX IF NOT EXISTS idx_bookmarks_session ON bookmarks(session_uid, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_source ON bookmarks(source, updated_at DESC);
 
+-- One receipt per completed conversation turn. Keep it independent of
+-- rebuildable session rows, so rebuilding the search index cannot replay AI writes.
+CREATE TABLE IF NOT EXISTS chronicle_stop_queue (
+  session_uid TEXT NOT NULL, request_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+  source TEXT NOT NULL, requested_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  project_key TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', retry_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(session_uid, request_id)
+);
+CREATE TABLE IF NOT EXISTS chronicle_jobs (
+  session_uid TEXT NOT NULL, turn_id TEXT NOT NULL, project_key TEXT NOT NULL,
+  turn_from INTEGER NOT NULL, turn_to INTEGER NOT NULL,
+  status TEXT NOT NULL, owner TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 1,
+  ts INTEGER NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0,
+  changes_json TEXT NOT NULL DEFAULT '[]',
+  reason TEXT NOT NULL DEFAULT '', retry_at INTEGER NOT NULL DEFAULT 0,
+  turn_digest TEXT NOT NULL DEFAULT '', verified_stop INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(session_uid, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chronicle_jobs_latest ON chronicle_jobs(session_uid, project_key, turn_to DESC);
+CREATE INDEX IF NOT EXISTS idx_chronicle_jobs_changed ON chronicle_jobs(ts DESC);
+
 CREATE TABLE IF NOT EXISTS settings (
   scope TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -258,8 +290,23 @@ export function openDatabase(customDbPath) {
   ensureColumn('projects', 'native_source', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('projects', 'native_project_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('projects', 'is_ephemeral', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('messages', 'turn_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('messages', 'phase', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('sessions', 'manual_project_lock', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('sessions', 'parent_session_uid', "TEXT NOT NULL DEFAULT ''");
+  for (const table of ['chronicle_jobs', 'chronicle_stop_queue']) {
+    ensureColumn(table, 'reason', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn(table, 'retry_at', 'INTEGER NOT NULL DEFAULT 0');
+  }
+  ensureColumn('chronicle_jobs', 'turn_digest', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('chronicle_jobs', 'verified_stop', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('chronicle_jobs', 'repair_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('chronicle_stop_queue', 'project_key', "TEXT NOT NULL DEFAULT ''");
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_chronicle_jobs_due ON chronicle_jobs(retry_at, session_uid)
+      WHERE status IN ('failed','pending','running');
+    CREATE INDEX IF NOT EXISTS idx_chronicle_stops_due ON chronicle_stop_queue(retry_at,session_uid);
+  `);
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_links_to ON chronicle_links(to_topic_id);
     CREATE INDEX IF NOT EXISTS idx_topics_proj_turn ON chronicle_topics(project_key, last_touched_turn DESC);

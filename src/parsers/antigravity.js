@@ -11,6 +11,79 @@ import { redactText } from '../redactor.js';
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const NOISY_MEDIA_FILE_RE = /^(?:media_|step_|final_step_|screen_|image|img_|screenshot)/i;
 
+// Native raw_summary is protobuf. Only visit requested byte fields, never
+// recursively decode arbitrary content or look for titles by scanning strings.
+function summaryFields(bytes, wanted) {
+  const fields = new Map();
+  let pos = 0;
+  function varint() {
+    let value = 0;
+    for (let i = 0; i < 10 && pos < bytes.length; i++) {
+      const b = bytes[pos++];
+      if (i === 9 && b > 1) break;
+      value += (b & 127) * 2 ** (7 * i);
+      if (b < 128) return value;
+    }
+    throw new Error('Malformed summary varint');
+  }
+  for (let count = 0; pos < bytes.length; count++) {
+    const tag = varint();
+    if (count >= 4096 || tag < 8 || tag > 0xffffffff) throw new Error('Invalid summary field');
+    const field = tag >>> 3;
+    const wire = tag & 7;
+    if (wire === 0) { varint(); continue; }
+    if (wire !== 1 && wire !== 2 && wire !== 5) throw new Error('Unsupported summary field');
+    const size = wire === 2 ? varint() : wire === 1 ? 8 : 4;
+    if (size > bytes.length - pos) throw new Error('Truncated summary field');
+    if (wire === 2 && wanted.includes(field)) {
+      if (!fields.has(field)) fields.set(field, []);
+      fields.get(field).push(bytes.subarray(pos, pos + size));
+    }
+    pos += size;
+  }
+  return fields;
+}
+
+/** Read just the selected chat's native title. Unrecognized formats keep the indexed fallback. */
+export function lookupAntigravityDisplayTitle(convId, summariesDbPath) {
+  if (!UUID_RE.test(convId) || !summariesDbPath) return '';
+  let src;
+  try {
+    src = new DatabaseSync(summariesDbPath, { readOnly: true });
+    const edge = src.prepare('SELECT parent_id FROM conversation_parents WHERE conversation_id = ? LIMIT 1').get(convId);
+    if (edge && (!UUID_RE.test(edge.parent_id) || edge.parent_id === convId)) return '';
+    const row = src.prepare(
+      "SELECT raw_summary FROM conversation_summaries WHERE conversation_id = ? AND typeof(raw_summary) = 'blob' AND length(raw_summary) BETWEEN 1 AND ? LIMIT 1"
+    ).get(edge ? edge.parent_id : convId, 256 * 1024);
+    if (!row) return '';
+
+    // Field 1 is the main title. A /btw title belongs to exactly one 15 → 18
+    // record whose field 1 matches the child UUID. Never borrow a sibling's title.
+    const root = summaryFields(row.raw_summary, edge ? [15] : [1]);
+    let titles = root.get(1);
+    if (edge) {
+      const target = Buffer.from(convId);
+      for (const group of root.get(15) || []) {
+        for (const record of summaryFields(group, [18]).get(18) || []) {
+          const child = summaryFields(record, [1, 2]);
+          const ids = child.get(1);
+          if (ids?.length !== 1 || !target.equals(ids[0])) continue;
+          if (titles) return '';
+          titles = child.get(2) || [];
+        }
+      }
+    }
+    if (titles?.length !== 1 || titles[0].length > 4096) return '';
+    const title = new TextDecoder('utf-8', { fatal: true }).decode(titles[0]).trim();
+    if (/[\x00-\x1f\x7f]/.test(title)) return '';
+    return redactText(title, { maxLen: 140 });
+  } catch {
+    return '';
+  } finally {
+    try { src?.close(); } catch {}
+  }
+}
+
 function parseWorkspaceUriField(raw) {
   if (!raw) return '';
   try {
@@ -21,6 +94,43 @@ function parseWorkspaceUriField(raw) {
     if (s && !s.startsWith('[')) return s;
   }
   return '';
+}
+
+/**
+ * Fast read-only lookup of live session metadata (`isSubagent`, `projectId`)
+ * directly from AntiGravity's `conversation_summaries.db` before incremental
+ * transcript indexing has written the session into `memory.db`.
+ */
+export function lookupAntigravityLiveSessionMeta(convId, summariesDbPath) {
+  const cid = String(convId || '').trim();
+  if (!UUID_RE.test(cid) || !summariesDbPath || !fs.existsSync(summariesDbPath)) return null;
+  let src = null;
+  try {
+    src = new DatabaseSync(summariesDbPath, { readOnly: true });
+    let row = null;
+    try {
+      row = src.prepare(
+        "SELECT COALESCE(parent_conversation_id, '') AS pid, COALESCE(agent_name, '') AS agent, COALESCE(project_id, '') AS project_id, COALESCE(workspace_uris, '') AS workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1"
+      ).get(cid);
+    } catch {
+      row = src.prepare(
+        "SELECT COALESCE(parent_conversation_id, '') AS pid, COALESCE(agent_name, '') AS agent, COALESCE(workspace_uris, '') AS workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1"
+      ).get(cid);
+    }
+    if (!row) return null;
+    const pid = String(row.pid || '').trim();
+    const agent = String(row.agent || '').trim();
+    const projectId = String(row.project_id || '').trim();
+    return {
+      isSubagent: Boolean(pid || agent),
+      projectId: projectId && projectId !== 'outside-of-project' ? projectId : '',
+      workspaceUri: parseWorkspaceUriField(row.workspace_uris),
+    };
+  } catch {
+    return null;
+  } finally {
+    try { src?.close(); } catch {}
+  }
 }
 
 /**
@@ -354,8 +464,8 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       last_activity_at = excluded.last_activity_at
   `);
   const insertMsg = db.prepare(`
-    INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at, phase)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const resolveInheritedParentProject = (meta) => {
@@ -475,7 +585,7 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
               turnIndex: turnIdx++,
               nativeStep: step,
               role: 'user',
-              text: redactText(cleaned, { maxLen: 12000 }),
+              text: redactText(cleaned),
               toolSummary: '',
               extraFiles: [],
               createdAt: ts || lastActivityAt,
@@ -493,7 +603,9 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
               turnIndex: turnIdx++,
               nativeStep: step,
               role: 'assistant',
-              text: redactText(rawText, { maxLen: 14000 }),
+              phase: tc.names.length || o.fullyIdle === false ? 'commentary'
+                : (o.terminationReason || o.termination_reason) === 'NO_TOOL_CALL' || o.fullyIdle === true ? 'final_answer' : '',
+              text: redactText(rawText),
               toolSummary: tc.names.join(', '),
               extraFiles: tc.files,
               createdAt: ts || lastActivityAt,
@@ -585,7 +697,7 @@ export function indexAntigravitySessions(db, location, cfg, opts = {}) {
       const aggCitations = new Set();
 
       for (const m of newMessages) {
-        insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt);
+        insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt, m.phase || '');
         const sig = extractSignalsFromText(m.text, m.extraFiles);
         for (const f of sig.files) if (!NOISY_MEDIA_FILE_RE.test(f)) aggFiles.add(f);
         for (const e of sig.entities) aggEntities.add(e);

@@ -1,3 +1,4 @@
+import uiBundle from '../src/ui_bundle.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +10,7 @@ import { openDatabase, upsertProject } from '../src/db.js';
 import { CROSSMEM_STAR_MIN_AGE_MS, UI_LANGS, UI_STRINGS, renderBrowserI18nScript } from '../src/ui_i18n.js';
 import { startWebUiServer } from '../src/webui.js';
 import { buildWrappedStats, formatModelFamily, getModelRefRates, listWrappedChats } from '../src/wrapped.js';
+import { IDE_IDS } from '../src/ide_registry.js';
 
 function makeTmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -30,7 +32,7 @@ test('3-day GitHub Star toast & Wrapped CTA have complete 12-language i18n and U
   const bundleJs = renderBrowserI18nScript();
   assert.ok(bundleJs.includes(`"starMinAgeMs":${CROSSMEM_STAR_MIN_AGE_MS}`));
 
-  const unifiedSrc = fs.readFileSync(new URL('../src/unified_ui.js', import.meta.url), 'utf8');
+  const unifiedSrc = uiBundle.unifiedSource();
   assert.ok(unifiedSrc.includes('renderStarPromptToast'), 'unified_ui.js must render 72h star toast');
   assert.ok(unifiedSrc.includes('dismissStarPrompt'), 'unified_ui.js must persist starPromptDone');
   assert.ok(unifiedSrc.includes('openWrappedPage'), 'unified_ui.js must expose Wrapped CTA');
@@ -228,6 +230,8 @@ test('Multi-IDE CrossMem Wrapped aggregates AGY + Codex + Claude with zero doubl
     assert.equal(allStats.overview.totalChats, 3);
     assert.equal(allStats.overview.prompts, 3);
     assert.equal(allStats.ideSplit.length, 3, 'All 3 IDEs should appear in ideSplit');
+    assert.deepEqual(allStats.sources.selected, IDE_IDS);
+    assert.deepEqual(allStats.sources.available.map(({ id }) => id), IDE_IDS);
     assert.equal(allStats.projects.top[0].name, 'MyUnifiedApp');
     assert.deepEqual(allStats.projects.top[0].sources.sort(), ['agy', 'claude', 'codex']);
 
@@ -280,6 +284,9 @@ test('Multi-IDE CrossMem Wrapped aggregates AGY + Codex + Claude with zero doubl
       assert.equal(htmlRes.status, 200);
       const htmlBody = await htmlRes.text();
       assert.ok(htmlBody.includes('id="hud-ide"'));
+      assert.ok(!htmlBody.includes('/*__WRAPPED_IDES__*/'));
+      for (const id of IDE_IDS) assert.ok(htmlBody.includes(`"id":"${id}"`), id);
+      for (const m of htmlBody.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(m[1]);
     } finally {
       await web.close();
     }

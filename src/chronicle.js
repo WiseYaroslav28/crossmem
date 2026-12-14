@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { lastTurnReceipt, readCardSource, stampSource } from './chronicle_receipts.js';
+import { projectCardContent, hasLostTail, createStatementFilter } from './card_content.js';
 import { KNOWN_CHRONICLE_SOURCES, loadConfig, resolveChronicleMemoryPolicy, setChronicleMemoryPolicy } from './config.js';
 import { upsertProject } from './db.js';
 import { maybeAutoMirrorChronicle, queryKnowledgeHitsForRadar } from './knowledge.js';
@@ -24,6 +26,7 @@ export const CLOSED_STATES = new Set([
 ]);
 
 export const ALL_STATES = Object.freeze([...OPEN_STATES, ...CLOSED_STATES]);
+const OPEN_STATE_PARAMS = [...OPEN_STATES].map(() => '?').join(', ');
 
 export const EPISTEMIC_STATUSES = Object.freeze([
   'user_canon',
@@ -58,7 +61,7 @@ const PRESET_CHAR_BUDGETS = Object.freeze({
   deep: 28000,     // ~7,000-10,000 tokens
 });
 
-const PROMPT_WRAPPER_TAG_RE = /<\s*(\/?)\s*(SYSTEM_MESSAGE|USER_REQUEST|ADDITIONAL_METADATA|CONTEXT_SUMMARY)\b[^>]*>/gi;
+const PROMPT_WRAPPER_TAG_RE = /<\s*(\/?)\s*(SYSTEM_MESSAGE|USER_REQUEST|ADDITIONAL_METADATA|CONTEXT_SUMMARY|CROSSMEM_CONTEXT)\b[^>]*>/gi;
 
 export function sanitizePromptTags(text) {
   const s = String(text || '');
@@ -66,11 +69,8 @@ export function sanitizePromptTags(text) {
   return s.replace(PROMPT_WRAPPER_TAG_RE, (_, slash, tag) => `[${slash}${tag}]`);
 }
 
-const MAX_FACT_SLOT_CHARS = 400;
+const factSignature = text => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
 const MAX_LINEAGE_CHARS = 220;
-const MAX_LATERAL_LINKS = 4;
-const MAX_ADOPTED_PROS = 5;
-const MAX_ADOPTED_CONS = 3;
 
 const TRANSIENT_FACT_RE = /\b(временно\s+припарков|припаркован|отложен[аоы]?\s+до|рассматрива(ют|ем)ся\s+вариант|на\s+согласовании|temporarily\s+parked|deferred\s+until|considering\s+options|pending\s+decision|tbd)\b/i;
 const REAL_FILE_EXT_RE = /\.[a-z0-9]{1,8}$/i;
@@ -109,12 +109,15 @@ export function buildCardMaterialHash(c) {
     pin: Boolean(card.pinned),
     g: card.layer3?.goal || '',
     l2: card.layer2Summary || '',
+    body: card.layer3?.fullText || '',
+    ...(card.layer3?.compactText ? { compact: card.layer3.compactText } : {}),
     r: card.layer3?.rationale || '',
     f: (card.layer3?.canonFacts || []).map((x) => x?.text || x),
     b: card.layer3?.optionBranches || [],
     d: card.layer3?.knownDefects || [],
     ns: card.layer3?.nextSteps || [],
     sf: card.layer3?.sycophancyFlip || null,
+    disputes: card.layer3?.disputedPositions || [],
     ln: activeLinks,
     fl: card.linkedFiles || [],
     md: card.linkedMedia || [],
@@ -159,10 +162,7 @@ export function makeDeterministicHandoffId(sessionUid) {
 }
 
 function normalizeTitleL1(title) {
-  const clean = sanitizePromptTags(redactText(String(title || '').replace(/\s+/g, ' ').replace(/[.]+$/, '').trim(), { maxLen: 140 }));
-  const words = clean.split(' ').filter(Boolean);
-  if (words.length <= 14) return clean;
-  return words.slice(0, 14).join(' ') + '…';
+  return sanitizePromptTags(redactText(String(title || '').replace(/\s+/g, ' ').trim()));
 }
 
 function safeJsonParse(raw, fallback) {
@@ -193,7 +193,7 @@ export function nextProjectTurnSeq(db, projectKey) {
  * Sanitizes `linkedFiles` entries so `[object Object]`, raw URLs, audio timestamps,
  * and duplicate full-vs-relative paths never pollute Chronicle cards.
  */
-export function normalizeLinkedFiles(prevList, incomingList, maxCount = 32) {
+export function normalizeLinkedFiles(prevList, incomingList, maxCount = Infinity) {
   const extractStr = (item) => {
     if (!item) return '';
     if (typeof item === 'string') return item.trim();
@@ -294,9 +294,7 @@ function normalizeFactText(rawText, steps, maxAllowedStep = 0) {
     ? parsed.filter((n) => n > 0 && n <= maxAllowedStep + 5)
     : parsed;
   const mergedSteps = [...new Set([...(steps || []), ...safeParsed].map((n) => Math.trunc(Number(n))).filter((n) => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
-  const suffix = formatStepSuffix(mergedSteps);
-  const maxBody = Math.max(80, MAX_FACT_SLOT_CHARS - (suffix ? suffix.length + 1 : 0));
-  const body = sanitizePromptTags(redactText(clean.replace(/^\[\s*(?:Ф|F)\d+\s*\]\s*/i, '').trim(), { maxLen: maxBody }));
+  const body = sanitizePromptTags(redactText(clean.replace(/^\[\s*(?:Ф|F)\d+\s*\]\s*/i, '').trim()));
   return { text: body, steps: mergedSteps, isTransient: TRANSIENT_FACT_RE.test(body) };
 }
 
@@ -331,13 +329,13 @@ export function normalizeCanonFacts(rawFacts, fallbackStep = 0) {
     if (!str) return;
     // Split glued TOP-LEVEL multi-facts separated by "; " (never inside parentheses/brackets!)
     const pieces = str.includes('; ') && str.length > 140
-      ? splitTopLevelSemicolons(str).filter((x) => x.length >= 12)
+      ? splitTopLevelSemicolons(str)
       : [str];
     const parts = pieces.length > 1 ? pieces : [str];
     for (const part of parts) {
       const norm = normalizeFactText(part, steps?.length ? steps : (fallbackStep > 0 ? [fallbackStep] : []), fallbackStep);
-      if (!norm.text || norm.text.length < 4) continue;
-      const sig = norm.text.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 90);
+      if (!norm.text) continue;
+      const sig = factSignature(norm.text);
       if (!sig || seen.has(sig)) continue;
       seen.add(sig);
       out.push({ id: `F${out.length + 1}`, text: norm.text, steps: norm.steps, isTransient: norm.isTransient });
@@ -362,26 +360,36 @@ export function normalizeCanonFacts(rawFacts, fallbackStep = 0) {
  * `MERGE`, `SUPERSEDE`/`SUPERSEDE_FACT`) with automatic step-number union merging
  * and optional cleanup of superseded transient procedural facts.
  */
-export function applyFactOperations(existingFacts, operations = [], curStep = 1, opts = {}) {
-  const slots = normalizeCanonFacts(existingFacts).map((f) => ({ ...f, tombstoned: false }));
+export function applyFactOperations(existingFacts, operations = [], curStep = 1, { strictTargets = !!existingFacts?.length } = {}) {
+  const original = normalizeCanonFacts(existingFacts);
+  const slots = original.map((f) => ({ ...f, tombstoned: false }));
   const replacementNotes = [];
+  const edits = [];
   let changed = false;
 
   for (const opObj of (Array.isArray(operations) ? operations : [])) {
     if (!opObj || typeof opObj !== 'object') continue;
     const rawOp = String(opObj.op || opObj.action || 'ADD').toUpperCase().trim();
     const rawText = sanitizePromptTags(String(opObj.fact_text_ru || opObj.fact_text || opObj.text || opObj.fact || opObj.new_text || opObj.content || '').trim());
-    const targetsRaw = Array.isArray(opObj.target_fact_ids)
-      ? opObj.target_fact_ids
-      : (Array.isArray(opObj.targetFactIds) ? opObj.targetFactIds : (opObj.targetId ? [opObj.targetId] : []));
-    const idxs = [...new Set(targetsRaw.map((t) => parseFactSlotIndex(t, slots.length)).filter((i) => i >= 0 && !slots[i].tombstoned))];
+    const targetsRaw = [opObj.target_fact_ids, opObj.targetFactIds, opObj.targetIds].find(Array.isArray)
+      ?? (opObj.targetId != null ? [opObj.targetId] : []);
+    // The packer only saw the slots in the original card. A preceding ADD
+    // cannot make a hallucinated address valid. Reject an entire mixed MERGE
+    // or DELETE instead of silently applying it to the surviving subset.
+    const indices = targetsRaw.map(t => typeof t === 'string' || typeof t === 'number'
+      ? parseFactSlotIndex(t, strictTargets ? original.length : slots.length) : -1);
+    const valid = i => i >= 0 && !slots[i].tombstoned;
+    if (strictTargets && rawOp !== 'ADD' && (!indices.length || !indices.every(valid))) {
+      return { error: 'invalid_fact_target', facts: original, changed: false, replacementNotes: [], edits: [] };
+    }
+    const idxs = [...new Set(indices.filter(valid))];
 
     if (rawOp === 'ADD' || (!idxs.length && rawText && (rawOp === 'UPDATE' || rawOp === 'MODIFY_FACT'))) {
       if (!rawText) continue;
       const added = normalizeCanonFacts([rawText], curStep);
       for (const nf of added) {
-        const sig = nf.text.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 90);
-        const dup = slots.find((s) => !s.tombstoned && s.text.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 90) === sig);
+        const sig = factSignature(nf.text);
+        const dup = slots.find((s) => !s.tombstoned && factSignature(s.text) === sig);
         if (dup) {
           dup.steps = [...new Set([...dup.steps, curStep])].sort((a, b) => a - b);
         } else {
@@ -394,6 +402,7 @@ export function applyFactOperations(existingFacts, operations = [], curStep = 1,
 
     if (!idxs.length) continue;
     const first = idxs[0];
+    const before = idxs.map(i => slots[i].text);
     const unionSteps = [...new Set([...idxs.flatMap((i) => slots[i].steps || []), curStep])].sort((a, b) => a - b);
 
     if (rawOp === 'UPDATE' || rawOp === 'MODIFY_FACT' || rawOp === 'MERGE') {
@@ -417,16 +426,15 @@ export function applyFactOperations(existingFacts, operations = [], curStep = 1,
         changed = true;
       }
     }
+    for (const [index, i] of idxs.entries()) {
+      const after = slots[i].tombstoned ? '' : slots[i].text;
+      if (before[index] !== after) edits.push([before[index], after]);
+    }
   }
 
-  // If topic just became approved/canon and caller passed `pruneTransient`, drop stale parking notes
-  // only when non-transient canon facts remain.
-  let live = slots.filter((s) => !s.tombstoned);
-  if (opts.pruneTransient && live.some((s) => !s.isTransient)) {
-    const before = live.length;
-    live = live.filter((s) => !s.isTransient);
-    if (live.length !== before) changed = true;
-  }
+  // A pending condition can itself be binding. Only explicit operations
+  // retire statements, never trust promotion or a phrase like "pending QA".
+  const live = slots.filter((s) => !s.tombstoned);
 
   const reindexed = live.map((s, idx) => ({
     id: `F${idx + 1}`,
@@ -434,7 +442,7 @@ export function applyFactOperations(existingFacts, operations = [], curStep = 1,
     steps: s.steps,
     ...(s.isTransient ? { isTransient: true } : {}),
   }));
-  return { facts: reindexed, changed, replacementNotes };
+  return { facts: reindexed, changed, replacementNotes, edits };
 }
 
 function normalizeBranchStatus(rawStatus, isVerified) {
@@ -454,38 +462,37 @@ function isRejectedBranchStatus(st) {
   return st === 'rejected_verified' || st === 'rejected_alternative' || st === 'refuted_myth';
 }
 
-function dedupeShortStrings(list, cap, excludeSigs = new Set()) {
+function dedupeBranchNotes(list, excludeSigs = new Set()) {
   const out = [];
   const seen = new Set(excludeSigs);
   for (const item of (Array.isArray(list) ? list : [])) {
-    const s = redactText(String(item || '').replace(/\s+/g, ' ').trim(), { maxLen: 200 });
-    if (!s || s.length < 3) continue;
-    const sig = s.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 72);
+    const s = redactText(String(item || '').replace(/\s+/g, ' ').trim());
+    if (!s) continue;
+    const sig = s.normalize('NFC').toLowerCase();
     if (!sig || seen.has(sig)) continue;
     seen.add(sig);
     out.push(s);
-    if (out.length >= cap) break;
   }
   return out;
 }
 
 /**
- * Enforces M05 v1.29/v1.30 single evolving `adopted` branch (pros<=5, cons<=3, absorbing prior
+ * Keep all distinct arguments for a single evolving `adopted` branch (absorbing prior
  * adopted & intermediate `candidate` drafts without demoting them to rejected!)
  * and preserves ONLY explicitly rejected fork alternatives ("Директивы отказа").
  */
 export function normalizeOptionBranches(prevBranches = [], incomingBranches = [], canonFacts = [], curStep = 0) {
   const factSigs = new Set(
-    (canonFacts || []).map((f) => String(f?.text || f || '').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 72))
+    (canonFacts || []).map((f) => String(f?.text || f || '').normalize('NFC').toLowerCase())
   );
   const toNorm = (b) => {
     if (!b) return null;
     if (typeof b === 'string') {
-      const t = redactText(b.trim(), { maxLen: 140 });
+      const t = redactText(b.trim());
       return t ? { id: '', title: t, summary: '', status: 'candidate', pros: [], cons: [], reason: '', isReasonVerified: false, step: curStep } : null;
     }
-    const title = redactText(String(b.title_ru || b.title || b.name || '').replace(/\s+/g, ' ').trim(), { maxLen: 140 });
-    const summary = redactText(String(b.summary_ru || b.summary || '').replace(/\s+/g, ' ').trim(), { maxLen: 360 });
+    const title = redactText(String(b.title_ru || b.title || b.name || '').replace(/\s+/g, ' ').trim());
+    const summary = redactText(String(b.summary_ru || b.summary || '').replace(/\s+/g, ' ').trim());
     if (!title && !summary) return null;
     const isVer = b.is_reason_objective_verified !== undefined
       ? Boolean(b.is_reason_objective_verified)
@@ -498,7 +505,7 @@ export function normalizeOptionBranches(prevBranches = [], incomingBranches = []
       status,
       pros: Array.isArray(b.pros_ru || b.pros) ? (b.pros_ru || b.pros) : [],
       cons: Array.isArray(b.cons_ru || b.cons) ? (b.cons_ru || b.cons) : [],
-      reason: redactText(String(b.rejection_or_doubt_reason_ru || b.reason || '').replace(/\s+/g, ' ').trim(), { maxLen: 260 }),
+      reason: redactText(String(b.rejection_or_doubt_reason_ru || b.reason || '').replace(/\s+/g, ' ').trim()),
       isReasonVerified: isVer,
       step: Number(b.step || curStep || 0),
     };
@@ -514,13 +521,13 @@ export function normalizeOptionBranches(prevBranches = [], incomingBranches = []
   const otherMap = new Map();
 
   for (const item of all) {
-    const key = item.title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 64);
+    const key = item.title.normalize('NFC').toLowerCase();
     if (!key) continue;
     if (isRejectedBranchStatus(item.status)) {
       rejectedMap.set(key, {
         ...item,
-        pros: dedupeShortStrings(item.pros, 3),
-        cons: dedupeShortStrings(item.cons, 3),
+        pros: dedupeBranchNotes([...(rejectedMap.get(key)?.pros || []), ...item.pros]),
+        cons: dedupeBranchNotes([...(rejectedMap.get(key)?.cons || []), ...item.cons]),
       });
     } else if (item.status !== 'adopted') {
       otherMap.set(key, item);
@@ -540,15 +547,15 @@ export function normalizeOptionBranches(prevBranches = [], incomingBranches = []
         otherMap.delete(k); // absorbed into adopted branch, never demoted to rejected!
       }
     }
-    const adoptedKey = latest.title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 64);
+    const adoptedKey = latest.title.normalize('NFC').toLowerCase();
     rejectedMap.delete(adoptedKey);
     out.push({
       id: latest.id || 'OPT-ADOPTED',
       title: latest.title,
       summary: latest.summary,
       status: 'adopted',
-      pros: dedupeShortStrings(allPros, MAX_ADOPTED_PROS, factSigs),
-      cons: dedupeShortStrings(allCons, MAX_ADOPTED_CONS),
+      pros: dedupeBranchNotes(allPros, factSigs),
+      cons: dedupeBranchNotes(allCons),
       reason: '',
       step: latest.step || curStep,
     });
@@ -557,14 +564,14 @@ export function normalizeOptionBranches(prevBranches = [], incomingBranches = []
   for (const q of otherMap.values()) {
     out.push({
       ...q,
-      pros: dedupeShortStrings(q.pros, MAX_ADOPTED_PROS, factSigs),
-      cons: dedupeShortStrings(q.cons, MAX_ADOPTED_CONS),
+      pros: dedupeBranchNotes(q.pros, factSigs),
+      cons: dedupeBranchNotes(q.cons),
     });
   }
   for (const rej of rejectedMap.values()) {
     out.push(rej);
   }
-  return out.slice(0, 16);
+  return out;
 }
 
 function normalizeDefectStatus(raw, approvedByOperator) {
@@ -587,7 +594,7 @@ export function normalizeKnownDefects(prevDefects = [], incomingDefects = [], cu
   const toNorm = (d, idx) => {
     if (!d) return null;
     if (typeof d === 'string') {
-      const t = redactText(d.replace(/\s+/g, ' ').trim(), { maxLen: 180 });
+      const t = redactText(d.replace(/\s+/g, ' ').trim());
       if (!t) return null;
       return {
         id: `DEF-${idx + 1}`,
@@ -600,8 +607,8 @@ export function normalizeKnownDefects(prevDefects = [], incomingDefects = [], cu
         step: curStep || 0,
       };
     }
-    const title = redactText(String(d.title_ru || d.title || d.summary || '').replace(/\s+/g, ' ').trim(), { maxLen: 180 });
-    const description = redactText(String(d.description_ru || d.description || '').replace(/\s+/g, ' ').trim(), { maxLen: 360 });
+    const title = redactText(String(d.title_ru || d.title || d.summary || '').replace(/\s+/g, ' ').trim());
+    const description = redactText(String(d.description_ru || d.description || '').replace(/\s+/g, ' ').trim());
     if (!title && !description) return null;
     const approved = Boolean(d.approved_by_operator ?? d.approvedByOperator);
     const status = normalizeDefectStatus(d.defect_status || d.status, approved);
@@ -610,9 +617,9 @@ export function normalizeKnownDefects(prevDefects = [], incomingDefects = [], cu
       title: title || description.slice(0, 100),
       description,
       status,
-      resolutionNote: redactText(String(d.resolution_or_patch_note_ru || d.resolutionNote || '').trim(), { maxLen: 220 }),
+      resolutionNote: redactText(String(d.resolution_or_patch_note_ru || d.resolutionNote || '').trim()),
       approvedByOperator: approved || status === 'resolved',
-      targetVersion: String(d.target_version_or_stage_ru || d.targetVersion || '').trim().slice(0, 48),
+      targetVersion: String(d.target_version_or_stage_ru || d.targetVersion || '').trim(),
       step: Number(d.step || curStep || 0),
     };
   };
@@ -624,7 +631,7 @@ export function normalizeKnownDefects(prevDefects = [], incomingDefects = [], cu
     for (const raw of (Array.isArray(list) ? list : [])) {
       const n = toNorm(raw, i++);
       if (!n) continue;
-      const key = n.title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 64);
+      const key = n.title.normalize('NFC').toLowerCase();
       if (!key) continue;
       if (map.has(key)) {
         const old = map.get(key);
@@ -646,7 +653,7 @@ export function normalizeKnownDefects(prevDefects = [], incomingDefects = [], cu
 
   ingest(prevDefects);
   ingest(incomingDefects);
-  return order.map((k, idx) => ({ ...map.get(k), id: map.get(k).id || `DEF-${idx + 1}` })).slice(0, 20);
+  return order.map((k, idx) => ({ ...map.get(k), id: map.get(k).id || `DEF-${idx + 1}` }));
 }
 
 export function countOpenDefects(cardOrDefects) {
@@ -678,8 +685,7 @@ function formatLineageEntry(version, turnSeq, rawFormula, fallbackCore) {
  * - No self-links (`from !== to`)
  * - No reverse `subtopic_of` cycles
  * - Vertical `subtopic_of` supersedes lateral `interacts` (deletes lateral if present)
- * - Lateral `interacts` skips pairs with `subtopic_of`, deduplicates symmetrically `(A,B)==(B,A)`,
- *   and caps `<= 4` lateral links on BOTH endpoints!
+ * - Lateral links skip vertical pairs and deduplicate symmetrically.
  */
 export function upsertChronicleLink(db, fromId, toId, relation = 'interacts', opts = {}) {
   const a = String(fromId || '').trim();
@@ -725,16 +731,7 @@ export function upsertChronicleLink(db, fromId, toId, relation = 'interacts', op
       `SELECT 1 FROM chronicle_links WHERE relation = 'interacts' AND ((from_topic_id = ? AND to_topic_id = ?) OR (from_topic_id = ? AND to_topic_id = ?)) LIMIT 1`
     ).get(a, b, b, a);
     if (sym) return { ok: true, relation: rel, existing: true };
-    // Symmetric cap <= 4 lateral links on BOTH endpoints!
-    const cntA = db.prepare(
-      `SELECT COUNT(*) AS n FROM chronicle_links WHERE relation = 'interacts' AND (from_topic_id = ? OR to_topic_id = ?)`
-    ).get(a, a);
-    const cntB = db.prepare(
-      `SELECT COUNT(*) AS n FROM chronicle_links WHERE relation = 'interacts' AND (from_topic_id = ? OR to_topic_id = ?)`
-    ).get(b, b);
-    if (Number(cntA?.n || 0) >= MAX_LATERAL_LINKS || Number(cntB?.n || 0) >= MAX_LATERAL_LINKS) {
-      return { ok: false, skipped: 'lateral_cap_reached' };
-    }
+
   }
 
   db.prepare(
@@ -750,7 +747,8 @@ export function upsertChronicleLink(db, fromId, toId, relation = 'interacts', op
 export function expandLinkedTopics(db, topicIds = [], opts = {}) {
   const seeds = [...new Set((topicIds || []).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!seeds.length) return { neighbors: [], bySeed: new Map(), parentByChild: new Map() };
-  const placeholders = seeds.map(() => '?').join(',');
+  // The seed list can exceed SQLite's bound-parameter limit on large projects.
+  const seedIds = JSON.stringify(seeds);
   const rows = db.prepare(`
     SELECT l.from_topic_id, l.to_topic_id, l.relation, l.weight,
            tf.title AS from_title, tf.state AS from_state, tf.project_key AS from_proj, tf.last_session_uid AS from_sess,
@@ -758,8 +756,8 @@ export function expandLinkedTopics(db, topicIds = [], opts = {}) {
     FROM chronicle_links l
     JOIN chronicle_topics tf ON tf.topic_id = l.from_topic_id
     JOIN chronicle_topics tt ON tt.topic_id = l.to_topic_id
-    WHERE l.from_topic_id IN (${placeholders}) OR l.to_topic_id IN (${placeholders})
-  `).all(...seeds, ...seeds);
+    WHERE l.from_topic_id IN (SELECT value FROM json_each(?)) OR l.to_topic_id IN (SELECT value FROM json_each(?))
+  `).all(seedIds, seedIds);
 
   const seedSet = new Set(seeds);
   const allowedKeys = opts.allowedKeys instanceof Set && opts.allowedKeys.size ? opts.allowedKeys : null;
@@ -810,7 +808,7 @@ export function autoCloseParentDefects(db, parentTopicId, childStep, childTitle 
   const pid = String(parentTopicId || '').trim();
   if (!pid) return { closed: 0 };
   const pRow = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(pid);
-  if (!pRow) return { closed: 0 };
+  if (!pRow || pRow.pinned) return { closed: 0 };
   const l3 = safeJsonParse(pRow.layer3_json, {});
   const defs = normalizeKnownDefects(l3.knownDefects || [], [], Number(pRow.last_direct_touched_turn || pRow.last_touched_turn || 0));
   let closed = 0;
@@ -943,6 +941,16 @@ function rowToCard(row) {
     confidence: Number(row.confidence ?? 0.8),
     layer2Summary: row.layer2_summary || '',
     layer3: {
+      fullText: l3.fullText ?? row.layer2_summary ?? '',
+      detail: l3.detail || '',
+      derivedBody: l3.derivedBody === true,
+      truncated: hasLostTail(l3.fullText ?? row.layer2_summary),
+      autoSummary: l3.autoSummary ?? (!l3.fullText || l3.fullText === row.layer2_summary),
+      manualPlacement: l3.manualPlacement,
+      checkpoint: l3.checkpoint === true,
+      ...(l3.checkpoint === true && typeof l3.compactText === 'string' && l3.compactText.trim()
+        ? { compactText: l3.compactText } : {}),
+      historicCheckpoint: !!row.historicCheckpoint,
       goal: l3.goal || '',
       rationale: l3.rationale || '',
       canonFacts,
@@ -997,11 +1005,49 @@ function isTopicCompletedAndSettled(c) {
   return false;
 }
 
+// Confirm the identity of a managed card before mutating its revision, links or
+// contents. Legacy MCP calls can omit a version but still respect chat scope.
+function checkCardMutation(db, params, action, actor) {
+  const topicId = String((action === 'link' && params.fromTopicId) || params.topicId || '').trim();
+  const manual = actor === 'user' || actor.startsWith('user:') || params.confirmDelete !== undefined || params.expectedVersion !== undefined;
+  const strict = (manual && action === 'delete') || (action === 'undo' && actor.startsWith('user:'));
+  const blocked = (reason, error) => ({ ok: false, blocked: reason, error });
+  if (!topicId) return blocked('not_found', 'topicId is required.');
+  if (manual && action === 'delete' && params.confirmDelete !== true) {
+    return blocked('confirmation_required', 'Confirm deletion of this card first.');
+  }
+  const row = db.prepare(`
+    SELECT project_key, scope_session_uid, version, pinned, last_session_uid, source_anchors_json
+    FROM chronicle_topics WHERE topic_id = ?
+  `).get(topicId);
+  if (!row) return blocked('not_found', 'Card not found.');
+  if ((strict || params.projectKey !== undefined) && row.project_key !== params.projectKey) {
+    return blocked('project_mismatch', 'Card project changed.');
+  }
+  const scope = row.scope_session_uid;
+  const session = String(params.sessionUid || '').trim();
+  if (((strict || params.scopeSessionUid !== undefined) && params.scopeSessionUid !== scope)
+      || (params.enforceScopeSessionUid !== undefined && params.enforceScopeSessionUid !== scope)
+      || (scope && session !== scope)
+      || (strict && row.project_key === 'global-unassigned' && !scope &&
+          (!session || row.last_session_uid !== session || !allAnchorsMatchSession(row.source_anchors_json, session)))) {
+    return blocked('scope_mismatch', 'Card is outside the current scope.');
+  }
+  if ((strict || params.expectedVersion !== undefined) &&
+      (!Number.isSafeInteger(params.expectedVersion) || row.version !== params.expectedVersion)) {
+    return blocked('version_mismatch', 'Card changed. Review the latest version first.');
+  }
+  if (action === 'delete' && row.pinned && (manual || actor.startsWith('crystallizer:'))) {
+    return blocked('pinned', 'Card is pinned.');
+  }
+  return null;
+}
+
 /**
  * Create, update, pin, change state, resolve defect, link, delete, or undo a 3-layer Chronicle card.
  * Implements M05 v1.29/v1.30 guards:
  * - `pinned = 1` protection against automated overwrites
- * - Atomic fact slot operations (`[F1]..[FN] <= 400 chars`) with step-number merging
+ * - Atomic fact slot operations (`[F1]..[FN]`) with step-number merging
  * - Single evolving `adopted` branch (`pros<=5, cons<=3`) + explicit rejected directives
  * - 4-status defect lifecycle + canon core lock + relational parent auto-closure
  * - Anti-sycophancy 180-deg flip gate -> `disputed_awaiting_proof`
@@ -1011,6 +1057,37 @@ function isTopicCompletedAndSettled(c) {
 export function saveChronicleCard(db, cfg, params = {}) {
   const action = String(params.action || 'upsert').toLowerCase();
   const actor = String(params.actor || 'agent');
+
+  // Keep the version check and all writes on a single SQLite snapshot. A
+  // savepoint also works inside a transaction owned by the indexer or MCP.
+  db.exec('SAVEPOINT cm_card_edit');
+  try {
+    const automated = params.actor === 'agent' || actor.startsWith('crystallizer:');
+    if (automated && (action === 'pin' || action === 'unpin')) {
+      return { ok: false, blocked: 'automated_pin_forbidden', error: 'Pinning requires a user action.' };
+    }
+    if (automated && (params.topicId || params.fromTopicId)) {
+      const key = action === 'link' ? params.fromTopicId : params.topicId;
+      if (db.prepare('SELECT pinned FROM chronicle_topics WHERE topic_id = ?').get(String(key || '').trim())?.pinned) {
+        return { ok: false, blocked: 'pinned', error: 'Card is pinned.' };
+      }
+    }
+    const blocked = (params.expectedVersion !== undefined || action === 'delete' || action === 'undo')
+      && checkCardMutation(db, params, action, actor);
+    if (blocked) return blocked;
+    const result = mutateChronicleCard(db, cfg, params, action, actor);
+    if (!result.ok) db.exec('ROLLBACK TO cm_card_edit');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK TO cm_card_edit');
+    if (action === 'delete') return { ok: false, blocked: 'delete_failed', error: 'Could not delete the card.' };
+    throw error;
+  } finally {
+    db.exec('RELEASE cm_card_edit');
+  }
+}
+
+function mutateChronicleCard(db, cfg, params, action, actor) {
   const isAutomated = actor.startsWith('crystallizer:');
   const now = new Date().toISOString();
 
@@ -1019,14 +1096,28 @@ export function saveChronicleCard(db, cfg, params = {}) {
     if (!tid) return { ok: false, error: 'topicId is required for undo.' };
     const current = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
     if (!current) return { ok: false, error: `Topic not found: ${tid}` };
-    const prevRev = db.prepare(
-      'SELECT * FROM chronicle_revisions WHERE topic_id = ? AND version < ? ORDER BY version DESC LIMIT 1'
-    ).get(tid, current.version);
+    if (params.restoreVersion !== undefined &&
+        (!Number.isSafeInteger(params.restoreVersion) || params.restoreVersion < 1 ||
+         params.restoreVersion >= current.version || isAutomated || params.expectedVersion !== current.version)) {
+      return { ok: false, blocked: 'version_mismatch', error: 'Refresh the card before choosing a revision.' };
+    }
+    const prevRev = params.restoreVersion === undefined
+      ? db.prepare('SELECT * FROM chronicle_revisions WHERE topic_id = ? AND version < ? ORDER BY version DESC LIMIT 1').get(tid, current.version)
+      : db.prepare('SELECT * FROM chronicle_revisions WHERE topic_id = ? AND version = ?').get(tid, params.restoreVersion);
     if (!prevRev) return { ok: false, error: `No earlier revision available for ${tid}.` };
 
     const snap = safeJsonParse(prevRev.snapshot_json, null);
     if (!snap) return { ok: false, error: 'Corrupted revision snapshot.' };
+    if (snap.topic_id !== tid || snap.project_key !== current.project_key) {
+      return { ok: false, blocked: 'project_mismatch', error: 'Revision belongs to another card or project.' };
+    }
+    if ((snap.scope_session_uid || '') !== current.scope_session_uid) {
+      return { ok: false, blocked: 'scope_mismatch', error: 'Revision belongs to another memory scope.' };
+    }
 
+    if (snap.pinned && (isAutomated || params.actor === 'agent')) {
+      return { ok: false, blocked: 'automated_pin_forbidden', error: 'Only a user can restore a pinned revision.' };
+    }
     const restoredVer = current.version + 1;
     db.prepare(`
       UPDATE chronicle_topics SET
@@ -1065,21 +1156,16 @@ export function saveChronicleCard(db, cfg, params = {}) {
     db.prepare('UPDATE chronicle_topics SET pinned = ?, version = ?, updated_at = ? WHERE topic_id = ?').run(val, nextVer, now, tid);
     const after = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
     saveRevision(db, after, action === 'pin' ? 'Pinned by user' : 'Unpinned by user', actor);
-    return { ok: true, action, topicId: tid, pinned: Boolean(val) };
+    return { ok: true, action, topicId: tid, pinned: Boolean(val), card: rowToCard(after) };
   }
 
   if (action === 'delete') {
-    const tid = String(params.topicId || '').trim();
-    if (!tid) return { ok: false, error: 'topicId is required.' };
-    const existing = db.prepare('SELECT topic_id, pinned FROM chronicle_topics WHERE topic_id = ?').get(tid);
-    if (!existing) return { ok: false, error: `Topic not found: ${tid}` };
-    if (isAutomated && existing.pinned === 1) {
-      return { ok: false, blocked: 'pinned', error: `Topic ${tid} is pinned.` };
-    }
-    db.prepare('UPDATE chronicle_topics SET superseded_by = NULL WHERE superseded_by = ?').run(tid);
-    db.prepare('UPDATE chronicle_topics SET interrupted_by = NULL WHERE interrupted_by = ?').run(tid);
-    db.prepare('DELETE FROM chronicle_topics WHERE topic_id = ?').run(tid);
-    return { ok: true, action: 'delete', topicId: tid };
+    const topicId = String(params.topicId).trim();
+    db.prepare('UPDATE chronicle_topics SET superseded_by = NULL WHERE superseded_by = ?').run(topicId);
+    db.prepare('UPDATE chronicle_topics SET interrupted_by = NULL WHERE interrupted_by = ?').run(topicId);
+    const result = db.prepare('DELETE FROM chronicle_topics WHERE topic_id = ?').run(topicId);
+    return result.changes ? { ok: true, action, topicId }
+      : { ok: false, blocked: 'delete_failed', error: 'Could not delete the card.' };
   }
 
   if (action === 'link') {
@@ -1104,7 +1190,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
       : normalizeDefectStatus(params.defectStatus || params.status || 'resolved', params.approvedByOperator !== false);
     hit.status = nextStatus;
     if (nextStatus !== 'open') hit.approvedByOperator = true;
-    if (params.resolutionNote) hit.resolutionNote = redactText(String(params.resolutionNote), { maxLen: 220 });
+    if (params.resolutionNote) hit.resolutionNote = redactText(String(params.resolutionNote));
     l3.knownDefects = defs;
     const nextVer = Number(row.version || 1) + 1;
     const turnSeq = nextProjectTurnSeq(db, row.project_key);
@@ -1147,6 +1233,9 @@ export function saveChronicleCard(db, cfg, params = {}) {
     const lineage = Array.isArray(l3.transformationLineage) ? l3.transformationLineage : [];
     lineage.push(formatLineageEntry(nextVer, turnSeq, `Статус: ${existing.state} → ${state}${params.reason ? ` (${params.reason})` : ''}`));
     l3.transformationLineage = lineage.slice(-24);
+
+    if (actor === 'user' || actor.startsWith('user:')) l3.manualPlacement = state;
+    else delete l3.manualPlacement;
 
     // Moving manually to Plane 1 (`foreground_active`) updates direct turn so it immediately appears on Plane 1!
     const bumpDirect = state === 'foreground_active' || state === 'active_defect_subtask';
@@ -1192,7 +1281,16 @@ export function saveChronicleCard(db, cfg, params = {}) {
     return { ok: false, blocked: 'scope_mismatch', error: `Topic ${existing.topic_id} is outside isolated chat scope.` };
   }
 
-  if (existing && isAutomated && existing.pinned === 1) {
+  const checkpoint = params.checkpoint === true;
+  if (checkpoint && (rawKind !== 'handoff' || !params.sessionUid || !params.projectKey ||
+      typeof params.fullText !== 'string' || !params.fullText.trim() ||
+      (params.topicId && params.topicId !== makeDeterministicHandoffId(isoWriteScope ? `isolated:${isoWriteScope}` : params.sessionUid)) ||
+      (isoWriteScope && isoWriteScope !== params.sessionUid) ||
+      (existing && (existing.project_key !== params.projectKey || existing.kind !== 'handoff' ||
+        existing.scope_session_uid !== isoWriteScope || existing.last_session_uid !== params.sessionUid)))) {
+    return { ok: false, blocked: 'checkpoint_mismatch', error: 'Cannot replace this checkpoint.' };
+  }
+  if (existing && (isAutomated || checkpoint || params.actor === 'agent') && existing.pinned === 1) {
     return { ok: false, blocked: 'pinned', error: `Topic ${existing.topic_id} is pinned and protected from automated edits.` };
   }
 
@@ -1205,7 +1303,10 @@ export function saveChronicleCard(db, cfg, params = {}) {
     : ensureProject(db, cfg, params.workspace || params.projectKey);
   const parsedTurnSeq = Number(params.turnSeq);
   const turnSeq = Number.isFinite(parsedTurnSeq) && parsedTurnSeq > 0 ? Math.trunc(parsedTurnSeq) : nextProjectTurnSeq(db, projectKey);
-  const prevL3 = existing ? safeJsonParse(existing.layer3_json, {}) : {};
+  const savedL3 = existing ? safeJsonParse(existing.layer3_json, {}) : {};
+  // A new confirmed handoff is a snapshot, not a patch on the previous plan.
+  // Previous versions stay available for undo, including all former files and facts.
+  const prevL3 = checkpoint ? { transformationLineage: savedL3.transformationLineage } : savedL3;
 
   // Anti-sycophancy 180-deg flip gate (M05 v1.29)
   const hasSycophancyFlip = Boolean(params.suspectedSycophancyFlip && params.originalClaim && params.flippedClaim);
@@ -1219,7 +1320,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
     state = 'disputed_awaiting_proof';
     epistemic = 'disputed';
   }
-  // Epistemic trust integrity (evaluated BEFORE pruneTransient & substantiveChange!):
+  // Epistemic trust integrity (evaluated before substantiveChange):
   // Automated background LLMs must NEVER self-stamp `verified`, promote `exploration` /
   // non-directives to `user_canon`, OR silently downgrade previously confirmed `user_canon`/`verified`
   // trust back to `unverified` (unless explicit `disputed`/`refuted`/sycophancy flip).
@@ -1247,7 +1348,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
     }
   }
 
-  const title = lockIdentity
+  let title = lockIdentity
     ? existing.title
     : (params.title ? normalizeTitleL1(params.title) : (existing?.title || ''));
   if (!title) return { ok: false, error: 'title is required when creating a new card.' };
@@ -1263,7 +1364,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
   // Only human operators (UI 📌 click or explicit user instruction) may set `pinned = 1`.
   // Automated background crystallizers MUST NEVER self-pin cards — otherwise automation locks itself
   // out of ever updating, cooling, superseding, or archiving the topic once the work finishes!
-  const pinned = isAutomated
+  const pinned = isAutomated || params.actor === 'agent' || checkpoint
     ? Number(existing?.pinned || 0)
     : (params.pinned !== undefined ? (params.pinned ? 1 : 0) : Number(existing?.pinned || 0));
 
@@ -1280,20 +1381,29 @@ export function saveChronicleCard(db, cfg, params = {}) {
   const prevFacts = normalizeCanonFacts(prevL3.canonFacts || [], 0);
   let nextFacts = prevFacts;
   let factChanged = false;
-  let factNotes = [];
+  let factNotes = [], edits = [];
   if (!lockCanon) {
-    const pruneTransient = epistemic === 'user_canon' || epistemic === 'verified';
     if (Array.isArray(params.factOperations) && params.factOperations.length) {
-      const applied = applyFactOperations(prevFacts, params.factOperations, turnSeq, { pruneTransient });
+      // Different pages of the same provider response can use different
+      // formats. Convert newly asserted facts to ADD without resurrecting
+      // old slots explicitly replaced or retired by this response.
+      const previousTexts = new Set(prevFacts.map(f => factSignature(f.text)));
+      const facts = Array.isArray(params.canonFacts) ? normalizeCanonFacts(params.canonFacts, turnSeq) : [];
+      const additions = facts.filter(f => !previousTexts.has(factSignature(f.text))).map(f => ({op:'ADD', text:f.text}));
+      const applied = applyFactOperations(prevFacts, [...params.factOperations, ...additions], turnSeq, {
+        strictTargets: Boolean(existing && !checkpoint && (isAutomated || actor === 'agent')),
+      });
+      // A bad address is a failed analysis, not a policy skip. The caller
+      // must roll back the whole turn and keep the job eligible for retry.
+      if (applied.error) return { ok: false, reason: applied.error, error: 'Fact target missing or no longer available.' };
       nextFacts = applied.facts;
       factChanged = applied.changed;
       factNotes = applied.replacementNotes;
+      edits = applied.edits;
     } else if (Array.isArray(params.canonFacts) && params.canonFacts.length) {
       const merged = normalizeCanonFacts([...prevFacts, ...params.canonFacts], turnSeq);
       factChanged = merged.length !== prevFacts.length || JSON.stringify(merged) !== JSON.stringify(prevFacts);
-      nextFacts = pruneTransient && merged.some((f) => !f.isTransient)
-        ? merged.filter((f) => !f.isTransient).map((f, i) => ({ ...f, id: `F${i + 1}` }))
-        : merged;
+      nextFacts = merged;
     }
   }
 
@@ -1314,7 +1424,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
     incomingBranches.push(...params.optionBranches);
   }
   const prevBranches = normalizeOptionBranches(prevL3.optionBranches || [], [], prevFacts, 0);
-  const nextBranches = lockCanon
+  let nextBranches = lockCanon
     ? prevBranches
     : (incomingBranches.length
       ? normalizeOptionBranches(prevBranches, incomingBranches, nextFacts, turnSeq)
@@ -1337,35 +1447,43 @@ export function saveChronicleCard(db, cfg, params = {}) {
     state = (existing && OPEN_STATES.has(existing.state)) ? existing.state : 'active_defect_subtask';
   }
 
-  const layer2 = (!lockCanon && params.layer2Summary !== undefined)
-    ? sanitizePromptTags(redactText(String(params.layer2Summary || '').trim(), { maxLen: 1200 }))
-    : (existing?.layer2_summary || '');
-  const goal = (!lockCanon && params.goal !== undefined)
-    ? sanitizePromptTags(redactText(String(params.goal || '').trim(), { maxLen: 400 }))
-    : (prevL3.goal || '');
-  const rationale = (!lockCanon && params.rationale !== undefined)
-    ? sanitizePromptTags(redactText(String(params.rationale || '').trim(), { maxLen: 1200 }))
-    : (prevL3.rationale || '');
-  const nextSteps = Array.isArray(params.nextSteps)
-    ? params.nextSteps.slice(0, 12).map((s) => sanitizePromptTags(redactText(String(s || '').trim(), { maxLen: 240 }))).filter(Boolean)
-    : (prevL3.nextSteps || []);
+  const cleanText = value => sanitizePromptTags(redactText(String(value || '').trim()));
+  const content = projectCardContent({
+    existing: checkpoint ? null : existing, previous: prevL3, params: lockCanon ? {} : params,
+    automated: isAutomated && !checkpoint && !lockCanon,
+    title, facts: nextFacts, edits, clean: cleanText,
+  });
+  title = content.title;
+  nextFacts = content.facts;
+  if (content.replaced) {
+    nextFacts = normalizeCanonFacts(nextFacts, turnSeq);
+    factChanged = JSON.stringify(prevFacts) !== JSON.stringify(nextFacts);
+    // Earlier decisions remain accessible through the version history.
+    nextBranches = normalizeOptionBranches([], incomingBranches, nextFacts, turnSeq);
+  }
+  const { layer2, fullText, autoSummary, goal, rationale, nextSteps } = content;
+  // Only an approved compact operation can define a distinct restoration
+  // payload. Never replay stale prose after editing the underlying material.
+  const compactText = checkpoint && typeof params.compactText === 'string' ? cleanText(params.compactText)
+    : isAutomated && !checkpoint && prevL3.checkpoint && prevL3.fullText === fullText &&
+      !factChanged && !branchChanged && !defectChanged ? prevL3.compactText : '';
 
   const disputedPositions = Array.isArray(params.disputedPositions) && params.disputedPositions.length
-    ? params.disputedPositions.slice(0, 8).map((dp) => ({
+    ? params.disputedPositions.map((dp) => ({
         speakerRole: String(dp.speaker_role || dp.speakerRole || 'agent').slice(0, 24),
-        claim: redactText(String(dp.claim_text || dp.claim || ''), { maxLen: 300 }),
-        rationale: redactText(String(dp.rationale_ru || dp.rationale || ''), { maxLen: 260 }),
+        claim: redactText(String(dp.claim_text || dp.claim || '')),
+        rationale: redactText(String(dp.rationale_ru || dp.rationale || '')),
       })).filter((dp) => dp.claim)
-    : (Array.isArray(prevL3.disputedPositions) ? prevL3.disputedPositions : []);
+    : (!content.replaced && Array.isArray(prevL3.disputedPositions) ? prevL3.disputedPositions : []);
 
   const sycophancyFlip = hasSycophancyFlip
     ? {
-        originalClaim: redactText(String(params.originalClaim), { maxLen: 260 }),
-        flippedClaim: redactText(String(params.flippedClaim), { maxLen: 260 }),
-        operatorDoubtQuote: redactText(String(params.operatorDoubtQuote || ''), { maxLen: 220 }),
+        originalClaim: redactText(String(params.originalClaim)),
+        flippedClaim: redactText(String(params.flippedClaim)),
+        operatorDoubtQuote: redactText(String(params.operatorDoubtQuote || '')),
         step: turnSeq,
       }
-    : (prevL3.sycophancyFlip || null);
+    : (content.replaced ? null : prevL3.sycophancyFlip || null);
 
   // Passing-mention quarantine protection (M05 v1.29): if an already-completed card receives an automated
   // touch with zero substantive changes (facts/branches/defects/pivot/state), do NOT reset direct touch clock!
@@ -1394,6 +1512,12 @@ export function saveChronicleCard(db, cfg, params = {}) {
     : String(existing?.parent_topic_id || prevL3.parentTopicId || '').trim();
 
   const mergedL3 = {
+    fullText, autoSummary, bodyAuthored: content.bodyAuthored,
+    ...(content.detail ? { detail: content.detail } : {}),
+    ...(content.derivedBody ? { derivedBody: true } : {}),
+    ...(checkpoint || prevL3.checkpoint ? { checkpoint: true } : {}),
+    ...(compactText ? { compactText } : {}),
+    ...(prevL3.manualPlacement === state ? { manualPlacement: state } : {}),
     goal,
     rationale,
     parentTopicId,
@@ -1406,20 +1530,25 @@ export function saveChronicleCard(db, cfg, params = {}) {
     transformationLineage: lineage.slice(-24),
   };
 
-  const linkedFiles = normalizeLinkedFiles(safeJsonParse(existing?.linked_files_json, []), params.linkedFiles);
-  const prevMedia = safeJsonParse(existing?.linked_media_json, []);
+  const linkedFiles = normalizeLinkedFiles(checkpoint ? [] : safeJsonParse(existing?.linked_files_json, []), params.linkedFiles);
+  const prevMedia = checkpoint ? [] : safeJsonParse(existing?.linked_media_json, []);
   const mediaSet = new Set(prevMedia.map((x) => String(x || '').trim()).filter(Boolean));
   if (Array.isArray(params.linkedMedia)) {
     for (const m of params.linkedMedia) if (typeof m === 'string' && m.trim()) mediaSet.add(m.trim());
   }
-  const linkedMedia = [...mediaSet].slice(0, 40);
+  const linkedMedia = [...mediaSet];
 
   const prevAnchors = safeJsonParse(existing?.source_anchors_json, []);
-  const anchors = [...prevAnchors];
+  const anchors = checkpoint ? [] : [...prevAnchors];
+  if (existing?.last_session_uid && params.sessionUid && params.sessionUid !== existing.last_session_uid &&
+      !anchors.some(a => (a?.sessionUid || a?.session_uid) === existing.last_session_uid)) {
+    anchors.push({ sessionUid: existing.last_session_uid });
+  }
   for (const a of params.sourceAnchors || []) {
     if (!a || typeof a !== 'object') continue;
-    const sig = JSON.stringify(a);
-    if (!anchors.some((x) => JSON.stringify(x) === sig)) anchors.push(a);
+    const ref = stampSource(db, a, existing?.scope_session_uid || params.scopeSessionUid);
+    const sig = JSON.stringify(ref);
+    if (!anchors.some((x) => JSON.stringify(x) === sig)) anchors.push(ref);
   }
 
   const maxHistWin = Number(cfg?.planes?.totalWeightWindow ?? 100);
@@ -1430,8 +1559,9 @@ export function saveChronicleCard(db, cfg, params = {}) {
   const topicId = existing ? existing.topic_id : (requestedId || makeTopicId(kind));
   const safeParentId = (parentTopicId && parentTopicId !== topicId) ? parentTopicId : '';
   const closedAt = CLOSED_STATES.has(state) ? (existing?.closed_at_turn ?? turnSeq) : null;
-  const lastSource = String(params.source || existing?.last_source || '');
-  const lastSessionUid = String(params.sessionUid || existing?.last_session_uid || '');
+  const lastSource = String((params.source === 'user' ? existing?.last_source : '') || params.source || existing?.last_source || '');
+  // Editing a checkpoint while looking at another chat must not transfer it.
+  const lastSessionUid = String((savedL3.checkpoint && existing?.last_session_uid) || params.sessionUid || existing?.last_session_uid || '');
   // Never silently overwrite an existing card's isolation scope unless explicitly allowed
   const scopeSessionUid = existing
     ? (params.allowScopeChange && params.scopeSessionUid !== undefined
@@ -1477,7 +1607,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
   `).run(
     topicId, projectKey, safeParentId, kind, moduleTag, title, state, epistemic,
     params.interruptedBy || null, pinned, confidence, layer2, JSON.stringify(mergedL3),
-    JSON.stringify(linkedFiles), JSON.stringify(linkedMedia), JSON.stringify(anchors.slice(-24)),
+    JSON.stringify(linkedFiles), JSON.stringify(linkedMedia), JSON.stringify(anchors),
     lastSource, lastSessionUid, scopeSessionUid, turnSeq, nextDirectTurn, JSON.stringify(nextHist),
     closedAt, nextVer, existing?.created_at || now, now,
     directTouch ? 1 : 0
@@ -1496,7 +1626,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
     }
   }
 
-  // Lateral interaction links (idempotent, symmetric dedupe, capped <= 4)
+  // Store all distinct, validated lateral links.
   if (Array.isArray(params.lateralTopicIds)) {
     for (const lid of params.lateralTopicIds) {
       if (lid && lid !== topicId && lid !== safeParentId) {
@@ -1524,7 +1654,7 @@ export function saveChronicleCard(db, cfg, params = {}) {
     const oldId = String(rawOld || '').trim();
     if (!oldId || oldId === topicId) continue;
     const oldRow = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(oldId);
-    if (oldRow && !(isAutomated && oldRow.pinned === 1)) {
+    if (oldRow && !oldRow.pinned && oldRow.project_key === projectKey && oldRow.scope_session_uid === scopeSessionUid) {
       const oVer = oldRow.version + 1;
       db.prepare(`
         UPDATE chronicle_topics
@@ -1694,20 +1824,19 @@ export function previewBranchMerge(db, cfg, opts = {}) {
   const branchRows = db.prepare(`
     SELECT * FROM chronicle_topics
     WHERE project_key = ? AND scope_session_uid = ?
-      AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
+      AND state IN (${OPEN_STATE_PARAMS})
     ORDER BY pinned DESC, last_direct_touched_turn DESC, updated_at DESC
-    LIMIT 120
-  `).all(projectKey, sessionUid);
+  `).all(projectKey, sessionUid, ...OPEN_STATES);
 
   const groupKeys = getLinkedProjectGroupKeys(db, projectKey);
   const pkClause = projectKeysInClause('project_key', groupKeys);
   const sharedRows = db.prepare(`
     SELECT * FROM chronicle_topics
     WHERE ${pkClause.sql} AND coalesce(scope_session_uid, '') = ''
-      AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
+      AND state IN (${OPEN_STATE_PARAMS})
     ORDER BY pinned DESC, last_direct_touched_turn DESC, updated_at DESC
     LIMIT 240
-  `).all(...pkClause.params);
+  `).all(...pkClause.params, ...OPEN_STATES);
 
   const branchCards = branchRows.map(rowToCard);
   const sharedCards = sharedRows.map(rowToCard);
@@ -1804,10 +1933,11 @@ export function mergeBranchToProject(db, cfg, opts = {}) {
   const branchRows = db.prepare(`
     SELECT * FROM chronicle_topics
     WHERE project_key = ? AND scope_session_uid = ?
-      AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
-  `).all(projectKey, sessionUid);
+      AND state IN (${OPEN_STATE_PARAMS})
+  `).all(projectKey, sessionUid, ...OPEN_STATES);
 
-  const filterIds = Array.isArray(opts.topicIds) && opts.topicIds.length ? new Set(opts.topicIds) : null;
+  // An explicitly empty selection must never promote the entire private branch.
+  const filterIds = Array.isArray(opts.topicIds) ? new Set(opts.topicIds) : null;
   const resolutions = (opts.resolutions && typeof opts.resolutions === 'object') ? opts.resolutions : {};
   const now = new Date().toISOString();
 
@@ -1817,7 +1947,7 @@ export function mergeBranchToProject(db, cfg, opts = {}) {
   let skipped = 0;
 
   const updPromote = db.prepare(
-    `UPDATE chronicle_topics SET scope_session_uid = '', layer3_json = ?, version = ?, updated_at = ? WHERE topic_id = ?`
+    `UPDATE chronicle_topics SET scope_session_uid = '', layer3_json = ?, source_anchors_json = ?, version = ?, updated_at = ? WHERE topic_id = ?`
   );
   const updSupersede = db.prepare(
     `UPDATE chronicle_topics SET state = 'superseded_archived', superseded_by = ?, layer3_json = ?, version = ?, updated_at = ? WHERE topic_id = ?`
@@ -1863,7 +1993,9 @@ export function mergeBranchToProject(db, cfg, opts = {}) {
         : 'Влито из ветки чата в общую память проекта'
     ));
     l3.transformationLineage = lineage.slice(-24);
-    updPromote.run(JSON.stringify(l3), nextVer, now, row.topic_id);
+    // Promoting the card does not grant access to a private conversation.
+    const refs = safeJsonParse(row.source_anchors_json, []).map(a => ({ ...a, privateSource: true }));
+    updPromote.run(JSON.stringify(l3), JSON.stringify(refs), nextVer, now, row.topic_id);
     const afterBranch = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(row.topic_id);
     if (afterBranch) saveRevision(db, afterBranch, `Branch merge: ${action}`, 'user:branch_merge');
 
@@ -1986,12 +2118,12 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
   }
 
   const stopRe = /^(как|что|это|для|или|при|без|про|надо|можно|нужно|будет|есть|если|тоже|ещё|еще|там|тут|вот|все|всё|они|она|оно|просто|чтобы|потом|когда|уже|пока|очень|здесь|также|the|and|for|with|that|this|from|have|not|are|was|were|will|can|just|also|about|then|when)$/i;
-  const tokenizeRadar = (txt, maxN) => [...new Set((String(txt || '').toLowerCase().match(/[a-zа-яё0-9_./-]{3,}/gi) || [])
+  const tokenizeRadar = (txt, maxN = Infinity) => [...new Set((String(txt || '').toLowerCase().match(/[a-zа-яё0-9_./-]{3,}/gi) || [])
     .map((t) => t.replace(/^[-./]+|[-./]+$/g, ''))
     .filter((t) => t.length >= 3 && !stopRe.test(t))
   )].slice(0, maxN);
 
-  const queryTokens = tokenizeRadar(queryText, 20);
+  const queryTokens = tokenizeRadar(queryText);
   const queryTokSet = new Set(queryTokens);
   // Previous assistant tail is ONLY a soft tie-breaker (for short replies) and must NEVER revive archived cards!
   const isShortFollowUp = queryTokens.length <= 4;
@@ -2001,7 +2133,7 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
 
   // Detect explicit negation clauses ("не трогай HUD", "without auth", "кроме тестов")
   const negatedTerms = [];
-  const negRe = /(?:не\s+трога[йть]*|не\s+меня[йть]*|кроме|без\s+учёта|игнорируй|without\s+touching|don'?t\s+touch|ignore|skip)\s+([a-zа-яё0-9_.-]{3,32})/gi;
+  const negRe = /(?:не\s+трога[йть]*|не\s+меня[йть]*|не\s+про|кроме|без\s+учёта|игнорируй|without\s+touching|don'?t\s+touch|ignore|skip)\s+([a-zа-яё0-9_.-]{3,32})/gi;
   for (const m of queryText.matchAll(negRe)) {
     negatedTerms.push(m[1].toLowerCase());
   }
@@ -2017,7 +2149,7 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
   const radarGroupKeys = radarPolicy.isChatIsolated ? [projectKey] : getLinkedProjectGroupKeys(db, projectKey);
   const radarPk = projectKeysInClause('project_key', radarGroupKeys);
   const rawRows = db.prepare(
-    `SELECT topic_id, title, module_tag, state, epistemic_status, layer2_summary, layer3_json, linked_files_json, parent_topic_id, last_source, last_session_uid, scope_session_uid, source_anchors_json FROM chronicle_topics WHERE ${radarPk.sql} LIMIT 600`
+    `SELECT topic_id, title, module_tag, state, superseded_by, epistemic_status, layer2_summary, layer3_json, linked_files_json, parent_topic_id, last_source, last_session_uid, scope_session_uid, source_anchors_json, pinned, last_direct_touched_turn, updated_at FROM chronicle_topics WHERE ${radarPk.sql}`
   ).all(...radarPk.params);
   const knowledgeHits = (cfg?.knowledge?.enabled !== false)
     ? queryKnowledgeHitsForRadar(db, { queryText, projectKeys: radarGroupKeys, limit: 3 })
@@ -2047,22 +2179,22 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
   const ftsSeed = queryTokens.length ? queryTokens : prevTokens;
   if (ftsSeed.length) {
     try {
-      const ftsExpr = ftsSeed
-        .slice(0, 10)
-        .map((t) => `"${t.replace(/"/g, '')}"*`)
-        .join(' OR ');
+      // Bound each FTS expression, never the number of terms or matching cards.
       const radarFtsPk = projectKeysInClause('t.project_key', radarGroupKeys);
-      const hits = db.prepare(`
+      const search = db.prepare(`
         SELECT t.topic_id, bm25(chronicle_fts, 2.5, 1.5, 1.0, 0.8) AS raw_bm25
         FROM chronicle_fts
         JOIN chronicle_topics t ON t.rowid = chronicle_fts.rowid
         WHERE ${radarFtsPk.sql} AND chronicle_fts MATCH ?
-        ORDER BY raw_bm25 ASC LIMIT 40
-      `).all(...radarFtsPk.params, ftsExpr).filter((h) => allowedRowIdSet.has(h.topic_id)).slice(0, 12);
-      for (const h of hits) {
-        const boost = Math.max(0.5, 4.0 / (1 + Math.abs(Number(h.raw_bm25 || 0)) * 0.25));
-        ftsScoreMap.set(h.topic_id, queryTokens.length ? boost : boost * 0.45);
-        if (queryTokens.length) queryFtsHits.add(h.topic_id);
+      `);
+      for (let i = 0; i < ftsSeed.length; i += 64) {
+        const expr = ftsSeed.slice(i, i + 64).map(t => '"' + t.replace(/"/g, '') + '"*').join(' OR ');
+        for (const h of search.iterate(...radarFtsPk.params, expr)) {
+          if (!allowedRowIdSet.has(h.topic_id)) continue;
+          const boost = Math.max(0.5, 4.0 / (1 + Math.abs(Number(h.raw_bm25 || 0)) * 0.25));
+          ftsScoreMap.set(h.topic_id, Math.max(ftsScoreMap.get(h.topic_id) || 0, queryTokens.length ? boost : boost * 0.45));
+          if (queryTokens.length) queryFtsHits.add(h.topic_id);
+        }
       }
     } catch {}
   }
@@ -2072,7 +2204,7 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     const titleLow = String(r.title || '').toLowerCase();
     const modLow = String(r.module_tag || '').toLowerCase();
     const idLow = String(r.topic_id || '').toLowerCase();
-    if (negatedTerms.some((nt) => titleLow.includes(nt) || (modLow && modLow.includes(nt)))) {
+    if (negatedTerms.some((nt) => idLow === nt || titleLow.includes(nt) || (modLow && modLow.includes(nt)))) {
       excluded.add(r.topic_id);
       continue;
     }
@@ -2081,6 +2213,13 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     let queryFileHit = false;
     const queryIdHit = Boolean(idLow && queryLow.includes(idLow));
     const queryExactTitleHit = Boolean(titleLow.length >= 10 && queryLow.includes(titleLow));
+    // A merged machine report can no longer compete with its own successor.
+    // Retain exact and deliberate history lookup on the archived record.
+    if (r.state === 'superseded_archived' && allowedRowIdSet.has(r.superseded_by)
+        && !queryIdHit && !queryExactTitleHit && !/(?:архив|истори|прежн|устарев|отменён|\b(?:history|archive|former|superseded)\b)/iu.test(queryLow)) {
+      excluded.add(r.topic_id);
+      continue;
+    }
     if (queryIdHit) score += 6.0;
     if (queryExactTitleHit) score += 4.0;
     const files = safeJsonParse(r.linked_files_json, []);
@@ -2122,39 +2261,35 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
       if (hasDirectQuerySignal && score >= 2.0) {
         scored.push({ topicId: r.topic_id, score: weightedScore, isClosed: true, isExactRef, parentId: String(r.parent_topic_id || '') });
       }
-    } else if (score >= 1.8 && (queryTokHits >= 1 || prevTokHits >= 1 || ftsScoreMap.has(r.topic_id))) {
+    } else if (isExactRef || (score >= 1.8 && (queryTokHits >= 1 || prevTokHits >= 1 || ftsScoreMap.has(r.topic_id)))) {
       scored.push({ topicId: r.topic_id, score: weightedScore, isClosed: false, isExactRef, parentId: String(r.parent_topic_id || '') });
     }
   }
 
   scored.sort((a, b) => b.score - a.score);
-  const activated = scored.slice(0, 4).map((x) => x.topicId);
-  const actSet = new Set(activated);
-  const indirectP2 = new Set();
-  const indirectP3 = new Set();
-
-  // Direct parent lifting (M05: "откуда ноги растут" -> Plane 2!) — restricted to policy-visible IDs
-  for (const hit of scored.slice(0, 4)) {
-    if (hit.parentId && allowedRowIdSet.has(hit.parentId) && !actSet.has(hit.parentId) && !excluded.has(hit.parentId)) {
-      indirectP2.add(hit.parentId);
-    }
-  }
-
-  // 1-hop graph expansion via chronicle_links — restricted to policy-visible IDs (no excluded title/ID leak!)
-  if (activated.length) {
-    const exp = expandLinkedTopics(db, activated, { allowedKeys: new Set([projectKey]) });
-    for (const n of exp.neighbors) {
-      if (!allowedRowIdSet.has(n.topicId) || actSet.has(n.topicId) || excluded.has(n.topicId)) continue;
-      if (n.relation === 'subtopic_of' || n.relation === 'supersedes' || n.relation === 'contradicts_parallel' || n.relation === 'parks_for_acute') {
-        indirectP2.add(n.topicId);
-      } else {
-        indirectP3.add(n.topicId);
+  const activated = scored.map((x) => x.topicId);
+  // Expand the exact-only fallback from its own seeds. Otherwise a single
+  // exact hit can pull in every neighbour of unrelated fuzzy matches.
+  function expandSeeds(hits) {
+    const seeds = new Set(hits.map(hit => hit.topicId));
+    const p2 = new Set(), p3 = new Set();
+    const eligible = id => id && allowedRowIdSet.has(id) && !seeds.has(id) && !excluded.has(id);
+    for (const hit of hits) if (eligible(hit.parentId)) p2.add(hit.parentId);
+    if (seeds.size) {
+      const exp = expandLinkedTopics(db, [...seeds], { allowedKeys: new Set(radarGroupKeys) });
+      for (const n of exp.neighbors) {
+        if (!eligible(n.topicId)) continue;
+        if (['subtopic_of', 'supersedes', 'contradicts_parallel', 'parks_for_acute'].includes(n.relation)) {
+          p2.add(n.topicId);
+        } else p3.add(n.topicId);
       }
     }
+    return { indirectP2: [...p2], indirectP3: [...p3].filter(id => !p2.has(id)) };
   }
-
-  const revivedIds = scored.slice(0, 4).filter((x) => x.isClosed).map((x) => x.topicId);
-  const exactHits = scored.filter((x) => x.isExactRef).slice(0, 4);
+  if (typeof opts.onCandidates === 'function') opts.onCandidates({ allRows, scored, excluded, expandSeeds });
+  const graph = expandSeeds(scored);
+  const revivedIds = scored.filter((x) => x.isClosed).map((x) => x.topicId);
+  const exactHits = scored.filter((x) => x.isExactRef);
   const exactActivated = exactHits.map((x) => x.topicId);
   const exactRevivedIds = exactHits.filter((x) => x.isClosed).map((x) => x.topicId);
   const revivedCount = revivedIds.length;
@@ -2164,12 +2299,12 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     exactActivated,
     exactRevivedIds,
     shiftedAway: [],
-    indirectP2: [...indirectP2].slice(0, 6),
-    indirectP3: [...indirectP3].filter((id) => !indirectP2.has(id)).slice(0, 6),
+    ...graph,
+    exactGraph: exactHits.length === scored.length ? graph : expandSeeds(exactHits),
     excluded: [...excluded],
     knowledgeHits,
     rationale: activated.length
-      ? `Local graph+FTS radar matched ${activated.length} topic(s), +${indirectP2.size} P2 parent/graph link(s)${knowledgeHits.length ? `, +${knowledgeHits.length} local .md note(s)` : ''}`
+      ? `Local graph+FTS radar matched ${activated.length} topic(s), +${graph.indirectP2.length} P2 parent/graph link(s)${knowledgeHits.length ? `, +${knowledgeHits.length} local .md note(s)` : ''}`
       : (knowledgeHits.length ? `Local knowledge radar matched ${knowledgeHits.length} note(s)` : 'no strong radar match'),
   };
   if (sessionUid && opts.persist !== false) {
@@ -2215,10 +2350,19 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
   const totalWin = Number(planesCfg.totalWeightWindow ?? 100);
   const forUi = Boolean(opts.forUi);
 
-  const currentTurn = cards.reduce((mx, c) => Math.max(mx, c.lastTouchedTurn, c.lastDirectTouchedTurn), 0);
+  // nextProjectTurnSeq is per project key. Linking IDEs combines visibility
+  // but does not put their independent turn counters on a shared clock.
+  const clocks = new Map();
+  for (const c of cards) {
+    clocks.set(c.projectKey, Math.max(clocks.get(c.projectKey) || 0, c.lastTouchedTurn, c.lastDirectTouchedTurn));
+  }
+  const projectTurn = opts.projectKey ? clocks.get(opts.projectKey) || 0 :
+    [...clocks.values()].reduce((max, value) => Math.max(max, value), 0);
 
   let radar = { activated: new Set(), shiftedAway: new Set(), indirectP2: new Set(), indirectP3: new Set(), excluded: new Set(), hasActive: false };
-  if (opts.radarOverride && typeof opts.radarOverride === 'object') {
+  // Per-request promotions belong to the agent preview only. Inspecting the
+  // project must never move an archived topic, hide a pin or change the badge.
+  if (!forUi && opts.radarOverride && typeof opts.radarOverride === 'object') {
     const act = Array.isArray(opts.radarOverride.activated) ? opts.radarOverride.activated : [];
     const ip2 = Array.isArray(opts.radarOverride.indirectP2) ? opts.radarOverride.indirectP2 : [];
     const ip3 = Array.isArray(opts.radarOverride.indirectP3) ? opts.radarOverride.indirectP3 : [];
@@ -2232,7 +2376,7 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
       excluded: new Set(ex),
       hasActive: act.length + ip2.length + ip3.length > 0,
     };
-  } else if (opts.sessionUid) {
+  } else if (!forUi && opts.sessionUid) {
     const rRow = db.prepare('SELECT * FROM ephemeral_radar_state WHERE session_uid = ?').get(opts.sessionUid);
     if (rRow) {
       const act = safeJsonParse(rRow.activated_ids_json, []);
@@ -2253,8 +2397,8 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
 
   // Build parent lookup from both `parentTopicId` column & `chronicle_links(subtopic_of)`
   // Restrict links/parents to cards visible under the active memory policy so excluded IDs/titles never leak!
-  const visibleIdSet = new Set(cards.map((c) => c.topicId));
-  const linkInfo = expandLinkedTopics(db, cards.map((c) => c.topicId));
+  const visibleIdSet = new Set(cards.filter(c => forUi || !radar.excluded.has(c.topicId)).map(c => c.topicId));
+  const linkInfo = opts.linkInfo || expandLinkedTopics(db, cards.map((c) => c.topicId));
 
   const handoffs = [];
   const plane1 = [];
@@ -2265,6 +2409,7 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
 
   for (const c of cards) {
     if (!forUi && radar.excluded.has(c.topicId)) continue;
+    const currentTurn = clocks.get(c.projectKey) || 0;
     const directDelta = Math.max(0, currentTurn - (c.lastDirectTouchedTurn || c.lastTouchedTurn));
     const touchDelta = Math.max(0, currentTurn - c.lastTouchedTurn);
     const hasRecentIndirect = c.lastTouchedTurn > (c.lastDirectTouchedTurn || 0) && touchDelta <= indirectWin;
@@ -2284,7 +2429,19 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
       factCount: c.layer3.canonFacts.length,
     };
 
-    if (c.kind === 'handoff' && OPEN_STATES.has(c.state)) {
+    if (c.layer3.historicCheckpoint) {
+      archived.push({ ...enriched, inQuarantine: false });
+      continue;
+    }
+    if (c.layer3.manualPlacement === c.state && (forUi || !radar.activated.has(c.topicId))) {
+      const target = { parked_needs_return: plane2, deferred_backlog: plane3,
+        foreground_active: c.kind === 'handoff' ? null : plane1 }[c.state];
+      if (target) {
+        target.push({ card: enriched, revived: '' });
+        continue;
+      }
+    }
+    if (c.kind === 'handoff' && c.state === 'foreground_active') {
       if (forUi) plane1.push({ card: enriched, revived: '' });
       else handoffs.push(enriched);
       continue;
@@ -2383,7 +2540,7 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
       for (let i = arr.length - 1; i >= 0; i--) {
         const it = arr[i];
         const card = it.card || it;
-        if (p1ParentIds.has(card.topicId) && !card.pinned && card.directStepsAgo >= 1) {
+        if (p1ParentIds.has(card.topicId) && !radar.activated.has(card.topicId) && !card.pinned && !card.layer3.manualPlacement && card.directStepsAgo >= 1) {
           arr.splice(i, 1);
           if (!plane2.some((x) => x.card.topicId === card.topicId)) {
             plane2.push({ card: { ...card, radarNote: 'PARENT_OF_ACTIVE' }, revived: 'PARENT_CONTEXT' });
@@ -2426,7 +2583,7 @@ function classifyCardsIntoPlanes(db, cards, cfg, opts = {}) {
   plane2.sort(byPriority);
   plane3.sort(byPriority);
 
-  return { currentTurn, handoffs, plane1, plane2, plane3, quarantine, archived, radarExcluded: [...radar.excluded] };
+  return { currentTurn: projectTurn, handoffs, plane1, plane2, plane3, quarantine, archived, radarExcluded: [...radar.excluded] };
 }
 
 function formatL1Line(c, revivedTag = '') {
@@ -2443,27 +2600,53 @@ function formatL1Line(c, revivedTag = '') {
   if (c.pinned) meta.push('PINNED');
   if (c.interruptedBy) meta.push(`parked_by:${c.interruptedBy}`);
   if (revivedTag) meta.push(revivedTag);
-  return `- [${c.topicId}] ${c.title} (${meta.join(' · ')})`;
+  const title = c.title.length > 160 ? (c.title.match(/^.{1,155}(?=\s)/u)?.[0] || c.kind) + '…' : c.title;
+  if (title !== c.title && !revivedTag.includes('focusItemId')) meta.push(`focusItemId="${c.topicId}"`);
+  return `- [${c.topicId}] ${title} (${meta.join(' · ')})`;
+}
+
+function clipAtWord(raw, maxLen) {
+  const flat = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= maxLen) return flat;
+  const sub = flat.slice(0, maxLen + 1);
+  const lastSpace = sub.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.55) ? sub.slice(0, lastSpace) : flat.slice(0, maxLen);
+  return `${cut.replace(/[\s,;:.·\-–—«"(\[]+$/u, '')}…`;
+}
+
+function formatPointer(c, label) {
+  return formatL1Line(c, [label, `memory_showcase(focusItemId="${c.topicId}")`].filter(Boolean).join(' · '));
 }
 
 function formatL2Block(c, revivedTag = '') {
   const lines = [formatL1Line(c, revivedTag)];
-  if (c.layer2Summary) lines.push(`  Summary: ${c.layer2Summary}`);
+  if (c.layer2Summary) {
+    if (c.layer2Summary.length > 1600) return formatPointer(c, revivedTag);
+    lines.push(`  Summary: ${c.layer2Summary}`);
+  }
   const depthHints = [];
   if (c.layer3.canonFacts.length) depthHints.push(`фактов: ${c.layer3.canonFacts.length}`);
   if (c.layer3.rejectedAlternatives.length) {
-    depthHints.push(`отвергнуто: ${c.layer3.rejectedAlternatives.map((r) => `«${r.title.slice(0, 32)}»`).slice(0, 3).join(', ')}`);
+    depthHints.push(`отвергнуто: ${c.layer3.rejectedAlternatives.map((r) => `«${clipAtWord(r.title, 44)}»`).slice(0, 3).join(', ')}`);
   }
   const openDefs = c.layer3.knownDefects.filter((d) => d.status !== 'resolved');
   if (openDefs.length) {
-    depthHints.push(`дефекты: ${openDefs.map((d) => `«${d.title.slice(0, 32)}»`).slice(0, 3).join(', ')}`);
+    depthHints.push(`дефекты: ${openDefs.map((d) => `«${clipAtWord(d.title, 44)}»`).slice(0, 3).join(', ')}`);
   }
   if (depthHints.length) lines.push(`  L3: ${depthHints.join(' | ')}`);
   if (c.layer3.adoptedBranch) {
-    lines.push(`  Adopted: ${c.layer3.adoptedBranch.title}${c.layer3.adoptedBranch.summary ? ` — ${c.layer3.adoptedBranch.summary.slice(0, 140)}` : ''}`);
+    lines.push(`  Adopted: ${c.layer3.adoptedBranch.title}${c.layer3.adoptedBranch.summary ? ` — ${clipAtWord(c.layer3.adoptedBranch.summary, 145)}` : ''}`);
   }
   if (c.linkedFiles.length) lines.push(`  Files: ${c.linkedFiles.slice(0, 6).join(', ')}`);
   return lines.join('\n');
+}
+
+// Legacy topic summaries can contain old inline project step counters.
+// Native source references are resolved on demand in the inspector only.
+function renderForAgent(text) {
+  return sanitizePromptTags(text)
+    .replace(/[ \t]*\[(?:шаги?|шаги? чата|steps?|turn)\s*#\d+(?:,\s*#?\d+)*\]/gi, '')
+    .replace(/^(> Проект: [^\n]+?) · Источник: \[[a-z]+\] `[a-z]+:[^`\n]+`/gm, '$1');
 }
 
 function formatL3Block(c, revivedTag = '', titleMap = null) {
@@ -2474,15 +2657,34 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
       ? ` [RADAR_LIFTED · статус: ${c.state} — поднято Быстрым Радаром на 1-й план]`
       : (revivedTag ? ` [${revivedTag}]` : ''));
   const lines = [`### [${c.topicId}] ${c.title}${liftedBanner}`];
+  // Handoffs restore the exact approved keep/brief choices. A deliberate
+  // MCP drill-down (no handoff banner) can still read the entire source.
+  if (c.layer3.checkpoint && c.layer3.compactText && /^(?:CHAT_)?HANDOFF(?: |$)/.test(revivedTag)) {
+    return lines[0] + '\n' + c.layer3.compactText;
+  }
   lines.push(`State: ${c.state} | Trust: ${c.epistemicStatus} | Kind: ${c.kind}${c.moduleTag ? ` | Module: ${c.moduleTag}` : ''}${c.parentTopicId ? ` | Parent: ${c.parentTopicId}` : ''}${c.pinned ? ' | PINNED' : ''}${c.lastSource ? ` | Source: ${c.lastSource}` : ''}`);
   if (c.layer3.goal) lines.push(`Goal: ${c.layer3.goal}`);
-  if (c.layer2Summary) lines.push(`Summary: ${c.layer2Summary}`);
+  // Render each complete statement once. Never compare substrings here:
+  // e.g. "upload" and "do not upload" are materially different facts.
+  const body = c.layer3.derivedBody ? c.layer3.detail : c.layer3.fullText;
+  const novel = createStatementFilter();
+  const showBody = body && body !== c.layer2Summary && novel(body);
+  if (showBody && c.layer3.checkpoint) {
+    // The compact draft stores the same approved facts as structured
+    // "title: detail" entries and as tagged Markdown bullets in the body.
+    // Compare equivalent whole statements without rewriting the saved card.
+    novel(body.replace(/^- \*\*(?:\[[^\]\n]+\] )?(.+?)\*\* — /gm, '$1: ')
+      .replace(/^- \*\*\[Заметка\]\*\* /gm, ''));
+  }
+  if ((!showBody || (!c.layer3.autoSummary && !c.layer3.checkpoint)) && novel(c.layer2Summary)) lines.push(`Summary: ${c.layer2Summary}`);
+  if (showBody) lines.push(`Full text: ${body}`);
+  if (c.layer3.truncated) lines.push('[Legacy record: the missing original tail is unavailable.]');
   if (c.layer3.rationale) lines.push(`Rationale: ${c.layer3.rationale}`);
-  if (c.layer3.canonFacts.length) {
+  const facts = c.layer3.canonFacts.filter(f => novel(f.text));
+  if (facts.length) {
     lines.push('Canon facts:');
-    for (const f of c.layer3.canonFacts) {
-      const suf = formatStepSuffix(f.steps);
-      lines.push(`  [${f.id}] ${f.text}${suf ? ' ' + suf : ''}`);
+    for (const f of facts) {
+      lines.push(`  [${f.id}] ${f.text}`);
     }
   }
   if (c.layer3.adoptedBranch) {
@@ -2496,8 +2698,7 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
     for (const r of c.layer3.rejectedAlternatives) {
       const flaw = r.cons?.length ? ` — Изъян: ${r.cons.join(', ')}` : '';
       const why = r.reason ? ` | Причина: ${r.reason}` : '';
-      const st = r.step ? ` [шаг #${r.step}]` : '';
-      lines.push(`  - Отвергнуто: «${r.title}»${flaw}${why}${st}`);
+      lines.push(`  - Отвергнуто: «${r.title}»${flaw}${why}`);
     }
   }
   if (c.layer3.sycophancyFlip) {
@@ -2530,7 +2731,7 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
       return `${l.relation}:${l.topicId}${shortT}`;
     };
     if (supersededLinks.length) {
-      const supStr = supersededLinks.slice(0, 3).map((l) => {
+      const supStr = supersededLinks.map((l) => {
         const rawT = titleMap?.get(l.topicId);
         const shortT = rawT ? ` «${rawT.length > 42 ? rawT.slice(0, 41) + '…' : rawT}»` : '';
         return `[${l.topicId}]${shortT} (why replaced: focusItemId="${l.topicId}")`;
@@ -2538,8 +2739,7 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
       lines.push(`Supersedes: ${supStr}`);
     }
     if (activeLinks.length) {
-      const extraLinks = activeLinks.length > 6 ? ` (+${activeLinks.length - 6} more)` : '';
-      lines.push(`Links: ${activeLinks.slice(0, 6).map(fmtLink).join(', ')}${extraLinks}`);
+      lines.push(`Links: ${activeLinks.map(fmtLink).join(', ')}`);
     }
   }
   if (c.supersededBy) {
@@ -2548,11 +2748,187 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
   }
   if (c.linkedFiles.length) lines.push(`Files: ${c.linkedFiles.join(', ')}`);
   if (c.linkedMedia.length) lines.push(`Media refs (use memory_media): ${c.linkedMedia.join(', ')}`);
-  if (c.layer3.transformationLineage.length) {
-    const linCount = (c.directStepsAgo ?? 0) <= 1 ? 2 : 1;
-    lines.push(`Lineage: ${c.layer3.transformationLineage.slice(-linCount).join(' | ')}`);
-  }
+  // Revision notes can include replaced facts. They remain available in the
+  // revision inspector, never in the current answer's factual context.
   return lines.join('\n');
+}
+
+const CHRONICLE_PLANES = ['plane1', 'plane2', 'plane3', 'archive'];
+
+function topicSource(row) {
+  const from = (row.last_session_uid || row.scope_session_uid || '').split(':')[0];
+  return String(KNOWN_CHRONICLE_SOURCES.includes(row.last_source) ? row.last_source : from || row.last_source || '')
+    .trim().toLowerCase();
+}
+
+// v1.12.1 could write a checkpoint without any provenance except the
+// generated handoff header. Read-only compatibility: never infer ACLs from prose.
+// Require an actual session in that exact project. Ignore arbitrary pasted UIDs.
+function projectCheckpointHistory(db, rows) {
+  const current = new Map(), prior = [];
+  const lookup = db.prepare('SELECT 1 FROM sessions WHERE session_uid=? AND source=? AND project_key=?');
+  for (const r of rows) {
+    if (r.kind !== 'handoff' || r.scope_session_uid || r.project_key === 'global-unassigned') continue;
+    let legacy = false;
+    if (!r.last_session_uid && !r.last_source && r.title?.startsWith('Checkpoint: ') &&
+        !safeJsonParse(r.source_anchors_json, []).length) {
+      const [title, hint, header] = String(r.layer2_summary || '').split(/\r?\n/, 3);
+      if (!title.startsWith('# Продолжение задачи: ') || !hint?.startsWith('> Продолжай работу с этой точки')) continue;
+      const meta = /^> Проект: (?:\*\*.+?\*\* \()?\x60([^\x60]+)\x60\)? \| Источник: \*\*\[([a-z]+)\]\*\* \x60([^\x60]+)\x60(?: \||$)/u.exec(header || '');
+      if (!meta || meta[1] !== r.project_key || !KNOWN_CHRONICLE_SOURCES.includes(meta[2]) ||
+          !meta[3].startsWith(meta[2]+':') || !lookup.get(meta[3], meta[2], meta[1])) continue;
+      r.last_session_uid = meta[3];
+      r.last_source = meta[2];
+      legacy = true;
+    }
+    if (!r.last_session_uid || r.state !== 'foreground_active') continue;
+    if (!legacy && r.topic_id !== makeDeterministicHandoffId(r.last_session_uid)) continue;
+    const key = JSON.stringify([r.project_key, r.last_session_uid]);
+    if (legacy && !r.pinned && !(safeJsonParse(r.placement, [])?.[2] || safeJsonParse(r.layer3_json, {})?.manualPlacement)) {
+      prior.push([key, r]);
+    }
+    const newest = current.get(key);
+    if (!newest || newest.created_at < r.created_at || (newest.created_at === r.created_at && newest.topic_id < r.topic_id)) current.set(key, r);
+  }
+  for (const [key, r] of prior) {
+    if (r !== current.get(key)) {
+      r.state = 'superseded_archived';
+      r.historicCheckpoint = true;
+    }
+  }
+  return rows;
+}
+
+function fromSession(r, session) {
+  if (!session) return false;
+  if (r.scope_session_uid) return r.scope_session_uid === session;
+  if (r.last_session_uid === session) return true;
+  const anchors = safeJsonParse(r.source_anchors_json, []);
+  return Array.isArray(anchors) && anchors.some(a => (a?.sessionUid || a?.session_uid) === session);
+}
+
+// Read only placement and filter fields across the visible project. Large facts,
+// media, file arrays and the rest of layer 3 are loaded for the requested page.
+function readPlacementRows(db, keys, session, query) {
+  const project = keys.length ? projectKeysInClause('c.project_key', keys) : { sql: '1', params: [] };
+  const rows = db.prepare(`
+    SELECT c.topic_id, c.project_key, c.parent_topic_id, c.kind, c.state, c.pinned, c.epistemic_status,
+      c.last_source, c.scope_session_uid, c.last_session_uid, c.updated_at, c.closed_at_turn,
+      c.last_direct_touched_turn, c.last_touched_turn, c.touch_history_json,
+      c.created_at, c.source_anchors_json,
+      CASE WHEN ${query ? 1 : 0} OR c.kind = 'handoff' THEN c.title END AS title,
+      CASE WHEN ${query ? 1 : 0} OR c.kind = 'handoff' THEN c.layer2_summary END AS layer2_summary,
+      ${query ? "CASE WHEN json_valid(c.layer3_json) THEN json_extract(c.layer3_json, '$.fullText', '$.canonFacts', '$.goal', '$.nextSteps') END AS detail_search," : ''}
+      CASE WHEN json_valid(c.layer3_json) THEN json_extract(c.layer3_json, '$.knownDefects', '$.parentTopicId', '$.manualPlacement') END AS placement
+    FROM chronicle_topics c
+    WHERE ${project.sql} AND (c.scope_session_uid = '' OR c.scope_session_uid = ?)
+    ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC, c.topic_id
+  `).all(...project.params, session);
+  projectCheckpointHistory(db, rows);
+  // A projectless chat is never a shared workspace, even in the explicit "all"
+  // view. Older records may predate scope_session_uid but have exclusive anchors.
+  return rows.filter((r) => r.project_key !== 'global-unassigned' || (session && (
+    r.scope_session_uid === session || (r.last_session_uid === session && allAnchorsMatchSession(r.source_anchors_json, session))
+  )));
+}
+
+function placementCard(r) {
+  const [defects, parent, manualPlacement] = safeJsonParse(r.placement, []) || [];
+  return {
+    topicId: r.topic_id,
+    projectKey: r.project_key,
+    parentTopicId: r.parent_topic_id || parent || '',
+    kind: r.kind,
+    state: r.state,
+    pinned: Boolean(r.pinned),
+    epistemicStatus: r.epistemic_status,
+    lastSessionUid: r.last_session_uid,
+    lastTouchedTurn: r.last_touched_turn,
+    lastDirectTouchedTurn: r.last_direct_touched_turn || r.last_touched_turn,
+    closedAtTurn: r.closed_at_turn,
+    updatedAt: r.updated_at,
+    touchHistory: safeJsonParse(r.touch_history_json, []),
+    lastSource: r.last_source,
+    layer3: { manualPlacement, historicCheckpoint: r.historicCheckpoint, knownDefects: defects?.length ? normalizeKnownDefects(defects) : [], canonFacts: [] },
+  };
+}
+
+// Placement needs only parent relations. Use a single JSON parameter so large
+// projects cannot exceed SQLite's host-parameter limit during classification.
+function placementLinks(db, ids) {
+  const parentByChild = new Map();
+  if (ids.length) {
+    const rows = db.prepare(`
+      SELECT from_topic_id, to_topic_id FROM chronicle_links
+      WHERE relation = 'subtopic_of' AND from_topic_id IN (SELECT value FROM json_each(?))
+    `).all(JSON.stringify(ids));
+    for (const r of rows) parentByChild.set(r.from_topic_id, r.to_topic_id);
+  }
+  return { parentByChild, bySeed: new Map() };
+}
+
+function readPageRevisions(db, ids, includeBody = false, limit = 5) {
+  const revisions = new Map();
+  // Promoting a branch keeps the same topic ID. Never include private audit
+  // entries in the shared card or history from a former project.
+  const rows = db.prepare(`
+    SELECT topic_id, version, change_reason, actor, created_at${includeBody ? ', snapshot_json' : ''} FROM (
+      SELECT r.topic_id, r.version, r.change_reason, r.actor, r.created_at${includeBody ? ', r.snapshot_json' : ''},
+        row_number() OVER (PARTITION BY r.topic_id ORDER BY r.version DESC, r.id DESC) AS n
+      FROM chronicle_revisions r JOIN chronicle_topics t ON t.topic_id = r.topic_id
+      WHERE r.topic_id IN (SELECT value FROM json_each(?))
+        AND CASE WHEN json_valid(r.snapshot_json) THEN
+          json_extract(r.snapshot_json, '$.project_key') = t.project_key
+          AND coalesce(json_extract(r.snapshot_json, '$.scope_session_uid'), '') = t.scope_session_uid
+        ELSE 0 END
+    ) WHERE n <= ? ORDER BY topic_id, n
+  `).all(JSON.stringify(ids), limit);
+  for (const { topic_id, snapshot_json, ...entry } of rows) {
+    if (includeBody) {
+      const snapshot = safeJsonParse(snapshot_json, {});
+      const details = safeJsonParse(snapshot.layer3_json, {});
+      entry.fullText = details.fullText ?? snapshot.layer2_summary ?? '';
+      entry.title = snapshot.title || '';
+      entry.layer2Summary = snapshot.layer2_summary || '';
+      entry.facts = normalizeCanonFacts(details.canonFacts || []).map(f => f.text);
+    }
+    if (!revisions.has(topic_id)) revisions.set(topic_id, []);
+    revisions.get(topic_id).push(entry);
+  }
+  return revisions;
+}
+
+function hydrateChroniclePage(db, pageItems, visibleIds, withRevisions) {
+  const groups = { plane1: [], plane2: [], plane3: [], archive: [], quarantine: [] };
+  if (!pageItems.length) return groups;
+  const ids = pageItems.map(({ card }) => card.topicId);
+  const rows = db.prepare(`
+    SELECT c.*, p.label AS project_label FROM chronicle_topics c
+    LEFT JOIN projects p ON p.project_key = c.project_key
+    WHERE c.topic_id IN (SELECT value FROM json_each(?))
+  `).all(JSON.stringify(ids));
+  const details = new Map(rows.map((r) => [r.topic_id, r]));
+  const links = expandLinkedTopics(db, ids).bySeed;
+  const revisions = withRevisions ? readPageRevisions(db, ids, withRevisions === 'detail') : null;
+  for (const { plane, card } of pageItems) {
+    const r = details.get(card.topicId);
+    const data = rowToCard({ ...r, state: card.state, last_source: card.lastSource,
+      last_session_uid: card.lastSessionUid, historicCheckpoint: card.layer3.historicCheckpoint });
+    const item = {
+      ...card,
+      ...data,
+      projectLabel: decodeLabelSafe(r.project_label || r.project_key),
+      parentTopicId: visibleIds.has(card.parentTopicId) ? card.parentTopicId : '',
+      supersededBy: visibleIds.has(data.supersededBy) ? data.supersededBy : null,
+      interruptedBy: visibleIds.has(data.interruptedBy) ? data.interruptedBy : null,
+      links: (links.get(card.topicId) || []).filter((link) => visibleIds.has(link.topicId)),
+      factCount: data.layer3.canonFacts.length,
+      ...(revisions && { revisions: revisions.get(card.topicId) || [] }),
+    };
+    groups[plane].push(item);
+    if (item.inQuarantine) groups.quarantine.push(item);
+  }
+  return groups;
 }
 
 /**
@@ -2563,13 +2939,36 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
  * - `archive`: 10-step quarantine (tagged `inQuarantine: true`) + deep archived/superseded cards
  */
 export function listChronicleCardsByPlanes(db, opts = {}) {
-  const rawProj = String(opts.projectKey || opts.workspace || '').trim();
-  const limit = Math.max(10, Math.min(300, Number(opts.limit || 160)));
+  // Keep classification, hydration and visibility checks on one SQLite snapshot.
+  db.exec('SAVEPOINT cm_chronicle_list');
+  try { return readChroniclePage(db, opts); }
+  finally { db.exec('RELEASE cm_chronicle_list'); }
+}
+
+function readChroniclePage(db, opts) {
+  const scope = String(opts.viewScope || '').trim();
+  const source = String(opts.viewSource || '').trim().toLowerCase();
+  const query = String(opts.viewQuery || '').trim().toLowerCase();
+  const plane = String(opts.viewPlane || '').trim();
+  const pinnedOnly = opts.viewPinned === true || String(opts.viewPinned) === '1';
+  const limit = Math.max(1, Math.min(300, Math.trunc(Number(opts.limit)) || 160));
+  const offset = Math.max(0, Math.trunc(Number(opts.offset)) || 0);
+  if ((scope && !['all', 'project', 'chat'].includes(scope))
+      || (source && source !== 'all' && !KNOWN_CHRONICLE_SOURCES.includes(source))
+      || (plane && plane !== 'all' && !CHRONICLE_PLANES.includes(plane))) {
+    return { ok: false, error: 'Invalid Chronicle view filter.' };
+  }
+  const explicitView = Boolean(scope);
+  let rawProj = String(opts.projectKey || opts.workspace || '').trim();
+  if (!rawProj && explicitView) {
+    rawProj = db.prepare('SELECT project_key FROM sessions WHERE session_uid = ?').get(String(opts.sessionUid || ''))?.project_key
+      || 'global-unassigned';
+  }
   let resolvedProj = '';
   if (rawProj && rawProj !== 'all') {
     const hit = db.prepare(
-      'SELECT project_key FROM projects WHERE project_key = ? OR LOWER(label) = LOWER(?) LIMIT 1'
-    ).get(rawProj, rawProj);
+      'SELECT project_key FROM projects WHERE project_key = ? OR LOWER(label) = LOWER(?) ORDER BY project_key = ? DESC LIMIT 1'
+    ).get(rawProj, rawProj, rawProj);
     resolvedProj = hit ? hit.project_key : rawProj;
   }
 
@@ -2581,54 +2980,95 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     includeExternal: opts.includeExternal,
     externalSources: opts.externalSources,
   });
-  const groupKeys = (resolvedProj && !policy.isChatIsolated)
-    ? getLinkedProjectGroupKeys(db, resolvedProj)
-    : (resolvedProj ? [resolvedProj] : []);
-  const fetchLimit = Math.max(400, limit * 3);
-  const pkFilter = groupKeys.length ? projectKeysInClause('c.project_key', groupKeys) : null;
-  const rows = pkFilter
-    ? db.prepare(`
-        SELECT c.*, p.label AS project_label
-        FROM chronicle_topics c
-        LEFT JOIN projects p ON p.project_key = c.project_key
-        WHERE ${pkFilter.sql}
-        ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC
-        LIMIT ?
-      `).all(...pkFilter.params, fetchLimit)
-    : db.prepare(`
-        SELECT c.*, p.label AS project_label
-        FROM chronicle_topics c
-        LEFT JOIN projects p ON p.project_key = c.project_key
-        ORDER BY c.pinned DESC, c.last_direct_touched_turn DESC, c.updated_at DESC
-        LIMIT ?
-      `).all(fetchLimit);
+  const session = String(policy.sessionUid || '').trim();
+  const groupKeys = getLinkedProjectGroupKeys(db, resolvedProj);
+  const rows = readPlacementRows(db, groupKeys, session, query);
+  const isPrivate = (r) => Boolean(r.scope_session_uid || r.project_key === 'global-unassigned');
+  const chat = rows.filter(r => fromSession(r, session)).length;
+  const viewTotals = { all: rows.length, chat, project: rows.length - rows.filter(isPrivate).length };
 
-  const filteredRows = filterRowsByChroniclePolicy(rows, policy).slice(0, limit);
-
-  const rawCards = filteredRows.map((r) => ({
-    ...rowToCard(r),
-    projectLabel: decodeLabelSafe(r.project_label || r.project_key),
-  }));
-
-  const classified = classifyCardsIntoPlanes(db, rawCards, opts.cfg || null, {
-    sessionUid: opts.sessionUid || '',
-    forUi: true,
+  // Explicit management views inspect the project without changing what the
+  // agent receives. Old callers still honor the configured injection policy.
+  const candidates = explicitView ? rows : filterRowsByChroniclePolicy(
+    policy.isChatIsolated && resolvedProj ? rows.filter((r) => r.project_key === resolvedProj) : rows, policy);
+  const inScope = (r) => scope === 'project' ? !isPrivate(r) : scope !== 'chat' || fromSession(r, session);
+  const visible = candidates.filter((r) => inScope(r) && (!source || source === 'all' || topicSource(r) === source));
+  const visibleIds = new Set(visible.map((r) => r.topic_id));
+  const searchIds = query && new Set(visible.filter((r) =>
+    r.title.toLowerCase().includes(query) || r.layer2_summary.toLowerCase().includes(query) ||
+    r.detail_search?.toLowerCase().includes(query)).map((r) => r.topic_id));
+  const classified = classifyCardsIntoPlanes(db, candidates.map(placementCard), opts.cfg || null, {
+    projectKey: resolvedProj, sessionUid: session, forUi: true, linkInfo: placementLinks(db, candidates.map((r) => r.topic_id)),
   });
-
-  const plane1 = classified.plane1.map((x) => x.card);
-  const plane2 = classified.plane2.map((x) => x.card);
-  const plane3 = classified.plane3.map((x) => x.card);
-  const quarantine = classified.quarantine;
-  const archive = [...classified.quarantine, ...classified.archived];
+  const full = {
+    plane1: classified.plane1, plane2: classified.plane2, plane3: classified.plane3,
+    archive: [...classified.quarantine, ...classified.archived],
+  };
+  // The toolbar reflects the active project's focus, independent of list filters.
+  viewTotals.focus = full.plane1.length;
+  const counts = { plane1: 0, plane2: 0, plane3: 0, quarantine: 0, archive: 0, pinned: 0, total: 0 };
+  const items = [];
+  let total = 0;
+  for (const name of CHRONICLE_PLANES) {
+    for (const entry of full[name]) {
+      const card = entry.card || entry;
+      if (!visibleIds.has(card.topicId) || (searchIds && !searchIds.has(card.topicId))) continue;
+      if (card.pinned) counts.pinned++;
+      else if (pinnedOnly) continue;
+      counts[name]++;
+      counts.total++;
+      if (card.inQuarantine) counts.quarantine++;
+      if (plane && plane !== 'all' && plane !== name) continue;
+      if (total >= offset && items.length < limit) items.push({ plane: name, card });
+      total++;
+    }
+  }
+  const hasMore = offset + items.length < total;
+  const page = { offset, limit, total, hasMore, nextOffset: hasMore ? offset + items.length : null };
+  const groups = hydrateChroniclePage(db, items, visibleIds, explicitView);
+  let selectedCard = null;
+  if (explicitView && opts.cardId) {
+    const permitted = new Set(candidates.map(r => r.topic_id));
+    for (const name of CHRONICLE_PLANES) {
+      const entry = full[name].find(x => (x.card || x).topicId === opts.cardId);
+      if (!entry || !permitted.has(opts.cardId)) continue;
+      const selected = hydrateChroniclePage(db, [{ plane: name, card: entry.card || entry }], permitted, 'detail');
+      selectedCard = { ...selected[name][0], plane: name };
+      // Resolve display labels lazily and only for this topic's allowed sessions.
+      const refs = selectedCard.sourceAnchors;
+      if (Array.isArray(refs) && refs.length) {
+        const ids = [...new Set(refs.map(ref => ref?.sessionUid || ref?.session_uid).filter(Boolean))];
+        const titles = new Map(db.prepare(
+          'SELECT session_uid,title FROM sessions WHERE project_key=? AND session_uid IN (SELECT value FROM json_each(?))'
+        ).all(selectedCard.projectKey, JSON.stringify(ids)).map(r => [r.session_uid, r.title]));
+        selectedCard.sourceAnchors = refs.map(ref => {
+          const uid = ref?.sessionUid || ref?.session_uid;
+          if (!uid || !titles.has(uid)) return ref;
+          if (uid !== session && (ref.privateSource || resolveChronicleMemoryPolicy(opts.cfg, {
+            sessionUid: uid, projectKey: selectedCard.projectKey, hostSource: ref.source,
+          }).isChatIsolated)) return { privateSource: true };
+          return { ...ref, title: titles.get(uid) };
+        });
+      }
+      break;
+    }
+  }
 
   const projects = listCleanProjects(db, { includeUnassigned: false, activeProjectKey: resolvedProj, limit: 80 });
 
   let filterProjectLabel = '';
   let siblingChatsCount = 0;
-  let branchCardsCount = 0;
+  const branchCardsCount = resolvedProj && resolvedProj !== 'global-unassigned' && session
+    ? rows.filter((r) => r.project_key === resolvedProj && r.scope_session_uid === session && OPEN_STATES.has(r.state)).length
+    : 0;
   let activeProjectLinked = [];
   let activeProjectMeta = null;
-  const sourceCounts = { agy: { sessions: 0, cards: 0 }, codex: { sessions: 0, cards: 0 }, claude: { sessions: 0, cards: 0 } };
+  const sourceCounts = Object.fromEntries(KNOWN_CHRONICLE_SOURCES.map((id) => [id, { sessions: 0, cards: 0 }]));
+  for (const r of rows) {
+    if (explicitView ? !inScope(r) : (isPrivate(r) || (policy.isChatIsolated && r.project_key !== resolvedProj))) continue;
+    const k = topicSource(r);
+    if (Object.hasOwn(sourceCounts, k)) sourceCounts[k].cards++;
+  }
   if (resolvedProj) {
     const pRow = db.prepare('SELECT label, native_source, native_project_id, canonical_paths_json FROM projects WHERE project_key = ? LIMIT 1').get(resolvedProj);
     filterProjectLabel = decodeLabelSafe(pRow?.label || resolvedProj);
@@ -2641,9 +3081,7 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
       nativeProjectId: String(pRow?.native_project_id || ''),
       canonicalPaths: Array.isArray(canonPaths) ? canonPaths : [],
     };
-    const countKeys = (resolvedProj !== 'global-unassigned' && !policy.isChatIsolated)
-      ? getLinkedProjectGroupKeys(db, resolvedProj)
-      : [resolvedProj];
+    const countKeys = (explicitView || !policy.isChatIsolated) ? groupKeys : [resolvedProj];
     if (countKeys.length > 1) {
       const otherKeys = countKeys.filter((k) => k !== resolvedProj);
       const lkClause = projectKeysInClause('project_key', otherKeys);
@@ -2665,28 +3103,15 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
       });
     }
     const sessPk = projectKeysInClause('project_key', countKeys);
-    const bySrcSess = db.prepare(
-      `SELECT source, COUNT(*) AS n FROM sessions WHERE ${sessPk.sql} AND coalesce(is_subagent, 0) = 0 AND coalesce(turn_count, 0) > 0 GROUP BY source`
-    ).all(...sessPk.params);
+    const projectless = resolvedProj === 'global-unassigned';
+    const bySrcSess = db.prepare(`
+      SELECT source, COUNT(*) AS n FROM sessions WHERE ${sessPk.sql}
+        ${projectless ? 'AND session_uid = ?' : ''}
+        AND coalesce(is_subagent, 0) = 0 AND coalesce(turn_count, 0) > 0 GROUP BY source
+    `).all(...sessPk.params, ...(projectless ? [session] : []));
     for (const sr of bySrcSess) {
       const k = String(sr.source || '').toLowerCase();
-      if (sourceCounts[k]) sourceCounts[k].sessions = Number(sr.n || 0);
-    }
-    const cardPk = projectKeysInClause('project_key', countKeys);
-    const bySrcCard = db.prepare(
-      `SELECT last_source AS source, COUNT(*) AS n FROM chronicle_topics WHERE ${cardPk.sql} AND coalesce(scope_session_uid, '') = '' GROUP BY last_source`
-    ).all(...cardPk.params);
-    for (const cr of bySrcCard) {
-      const k = String(cr.source || '').toLowerCase();
-      if (sourceCounts[k]) sourceCounts[k].cards = Number(cr.n || 0);
-    }
-    if (policy.sessionUid && resolvedProj !== 'global-unassigned') {
-      const brRow = db.prepare(`
-        SELECT COUNT(*) AS n FROM chronicle_topics
-        WHERE project_key = ? AND scope_session_uid = ?
-          AND state NOT IN ('completed_archived', 'superseded_archived', 'obsolete_rejected')
-      `).get(resolvedProj, policy.sessionUid);
-      branchCardsCount = Number(brRow?.n || 0);
+      if (Object.hasOwn(sourceCounts, k)) sourceCounts[k].sessions = Number(sr.n || 0);
     }
     if (policy.isChatIsolated) {
       siblingChatsCount = 1;
@@ -2710,21 +3135,255 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
     policySig: buildPolicySignature(policy),
     sourceCounts,
     currentTurn: classified.currentTurn,
-    counts: {
-      plane1: plane1.length,
-      plane2: plane2.length,
-      plane3: plane3.length,
-      quarantine: quarantine.length,
-      archive: archive.length,
-      total: plane1.length + plane2.length + plane3.length + archive.length,
-    },
-    plane1,
-    plane2,
-    plane3,
-    quarantine,
-    archive,
+    counts,
+    viewTotals,
+    ...(opts.cardId && { selectedCard }),
+    ...(explicitView && { lastProcessing: lastTurnReceipt(db, session, resolvedProj, new Set(candidates.map(r => r.topic_id))) }),
+    ...(explicitView && Number.isInteger(opts.sourceAnchorIndex) && { sourceExcerpt: readCardSource(db, selectedCard, opts, session) }),
+    page,
+    ...groups,
     projects,
   };
+}
+
+// This Desktop build kept about 9.8 KB of UTF-8 hook text (including the
+// headings) in its native record. Leave margin for host framing. The ceiling
+// is a transport capability, not a limit on stored content or MCP drill-down.
+export const HOOK_PLAN = Symbol('requestedChatPlan');
+function hookTransport(host) {
+  // Kiro CLI 3.6+ moves the tail to a file after 3,000 characters. Measure
+  // conservatively in UTF-16 units and reserve the newline on stdout.
+  if (host === 'kiro') return { limit: 2999, measure: value => value.length };
+  return { limit: host === 'codex' ? 9400 : Infinity, measure: value => Buffer.byteLength(value) };
+}
+
+// Pack whole representations in relevance order. A lower-priority group can
+// only use bytes left after the higher priority group was considered. Within
+// a group first reserve a reference for every match, then add detail.
+function emptyCoverage() {
+  return { full: [], summary: [], reference: [], omitted: [] };
+}
+
+function mandatoryCard(c) {
+  if (!c || CLOSED_STATES.has(c.state) || c.epistemicStatus !== 'user_canon') return false;
+  return c.moduleTag === 'rule' || (c.pinned && c.kind === 'decision' &&
+    /(?:запрет|обязател|запрещ|никогда|без соглас|\bmust\b|\bnever\b|\brequired\b)/iu.test(c.title + ' ' + c.layer2Summary));
+}
+
+// A freshly approved checkpoint is the primary representation of this
+// chat during restoration. Leave older overlapping material accessible by
+// ID, without recording a full L3 delivery. Other chats, direct requests,
+// later edits, rules and unresolved conflicts keep their normal priority.
+function restoreReferences(checkpoint, entries, priority, corrections) {
+  const refs = new Set();
+  const words = text => String(text).toLowerCase().replace(/ё/g, 'е')
+    .match(/[\p{L}\p{N}_]+(?:[./:-][\p{L}\p{N}_]+)*/gu) || [];
+  const filler = new Set(['чего', 'составляет', 'составляют', 'которые', 'which', 'that', 'this']);
+  const keys = text => words(text).filter(t => (t.length >= 4 && !filler.has(t)) || /\d/u.test(t)).map(t =>
+    /^[а-я]{3}(?:ов|ы|и)$/u.test(t) ? t.slice(0, 3) :
+      /^[а-я]{6,}$/u.test(t) ? t.replace(/(?:ого|ому|ами|ыми|ая|ый|ий|ое|ые|ой|ов|ах|ем|ом|ых|ия|ию|ие|у|а|и|е|ы|я|о|ь)$/u, '') : t);
+  const approved = checkpoint.layer3.compactText;
+  const present = new Set(keys(approved));
+  const overlap = text => {
+    const tokens = new Set(keys(text));
+    let hits = 0;
+    for (const word of tokens) {
+      if (present.has(word)) hits++;
+      else if (/\d|[./:_-]/u.test(word)) return false;
+    }
+    return hits >= 2 && hits * 3 >= tokens.size * 2;
+  };
+  const normalize = s => s.trim().replace(/[.。]$/u,'').replace(/\s+/gu, ' ');
+  const statements = new Set(approved.replace(/^- \*\*.+?\*\* — /gm, '')
+    .split(/(?<=[.!?。！？])\s+|\n+/u).map(normalize).filter(Boolean));
+  const protectedWords = /(?<!\p{L})(?:не|без|нет|запрещ\p{L}*|никогда|нельзя|только|обязател\p{L}*|no|not|never|must|only|forbidden|without)(?!\p{L})/giu;
+  const protectedTerms = text => new Set((text.toLowerCase().match(protectedWords) || [])
+    .map(w => w.replace(/^(запрещ|обязател).+/u, '$1')));
+  const constraints = protectedTerms(approved);
+  // A value or a negation elsewhere in the handoff is not evidence for
+  // this fact (e.g. different retention times for two queues).
+  const evidence = approved.split(/(?<=[.!?。！？])\s+|\n+/u).filter(Boolean)
+    .flatMap(line => /[,;]\s/u.test(line) ? [line, ...line.split(/[,;]\s+/u)] : [line])
+    .map(line => {
+      const polarity = protectedTerms(line);
+      return { tokens:new Set(keys(line)), polarity, negated:[...polarity].some(w =>
+        /^(?:не|нет|никогда|нельзя|запрещ|no|not|never|forbidden)$/u.test(w)) };
+    });
+  const supported = unit => {
+    if (statements.has(normalize(unit))) return true;
+    if (!overlap(unit)) return false;
+    const tokens = [...new Set(keys(unit))];
+    const polarity = [...protectedTerms(unit)];
+    const numbers = tokens.filter(t => /\d/u.test(t));
+    return evidence.some(line => numbers.every(n => line.tokens.has(n)) &&
+      polarity.every(w => line.polarity.has(w)) &&
+      (polarity.length || !line.negated) &&
+      tokens.filter(t => line.tokens.has(t)).length * 2 >= tokens.length);
+  };
+  const covered = unit => typeof unit === 'string' &&
+    (supported(unit) || unit.split(/[,;]\s+/u).every(supported));
+  for (const {card, revived} of entries) {
+    const l3 = card.layer3;
+    if (revived || card.pinned || mandatoryCard(card) || priority.has(card.topicId) || corrections.has(card.topicId) ||
+        card.projectKey !== checkpoint.projectKey || card.lastSessionUid !== checkpoint.lastSessionUid ||
+        card.updatedAt > checkpoint.updatedAt || card.lastDirectTouchedTurn > checkpoint.lastDirectTouchedTurn ||
+        (card.sourceAnchors.length && !allAnchorsMatchSession(card.sourceAnchors, checkpoint.lastSessionUid)) ||
+        CLOSED_STATES.has(card.state) || card.epistemicStatus === 'disputed' || l3.truncated ||
+        card.linkedFiles.length || card.linkedMedia.length || l3.knownDefects.length || l3.sycophancyFlip ||
+        l3.disputedPositions.length || l3.rejectedAlternatives.length) continue;
+    const body = l3.fullText || card.layer2Summary;
+    const units = [...l3.canonFacts.map(f => f.text), ...l3.nextSteps];
+    const exact = body && statements.has(normalize(body));
+    if (!exact && (!units.length || !overlap(card.title) || !overlap(body))) continue;
+    if (!units.every(covered)) continue;
+    // Free-form edits can include a new instruction not represented in
+    // canonFacts. A long duplicated paragraph must not hide that sentence.
+    if (!exact && !body.split(/(?<=[.!?。！？])\s+|\n+/u).filter(Boolean).every(covered)) continue;
+    if ([...protectedTerms(body + ' ' + units.join(' '))].some(w => !constraints.has(w))) continue;
+    refs.add(card.topicId);
+  }
+  return refs;
+}
+
+const RESTORE_RANK = 0.75; // after corrections and project rules, ahead of transient radar hits
+function hookRank({ card, label = '' }) {
+  if (mandatoryCard(card)) return 0.5;
+  if (/^CHECKPOINT_CORRECTION/.test(label)) return 0;
+  if (label === 'CHAT_HANDOFF') return RESTORE_RANK;
+  if (/^(RADAR_FOCUS|RADAR_LIFTED|REVIVED_FROM_ARCHIVE|FOCUS_REFRESH)/.test(label)) return 1;
+  if (/^(RADAR_P|REVIVED_P|PARENT_CONTEXT|UPDATED)/.test(label)) return 2;
+  if (label === 'HANDOFF' || label === 'CURRENT_CHAT') return 2;
+  if (card.pinned) return 3;
+  return 4;
+}
+
+function checkpointEvidence(item, left, cost) {
+  const facts = item.card.layer3.canonFacts.map(f => '- ' + f.text);
+  if (!facts.length) return '';
+  const header = item.titleLine + ' [CHAT_HANDOFF]\n';
+  const all = header + facts.join('\n');
+  if (cost(all) <= left) return all;
+  // Never cut a statement in half. Count what did not fit and provide the
+  // exact recovery route even when a single large fact exhausts the pipe.
+  const note = count => '\nMissing facts: ' + count + '. See memory_showcase(focusItemId="' + item.card.topicId + '").';
+  let remaining = left - cost(header + note(facts.length));
+  const included = [];
+  for (const fact of facts) {
+    const size = cost(fact);
+    if (size > remaining) continue;
+    remaining -= size;
+    included.push(fact);
+  }
+  return included.length ? header + included.join('\n') + note(facts.length - included.length) : '';
+}
+
+function packHookCards({limit,measure}, items, titleMap, { delta = false, note = '', extras = [], exact = null } = {}) {
+  const header = '# CrossMem ' + (delta ? 'Memory Delta' : 'Project Memory') +
+    '\n> Latest user instructions take precedence. Verify unverified facts. Use memory_showcase(focusItemId="ID") for full cards. If important details are missing, load them together with memory_showcase(focusItemIds=["ID", ...]) before relying on a reference.' + note;
+  const blocks = [header];
+  const coverage = emptyCoverage();
+  const seen = new Set();
+  const byPriority = new Map();
+  for (const item of [...items].sort((a, b) => hookRank(a) - hookRank(b)
+    || Number(mandatoryCard(b.card)) - Number(mandatoryCard(a.card)))) {
+    if (seen.has(item.card.topicId)) continue;
+    seen.add(item.card.topicId);
+    const rank = Math.min(hookRank(item), 3);
+    if (!byPriority.has(rank)) byPriority.set(rank, []);
+    byPriority.get(rank).push({ ...item, bytes: 0, text: '', kind: 'omitted' });
+  }
+  const footer = n => 'Additional entries: ' + n + '. Use memory_search or memory_showcase for the full map.';
+  const cost = s => measure(s) + 2;
+  let left = limit - measure(header) - cost(footer(seen.size + extras.length));
+  function put(item, raw, kind) {
+    const text = renderForAgent(raw);
+    const bytes = cost(text);
+    if (bytes - item.bytes > left) return false;
+    left += item.bytes - bytes;
+    Object.assign(item, { bytes, text, kind });
+    return true;
+  }
+  for (const [rank, group] of byPriority) {
+    // Compete on byte cost, not card count. A list of bare titles must
+    // never consume the space needed to state the decision itself.
+    for (const item of group) {
+      const prefix = rank === 0 ? 'CHECKPOINT_CORRECTION ' : '';
+      item.idLine = prefix + '- [' + item.card.topicId + ']';
+      item.titleLine = item.idLine + ' ' + item.card.title;
+      const { card, label, level } = item;
+      if (label === 'CHAT_HANDOFF') item.brief = checkpointEvidence(item, left, cost);
+      if (mandatoryCard(card)) {
+        const rule = card.layer2Summary || card.layer3.canonFacts.map(f => f.text).join(' ');
+        if (rule) item.brief = item.idLine + ' Rule: ' + rule;
+      } else if (!item.brief && (level >= 2 || card.pinned) && card.layer2Summary && card.layer2Summary.length <= 1600) {
+        item.brief = item.titleLine + '\n  Summary: ' + card.layer2Summary;
+      }
+      // Bare IDs only help if the caller already knows which topic they
+      // refer to. Preserve the full-map fallback for explicit bulk requests.
+      item.mayUseId = exact ? exact.has(card.topicId)
+        : rank < 3 && label !== 'CURRENT_CHAT' && !label.endsWith('HANDOFF');
+    }
+    const briefSize = item => item.brief ? cost(item.brief) : 0;
+    const fit = group.find(item => item.brief && briefSize(item) <= left);
+    const reserve = fit ? Math.max(briefSize(fit), Math.min(Math.floor(left * 0.4),
+      group.reduce((total, item) => total + briefSize(item), 0))) : 0;
+    const titlesFit = group.reduce((total,item) => total + cost(item.titleLine), 0) <= left - reserve;
+    const baseline = item => !titlesFit && (item.mayUseId || item.card.pinned) ? item.idLine : item.titleLine;
+    const baselineBytes = group.reduce((total, item) => total + cost(baseline(item)), 0);
+    // Explicit direct hits and pins retain a route to every topic whenever
+    // feasible, even if that leaves less room for detailed descriptions.
+    const preserveAll = baselineBytes <= left - (fit ? briefSize(fit) - cost(baseline(fit)) : 0);
+    for (const item of group) {
+      if (!preserveAll && left - cost(baseline(item)) < reserve) continue;
+      put(item, baseline(item), 'reference');
+    }
+    // Let a high-confidence match carry complete evidence where it fits.
+    // Allocate a share of spare space by size, never by a number of topics.
+    if (rank === 1 && preserveAll) {
+      const detailBudget = left * 0.55;
+      let spent = 0;
+      for (const item of group) {
+        if (item.level < 2) continue;
+        const full = formatL3Block(item.card, item.label, titleMap);
+        const extra = cost(renderForAgent(full)) - item.bytes;
+        if (spent + extra <= detailBudget && put(item, full, 'full')) spent += extra;
+      }
+    }
+    for (const item of group) {
+      if (item.kind !== 'full' && item.brief) put(item, item.brief, 'summary');
+    }
+    for (const item of group) {
+      if (item.kind === 'full') continue;
+      if (item.kind === 'summary') {
+        const {card, label} = item;
+        if (mandatoryCard(card)) put(item, item.brief.replace(item.idLine, () => item.titleLine), 'summary');
+        else if (label !== 'CHAT_HANDOFF') put(item, formatL2Block(card, label), 'summary');
+      } else if (!put(item, item.titleLine, 'reference') && !item.text && item.mayUseId) {
+        put(item, item.idLine, 'reference');
+      }
+    }
+    for (const item of group) {
+      const { card, label, level } = item;
+      // Keep room for directly matched topics after carrying the rules.
+      if ((level === 3 || (level === 2 && rank === 1)) && !(mandatoryCard(card) && item.kind === 'summary'
+          && (byPriority.has(1) || byPriority.has(RESTORE_RANK)))) {
+        const full = put(item, formatL3Block(card, label, titleMap), 'full');
+        if (!full && label === 'CHAT_HANDOFF' && card.layer3.compactText) {
+          put(item, '### [' + card.topicId + ']\n' + card.layer3.compactText, 'full');
+        }
+      }
+      if (item.text) blocks.push(item.text);
+      coverage[item.kind].push(card.topicId);
+    }
+  }
+  let omitted = coverage.omitted.length;
+  for (const block of extras) {
+    const text = renderForAgent(block);
+    if (cost(text) > left) omitted++;
+    else { blocks.push(text); left -= cost(text); }
+  }
+  if (omitted) blocks.push(footer(omitted));
+  return { rendered: blocks.join('\n\n'), full: new Set(coverage.full), coverage };
 }
 
 /**
@@ -2735,31 +3394,54 @@ export function listChronicleCardsByPlanes(db, opts = {}) {
  * - Adaptive preset token budgets: compact (~1.4K) | balanced (~3.5K, default) | deep (~7K)
  */
 export function buildChronicleShowcase(db, cfg, params = {}) {
+  if (Array.isArray(params.focusItemIds)) {
+    const ids = [...new Set(params.focusItemIds.map(id => String(id).trim()).filter(Boolean))];
+    const blocks = [];
+    for (const focusItemId of ids) {
+      const hit = buildChronicleShowcase(db, cfg, { ...params, focusItemIds: undefined, focusItemId });
+      // The same visibility check is performed for every ID, even when the
+      // caller supplied a reference from an older, less restrictive scope.
+      if (hit.ok) blocks.push(hit.rendered);
+    }
+    if (!blocks.length) return { ok: false, error: 'No accessible topics in this scope.' };
+    const rendered = blocks.join('\n\n');
+    return { ok: true, mode:'focus_many', rendered, approxTokens:estimateTokens(rendered) };
+  }
   if (params.focusItemId) {
     const row = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(String(params.focusItemId).trim());
     if (!row) return { ok: false, error: `Topic not found: ${params.focusItemId}` };
-    const rowScope = String(row.scope_session_uid || '').trim();
     const callerSess = String(params.sessionUid || '').trim();
-    if (rowScope && rowScope !== callerSess) {
-      return { ok: false, error: `Topic ${params.focusItemId} is isolated to a different chat session.` };
-    }
+    const sessionKey = callerSess && db.prepare('SELECT project_key FROM sessions WHERE session_uid=?').get(callerSess)?.project_key;
+    const requested = String(params.workspace || params.projectKey || '').trim();
+    const workspaceKey = requested && requested !== 'all'
+      ? db.prepare('SELECT project_key FROM projects WHERE project_key=? OR LOWER(label)=LOWER(?) ORDER BY project_key=? DESC LIMIT 1')
+        .get(requested, requested, requested)?.project_key || resolveProjectKey(requested, {skipGit:true}).projectKey
+      : '';
+    const baseKey = sessionKey || workspaceKey || row.project_key;
+    const policy = params.policy || resolveChronicleMemoryPolicy(cfg, { projectKey: baseKey,
+      sessionUid: callerSess, hostSource: params.hostSource || callerSess.split(':')[0],
+      scope: ['chat','session'].includes(params.scope) ? 'chat' : undefined,
+      forceScope: params.forceScope, includeExternal: params.includeExternal, externalSources: params.externalSources });
+    const allowedKeys = new Set(policy.isChatIsolated ? [baseKey] : getLinkedProjectGroupKeys(db, baseKey));
+    const permitted = r => !!r && allowedKeys.has(r.project_key) && filterRowsByChroniclePolicy([r], policy).length > 0;
+    if (!permitted(row)) return { ok: false, error: 'Topic is outside the current memory scope.' };
     const card = rowToCard(row);
     const curProjTurn = Math.max(0, nextProjectTurnSeq(db, card.projectKey) - 1);
     card.directStepsAgo = Math.max(0, curProjTurn - (card.lastDirectTouchedTurn || card.lastTouchedTurn || 0));
     const exp = expandLinkedTopics(db, [card.topicId]);
     const rawLinks = exp.bySeed.get(card.topicId) || [];
-    card.links = rawLinks.filter((l) => {
-      const lr = db.prepare('SELECT scope_session_uid FROM chronicle_topics WHERE topic_id = ?').get(l.topicId);
-      const ls = String(lr?.scope_session_uid || '').trim();
-      return !ls || ls === callerSess;
-    });
-    const revisions = db.prepare(
-      'SELECT version, change_reason, actor, created_at FROM chronicle_revisions WHERE topic_id = ? ORDER BY version DESC LIMIT 12'
-    ).all(card.topicId);
+    const checkLink = db.prepare('SELECT project_key, scope_session_uid, last_source, last_session_uid, source_anchors_json FROM chronicle_topics WHERE topic_id = ?');
+    const allowedLink = id => !id || permitted(checkLink.get(id));
+    card.links = rawLinks.filter(l => allowedLink(l.topicId));
+    if (!allowedLink(card.parentTopicId)) card.parentTopicId = '';
+    if (!allowedLink(card.supersededBy)) card.supersededBy = null;
+    if (!allowedLink(card.interruptedBy)) card.interruptedBy = null;
+    const revisions = readPageRevisions(db, [card.topicId], false, 12).get(card.topicId) || [];
     const links = db.prepare(
       'SELECT from_topic_id, to_topic_id, relation, note FROM chronicle_links WHERE from_topic_id = ? OR to_topic_id = ?'
-    ).all(card.topicId, card.topicId);
-    const rendered = sanitizePromptTags(formatL3Block(card));
+    ).all(card.topicId, card.topicId).filter(link => allowedLink(
+      link.from_topic_id === card.topicId ? link.to_topic_id : link.from_topic_id));
+    const rendered = renderForAgent(formatL3Block(card));
     return {
       ok: true,
       mode: 'focus_l3',
@@ -2810,23 +3492,23 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     ? []
     : (parPk
         ? db.prepare(`
-            SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count
+            SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count, project_key
             FROM sessions
             WHERE ${parPk.sql} AND is_subagent = 0 AND source != 'knowledge' AND last_activity_at >= ? AND session_uid != ?
             ORDER BY last_activity_at DESC LIMIT 12
           `).all(...parPk.params, parallelCutoff, params.sessionUid || '')
         : db.prepare(`
-            SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count
+            SELECT session_uid, source, title, git_branch, originator, last_activity_at, turn_count, project_key
             FROM sessions
             WHERE is_subagent = 0 AND source != 'knowledge' AND last_activity_at >= ?
             ORDER BY last_activity_at DESC LIMIT 12
           `).all(parallelCutoff));
-  const parallelRows = policy.allSourcesEnabled
-    ? rawParallelRows
-    : rawParallelRows.filter((r) => {
-        const s = String(r.source || '').toLowerCase();
-        return !KNOWN_CHRONICLE_SOURCES.includes(s) || allowedSrcSet.has(s);
-      });
+  const parallelRows = rawParallelRows.filter(r => {
+    const src = String(r.source || '').toLowerCase();
+    if (!policy.allSourcesEnabled && KNOWN_CHRONICLE_SOURCES.includes(src) && !allowedSrcSet.has(src)) return false;
+    return !resolveChronicleMemoryPolicy(cfg, { projectKey: r.project_key || projectKey,
+      sessionUid: r.session_uid, hostSource: src }).isChatIsolated;
+  });
 
   if (scope === 'active-chats') {
     const lines = parallelRows.length
@@ -2854,21 +3536,66 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
   const rawAllRows = db.prepare(`
     SELECT * FROM chronicle_topics
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY last_direct_touched_turn DESC, last_touched_turn DESC, updated_at DESC
-    LIMIT 600
+    ORDER BY last_direct_touched_turn DESC, last_touched_turn DESC, updated_at DESC, topic_id
   `).all(...args);
-  const allRows = filterRowsByChroniclePolicy(rawAllRows, policy).slice(0, 300);
+  const allowedRows = filterRowsByChroniclePolicy(rawAllRows, policy);
+  // Source filters apply to validated legacy origins too. They can only narrow
+  // the records that already passed the original scope check.
+  const allRows = filterRowsByChroniclePolicy(projectCheckpointHistory(db, allowedRows), policy);
 
   const cards = allRows.map(rowToCard);
   const titleMap = new Map(cards.map((c) => [c.topicId, c.title]));
   const classifiedPlanes = classifyCardsIntoPlanes(db, cards, cfg, {
-    sessionUid: params.sessionUid || '',
+    projectKey, sessionUid: params.sessionUid || '',
     forUi: false,
     radarOverride: params.radarOverride || null,
   });
-  const handoffs = policy.isChatIsolated ? [] : classifiedPlanes.handoffs;
-  const { plane1, plane2, plane3, quarantine, archived: archivedToc, radarExcluded = [] } = classifiedPlanes;
+  const allHandoffs = classifiedPlanes.handoffs.filter(h => !policy.isChatIsolated ||
+    h.scopeSessionUid === policy.sessionUid).sort((a, b) =>
+      Number(b.lastSessionUid === policy.sessionUid) - Number(a.lastSessionUid === policy.sessionUid));
+  const { quarantine, archived: archivedToc, radarExcluded = [] } = classifiedPlanes;
+  const cpDiff = (params.checkpointDiff && typeof params.checkpointDiff === 'object') ? params.checkpointDiff : null;
+  const cpCoveredSet = new Set(Array.isArray(cpDiff?.coveredIds) ? cpDiff.coveredIds : []);
+  const cpContradictionSet = new Set(Array.isArray(cpDiff?.contradictionIds) ? cpDiff.contradictionIds : []);
+  // A project's map is not an answer to every question. Keep the complete
+  // allowed map for navigation and invalidation, but send only the ranked
+  // subject, live dependencies, explicit pins, rules and corrections.
+  // No selection is applied to the inspector, MCP or a compaction restore.
+  const targeted = params.transportHost && params.radarOverride?.targeted === true;
+  const selection = targeted ? new Set([...(params.radarOverride.activated || []), ...cpContradictionSet]) : null;
+  const exact = targeted ? new Set(params.radarOverride.exactActivated || []) : null;
+  const selected = (card, revived) => {
+    if (!selection || selection.has(card.topicId)) return true;
+    if (CLOSED_STATES.has(card.state)) return false;
+    if (!card.pinned && !mandatoryCard(card) && !/^RADAR_P[23]$/.test(revived)) return false;
+    selection.add(card.topicId);
+    return true;
+  };
+  const restoring = params.transportHost && params.stablePrefix && (params.restoreSession ||
+    (preset === 'balanced' && !params.radarOverride));
+  const chatHandoff = h => Boolean(params.stablePrefix && params.transportHost && policy.sessionUid &&
+    h.lastSessionUid === policy.sessionUid);
+  const ownsCheckpoint = allHandoffs.some(h => chatHandoff(h) && h.layer3.checkpoint);
+  // A later "continue" must not inject a sibling's task just because its
+  // checkpoint was (correctly) absent from the restore receipt.
+  const eligibleHandoffs = !restoring && !ownsCheckpoint ? allHandoffs : allHandoffs.filter(card =>
+    chatHandoff(card) || card.pinned || !card.layer3.checkpoint || (!restoring && selection?.has(card.topicId)));
+  const handoffs = eligibleHandoffs.filter(card => selected(card, ''));
+  const plane1 = classifiedPlanes.plane1.filter(({card,revived}) => selected(card,revived));
+  const [plane2, plane3] = [classifiedPlanes.plane2, classifiedPlanes.plane3].map(plane =>
+    plane.filter(item => {
+      if (!selected(item.card, item.revived)) return false;
+      if ((!targeted && !restoring) || !mandatoryCard(item.card)) return true;
+      plane1.push(item); // A live constraint needs substance even when parked.
+      return false;
+    }));
 
+  const priority = new Map((params.priorityIds || []).map((id,i) => [id,i]));
+  const approvedCheckpoint = restoring && handoffs.find(h => chatHandoff(h) && h.layer3.checkpoint && h.layer3.compactText);
+  const restoreRefs = approvedCheckpoint
+    ? restoreReferences(approvedCheckpoint, [...plane1, ...plane2], priority, cpContradictionSet) : new Set();
+  const rankId = c => (targeted || restoring) && mandatoryCard(c) ? -1 : priority.get(c.topicId) ?? Infinity;
+  plane1.sort((a,b) => rankId(a.card) - rankId(b.card));
   const sections = [];
   let usedChars = 0;
   const pushSection = (title, items) => {
@@ -2878,18 +3605,37 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     usedChars += block.length;
   };
 
+  let coverage = emptyCoverage();
+  const recorded = new Set();
+  const record = (card, block) => {
+    if (!recorded.has(card.topicId)) {
+      recorded.add(card.topicId);
+      const level = !block ? 'omitted' : block.startsWith('### [') ? 'full'
+        : block.includes('\n  Summary: ') ? 'summary' : 'reference';
+      coverage[level].push(card.topicId);
+    }
+    return block;
+  };
   const isCompact = preset === 'compact';
+  const hardBudget = Number(params.hardTokenBudget || (isCompact ? 2600 : charBudget));
+  let priorDetailTokens = 0;
+  function includeDetail(c, label) {
+    const detail = formatL3Block(c, label, titleMap);
+    const cost = estimateTokens(detail);
+    if (cost + priorDetailTokens > hardBudget) return formatPointer(c, label);
+    priorDetailTokens += cost;
+    injectedVersions[c.topicId] = buildCardMaterialHash(c);
+    return detail;
+  }
   const stablePrefix = Boolean(params.stablePrefix);
   const injectedVersions = {};
   const tocMap = {};
   const recordToc = (c) => { tocMap[c.topicId] = `${c.title}|${c.state}|${c.epistemicStatus}`; };
-  for (const h of handoffs) recordToc(h);
-  for (const x of plane1) recordToc(x.card);
-  for (const x of plane2) recordToc(x.card);
+  for (const h of allHandoffs) recordToc(h);
+  for (const plane of [classifiedPlanes.plane1, classifiedPlanes.plane2, classifiedPlanes.plane3]) {
+    for (const x of plane) recordToc(x.card);
+  }
   const epOrder = (ep) => (ep === 'user_canon' ? 0 : ep === 'verified' ? 1 : ep === 'unverified' ? 2 : 3);
-  const p3BacklogCount = plane3.filter((x) => x.card.state === 'deferred_backlog').length;
-  const collapseBacklogP3 = p3BacklogCount > 35;
-  const collapseCompactP3 = isCompact && plane3.length > 20;
   const orderedP3All = [...plane3].sort((a, b) => {
     const rA = a.revived ? 0 : (a.card.pinned ? 1 : (countOpenDefects(a.card) > 0 ? 2 : (a.card.state === 'deferred_backlog' ? 4 : 3)));
     const rB = b.revived ? 0 : (b.card.pinned ? 1 : (countOpenDefects(b.card) > 0 ? 2 : (b.card.state === 'deferred_backlog' ? 4 : 3)));
@@ -2898,48 +3644,32 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     if (eDiff !== 0) return eDiff;
     return (a.card.directStepsAgo ?? 999) - (b.card.directStepsAgo ?? 999);
   });
-  const compactP3DirectLimit = 10;
-  for (let i = 0; i < orderedP3All.length; i++) {
-    const x = orderedP3All[i];
-    if (collapseCompactP3) {
-      if (i >= compactP3DirectLimit && !x.revived && !x.card.pinned) continue;
-    } else if (collapseBacklogP3 && x.card.state === 'deferred_backlog' && !x.revived) {
-      continue;
-    }
-    recordToc(x.card);
-  }
-
   if (handoffs.length) {
-    const hBlocks = [];
-    if (isCompact) {
-      for (const h of handoffs.slice(0, 2)) {
+    let bytes = 0;
+    const hBlocks = handoffs.map(h => {
+      const detail = chatHandoff(h) && restoring ? formatL3Block(h, 'HANDOFF', titleMap)
+        : isCompact || chatHandoff(h) ? includeDetail(h, 'HANDOFF') : formatL2Block(h, 'HANDOFF');
+      if (chatHandoff(h) && restoring) {
+        priorDetailTokens += estimateTokens(detail);
         injectedVersions[h.topicId] = buildCardMaterialHash(h);
-        hBlocks.push(formatL3Block(h, 'HANDOFF', titleMap));
+        bytes += detail.length;
+        return record(h, detail);
       }
-      for (const h of handoffs.slice(2)) {
-        hBlocks.push(formatL1Line(h, `HANDOFF · focusItemId="${h.topicId}"`));
+      if (!isCompact && bytes + detail.length > charBudget) {
+        delete injectedVersions[h.topicId];
+        return record(h, chatHandoff(h) ? formatL2Block(h, 'HANDOFF') : formatPointer(h, 'HANDOFF'));
       }
-    } else {
-      for (const h of handoffs.slice(0, 3)) {
-        hBlocks.push(formatL2Block(h, 'HANDOFF'));
-      }
-      for (const h of handoffs.slice(3)) {
-        hBlocks.push(formatL1Line(h, `HANDOFF · focusItemId="${h.topicId}"`));
-      }
-    }
+      bytes += detail.length;
+      return record(h, detail);
+    });
     pushSection('## Active Cross-IDE Handoffs', hBlocks);
   }
-
-  const cpDiff = (params.checkpointDiff && typeof params.checkpointDiff === 'object') ? params.checkpointDiff : null;
-  const cpCoveredSet = new Set(Array.isArray(cpDiff?.coveredIds) ? cpDiff.coveredIds : []);
-  const cpContradictionSet = new Set(Array.isArray(cpDiff?.contradictionIds) ? cpDiff.contradictionIds : []);
 
   if (cpContradictionSet.size) {
     const corrBlocks = [];
     for (const x of [...plane1, ...plane2, ...plane3]) {
       if (!cpContradictionSet.has(x.card.topicId)) continue;
-      injectedVersions[x.card.topicId] = buildCardMaterialHash(x.card);
-      corrBlocks.push(formatL3Block(x.card, 'CHECKPOINT_CORRECTION — supersedes outdated claim in /compact summary above', titleMap));
+      corrBlocks.push(record(x.card, includeDetail(x.card, 'CHECKPOINT_CORRECTION — supersedes outdated claim in /compact summary above')));
     }
     if (corrBlocks.length) {
       pushSection('## ⚠ Checkpoint Freshness Corrections (Supersedes Outdated Summary Above)', corrBlocks);
@@ -2948,12 +3678,11 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
 
   if (plane1.length) {
     const p1Blocks = [];
-    // 2-Tier Lossless Progressive Disclosure:
-    // Every card is rendered EITHER as 100% lossless full L3 OR as an explicit 1-line L1 pointer
-    // (NEVER sliced mid-card!). Bin-pack whole L3 cards up to dynamic soft budget (~2.2k tok;
-    // hard safety cap ~3.2k tok; always emit >= 1 top active/revived match completely lossless!).
+    // Whole L3, prepared L2 summary, or explicit L1 reference. No count quota.
     const orderedP1 = isCompact
       ? [...plane1].sort((a, b) => {
+          const order = rankId(a.card) - rankId(b.card);
+          if (order) return order;
           const rank = (x) => (x.revived ? 0 : (x.card.pinned && (x.card.directStepsAgo ?? 0) <= 10 ? 1 : ((x.card.directStepsAgo ?? 99) <= 4 ? 2 : 3)));
           const rDiff = rank(a) - rank(b);
           if (rDiff !== 0) return rDiff;
@@ -2963,45 +3692,52 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
         })
       : plane1;
     const softL3Tok = Number(params.softTokenBudget || 1800);
-    const hardL3Tok = Number(params.hardTokenBudget || 2600);
+    const hardL3Tok = hardBudget;
     let l3Count = 0;
-    let l3Tokens = 0;
+    let l3Tokens = priorDetailTokens;
     let p1Chars = 0;
     for (const { card, revived } of orderedP1) {
       if (cpContradictionSet.has(card.topicId)) continue; // already emitted under Checkpoint Freshness Corrections
       let text;
-      if (isCompact) {
+      if (restoreRefs.has(card.topicId)) {
+        text = '- [' + card.topicId + '] ' + card.title;
+      } else if (isCompact) {
         // Post-/compact smart diff: skip full L3 duplication for cards already accurately covered in the fresh checkpoint!
         if (cpCoveredSet.has(card.topicId)) {
           injectedVersions[card.topicId] = buildCardMaterialHash(card);
           text = formatL1Line(card, `ALREADY_IN_CHECKPOINT · focusItemId="${card.topicId}"`);
         } else {
-          const isStalePinned = Boolean(card.pinned && !revived && (card.directStepsAgo ?? 0) > 10);
+          const isStalePinned = Boolean(card.pinned && !revived && !mandatoryCard(card) && (card.directStepsAgo ?? 0) > 10);
           const fullL3 = formatL3Block(card, revived, titleMap);
           const cardTok = estimateTokens(fullL3);
           const fitsSoft = (l3Tokens + cardTok) <= softL3Tok;
           const fitsHardMust = Boolean(revived) && (l3Tokens + cardTok) <= hardL3Tok;
           const isFirstTop = l3Count === 0 && (!isStalePinned || orderedP1.length === 1);
-          if (isFirstTop || (!isStalePinned && (fitsSoft || fitsHardMust))) {
+          if (l3Tokens + cardTok <= hardL3Tok && (isFirstTop || (!isStalePinned && (fitsSoft || fitsHardMust)))) {
             text = fullL3;
             l3Count++;
             l3Tokens += cardTok;
             injectedVersions[card.topicId] = buildCardMaterialHash(card);
           } else {
             const hintTag = revived ? `${revived} · HIGH_MATCH -> focusItemId="${card.topicId}"` : `focusItemId="${card.topicId}"`;
-            text = formatL1Line(card, hintTag);
+            const summary = (revived || card.pinned || mandatoryCard(card)) && card.layer2Summary && card.layer2Summary.length <= 1600
+              ? formatL2Block(card, hintTag) : '';
+            const cost = summary ? estimateTokens(summary) : Infinity;
+            if (l3Tokens + cost <= hardL3Tok) {
+              text = summary;
+              l3Tokens += cost;
+            } else text = formatL1Line(card, hintTag);
           }
         }
       } else {
         const curTotal = usedChars + p1Chars;
-        if (curTotal < charBudget * 0.65 || p1Blocks.length < 3) {
-          text = formatL3Block(card, revived, titleMap);
-          injectedVersions[card.topicId] = buildCardMaterialHash(card);
+        if (revived || curTotal < charBudget * 0.65) {
+          text = includeDetail(card, revived);
         } else {
           text = formatL2Block(card, revived);
         }
       }
-      p1Blocks.push(text);
+      p1Blocks.push(record(card, text));
       p1Chars += text.length;
     }
     pushSection('## Plane 1 — Foreground Active (Lossless L3 — use focusItemId for L1 pointers)', p1Blocks);
@@ -3012,66 +3748,46 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     let p2Chars = 0;
     // Full L1 Map invariant: NEVER drop open cards silently!
     for (const { card, revived } of plane2) {
-      const text = (!isCompact && (usedChars + p2Chars) < charBudget * 0.80)
+      if (cpContradictionSet.has(card.topicId)) continue;
+      const text = (!isCompact && !restoreRefs.has(card.topicId) && (usedChars + p2Chars) < charBudget * 0.80)
         ? formatL2Block(card, revived)
         : formatL1Line(card, revived);
-      p2Blocks.push(text);
+      p2Blocks.push(record(card, text));
       p2Chars += text.length;
     }
     pushSection('## Plane 2 — Context & Recent / Parent Cards (All listed · focusItemId for full L3)', p2Blocks);
   }
 
   if (plane3.length) {
-    if (collapseCompactP3) {
-      const directLines = [];
-      const cooledByMod = new Map();
-      for (let i = 0; i < orderedP3All.length; i++) {
-        const { card, revived } = orderedP3All[i];
-        if (i < compactP3DirectLimit || revived || card.pinned) {
-          directLines.push(formatL1Line(card, revived));
-        } else {
-          const m = card.moduleTag || 'general';
-          cooledByMod.set(m, (cooledByMod.get(m) || 0) + 1);
-        }
+    // Unrelated cooled topics may share a module summary. Never fold a
+    // match, an explicit pin, or an indirect dependency into that summary.
+    const lines = [];
+    const grouped = new Map();
+    let remaining = Math.max(0, charBudget - usedChars);
+    for (const { card, revived } of orderedP3All) {
+      const text = formatL1Line(card, revived);
+      if (revived || card.pinned || countOpenDefects(card) || text.length <= remaining) {
+        lines.push(record(card, text));
+        remaining -= text.length + 1;
+      } else {
+        record(card, '');
+        const key = card.moduleTag || 'general';
+        grouped.set(key, (grouped.get(key) || 0) + 1);
       }
-      if (cooledByMod.size) {
-        const modParts = [...cooledByMod.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 10)
-          .map(([m, cnt]) => `${m}:${cnt}`);
-        const totalCooled = [...cooledByMod.values()].reduce((a, b) => a + b, 0);
-        const extraMods = cooledByMod.size > 10 ? `, +${cooledByMod.size - 10} mods` : '';
-        directLines.push(`- (+${totalCooled} cooled open topics [${modParts.join(', ')}${extraMods}] — use memory_search or memory_showcase(module="..."))`);
-      }
-      pushSection('## Plane 3 — Open Radar (Top active & cooled module index)', directLines);
-    } else if (!collapseBacklogP3) {
-      pushSection(
-        '## Plane 3 — Open Radar (All open topics · never hidden until closed)',
-        orderedP3All.map(({ card, revived }) => formatL1Line(card, revived))
-      );
-    } else {
-      const urgent = [];
-      const backlogByMod = new Map();
-      for (const { card, revived } of orderedP3All) {
-        if (card.state === 'deferred_backlog' && !revived) {
-          const m = card.moduleTag || 'general';
-          backlogByMod.set(m, (backlogByMod.get(m) || 0) + 1);
-        } else {
-          urgent.push(formatL1Line(card, revived));
-        }
-      }
-      for (const [m, cnt] of backlogByMod) {
-        urgent.push(`- [module:${m}] +${cnt} deferred_backlog item(s) -> memory_showcase(module="${m}")`);
-      }
-      pushSection('## Plane 3 — Open Radar', urgent);
     }
+    if (grouped.size) {
+      const modules = [...grouped].map(([key, n]) => key + ':' + n).join(', ');
+      const n = [...grouped.values()].reduce((a, b) => a + b, 0);
+      lines.push(`- (+${n} cooled open topics [${modules}] — use memory_search or memory_showcase(module="..."))`);
+    }
+    pushSection('## Plane 3 — Open Radar', lines);
   }
 
-  if (quarantine.length && (!isCompact || usedChars < charBudget)) {
-    pushSection(`## Recently Closed (Quarantine <= ${quarantineSteps} turns)`, quarantine.slice(0, isCompact ? 4 : 8).map((c) => formatL1Line(c)));
+  if (!targeted && quarantine.length && (!isCompact || usedChars < charBudget)) {
+    pushSection(`## Recently Closed (Quarantine <= ${quarantineSteps} turns)`, quarantine.map(c => formatL1Line(c)));
   }
 
-  if (parallelRows.length) {
+  if (!targeted && parallelRows.length) {
     pushSection(
       `## Parallel Active Chats (${parallelHours}h across IDEs)`,
       parallelRows.slice(0, isCompact ? 3 : 6).map((r) => (
@@ -3094,9 +3810,9 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     );
   }
 
-  if (params.includeArchived && archivedToc.length) {
-    pushSection('## Archived Topics TOC (Drill down via focusItemId)', archivedToc.slice(0, 30).map((c) => formatL1Line(c)));
-  } else if (archivedToc.length) {
+  if (!targeted && params.includeArchived && archivedToc.length) {
+    pushSection('## Archived Topics TOC (Drill down via focusItemId)', archivedToc.map((c) => formatL1Line(c)));
+  } else if (!targeted && archivedToc.length) {
     pushSection('## Deep Archive', [`(${archivedToc.length} archived cards — retrieve via memory_search or memory_showcase includeArchived=true)`]);
   }
 
@@ -3104,22 +3820,66 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     ? ' · scope=chat-only (isolated)'
     : (!policy.allSourcesEnabled ? ` · sources=${policy.allowedSources.join(',')}` : '');
   const header = `# CrossMem Chronicle Showcase (preset=${preset} · project=${projectKey || 'all'}${scopeLabel} · open=${plane1.length + plane2.length + plane3.length + handoffs.length} · quarantine=${quarantine.length} · archived=${archivedToc.length})\n> Tip: When citing a fact from this project memory, mention the source briefly & naturally (e.g. «из памяти проекта»); skip if irrelevant. Verify unverified cards against live files before editing. Latest turns in THIS live chat always supersede earlier background cards if a task/fix was just completed.`;
-  const rendered = sanitizePromptTags(sections.length
+  let rendered = renderForAgent(sections.length
     ? `${header}\n\n${sections.join('\n\n')}`
     : `${header}\n\n(No Chronicle cards saved yet for this ${policy.isChatIsolated ? 'isolated chat' : 'project'}.)`);
+
+  const transport = hookTransport(params.transportHost);
+  let planNote = '';
+  if (params[HOOK_PLAN] && policy.sessionUid && params.transportHost) {
+    const history = renderForAgent(redactText(String(params[HOOK_PLAN])));
+    const note = '\n\n### Earlier plan from this chat (historical, verify current status)\n' + history;
+    // Never let an incomplete checklist masquerade as the whole plan.
+    if (transport.measure(note) <= Math.min(6000, transport.limit / 4)) {
+      planNote = note;
+      rendered += planNote;
+    }
+  }
+  if (targeted && !sections.length && !planNote) {
+    rendered = '';
+  } else if (transport.measure(rendered) > transport.limit) {
+    const corrections = [...plane1, ...plane2, ...plane3].filter(x => cpContradictionSet.has(x.card.topicId));
+    const active = [
+      ...plane1.filter(x => x.revived || x.card.pinned),
+      ...handoffs.map(card => ({ card, revived: chatHandoff(card) ? 'CHAT_HANDOFF' : 'HANDOFF' })),
+      ...plane1.filter(x => !x.revived && !x.card.pinned),
+    ];
+    const cards = [
+      ...corrections.map(({ card }) => ({ card, label: 'CHECKPOINT_CORRECTION', level: 3 })),
+      ...active.map(({ card, revived }) => ({ card, label: revived ||
+        (!card.pinned && card.layer2Summary && policy.sessionUid && card.lastSessionUid === policy.sessionUid ? 'CURRENT_CHAT' : ''),
+        level: cpCoveredSet.has(card.topicId) || restoreRefs.has(card.topicId) ? 1 : injectedVersions[card.topicId] ? 3 : 2 })),
+      ...plane2.map(({ card, revived }) => ({ card, label: revived || '', level: isCompact || restoreRefs.has(card.topicId) ? 1 : 2 })),
+      ...orderedP3All.map(({ card, revived }) => ({ card, label: revived || '', level: 1 })),
+    ];
+    const extras = sections.filter(s => /^## (Local Knowledge|Recently Closed|Parallel Active Chats|Deep Archive)/.test(s));
+    let packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact });
+    if (restoreRefs.size && !packed.full.has(approvedCheckpoint.topicId)) {
+      // Short pipes may carry only selected checkpoint facts. In that case
+      // its presence cannot justify reducing other cards to references.
+      for (const item of cards) if (restoreRefs.has(item.card.topicId)) item.level = 3;
+      packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact });
+    }
+    rendered = packed.rendered;
+    coverage = packed.coverage;
+    for (const id of Object.keys(injectedVersions)) if (!packed.full.has(id)) delete injectedVersions[id];
+    for (const {card} of cards) if (packed.full.has(card.topicId))
+      injectedVersions[card.topicId] = buildCardMaterialHash(card);
+  }
 
   return {
     ok: true,
     mode: 'showcase',
+    ...(coverage && { coverage }),
     preset,
     projectKey: projectKey || 'all',
     memoryPolicy: policy,
     policySig: buildPolicySignature(policy),
     counts: {
-      handoffs: handoffs.length,
-      plane1: plane1.length,
-      plane2: plane2.length,
-      plane3: plane3.length,
+      handoffs: eligibleHandoffs.length,
+      plane1: classifiedPlanes.plane1.length,
+      plane2: classifiedPlanes.plane2.length,
+      plane3: classifiedPlanes.plane3.length,
       quarantine: quarantine.length,
       archived: archivedToc.length,
       parallelChats: parallelRows.length,
@@ -3130,7 +3890,8 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     approxTokens: estimateTokens(rendered),
     injectedVersions,
     tocMap,
-    _deltaSource: { handoffs, plane1, plane2, plane3, titleMap, radarExcluded },
+    _deltaSource: { planNote, handoffs: eligibleHandoffs, plane1: classifiedPlanes.plane1, plane2: classifiedPlanes.plane2,
+      plane3: classifiedPlanes.plane3, selection, exact, cpContradictionSet, titleMap, radarExcluded, priority, transportHost: params.transportHost },
   };
 }
 
@@ -3163,6 +3924,9 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   const bgTurnDecay = Number(opts.bgTurnDecay || 25);
   const writeInProgress = Boolean(opts.writeInProgress);
   const radarFocusSet = new Set(Array.isArray(opts.radarFocusIds) ? opts.radarFocusIds : []);
+  // Older callers provide just a TOC. On those calls an unchanged baseline
+  // already contains the references. Hooks explicitly track delivered IDs.
+  const priorRelated = new Set(Array.isArray(opts.previousRelatedIds) ? opts.previousRelatedIds : Object.keys(prevToc));
 
   const calcDecay = (tid, isFocusNow) => {
     const m = prevMetaRaw[tid];
@@ -3181,51 +3945,69 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     nextVers[tid] = hash;
     nextMeta[tid] = { hash, atContextTokens: curCtxTok, atTurn: curTurn };
   };
+  const stampPointerMeta = (tid, hash) => {
+    nextMeta[tid] = { hash, pointerOnly: true, atContextTokens: curCtxTok, atTurn: curTurn };
+  };
 
   const softTok = Number(opts.softTokenBudget || 2000);
   const hardTok = Number(opts.hardTokenBudget || 3200);
-  const maxDeltaL3 = Number(opts.maxDeltaL3 || 2);
   const epOrderDelta = (ep) => (ep === 'user_canon' ? 0 : ep === 'verified' ? 1 : ep === 'unverified' ? 2 : 3);
   const l3Blocks = [];
   const bgRefreshLines = [];
   const overflowPointers = [];
   const emittedThisTurn = new Set();
+  const delivery = [];
+  let coverage = emptyCoverage();
   let tokUsed = 0;
 
-  // Consider active Plane 1 cards, top-2 active handoffs (plus excess handoffs already injected earlier),
+  // Consider all active Plane 1 cards and handoffs,
   // AND any previously L3-injected cards that cooled to Plane 2/3 if their material hash changed!
+  const isCorrection = card => src.cpContradictionSet?.has(card.topicId);
+  const isSelected = id => !src.selection || src.selection.has(id);
   const cooledUpdates = [...(src.plane2 || []), ...(src.plane3 || [])]
-    .filter((x) => prevVers[x.card.topicId] && buildCardMaterialHash(x.card) !== prevVers[x.card.topicId])
+    .filter(({card}) => isCorrection(card) || (src.selection && isSelected(card.topicId) && mandatoryCard(card)) ||
+      (prevVers[card.topicId] && buildCardMaterialHash(card) !== prevVers[card.topicId]))
     .map((x) => ({ card: x.card, revived: x.revived || 'UPDATED' }));
   const handoffCands = (src.handoffs || [])
-    .filter((h, idx) => idx < 2 || Boolean(prevVers[h.topicId]))
     .map((h) => ({ card: h, revived: 'HANDOFF' }));
   const candidates = [
     ...handoffCands,
     ...(src.plane1 || []),
     ...cooledUpdates,
   ].sort((a, b) => {
-    const rDiff = (a.revived ? 0 : 1) - (b.revived ? 0 : 1);
+    const byMatch = (src.priority?.get(a.card.topicId) ?? Infinity) - (src.priority?.get(b.card.topicId) ?? Infinity);
+    if (byMatch) return byMatch;
+    const rDiff = hookRank({ card: a.card, label: a.revived }) - hookRank({ card: b.card, label: b.revived });
     if (rDiff !== 0) return rDiff;
     return epOrderDelta(a.card.epistemicStatus) - epOrderDelta(b.card.epistemicStatus);
   });
 
-  for (const { card, revived } of candidates) {
+  for (const { card, revived: promotion } of candidates) {
     if (emittedThisTurn.has(card.topicId)) continue;
+    const revived = isCorrection(card) ? 'CHECKPOINT_CORRECTION' : promotion;
     const hash = buildCardMaterialHash(card);
-    const alreadySame = prevVers[card.topicId] === hash;
-    const isNowRadarFocus = Boolean(revived) || radarFocusSet.has(card.topicId);
-    const isFocusDecayed = alreadySame && isNowRadarFocus && calcDecay(card.topicId, true);
-    const isBgDecayed = alreadySame && !isNowRadarFocus && Boolean(prevVers[card.topicId]) && calcDecay(card.topicId, false);
+    const prevFullHash = String(prevVers[card.topicId] || '');
+    const prevPtrMeta = prevMetaRaw[card.topicId];
+    const wasPointerOnly = !prevFullHash && Boolean(prevPtrMeta?.pointerOnly && prevPtrMeta?.hash);
+    const alreadySame = Boolean(prevFullHash) && prevFullHash === hash;
+    const alreadySamePointer = wasPointerOnly && String(prevPtrMeta.hash) === hash;
+    const isUpdatedPreviouslyInjected = Boolean(prevFullHash) && prevFullHash !== hash;
+    if (!isSelected(card.topicId) && !isUpdatedPreviouslyInjected) continue;
+    const isNowRadarFocus = Boolean(revived) || radarFocusSet.has(card.topicId)
+      || (src.selection && (card.pinned || mandatoryCard(card)));
+    const isFocusDecayed = (alreadySame || alreadySamePointer) && isNowRadarFocus && calcDecay(card.topicId, true);
+    const isBgDecayed = (alreadySame || alreadySamePointer) && !isNowRadarFocus && Boolean(prevFullHash || wasPointerOnly) && calcDecay(card.topicId, false);
     const isFreshRevival = revived === 'REVIVED_FROM_ARCHIVE' && (!alreadySame || isFocusDecayed);
-    const isRadarFocus = Boolean(revived) && (!alreadySame || isFocusDecayed);
-    const isUpdatedPreviouslyInjected = Boolean(prevVers[card.topicId]) && !alreadySame;
-    const isBrandNewPlane1 = !prevToc[card.topicId] && !alreadySame && (card.directStepsAgo ?? 99) <= 2;
+    const isRadarFocus = isNowRadarFocus && (!alreadySame || isFocusDecayed);
+    const isBrandNewPlane1 = !prevToc[card.topicId] && !alreadySame && !alreadySamePointer && (card.directStepsAgo ?? 99) <= 2;
 
     // Background cards buried by >= 90K tokens get a compact 1-line anti-recency reminder (never full L3 hijack!)
     if (isBgDecayed) {
+      delivery.push({ card, label: 'BG_REFRESH', level: 1 });
+      coverage.reference.push(card.topicId);
       bgRefreshLines.push(formatL1Line(card, `BG_REFRESH · focusItemId="${card.topicId}"`));
-      stampMeta(card.topicId, hash);
+      if (wasPointerOnly) stampPointerMeta(card.topicId, hash);
+      else stampMeta(card.topicId, hash);
       emittedThisTurn.add(card.topicId);
       continue;
     }
@@ -3235,16 +4017,54 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     const bannerTag = isFocusDecayed ? `${revived || 'FOCUS_REFRESH'} · refreshed after context growth` : revived;
     const full = formatL3Block(card, bannerTag, src.titleMap);
     const t = estimateTokens(full);
-    const underCountCap = l3Blocks.length < maxDeltaL3 || isFreshRevival;
-    if (l3Blocks.length === 0 || (underCountCap && ((tokUsed + t) <= softTok || (isFreshRevival && (tokUsed + t) <= hardTok)))) {
+    if (tokUsed + t <= hardTok && (!tokUsed || tokUsed + t <= softTok || isNowRadarFocus)) {
+      delivery.push({ card, label: bannerTag || '', level: 3 });
+      coverage.full.push(card.topicId);
       l3Blocks.push(full);
       tokUsed += t;
       stampMeta(card.topicId, hash);
       emittedThisTurn.add(card.topicId);
     } else {
-      overflowPointers.push(formatL1Line(card, `${revived || 'UPDATED'} · HIGH_MATCH -> focusItemId="${card.topicId}"`));
+      // Already emitted as an identical Additional High-Match Pointer in this chat: do not re-dump every turn!
+      if (alreadySamePointer && !isFocusDecayed) {
+        emittedThisTurn.add(card.topicId);
+        continue;
+      }
+      delivery.push({ card, label: revived || 'UPDATED', level: 2 });
+      const tag = `${revived || 'UPDATED'} · HIGH_MATCH -> focusItemId="${card.topicId}"`;
+      const summary = card.layer2Summary && card.layer2Summary.length <= 1600 ? formatL2Block(card, tag) : '';
+      const cost = summary ? estimateTokens(summary) : Infinity;
+      if (tokUsed + cost <= hardTok) {
+        overflowPointers.push(summary);
+        coverage.summary.push(card.topicId);
+        tokUsed += cost;
+      } else {
+        overflowPointers.push(formatL1Line(card, tag));
+        coverage.reference.push(card.topicId);
+      }
+      stampPointerMeta(card.topicId, hash);
       emittedThisTurn.add(card.topicId);
     }
+  }
+
+  // A known TOC entry can become relevant through a new parent/graph match.
+  // Compare these independently of title/state changes and full L3 receipts.
+  for (const { card, revived } of [...(src.plane2 || []), ...(src.plane3 || [])]) {
+    if (!isSelected(card.topicId)) continue;
+    if (!revived || revived === 'INDIRECT_TOUCH' || emittedThisTurn.has(card.topicId)) continue;
+    if (priorRelated.has(card.topicId) && prevToc[card.topicId] === nextToc[card.topicId]) continue;
+    const pHash = buildCardMaterialHash(card);
+    if (prevVers[card.topicId] === pHash || (prevMetaRaw[card.topicId]?.pointerOnly && prevMetaRaw[card.topicId]?.hash === pHash)) continue;
+    const summary = !revived.endsWith('_P3') && card.layer2Summary && card.layer2Summary.length <= 1600
+      ? formatL2Block(card, revived) : '';
+    const cost = summary ? estimateTokens(summary) : Infinity;
+    const fits = tokUsed + cost <= hardTok;
+    if (fits) tokUsed += cost;
+    delivery.push({ card, label: revived, level: fits ? 2 : 1 });
+    coverage[fits ? 'summary' : 'reference'].push(card.topicId);
+    overflowPointers.push(fits ? summary : formatL1Line(card, revived));
+    stampPointerMeta(card.topicId, pHash);
+    emittedThisTurn.add(card.topicId);
   }
 
   // Keep ephemerally radar-excluded IDs out of "Closed/archived" (preserve their prior TOC signature!)
@@ -3260,48 +4080,71 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   const addedToc = [];
   for (const [tid, sig] of Object.entries(nextToc)) {
     if (emittedThisTurn.has(tid)) continue;
-    if (!prevToc[tid]) {
-      const c = cardById.get(tid);
-      if (c) addedToc.push(`+ ${formatL1Line(c)}`);
-    } else if (prevToc[tid] !== sig) {
-      const c = cardById.get(tid);
-      if (c) addedToc.push(`~ ${formatL1Line(c)}`);
+    if (!isSelected(tid) && !prevVers[tid] && !priorRelated.has(tid)) continue;
+    if (prevToc[tid] !== sig) {
+      const card = cardById.get(tid);
+      if (!card) continue;
+      addedToc.push((prevToc[tid] ? '~ ' : '+ ') + formatL1Line(card));
+      delivery.push({ card, label: prevToc[tid] ? 'MAP_CHANGED' : 'MAP_NEW', level: 1 });
+      coverage.reference.push(tid);
     }
   }
   // Never report still-open cards (e.g. collapsed into compact Plane 3 module summary) as "Closed/archived"!
-  const removedIds = Object.keys(prevToc).filter((tid) => !nextToc[tid] && !excludedSet.has(tid) && !cardById.has(tid));
-  for (const tid of removedIds) {
+  const removedIds = [];
+  for (const tid of Object.keys(prevToc)) {
+    if (nextToc[tid] || excludedSet.has(tid) || cardById.has(tid)) continue;
+    // Losing a transient archive match on a new subject is not a closure.
+    const wasClosed = CLOSED_STATES.has(String(prevToc[tid]).split('|').at(-2));
+    if (!wasClosed && (isSelected(tid) || prevVers[tid] || priorRelated.has(tid))) removedIds.push(tid);
     delete nextVers[tid];
     delete nextMeta[tid];
   }
 
-  if (!l3Blocks.length && !bgRefreshLines.length && !overflowPointers.length && !addedToc.length && !removedIds.length) {
+  if (!l3Blocks.length && !bgRefreshLines.length && !overflowPointers.length && !addedToc.length && !removedIds.length && !src.planNote) {
     return { ok: true, unchanged: true, rendered: '', approxTokens: 0, injectedVersions: nextVers, injectedMeta: nextMeta, tocMap: nextToc };
   }
 
   const syncNote = writeInProgress ? ' (Note: background memory sync for the previous turn is still finalizing — trust your latest live chat messages above.)' : '';
   const parts = [`# CrossMem Memory Delta (project=${fullShowcase.projectKey || 'all'} · lossless update)\n> Precedence: Latest turns in THIS live chat always supersede earlier background cards if a task/fix was just completed.${syncNote}`];
   if (l3Blocks.length) parts.push(l3Blocks.join('\n\n'));
+  if (src.planNote) parts.push(src.planNote.trim());
   if (bgRefreshLines.length) {
-    parts.push(`### Background Context Reminder (Reference Only — Keep Your Active Task Above as Primary Focus)\n${bgRefreshLines.slice(0, 6).join('\n')}`);
+    parts.push(`### Background Context Reminder (Reference Only — Keep Your Active Task Above as Primary Focus)\n${bgRefreshLines.join('\n')}`);
   }
   if (overflowPointers.length) parts.push(`### Additional High-Match Pointers\n${overflowPointers.join('\n')}`);
   if (addedToc.length || removedIds.length) {
     const tLines = [...addedToc];
     if (removedIds.length) {
-      const extraRem = removedIds.length > 12 ? ` (+${removedIds.length - 12} more)` : '';
-      tLines.push(`- Closed/archived since last map: ${removedIds.slice(0, 12).join(', ')}${extraRem}`);
+      tLines.push(`- Closed/archived since last map: ${removedIds.join(', ')}`);
     }
     parts.push(`### Map Updates\n${tLines.join('\n')}`);
   }
-  const rendered = sanitizePromptTags(parts.join('\n\n'));
+  let rendered = renderForAgent(parts.join('\n\n'));
+  const transport = hookTransport(src.transportHost);
+  let deliveredFull = l3Blocks.length;
+  if (transport.measure(rendered) > transport.limit) {
+    const note = syncNote + (src.planNote || '');
+    const extras = removedIds.length ? ['Closed/archived: ' + removedIds.join(', ')] : [];
+    const packed = packHookCards(transport, delivery.sort((a, b) => b.level - a.level), src.titleMap,
+      { delta: true, note, extras, exact: src.exact });
+    rendered = packed.rendered;
+    coverage = packed.coverage;
+    deliveredFull = packed.full.size;
+    for (const { card } of delivery) {
+      const id = card.topicId;
+      if (packed.full.has(id)) { stampMeta(id, buildCardMaterialHash(card)); continue; }
+      if (prevVers[id]) nextVers[id] = prevVers[id]; else delete nextVers[id];
+      if (prevMetaRaw[id]) nextMeta[id] = prevMetaRaw[id]; else delete nextMeta[id];
+    }
+  }
   return {
     ok: true,
     unchanged: false,
     mode: 'delta',
     rendered,
     approxTokens: estimateTokens(rendered),
-    deltaCardCount: l3Blocks.length,
+    ...(coverage && { coverage }),
+    deltaCardCount: deliveredFull,
     bgRefreshCount: bgRefreshLines.length,
     injectedVersions: nextVers,
     injectedMeta: nextMeta,
@@ -3353,8 +4196,8 @@ export function autoCoolStaleCards(db, projectKey, currentTurn = 0, opts = {}) {
  * Includes fact counts, `[>=12 SPLIT]` density flag, parent/lateral IDs, L2 preview,
  * and slim `{id, title, status}` defect refs for Phase-1 Decomposer & Pre-Turn Radar.
  */
-export function buildHierarchicalToc(db, projectKey, limit = 120, policy = null, opts = {}) {
-  const tocKeys = (projectKey && (!policy || !policy.isChatIsolated))
+export function buildHierarchicalToc(db, projectKey, limit = Infinity, policy = null, opts = {}) {
+  const tocKeys = (projectKey && !opts.writableOnly && (!policy || !policy.isChatIsolated))
     ? getLinkedProjectGroupKeys(db, projectKey)
     : [projectKey];
   const tocPk = projectKeysInClause('project_key', tocKeys);
@@ -3369,9 +4212,8 @@ export function buildHierarchicalToc(db, projectKey, limit = 120, policy = null,
            ELSE 2 END ASC,
       pinned DESC,
       last_direct_touched_turn DESC,
-      last_touched_turn DESC
-    LIMIT ?
-  `).all(...tocPk.params, policy ? Math.min(400, Math.max(limit * 2, 160)) : limit);
+      last_touched_turn DESC, topic_id
+  `).all(...tocPk.params);
   const rows = (policy ? filterRowsByChroniclePolicy(rawRows, policy, { forWrite: opts.forWrite !== false }) : rawRows).slice(0, limit);
   if (!rows.length) return '';
 
@@ -3385,13 +4227,13 @@ export function buildHierarchicalToc(db, projectKey, limit = 120, policy = null,
     const rawParentId = String(r.parent_topic_id || exp.parentByChild.get(r.topic_id) || '');
     const parentId = (rawParentId && allowedTocIdSet.has(rawParentId)) ? rawParentId : '';
     const links = (exp.bySeed.get(r.topic_id) || []).filter((l) => allowedTocIdSet.has(l.topicId));
-    const latIds = links.filter((l) => l.relation === 'interacts').map((l) => l.topicId).slice(0, 4);
+    const latIds = links.filter((l) => l.relation === 'interacts').map((l) => l.topicId);
     const defs = normalizeKnownDefects(l3.knownDefects || [], []).filter((d) => d.status !== 'resolved');
     const defStr = defs.length
-      ? ` | defects:[${defs.slice(0, 3).map((d) => `${d.id}:${d.title.slice(0, 32)}(${d.status})`).join('; ')}]`
+      ? ` | defects:[${defs.map((d) => `${d.id}:${clipAtWord(d.title, 40)}(${d.status})`).join('; ')}]`
       : '';
     const linkStr = `${parentId ? ` | parent:${parentId}` : ''}${latIds.length ? ` | lat:[${latIds.join(',')}]` : ''}`;
-    const l2 = r.layer2_summary ? ` — ${String(r.layer2_summary).replace(/\s+/g, ' ').slice(0, 140)}` : '';
-    return `${r.topic_id} | ${r.kind} | ${r.state} | ${r.epistemic_status}${r.pinned ? ' | PIN' : ''} | mod:${r.module_tag || '-'} | facts:${factCount}${densityFlag}${linkStr}${defStr} | ${r.title}${l2}`;
+    const l2 = r.layer2_summary ? ` — ${clipAtWord(r.layer2_summary, 145)}` : '';
+    return `${r.topic_id} | ${r.kind} | ${r.state} | ${r.epistemic_status}${r.pinned ? ' | PIN' : ''} | mod:${r.module_tag || '-'} | facts:${factCount}${densityFlag}${linkStr}${defStr} | ${r.title}${l2}`.replace(/[\r\n\u2028\u2029]+/g, ' ');
   }).join('\n');
 }

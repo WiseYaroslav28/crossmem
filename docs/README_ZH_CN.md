@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — 面向所有 AI 编程工具的统一本地大脑
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # 启动 stdio MCP 服务器
 node ~/.crossmem/app/bin/crossmem.js ui              # 在 http://127.0.0.1:39229 打开本地 Web UI
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # 预览 MCP 与 SKILL.md 变更
-node ~/.crossmem/app/bin/crossmem.js setup           # 自动配置 AntiGravity、Codex 与 Claude（含备份）
+node ~/.crossmem/app/bin/crossmem.js setup           # 自动配置 AntiGravity、Codex 与 OpenCode（含备份）
 node ~/.crossmem/app/bin/crossmem.js index           # 对所有 IDE 执行本地增量索引
 node ~/.crossmem/app/bin/crossmem.js status          # 查看数据库统计、已检测 IDE 与提供方概览
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **内置密钥脱敏器：** 自动遮蔽 `AIza...`、`sk-...`、`ghp_...`、URL 凭据、私钥及超大 `base64` 载荷。
 - **零动态代码执行原语：** 不使用 `eval`、`new Function`、`node:vm` 或 `shell: true`。
 - **CI 持续验证：** `55+` 项自动化单元测试 + Headless Chromium UI E2E + 资源泄漏审计，全面覆盖 **Linux、Windows 与 macOS**（Node 22 & 24）。
+
+---
+
+## 🤝 贡献者与社区
+
+特别感谢 **[@Vldmrkh](https://github.com/Vldmrkh)**（[PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)、[PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)）、**[@DiMaSta16](https://github.com/DiMaSta16)**（[Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)）、`@Soodoqie`、`Varim`、`Nilesh Sharma`、`@KvantMiloserdiya`、`ArkadiyShuvaev`、`Rub_paul`、`Kernell`、`Del137` 与 **Arseniy** 的代码贡献和实战反馈。
 
 ---
 

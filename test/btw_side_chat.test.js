@@ -10,8 +10,52 @@ import { openDatabase } from '../src/db.js';
 import {
   indexAntigravitySessions,
   listAntigravitySideChats,
+  lookupAntigravityDisplayTitle,
   lookupAntigravitySideParent,
 } from '../src/parsers/antigravity.js';
+
+test('AGY display titles are redacted and bound to the exact parent and /btw UUID', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crossmem-btw-title-'));
+  const file = path.join(tmp, 'conversation_summaries.db');
+  const db = new DatabaseSync(file);
+  const main = '11111111-1111-4111-8111-111111111111';
+  const side = '22222222-2222-4222-8222-222222222222';
+  const other = '33333333-3333-4333-8333-333333333333';
+  const read = (id) => lookupAntigravityDisplayTitle(id, file);
+  const varint = (n) => n < 128 ? [n] : [128 | (n & 127), ...varint(n >>> 7)];
+  const field = (n, data) => {
+    const bytes = Buffer.from(data);
+    return Buffer.concat([Buffer.from([...varint(n * 8 + 2), ...varint(bytes.length)]), bytes]);
+  };
+  const branch = (id, title) => field(18, Buffer.concat([field(1, id), field(2, title)]));
+  try {
+    db.exec('CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, raw_summary BLOB);' +
+            'CREATE TABLE conversation_parents(conversation_id TEXT PRIMARY KEY, parent_id TEXT);');
+    const summary = db.prepare('INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?)');
+    const parent = db.prepare('INSERT OR REPLACE INTO conversation_parents VALUES (?, ?)');
+    const key = 'sk-' + 'x'.repeat(32);
+    parent.run(side, main);
+    summary.run(main, Buffer.concat([
+      field(1, 'Главный чат'), Buffer.from([16, 128, 1]),
+      field(15, Buffer.concat([branch(other, 'Other branch'), branch(side, 'Selected ' + key)])),
+    ]));
+    assert.equal(read(main), 'Главный чат');
+    assert.equal(read(side), 'Selected [REDACTED:OPENAI_KEY]');
+    assert.equal(read(other), '', 'A child record without a matching parent link is insufficient');
+    parent.run(side, other);
+    summary.run(other, Buffer.concat([field(1, 'Wrong parent'), field(15, branch(main, 'Wrong child'))]));
+    assert.equal(read(side), '', 'Never fall back to the parent title or a sibling');
+    summary.run(main, field(1, 'a'.repeat(180)));
+    assert.match(read(main), /^a{140}…/);
+    for (const invalid of [Buffer.from([10, 127, 65]), field(1, [255]), Buffer.alloc(256 * 1024 + 1), 'plain text']) {
+      summary.run(main, invalid);
+      assert.equal(read(main), '');
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 function writeMiniTranscript(brainDir, convId, promptText, tsIso) {
   const logsDir = path.join(brainDir, convId, '.system_generated', 'logs');

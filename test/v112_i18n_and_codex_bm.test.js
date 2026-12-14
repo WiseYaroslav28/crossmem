@@ -1,3 +1,4 @@
+import uiBundle from '../src/ui_bundle.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -47,7 +48,7 @@ test('Codex bookmark runtime anchors into native .turn-action-controls and avoid
   assert.ok(rtSrc.includes("mode: 'above'"), 'Should tuck above tall messages when bottom is off-screen instead of clamping onto text');
   assert.ok(rtSrc.includes('return null;'), 'Should skip rendering rather than overlapping message text');
   assert.ok(rtSrc.includes('triggerNativeCodexCompact'), 'Should trigger native Codex /compact slash command on empty composer');
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'unified_ui.js'), 'utf8');
+  const uiSrc = uiBundle.unifiedSource();
   assert.ok(uiSrc.includes("t('scCodexNote')"), 'Unified UI should explain Codex /compact behavior honestly');
   assert.ok(uiSrc.includes("kind: 'handoff'"), 'Unified UI should save curated checkpoint to Project Memory before Codex native /compact');
 });

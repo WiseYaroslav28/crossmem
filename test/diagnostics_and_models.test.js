@@ -1,3 +1,4 @@
+import uiBundle from '../src/ui_bundle.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,6 +65,26 @@ test('runSelfDiagnostics returns all 6 subsystem checks and builds safe GitHub I
     const ids = diag.checks.map((c) => c.id);
     assert.deepEqual(ids, ['daemons', 'sqlite', 'ide_integration', 'ai_providers', 'search_index', 'recent_logs']);
 
+    const oldHome = process.env.CROSSMEM_HOME;
+    const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-diag-model-'));
+    try {
+      process.env.CROSSMEM_HOME = emptyHome;
+      for (const recordEnabled of [true, false]) {
+        const routed = await runSelfDiagnostics({
+          db, dbPath: ':memory:', hostSource: 'codex', fetchImpl: fakeFetch,
+          cfg: { chronicle: { provider: 'off', recordEnabled,
+            routing: { enabled: true, byTask: { chronicle: 'byok-gemini' } } } },
+        });
+        const providers = routed.checks.find(c => c.id === 'ai_providers');
+        assert.equal(providers.status, recordEnabled ? 'error' : 'ok');
+        if (recordEnabled) assert.match(providers.detail, /chronicle=\[byok-gemini\]/);
+      }
+    } finally {
+      if (oldHome === undefined) delete process.env.CROSSMEM_HOME;
+      else process.env.CROSSMEM_HOME = oldHome;
+      fs.rmSync(emptyHome, { recursive: true, force: true });
+    }
+
     const bundle = buildAnonymizedBugReport(diag, {
       userNote: 'Key leaked? AIzaSyB9999999999abcdefghijkLMNOPQRS9999 email user@domain.org',
     });
@@ -129,7 +150,7 @@ test('12-language i18n includes all diagnostics & global models scope keys with 
 });
 
 test('unified_ui.js resolves active routed Smart Compact model instead of falling back to gemini-3.5-flash-lite & defaults Models tab to global', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'unified_ui.js'), 'utf8');
+  const src = uiBundle.unifiedSource();
   assert.match(src, /resolveActiveTaskModelLabel\(ov,\s*'compact'\)/);
   assert.match(src, /modelsScope:\s*'all'/);
   assert.match(src, /targetIde:\s*modelsTargetIde/);
@@ -168,4 +189,29 @@ test('Cloudflare Worker bug-report receiver scrubs secrets and validates payload
   assert.equal(data.ok, true);
   assert.equal(data.reportId, 'deadbeef');
   assert.ok(data.deliveredVia.includes('cloudflare-log'));
+});
+
+test('an old quota failure stays in history without marking a recovered service unhealthy', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cm-diag-age-'));
+  const file=path.join(dir,'sample.log');
+  const db=openDatabase(':memory:');
+  t.after(()=>{db.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const inspect=async lines=>{
+    fs.writeFileSync(file,lines.join('\n'));
+    const d=await runSelfDiagnostics({db,dbPath:':memory:',apps:{},skipCodexTrustProbe:true,hostSource:'codex',
+      extraLogPaths:[file],fetchImpl:async()=>({ok:true,status:200,json:async()=>({ok:true,version:'1.0'})})});
+    return {...d.checks.find(c=>c.id==='recent_logs'),history:d.recentErrors};
+  };
+  const old='[2000-01-02T03:04:05Z] [Quota] agy usage failed';
+  const recent='['+new Date().toISOString()+'] crash in the worker';
+  const past=await inspect([old]);
+  assert.equal((await inspect(['Port 39228 notice: listen EADDRINUSE: address already in use'])).status,'ok');
+  assert.equal((await inspect(['Error: listen EADDRINUSE: address already in use 127.0.0.1:39228'])).status,'warn');
+  assert.equal(past.status,'ok');
+  assert.ok(past.history.some(s=>s.includes('agy usage failed')));
+  assert.equal((await inspect([old,'Error in an undated entry'])).status,'warn');
+  const active=await inspect([recent,recent,old]);
+  assert.equal(active.status,'warn');
+  assert.match(active.detail,/crash in the worker/);
+  assert.equal((await inspect([recent+' 1',recent+' 2',recent+' 3',old])).status,'error');
 });

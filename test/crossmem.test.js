@@ -1,3 +1,4 @@
+import uiBundle from '../src/ui_bundle.cjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -341,11 +342,15 @@ test('Chronicle 3-layer cards: superseding, pinned lock, undo, planes, and non-m
   // Confirm DB state was NOT mutated!
   assert.equal(buildChronicleShowcase(db, cfg, { focusItemId: oldDec.card.topicId }).card.state, 'superseded_archived');
 
+  assert.equal(saveChronicleCard(db, cfg, {
+    topicId: newDec.card.topicId, title: 'Blocked overwrite', actor: 'agent',
+  }).blocked, 'pinned');
+
   // Undo restores previous title/summary cleanly
   const edit = saveChronicleCard(db, cfg, {
     topicId: newDec.card.topicId,
     title: 'Accidental bad title',
-    actor: 'agent',
+    actor: 'user',
     changeReason: 'oops',
   });
   assert.equal(edit.card.title, 'Accidental bad title');
@@ -2193,15 +2198,15 @@ test('M05 v1.30 engine: linkedFiles sanitizer, fact ops, branch evolution, defec
     assert.ok(f2.facts.some((x) => x.text.includes('single-window Edge HUD')));
     assert.ok(f2.facts.some((x) => Array.isArray(x.steps) && x.steps.includes(10) && x.steps.includes(12)));
 
-    // 3. normalizeOptionBranches: single evolving adopted + pros<=5/cons<=3 + unverified rejected downgrade
+    // 3. normalizeOptionBranches: single evolving adopted + preserve late arguments + unverified rejected downgrade
     const branches = normalizeOptionBranches(
       [{ title: 'Two-window HUD', status: 'adopted', pros: ['Simple start'], cons: ['Flicker'] }],
       [
         {
           title: 'Single-window SetWindowRgn HUD',
           status: 'adopted',
-          pros: ['No flicker', 'Centered', 'Safe right margin', 'Auto-collapse', 'Fast toggle', 'Extra 6th pro trimmed'],
-          cons: ['Win32 region clip', 'Edge --app only', 'One window size', 'Extra 4th con trimmed'],
+          pros: ['No flicker', 'Centered', 'Safe right margin', 'Auto-collapse', 'Fast toggle', 'Sixth benefit'],
+          cons: ['Win32 region clip', 'Edge --app only', 'One window size', 'Critical constraint'],
         },
         { title: 'Intermediate draft', status: 'candidate' },
         { title: 'Electron fork', status: 'rejected_verified', isReasonVerified: false, reason: 'Guess' },
@@ -2212,8 +2217,8 @@ test('M05 v1.30 engine: linkedFiles sanitizer, fact ops, branch evolution, defec
     );
     const adopted = branches.filter((b) => b.status === 'adopted');
     assert.equal(adopted.length, 1);
-    assert.ok(adopted[0].pros.length <= 5);
-    assert.ok(adopted[0].cons.length <= 3);
+    assert.equal(adopted[0].pros.at(-1), 'Sixth benefit');
+    assert.equal(adopted[0].cons.at(-1), 'Critical constraint');
     assert.ok(branches.some((b) => b.title === 'Electron fork' && b.status === 'questioned_needs_proof'));
     assert.ok(branches.some((b) => b.title === 'WebView2 C# binary' && b.status === 'rejected_verified'));
     assert.ok(!branches.some((b) => b.title === 'Intermediate draft' && b.status.startsWith('rejected')));
@@ -2245,9 +2250,9 @@ test('M05 v1.30 engine: linkedFiles sanitizer, fact ops, branch evolution, defec
     assert.equal(parentAfter.last_direct_touched_turn, parentDirectBefore);
     assert.equal(JSON.parse(parentAfter.layer3_json).knownDefects[0].status, 'resolved');
 
-    // 5. upsertChronicleLink: subtopic_of replaces interacts, blocks reverse cycle, symmetric cap <= 4
+    // 5. upsertChronicleLink: subtopic_of replaces interacts, blocks reverse cycle, all distinct lateral edges retained
     const nodes = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) {
       nodes.push(saveChronicleCard(db, cfg, { workspace: 'm05proj', title: `Node ${i}` }).card.topicId);
     }
     upsertChronicleLink(db, nodes[1], nodes[0], 'interacts');
@@ -2257,9 +2262,9 @@ test('M05 v1.30 engine: linkedFiles sanitizer, fact ops, branch evolution, defec
     assert.deepEqual(rels, ['subtopic_of']);
     const cyc = upsertChronicleLink(db, nodes[0], nodes[1], 'subtopic_of');
     assert.equal(cyc.ok, false);
-    for (let i = 2; i < 6; i++) upsertChronicleLink(db, nodes[0], nodes[i], 'interacts');
+    for (let i = 2; i < nodes.length; i++) upsertChronicleLink(db, nodes[0], nodes[i], 'interacts');
     const latCnt = db.prepare("SELECT COUNT(*) AS c FROM chronicle_links WHERE relation='interacts' AND (from_topic_id=? OR to_topic_id=?)").get(nodes[0], nodes[0]).c;
-    assert.ok(latCnt <= 4);
+    assert.equal(latCnt, nodes.length - 2);
     const exp = expandLinkedTopics(db, [nodes[0]]);
     assert.ok(exp.neighbors.length >= 1);
 
@@ -3272,7 +3277,10 @@ test('2-Tier Lossless Progressive Disclosure, delta-only PreInvocation & write-s
                   state: 'foreground_active',
                   epistemic_status: 'verified',
                   layer2_summary: 'MutationObserver обновляет квоты за <16 мс.',
-                  fact_operations: [{ op: 'ADD', fact_text_ru: 'Добавлен MutationObserver на кнопку выбора модели.' }],
+                  fact_operations: [
+                    { op: 'ADD', fact_text_ru: 'Добавлен MutationObserver на кнопку выбора модели.' },
+                    ...Array.from({length:17}, (_,i) => ({op:'ADD',fact_text_ru:'Обновление квот для профиля ' + i})),
+                  ],
                 }),
               }],
             },
@@ -3295,6 +3303,13 @@ test('2-Tier Lossless Progressive Disclosure, delta-only PreInvocation & write-s
     assert.equal(cryRes.ok, true);
     assert.equal(cryRes.applied.length, 1);
     assert.notEqual(cryRes.applied[0].topicId, autoCreated.topicId, 'Coherence gate must fork new card instead of hijacking unrelated auth card on normal <400-char prompt!');
+    const currentFacts = buildChronicleShowcase(db, cfg, {focusItemId: cryRes.applied[0].topicId, sessionUid:'agy:coh1'});
+    assert.equal(currentFacts.card.layer3.canonFacts.length, 18);
+    const snapshot = db.prepare('SELECT snapshot_json FROM chronicle_revisions WHERE topic_id=? ORDER BY version DESC LIMIT 1')
+      .get(cryRes.applied[0].topicId).snapshot_json;
+    const persisted = db.prepare('SELECT layer3_json FROM chronicle_topics WHERE topic_id=?').get(cryRes.applied[0].topicId);
+    assert.equal(JSON.parse(snapshot).layer3_json, persisted.layer3_json, 'A save may not strip facts after the revision is written');
+    assert.deepEqual(JSON.parse(persisted.layer3_json).canonFacts.map(f => f.text), currentFacts.card.layer3.canonFacts.map(f => f.text));
     assert.ok(buildCardMaterialHash(bigCard).length === 16);
     assert.ok(buildCardMaterialHash(null).length === 16);
 
@@ -3664,15 +3679,15 @@ test('v1.2.0 audit fixes: XML tag escape, trust sort, bounded Plane 3, autoCool,
     const opp = findOpposingOpenTopics(db, pk, 'Disable OAuth token cache for security');
     assert.ok(opp.some((x) => x.title.includes('Enable OAuth token cache')), 'Should detect opposing polarity topic');
 
-    // 4. Bounded Plane 3 collapse on 40 open cards + autoCoolStaleCards
-    for (let i = 0; i < 38; i++) {
+    // 4. Plane 3 grouping on compact byte pressure + autoCoolStaleCards
+    for (let i = 0; i < 105; i++) {
       saveChronicleCard(db, cfg, {
         workspace: pk, kind: 'topic', moduleTag: `mod${i % 4}`, title: `Background open topic #${i}`,
         layer2Summary: 'Cooled item', turnSeq: 1, actor: 'user',
       });
     }
     const scScale = buildChronicleShowcase(db, cfg, { workspace: pk, preset: 'compact' });
-    assert.ok(scScale.rendered.includes('cooled open topics'), 'Compact Plane 3 must group cooled overflow beyond 20');
+    assert.ok(scScale.rendered.includes('cooled open topics'), 'Compact Plane 3 must group unrelated topics when the size budget is spent');
     assert.ok(scScale.approxTokens < 6500, `Compact showcase must stay bounded, got ${scScale.approxTokens}`);
     // Verify sliding a still-open Plane 3 card out of direct TOC NEVER falsely announces "Closed/archived"!
     const fakePrevToc = { ...scScale.tocMap };
@@ -4129,11 +4144,13 @@ test('v1.5.0: AntiGravity Features detection, chat-bound AUX_PANE Sidecar, exact
     assert.equal(bound.activeSession.title, 'Exact Chat Parity');
     assert.deepEqual(bound.chronicle.counts, directWithSess.counts, 'Sidecar counts must match AntiGravity Features 1-in-1!');
     assert.equal(directNoSess.counts.plane1, 1, 'Without sessionUid, parked card stays out of Focus');
-    assert.equal(bound.chronicle.counts.plane1, 2, 'With conversationId, radar-lifted parked card moves into Focus (matching AntiGravity Features!)');
+    assert.equal(bound.chronicle.counts.plane1, 1, 'Sidecar shows persistent placement while radar influences only the agent preview');
+    assert.equal(bound.chronicle.counts.plane2, 1);
 
     const prev = handlers.getContextPreview({ conversationId: 'conv-exact-1' });
     assert.equal(prev.ok, true);
     assert.ok(prev.currentRendered.includes('Active rule'));
+    assert.ok(prev.currentRendered.includes('Parked migration'));
   } finally {
     try { db.close(); } catch {}
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
@@ -4256,7 +4273,7 @@ test('v1.6.0: 12-language UI i18n, Codex/Claude slash & skill bundle, MCP prompt
   const { UI_LANGS, UI_STRINGS, resolveUiLang, renderBrowserI18nScript, CROSSMEM_LINKS } = await import('../src/ui_i18n.js');
   const { autoCoolStaleCards } = await import('../src/chronicle.js');
 
-  // 1. All 12 languages present with complete required keys & donation links
+  // 1. All 12 languages present with complete required keys & project links
   assert.equal(UI_LANGS.length, 12);
   for (const l of UI_LANGS) {
     const dict = UI_STRINGS[l.code];
@@ -4267,8 +4284,10 @@ test('v1.6.0: 12-language UI i18n, Codex/Claude slash & skill bundle, MCP prompt
   assert.equal(resolveUiLang('', 'pt-PT'), 'pt-BR');
   assert.equal(resolveUiLang('de-DE', ''), 'de');
   assert.equal(resolveUiLang('unknown-XX', 'uk-UA'), 'uk');
-  assert.ok(CROSSMEM_LINKS.tributeWeb.includes('tribute.tg'));
-  assert.ok(CROSSMEM_LINKS.cryptoEth.startsWith('0x729D'));
+  assert.deepEqual(CROSSMEM_LINKS, {
+    githubRepo: 'https://github.com/WiseYaroslav28/crossmem',
+    featuresRepo: 'https://github.com/WiseYaroslav28/antigravity-features-v2',
+  });
   const browserScript = renderBrowserI18nScript();
   assert.ok(browserScript.includes('window.CROSSMEM_I18N='));
 
@@ -5662,13 +5681,14 @@ test('v1.7.0-beta.17: Codex continuation-rollout thread_history parser, 180s AI 
     assert.equal(msgs2.length, 4);
     assert.ok(msgs2[3].text.includes('Fresh live turn before Smart Compact!'));
 
-    // Verify Topbar bundle has 180s AI bridge timeout, bundle signature, sticky header & native ProseMirror composer insert
+    // Verify the bundle timeout, signature, sticky header and native action without composer insertion.
     const { buildInjectedTopbarBundle } = await import('../src/codex_launcher.js');
     const bundle = buildInjectedTopbarBundle('codex', 'sig-v17b17');
     assert.ok(bundle.includes('LONG_METHODS'));
     assert.ok(bundle.includes('180000'));
     assert.ok(bundle.includes('__crossmemCodexBundleSig'));
-    assert.ok(bundle.includes('insertTextIntoCodexComposer'));
+    assert.ok(bundle.includes('triggerNativeCodexCompact'));
+    assert.ok(!bundle.includes('insertTextIntoCodexComposer'), 'never leave /compact as ordinary chat input');
     assert.ok(bundle.includes('cm-sticky-hdr'));
     assert.ok(bundle.includes('data-crossmem-composer-quota'));
   } finally {
@@ -5765,11 +5785,11 @@ test('v1.7.0-beta.18: 1-in-1 5-tab Settings backend (Chat prefs, BM25/Graph/ONNX
     assert.equal(vs.phase, 'idle');
     assert.equal(vs.profiles.length, 2);
 
-    // 6. Topbar bundle includes all 5 tabs & live width/toggle runtime controls
+    // The menu still exposes chat and module controls.
     const bundle = buildInjectedTopbarBundle('codex', 'sig-v17b18');
     assert.ok(bundle.includes('applyCodexChatWidth'));
-    assert.ok(bundle.includes("['chat', 'sliders'"));
-    assert.ok(bundle.includes("['modules', 'layers'"));
+    assert.ok(bundle.includes("link('chat', 'chat',"));
+    assert.ok(bundle.includes("link('modules', 'tools')"));
     assert.ok(bundle.includes('data-search-pref'));
     assert.ok(bundle.includes('data-module-key'));
   } finally {
@@ -5852,10 +5872,21 @@ test('Core Daemon Multi-IDE lease registry, dead-PID reaping & zero-client auto-
     assert.equal(stCodexOnly.running, true);
     assert.equal(stCodexOnly.activeLeases, 1);
 
-    // Close Codex (release codex-1) -> 0 active clients -> daemon auto-shuts down cleanly!
+    // A detached client may have a long-running compact request.
+    const { runCompactJob } = await import('../src/compact_jobs.js');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const pending = runCompactJob({}, {}, { hostSource: 'codex' }, {}, () => gate);
     const delCodex = await fetch(`${base}/api/daemon/lease/codex-1`, { method: 'DELETE' }).then((r) => r.json());
     assert.equal(delCodex.ok, true);
     assert.equal(delCodex.activeLeases, 0);
+    try {
+      await new Promise(r => setTimeout(r, 650));
+      assert.equal(shutdownCalled, false, 'a detached analysis keeps the daemon alive');
+    } finally {
+      release({ ok: true });
+      await pending;
+    }
 
     const deadline = Date.now() + 2500;
     while (!shutdownCalled && Date.now() < deadline) {
@@ -6325,13 +6356,15 @@ test('v1.7.5: Cultural lucky version policy, dynamic MSIX alias parser, ONNX cro
     const body = await res.json();
     assert.equal(body.ok, true);
     assert.ok(body.health && typeof body.health.rssMB === 'number' && body.health.rssMB > 0);
-    assert.equal(body.health.rssThresholdMB, 380);
+    assert.ok(body.health.systemFreeMB >= 0 && body.health.systemFreeMB <= body.health.systemTotalMB);
+    assert.equal(typeof body.health.lowSystemMemory, 'boolean');
+    assert.equal(body.health.rssThresholdMB, 480);
     assert.ok(fs.existsSync(path.join(tmp, 'locks', 'health-telemetry.json')));
 
     // 6. OneDrive / localized Desktop shortcut uses SpecialFolder.Desktop & getChronicle never poisons real project with 'global-unassigned'
     const launcherSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'codex_launcher.js'), 'utf8');
     assert.ok(launcherSrc.includes('SpecialFolder]::Desktop'), 'Windows shortcut creator must use SpecialFolder.Desktop for OneDrive/localized Desktops');
-    const uiSrc = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'unified_ui.js'), 'utf8');
+    const uiSrc = uiBundle.unifiedSource();
     assert.ok(uiSrc.includes('data-chronicle-loading'), 'Chronicle UI must show explicit loading state instead of fake empty standalone chat');
     assert.ok(!uiSrc.includes("projectKey: state.projectKey || 'global-unassigned'"), 'loadChronicle must pass undefined when projectKey is not yet resolved');
   } finally {

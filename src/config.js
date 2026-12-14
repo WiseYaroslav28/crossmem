@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { IDE_IDS, normalizeIdeId } from './ide_registry.js';
@@ -16,6 +17,8 @@ const PER_IDE_UI_KEYS = new Set([
   'bookmarksEnabled',
   'quotaEnabled',
   'showLangPill',
+  'wizardCompleted', 'wizardDeferred', 'wizardResume',
+  'showSearchButton', 'showMemoryButton', 'showBookmarksButton', 'showContextButton',
   'overlayEnabled',
 ]);
 const PER_IDE_MODULE_KEYS = new Set([
@@ -98,6 +101,10 @@ export const DEFAULT_CONFIG = Object.freeze({
         claude: 'haiku',
       },
       keepWarm: true,
+      adaptive: true,
+      resident: false,
+      connectionByTask: {},
+      reviewModel: '',
       priority: [], // ordered engine fallback chain e.g. ['cli:agy', 'byok-gemini', 'ollama']
       byTask: {
         radar: '',       // '' = auto (gemini-decision-1), or 'byok-gemini' | 'cli:agy' ...
@@ -174,7 +181,10 @@ export const DEFAULT_CONFIG = Object.freeze({
     bookmarksEnabled: true,
     quotaEnabled: true,
     showLangPill: false,
+    showSearchButton: true, showMemoryButton: true,
+    showBookmarksButton: true, showContextButton: true,
     overlayEnabled: true, // set false for pure MCP + Web UI mode (no IDE topbar/composer injection)
+    wizardDeferred: false,
     wizardCompleted: false, // step-by-step first-run onboarding wizard completion flag
     dismissedIdePrompts: [], // IDE keys ('antigravity'|'codex'|'claude'|'opencode') dismissed in "New IDE detected" banner
     codexTrustBannerDismissed: false, // opt-out from topbar/popover Codex 1-click Trust reminder
@@ -188,6 +198,15 @@ export const DEFAULT_CONFIG = Object.freeze({
 export function getCrossmemHome() {
   const override = (process.env.CROSSMEM_HOME || '').trim();
   return override ? path.resolve(override) : path.join(os.homedir(), '.crossmem');
+}
+
+// Same threshold for daemon telemetry and optional child process probes.
+export function systemMemoryPressure(free = os.freemem(), total = os.totalmem()) {
+  return {
+    systemFreeMB: Math.floor(free / 1048576),
+    systemTotalMB: Math.round(total / 1048576),
+    lowSystemMemory: free < Math.min(1024 * 1048576, total * 0.05),
+  };
 }
 
 export function getPaths() {
@@ -862,10 +881,137 @@ export function loadProvidersSafe() {
 
 export function saveProviders(data) {
   const { providersPath } = ensureCrossmemDirs();
-  const tmp = `${providersPath}.tmp-${process.pid}`;
+  const tmp = `${providersPath}.tmp-${process.pid}-${randomUUID()}`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, providersPath);
   try { fs.chmodSync(providersPath, 0o600); } catch {}
+}
+
+// The live Codex meter needs just this directory, without scanning installed IDEs.
+export function resolveCodexHome(cfg = loadConfig()) {
+  const defaultDotCodex = path.join(os.homedir(), '.codex');
+  const publicCodexHome = process.platform === 'win32'
+    ? path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CodexHome')
+    : '';
+  const hasCodexData = (dir) => Boolean(dir && (fs.existsSync(path.join(dir, 'config.toml')) || fs.existsSync(path.join(dir, 'sessions'))));
+  return cfg.customPaths?.codexHome
+    || (process.env.CODEX_HOME || '').trim()
+    || (hasCodexData(defaultDotCodex) ? defaultDotCodex : (hasCodexData(publicCodexHome) ? publicCodexHome : defaultDotCodex));
+}
+
+// Codex Desktop and its CLI share a filename on Windows. Never run a desktop
+// launcher (or its App Execution Alias) for a background stdio request.
+export function isCodexDesktopLauncher(file) {
+  const name = path.win32.normalize(String(file)).replaceAll('\\', '/');
+  return /(?:^|\/)ChatGPT\.exe$/i.test(name)
+    || /\/(?:Programs|Program Files(?: \(x86\))?)\/Codex\/Codex\.exe$/i.test(name)
+    || /\/WindowsApps\/(?:OpenAI\.Codex_[^/]+\/(?:app\/)?)?Codex\.exe$/i.test(name);
+}
+
+// Inspect launchers only. A previous install, an imported history or CrossMem
+// itself can create all of an IDE's profile files without installing its client.
+// This probe never runs the executable, queries providers or selects a model.
+export function findClientExecutable(id, { home = os.homedir(), env = process.env, platform = process.platform, installedOnly = false } = {}) {
+  const win = platform === 'win32';
+  const mac = platform === 'darwin';
+  // Embedded clients can redirect %LOCALAPPDATA% to an empty AppContainer.
+  const locals = [...new Set([env.LOCALAPPDATA, path.join(home, 'AppData', 'Local')].filter(Boolean))];
+  const npmDirs = [...new Set([env.APPDATA, path.join(home, 'AppData', 'Roaming')].filter(Boolean))]
+    .map(dir => path.join(dir, 'npm'));
+  const candidates = [];
+  const names = {
+    agy: ['agy', 'antigravity'], codex: ['codex'], 'claude-code': ['claude'],
+    'claude-desktop': ['claude-desktop'], opencode: ['opencode'], kiro: ['kiro-cli', 'kiro'],
+    'kiro-desktop': ['kiro'], 'kiro-cli': ['kiro-cli'],
+  }[id];
+  if (!names) return '';
+  const app = { agy: 'Antigravity', codex: 'Codex', 'claude-desktop': 'Claude', kiro: 'Kiro', 'kiro-desktop': 'Kiro' }[id];
+  if (win) {
+    if (id === 'claude-code') {
+      candidates.push(path.join(home, '.local', 'bin', 'claude.exe'));
+      for (const npm of npmDirs) {
+        const pkg = path.join(npm, 'node_modules', '@anthropic-ai', 'claude-code');
+        candidates.push(path.join(pkg, 'bin', 'claude.exe'), path.join(pkg, 'cli.js'));
+      }
+    }
+    if (id === 'codex') {
+      for (const npm of npmDirs) candidates.push(path.join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+    }
+    for (const local of locals) {
+      if (id === 'agy') candidates.push(path.join(local, 'agy', 'bin', 'agy.exe'));
+      if (id === 'opencode') {
+        candidates.push(path.join(local, 'Programs', 'ai.opencode.desktop', 'resources', 'opencode-cli.exe'));
+      }
+      if (app) {
+        candidates.push(path.join(local, 'Programs', app, app + '.exe'), path.join(local, app, app + '.exe'));
+      }
+      if (id === 'claude-desktop') {
+        // Squirrel installations keep the executable in a version directory.
+        const root = path.join(local, 'AnthropicClaude');
+        try {
+          for (const dir of fs.readdirSync(root).filter(name => /^app-\d/.test(name))) {
+            candidates.push(path.join(root, dir, 'Claude.exe'));
+          }
+        } catch {}
+      }
+    }
+    if (app && env.ProgramFiles) candidates.push(path.join(env.ProgramFiles, app, app + '.exe'));
+  } else if (mac && app) {
+    for (const root of ['/Applications', path.join(home, 'Applications')]) {
+      const bin = path.join(root, app + '.app', 'Contents', 'MacOS');
+      candidates.push(path.join(bin, app), path.join(bin, 'Electron'));
+    }
+  } else if (app) {
+    candidates.push(path.join('/opt', app, app.toLowerCase()), path.join('/opt', app.toLowerCase(), app.toLowerCase()));
+  }
+  const dirs = [path.join(home, '.local', 'bin')];
+  if (id === 'opencode') dirs.push(path.join(home, '.opencode', 'bin'));
+  if (id === 'kiro' || id === 'kiro-cli' || id === 'kiro-desktop') dirs.push(path.join(home, '.kiro', 'bin'));
+  if (win) dirs.push(...npmDirs, ...locals.map(local => path.join(local, 'Microsoft', 'WindowsApps')));
+  else dirs.push('/usr/local/bin', '/usr/bin', '/opt/homebrew/bin');
+  for (const dir of String(env.PATH || '').split(win ? ';' : ':')) {
+    const clean = dir.trim().replace(/^"|"$/g, '');
+    if (!path.isAbsolute(clean) || (win && clean.startsWith('\\\\'))) continue;
+    if (id === 'claude-code' && /[\\/](Programs[\\/]Claude|AnthropicClaude[\\/]app-[^\\/]+|Claude\.app[\\/]Contents[\\/]MacOS)[\\/]?$/i.test(clean)) continue;
+    dirs.push(clean);
+  }
+  for (const dir of installedOnly ? [] : new Set(dirs)) {
+    for (const name of names) {
+      for (const ext of win ? ['.exe', '.cmd'] : ['']) candidates.push(path.join(dir, name + ext));
+    }
+  }
+  for (const file of candidates) {
+    try {
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      if (!win) fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch (error) {
+      // Windows app execution aliases can reject stat with EACCES. Confirm
+      // the alias points to an existing binary, not just a leftover package.
+      if (win && error?.code === 'EACCES' && /[\\/]Microsoft[\\/]WindowsApps[\\/]/i.test(file)) {
+        try {
+          const target = fs.readlinkSync(file);
+          if (path.isAbsolute(target) && fs.statSync(target).isFile()) return file;
+        } catch {}
+      }
+    }
+  }
+  return '';
+}
+
+// Kiro CLI V3 rejects a relative path, the drive root, home itself and
+// ancestors of home. Never direct hook installation at those locations.
+export function resolveKiroHome(home = os.homedir(), env = process.env) {
+  const root = String(env.KIRO_HOME || '').trim() || String(env.KIRO_CONFIG_DIR || '').trim();
+  if (root) {
+    if (path.isAbsolute(root)) {
+      const normalized = path.resolve(root);
+      const relative = path.relative(normalized, home);
+      if (normalized !== path.parse(normalized).root &&
+          (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))) return normalized;
+    }
+  }
+  return path.join(home, '.kiro');
 }
 
 /**
@@ -881,18 +1027,13 @@ export function discoverSourceLocations(cfg = loadConfig()) {
   const agySummariesDb = cp.agySummariesDb || path.join(agyBase, 'conversation_summaries.db');
   const agyModernMcp = path.join(home, '.gemini', 'config', 'mcp_config.json');
   const agyLegacyMcp = path.join(agyBase, 'mcp_config.json');
-  const agyMcpConfig = (fs.existsSync(agyModernMcp) || fs.existsSync(path.dirname(agyModernMcp)))
+  // Start fresh profiles beside hooks.json. A legacy file still takes
+  // precedence over an empty directory when a user upgrades.
+  const agyMcpConfig = (fs.existsSync(agyModernMcp) || !fs.existsSync(agyLegacyMcp))
     ? agyModernMcp
     : agyLegacyMcp;
 
-  const defaultDotCodex = path.join(home, '.codex');
-  const publicCodexHome = process.platform === 'win32'
-    ? path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'CodexHome')
-    : '';
-  const hasCodexData = (dir) => Boolean(dir && (fs.existsSync(path.join(dir, 'config.toml')) || fs.existsSync(path.join(dir, 'sessions'))));
-  const codexHome = cp.codexHome
-    || (process.env.CODEX_HOME || '').trim()
-    || (hasCodexData(defaultDotCodex) ? defaultDotCodex : (hasCodexData(publicCodexHome) ? publicCodexHome : defaultDotCodex));
+  const codexHome = resolveCodexHome(cfg);
   const codexSessionsDir = path.join(codexHome, 'sessions');
   const codexSessionIndex = path.join(codexHome, 'session_index.jsonl');
   const codexConfigToml = path.join(codexHome, 'config.toml');
@@ -935,12 +1076,12 @@ export function discoverSourceLocations(cfg = loadConfig()) {
   const opencodeDataCandidates = [];
   if (cp.opencodeDataDir) opencodeDataCandidates.push(cp.opencodeDataDir);
   if ((process.env.OPENCODE_DATA || '').trim()) opencodeDataCandidates.push(process.env.OPENCODE_DATA.trim());
+  if (xdgData) opencodeDataCandidates.push(path.join(xdgData, 'opencode'));
   if (process.platform === 'win32') {
     const la = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
     opencodeDataCandidates.push(path.join(la, 'opencode'));
     opencodeDataCandidates.push(path.join(home, '.local', 'share', 'opencode'));
   } else {
-    if (xdgData) opencodeDataCandidates.push(path.join(xdgData, 'opencode'));
     opencodeDataCandidates.push(path.join(home, '.local', 'share', 'opencode'));
     if (process.platform === 'darwin') {
       opencodeDataCandidates.push(path.join(home, 'Library', 'Application Support', 'opencode'));
@@ -960,9 +1101,7 @@ export function discoverSourceLocations(cfg = loadConfig()) {
     ? opencodeConfigJsonc
     : path.join(opencodeConfigDir, 'opencode.json');
   const opencodePluginDir = path.join(opencodeConfigDir, 'plugin');
-  const kiroHome = cp.kiroConfigDir
-    || (process.env.KIRO_CONFIG_DIR || '').trim()
-    || path.join(home, '.kiro');
+  const kiroHome = cp.kiroConfigDir || resolveKiroHome(home);
   const kiroSessionsDir = cp.kiroSessionsDir || path.join(kiroHome, 'sessions');
   const kiroSettingsDir = path.join(kiroHome, 'settings');
   const kiroMcpConfig = path.join(kiroSettingsDir, 'mcp.json');
@@ -991,13 +1130,15 @@ export function discoverSourceLocations(cfg = loadConfig()) {
       projectsExist: fs.existsSync(claudeProjectsDir),
       codeMcpConfig: path.join(home, '.claude.json'),
       settingsJson: path.join(claudeConfigDir, 'settings.json'),
-      codeInstalled: fs.existsSync(claudeConfigDir) || fs.existsSync(path.join(home, '.claude.json')),
+      codeProfileExists: fs.existsSync(claudeConfigDir) || fs.existsSync(path.join(home, '.claude.json')),
+      get codeInstalled() { return Boolean(findClientExecutable('claude-code')); },
       desktopConfigCandidates: claudeDesktopConfigCandidates,
       desktopConfig: claudeDesktopConfigCandidates.find((p) => fs.existsSync(p))
         || claudeDesktopConfigCandidates.find((p) => fs.existsSync(path.dirname(p)))
         || claudeDesktopConfigCandidates[0]
         || '',
-      desktopInstalled: claudeDesktopConfigCandidates.some((p) => fs.existsSync(path.dirname(p))),
+      desktopProfileExists: claudeDesktopConfigCandidates.some((p) => fs.existsSync(path.dirname(p))),
+      get desktopInstalled() { return Boolean(findClientExecutable('claude-desktop')); },
     },
     opencode: {
       dataDir: opencodeDataDir,

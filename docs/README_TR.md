@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Tüm Yapay Zeka Kodlama Uygulamalarınız İçin Tek Yerel Beyin
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # Stdio MCP sunucusunu başlat
 node ~/.crossmem/app/bin/crossmem.js ui              # http://127.0.0.1:39229 adresinde yerel Web UI aç
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # MCP ve SKILL.md değişikliklerini önizle
-node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity, Codex ve Claude'u otomatik yapılandır (yedekli)
+node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity, Codex ve OpenCode'u otomatik yapılandır (yedekli)
 node ~/.crossmem/app/bin/crossmem.js index           # Tüm IDE'lerde artımlı yerel indeksleme
 node ~/.crossmem/app/bin/crossmem.js status          # Veritabanı istatistikleri, algılanan IDE'ler, sağlayıcı özeti
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Yerleşik gizli veri maskeleyici:** `AIza...`, `sk-...`, `ghp_...`, URL kimlik bilgilerini, özel anahtarları ve dev `base64` yüklerini maskeler.
 - **Sıfır kod çalıştırma ilkel işlevi:** `eval`, `new Function`, `node:vm` veya `shell: true` kesinlikle yoktur.
 - **Doğrulanmış CI:** **Linux, Windows ve macOS** üzerinde (Node 22 ve 24) `55+` otomatik birim testi + headless Chromium UI E2E + kaynak sızıntısı denetimi.
+
+---
+
+## 🤝 Katkıda Bulunanlar ve Topluluk
+
+**[@Vldmrkh](https://github.com/Vldmrkh)** ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1), [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)), **[@DiMaSta16](https://github.com/DiMaSta16)** ([Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)), `@Soodoqie`, `Varim`, `Nilesh Sharma`, `@KvantMiloserdiya`, `ArkadiyShuvaev`, `Rub_paul`, `Kernell`, `Del137` ve **Arseniy** dahil tüm topluluk üyelerine teşekkürler.
 
 ---
 

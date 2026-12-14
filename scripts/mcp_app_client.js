@@ -47,6 +47,8 @@ function inferHostFromName(rawName) {
   if (/codex|openai|chatgpt/.test(s)) return 'codex';
   if (/claude|anthropic/.test(s)) return 'claude';
   if (/antigravity|\bagy\b/.test(s)) return 'agy';
+  if (/opencode|open-code/.test(s)) return 'opencode';
+  if (/\bkiro\b|kiro[-_\s]/.test(s)) return 'kiro';
   return '';
 }
 
@@ -71,14 +73,16 @@ function applyThemeContext(ctx) {
 }
 
 const adapter = {
-  getOverview: ({ projectKey, sessionUid, hostSource } = {}) => callTool('memory_app_state', {
+  getOverview: ({ projectKey, sessionUid, hostSource, isNewEmptyChat } = {}) => callTool('memory_app_state', {
     action: 'overview',
+    ...(isNewEmptyChat ? { isNewEmptyChat: true } : {}),
     ...(projectKey ? { projectKey } : {}),
     ...(sessionUid ? { sessionUid } : {}),
     ...((hostSource || detectedHostSource) ? { hostSource: hostSource || detectedHostSource } : {}),
   }),
-  getChronicle: ({ projectKey, sessionUid, hostSource } = {}) => callTool('memory_app_state', {
-    action: 'chronicle',
+  getChronicle: ({ projectKey, sessionUid, hostSource, isNewEmptyChat, ...view } = {}) => callTool('memory_app_state', {
+    ...view, action: 'chronicle',
+    ...(isNewEmptyChat ? { isNewEmptyChat: true } : {}),
     ...(projectKey ? { projectKey } : {}),
     ...(sessionUid ? { sessionUid } : {}),
     ...((hostSource || detectedHostSource) ? { hostSource: hostSource || detectedHostSource } : {}),
@@ -105,7 +109,13 @@ const adapter = {
   migrateProject: (d) => callTool('memory_app_settings', { action: 'migrate_project', ...d }),
   savePolicy: (patch) => callTool('memory_app_settings', { action: 'policy', ...patch }),
   saveCard: (card) => callTool('memory_app_settings', { action: 'save_card', card }),
+  historySync: (history) => callTool('memory_app_settings', {
+    action: 'history_sync', history, hostSource: history?.hostSource || detectedHostSource || 'agy',
+  }),
   extractChronicle: (d) => callTool('memory_app_settings', { action: 'extract_chronicle', ...d }),
+  getTurnJobs: (d) => callTool('memory_app_state', { ...d, action: 'turn_jobs' }),
+  getDiagnostics: (d) => callTool('memory_app_state', { ...d, action: 'diagnostics' }),
+  retryTurnJob: (d) => callTool('memory_app_settings', { ...d, action: 'retry_turn_job' }),
   search: ({ query, source, sources, searchArea, sessionUid, projectKey, role, includeSubagents, limit }) => callTool('memory_app_state', {
     action: 'search',
     query,
@@ -129,6 +139,8 @@ const adapter = {
     ...((d?.hostSource || detectedHostSource) ? { hostSource: d?.hostSource || detectedHostSource } : {}),
   }),
   compactCompile: (d) => callTool('memory_app_compact', { action: 'compile', ...d }),
+  // The isolated card can read status but cannot navigate the host's permissions.
+  verifyCodexHooks: ({ force }) => callTool('memory_app_state', { action: 'verify_codex_hooks', force }),
   saveConfig: (patch) => callTool('memory_app_settings', {
     action: 'config',
     ...patch,
@@ -159,6 +171,13 @@ const adapter = {
   reindex: () => callTool('memory_app_settings', { action: 'reindex' }),
   saveUiPrefs: (patch) => callTool('memory_app_settings', {
     action: 'ui_prefs',
+    ...(patch.targetIde ? { targetIde: patch.targetIde } : {}),
+    ...(typeof patch.overlayEnabled === 'boolean' ? { overlayEnabled: patch.overlayEnabled } : {}),
+    ...Object.fromEntries(['wizardDeferred','showSearchButton','showMemoryButton','showBookmarksButton','showContextButton']
+      .filter(key => typeof patch[key] === 'boolean').map(key => [key, patch[key]])),
+    ...(typeof patch.wizardCompleted === 'boolean' ? { wizardCompleted: patch.wizardCompleted } : {}),
+    ...(patch.wizardResume ? { wizardResume: patch.wizardResume } : {}),
+    ...(Array.isArray(patch.dismissedIdePrompts) ? { dismissedIdePrompts: patch.dismissedIdePrompts } : {}),
     ...(detectedHostSource ? { hostSource: detectedHostSource } : {}),
     ...(patch.lang ? { uiLang: patch.lang } : {}),
     ...(typeof patch.starPromptDone === 'boolean' ? { starPromptDone: patch.starPromptDone } : {}),
@@ -176,6 +195,7 @@ const adapter = {
   }),
   checkUpdate: (ch) => callTool('memory_app_settings', { action: 'check_update', ...(ch ? { updateChannel: ch } : {}) }),
   applyUpdate: (ch) => callTool('memory_app_settings', { action: 'apply_update', ...(ch ? { updateChannel: ch } : {}) }),
+  getWrappedHost: () => detectedHostSource,
   openExternal: (url) => {
     try {
       if (typeof app.openLink === 'function') { void app.openLink({ url }); return; }

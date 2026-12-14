@@ -333,8 +333,9 @@ test('v1.11 bundled slash prompts (/crossmem-setup, /crossmem-chat), setup sync,
     assert.ok(help.includes('--if-fresh'));
     assert.ok(help.includes('crossmem chat-settings'));
 
-    // `crossmem wizard --if-fresh` skips cleanly when wizardCompleted=true without launching browser
-    patchConfig({ ui: { wizardCompleted: true } });
+    // A global legacy preference cannot dismiss setup for a newly detected CLI.
+    // Complete every fixture profile so PATH on the host cannot start a new wizard.
+    patchAllIdeProfiles({ ui: { wizardCompleted: true } });
     const skipOut = JSON.parse(execFileSync(process.execPath, [binPath, 'wizard', '--if-fresh'], {
       encoding: 'utf8',
       env: { ...process.env, CROSSMEM_HOME: env.crossmemHome, CROSSMEM_NO_AUTO_SYNC: '1', CROSSMEM_NO_OPEN: '1' },

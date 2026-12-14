@@ -5,10 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, setEphemeralRadarState } from '../src/chronicle.js';
+import { HOOK_PLAN, buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, makeDeterministicHandoffId,
+  sanitizePromptTags, setEphemeralRadarState } from '../src/chronicle.js';
+import { userMessageContent } from '../src/chronicle_input.js';
+import { hasRetrievalSubject, radarInputHash, rankLocalFallback, requestedPlan } from '../src/radar_retrieval.js';
+import { radarHosts, indexedQuery } from '../src/card_vectors.js';
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
-import { discoverSourceLocations, getPaths, loadConfig, patchConfig, patchIdeProfile, resolveEffectiveConfig } from '../src/config.js';
+import { discoverSourceLocations, getPaths, loadConfig, patchConfig, patchIdeProfile, resolveChronicleMemoryPolicy, resolveEffectiveConfig } from '../src/config.js';
+import { drainStops, enqueueStop } from '../src/chronicle_turns.js';
 import { normalizeIdeId } from '../src/ide_registry.js';
 import { getDatabaseStats, openDatabase } from '../src/db.js';
 import { importFromClaudeMem, importFromMarkdownDir } from '../src/importer.js';
@@ -16,8 +21,10 @@ import { collectConfiguredKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMa
 import { CROSSMEM_VERSION, startStdioMcpServer } from '../src/mcp_server.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from '../src/media_indexer.js';
 import { indexAllSources } from '../src/parsers/index.js';
-import { lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
-import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runAsyncCrystallizer, runPreTurnRadar } from '../src/providers.js';
+import { getLinkedProjectGroupKeys, loadCodexNativeProjects, normalizeFsPathSafe } from '../src/projects.js';
+import { lookupAntigravityLiveSessionMeta, lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
+import { stopHotCliBroker } from '../src/cli_pool.js';
+import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
 import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar, maybeCreateCodexShortcutIfDetected } from '../src/codex_launcher.js';
@@ -66,6 +73,9 @@ async function readStdinText() {
 }
 
 async function main() {
+  // Start before loading the profile and opening SQLite. Monotonic elapsed
+  // time includes both, but excludes host dispatch and model latency.
+  const hookStart = cmd === 'hook' ? { ts: Date.now(), clock: performance.now() } : null;
   // Default (no subcommand, `serve`, or `mcp`): stdio MCP server for AntiGravity, Codex, Claude Desktop, OpenCode
   if (!cmd || cmd === 'serve' || cmd === 'mcp') {
     await startStdioMcpServer();
@@ -98,15 +108,15 @@ async function main() {
     console.log(`crossmem v${CROSSMEM_VERSION} — One local brain for all your AI coding apps
 
 Usage:
-  crossmem [serve|mcp]             Start stdio MCP server (8 tools)
-  crossmem index [--force] [--sources agy,codex,claude,opencode,knowledge] [--skip-git]
-  crossmem search "<query>" [--sources codex,knowledge] [--scope all|project] [--workspace <name>] [--limit 8]
+  crossmem [serve|mcp]             Start stdio MCP server (9 tools incl. interactive UI)
+  crossmem index [--force] [--sources agy,codex,claude,opencode,kiro,knowledge] [--skip-git]
+  crossmem search "<query>" [--sources codex,claude,knowledge] [--scope all|project] [--workspace <name>] [--limit 8]
   crossmem showcase [--workspace <name>] [--preset compact|balanced|deep]
   crossmem kb <add|remove|list|index|mirror> [--dir <path>] [--project <key>] [--target <dir>] [--auto on|off] [--dry-run]
   crossmem import --from <claude-mem|markdown-dir> [--path <file|dir>] [--project <key>] [--as-cards] [--no-register] [--dry-run]
-  crossmem config [--overlay on|off] [--ide codex|opencode|agy|claude|all] [--show]
+  crossmem config [--overlay on|off] [--ide codex|opencode|agy|claude|kiro|all] [--show]
   crossmem compact-prep [--session <uid>] [--workspace <name>] [--full] [--no-media-enrich] [--offline] [--json]
-  crossmem media <scan|enrich|stats> [--sources agy,codex] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
+  crossmem media <scan|enrich|stats> [--sources agy,codex,claude,opencode,kiro] [--limit 10] [--since 7d] [--kinds image,pdf,audio] [--dry-run]
   crossmem ui [--port 39229]       Start unified CrossMem Core Daemon + Web UI on 127.0.0.1
   crossmem wizard [--port 39229] [--if-fresh] [--no-open]   Open the interactive 5-step Setup Wizard (works without IDE widgets)
   crossmem chat-settings [--session <uid>] [--port 39229] [--no-open]   Open per-chat memory settings in browser
@@ -116,8 +126,8 @@ Usage:
   crossmem hud [on|off|status] [--pin] [--terminals] [--port 39230]   Floating Overlay HUD for Codex / Claude
   crossmem import-keys --from <path/to/byok-secrets.json> [--dry-run]
   crossmem status                  Show DB stats, detected Desktop apps & provider status
-  crossmem setup [--dry-run] [--npx] [--no-patch] [--no-overlay] [--targets antigravity,codex,claude,opencode] [--codexpp]
-  crossmem uninstall [--target <codex|claude|antigravity|opencode> | --all] [--dry-run]   Cleanly remove CrossMem from one IDE or all IDEs
+  crossmem setup [--dry-run] [--npx] [--no-patch] [--no-overlay] [--targets antigravity,codex,claude,opencode,kiro] [--codexpp]
+  crossmem uninstall [--target <codex|claude|antigravity|opencode|kiro> | --all] [--dry-run]   Cleanly remove CrossMem from one IDE or all IDEs
   crossmem hook --event <UserPromptSubmit|Stop>   Lightweight non-blocking IDE hook router
 `);
     return;
@@ -192,7 +202,7 @@ Usage:
     const dryRun = hasFlag('--dry-run');
     const wantAll = hasFlag('--all');
     const rawTarget = getFlag('--target') || getFlag('--targets') || '';
-    const targets = wantAll ? ['antigravity', 'codex', 'claude', 'opencode'] : (rawTarget ? rawTarget.split(',').map((s) => s.trim()).filter(Boolean) : []);
+    const targets = wantAll ? ['all'] : (rawTarget ? rawTarget.split(',').map((s) => s.trim()).filter(Boolean) : []);
     const res = uninstallCrossmemIntegrations({ dryRun, targets });
     console.log(JSON.stringify(res, null, 2));
     return;
@@ -202,19 +212,25 @@ Usage:
     const port = Number(getFlag('--port', String(DEFAULT_CORE_DAEMON_PORT)));
     const noOpen = hasFlag('--no-open') || process.env.CROSSMEM_NO_OPEN === '1' || Boolean(process.env.CI);
     const ifFresh = hasFlag('--if-fresh');
+    let wizardTarget = normalizeIdeId(getFlag('--source', ''));
     if (cmd === 'wizard' && ifFresh) {
-      const prov = getProviderStatus(cfg);
-      const hasAi = Number(prov.geminiKeyCount || 0) > 0
-        || Boolean(prov.hasOpenAiCompat)
-        || String(cfg?.chronicle?.provider || 'off') !== 'off'
-        || (Array.isArray(cfg?.chronicle?.routing?.cliEnabled) && cfg.chronicle.routing.cliEnabled.length > 0);
-      if (cfg?.ui?.wizardCompleted === true || hasAi) {
+      const detected = wizardTarget ? [] : Object.entries(detectDesktopApps(cfg)).filter(([,info]) => info.detected);
+      const candidates = wizardTarget ? [wizardTarget] : detected.filter(([,info]) => !info.beta)
+        .map(([app]) => normalizeIdeId(app)).filter(Boolean);
+      if (!candidates.length && detected.length) {
+        console.log(JSON.stringify({ok:true, view:'wizard', skipped:true, opened:false, reason:'beta-only'}));
+        return;
+      }
+      const setup = ide => cfg.profiles?.[ide]?.ui || {};
+      wizardTarget = candidates.find(ide => !setup(ide).wizardCompleted && !setup(ide).wizardDeferred) || '';
+      const previous = candidates.length ? candidates.map(setup) : [cfg.ui || {}];
+      if (!wizardTarget && previous.every(ui => ui.wizardCompleted || ui.wizardDeferred)) {
         console.log(JSON.stringify({
           ok: true,
           view: 'wizard',
           skipped: true,
           opened: false,
-          reason: cfg?.ui?.wizardCompleted === true ? 'already-completed' : 'already-configured',
+          reason: previous.some(ui => ui.wizardDeferred) ? 'deferred' : 'already-completed',
         }, null, 2));
         return;
       }
@@ -223,6 +239,7 @@ Usage:
     const ensured = await ensureCoreDaemonRunning({ port, binScript: path.resolve(__filename) });
     const actualPort = ensured.port || port;
     const qs = new URLSearchParams({ view: cmd });
+    if (cmd === 'wizard' && wizardTarget) qs.set('host', wizardTarget);
     if (cmd === 'chat-settings' && sessionUid) qs.set('session', sessionUid);
     const url = `http://127.0.0.1:${actualPort}/?${qs.toString()}`;
     let opened = false;
@@ -628,103 +645,13 @@ Usage:
 
     if (cmd === 'crystallize-turn') {
       const sessionUid = String(getFlag('--session', '')).trim();
-      const projectKeyFlag = String(getFlag('--project', '')).trim();
-      const sourceFlag = String(getFlag('--source', 'agy')).trim() || 'agy';
-      const hasCrystEngine = resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0;
-      if (!sessionUid || !hasCrystEngine || cfg.chronicle?.recordEnabled === false) return;
-      const locksDir = getPaths().locksDir;
-      fs.mkdirSync(locksDir, { recursive: true });
-      const lockHash = crypto.createHash('sha1').update(sessionUid).digest('hex').slice(0, 12);
-      const lockPath = path.join(locksDir, `write-${lockHash}.lock`);
-      const isPidAlive = (pid) => {
-        if (!pid || pid <= 0) return false;
-        try { process.kill(pid, 0); return true; } catch { return false; }
-      };
-      // Prevent concurrent crystallizers for the same session
-      if (fs.existsSync(lockPath)) {
-        try {
-          const prevLock = JSON.parse(fs.readFileSync(lockPath, 'utf8') || '{}');
-          const ageMs = Date.now() - Number(prevLock.startedAt || 0);
-          if (ageMs >= 0 && ageMs < 25_000 && isPidAlive(Number(prevLock.pid))) return;
-        } catch {}
-      }
-      try {
-        fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: Date.now(), sessionUid, projectKey: projectKeyFlag }), 'utf8');
-      } catch {}
-      try {
-        const watcherStatePath = path.join(locksDir, 'chronicle-watcher.json');
-        let seen = {};
-        try { if (fs.existsSync(watcherStatePath)) seen = JSON.parse(fs.readFileSync(watcherStatePath, 'utf8')) || {}; } catch {}
-        const prevSeen = Number(seen[sessionUid] || 0);
-
-        const loadReadyTurn = () => {
-          try { indexAllSources(db, cfg, { sources: [sourceFlag], skipGit: true }); } catch {}
-          const sRow = db.prepare('SELECT session_uid, source, project_key, turn_count, is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-          if (!sRow || Number(sRow.is_subagent) === 1 || Number(sRow.turn_count || 0) < 2) return { sRow: null, tail: [], ready: false };
-          if (Number(sRow.turn_count) <= prevSeen) return { sRow, tail: [], ready: false };
-          const tail = db.prepare(`
-            SELECT turn_index, role, text
-            FROM messages
-            WHERE session_uid = ? AND role IN ('user', 'assistant')
-            ORDER BY turn_index DESC
-            LIMIT 24
-          `).all(sessionUid).reverse();
-          const lastUser = [...tail].reverse().find((m) => m.role === 'user');
-          const lastAsst = [...tail].reverse().find((m) => m.role === 'assistant');
-          const ready = Boolean(lastAsst && String(lastAsst.text || '').trim() && (!lastUser || Number(lastAsst.turn_index) >= Number(lastUser.turn_index)));
-          return { sRow, tail, lastUser, lastAsst, ready };
-        };
-
-        // AntiGravity's Stop hook can fire 200-800ms before the final PLANNER_RESPONSE line finishes
-        // flushing to transcript.jsonl. Retry once after 1.2s so Stop captures 100% of completed turns
-        // immediately instead of leaving them for the 2-minute fallback watcher!
-        let snap = loadReadyTurn();
-        if (!snap.ready) {
-          await new Promise((r) => setTimeout(r, 1200));
-          snap = loadReadyTurn();
-        }
-        if (!snap.ready || !snap.sRow) return;
-        const { sRow, tail, lastUser } = snap;
-        const targetProj = sRow.project_key || projectKeyFlag || 'global-unassigned';
-
-        const freshTurns = tail.filter((m) => Number(m.turn_index) >= Math.max(0, prevSeen));
-        const activeSlice = freshTurns.length >= 2 ? freshTurns : tail.slice(-6);
-        const userChunk = activeSlice.filter((m) => m.role === 'user').slice(-6).map((m) => m.text).join('\n\n');
-        const asstChunk = activeSlice.filter((m) => m.role === 'assistant').slice(-6).map((m) => m.text).join('\n\n');
-        let prevAsst = '';
-        if (lastUser) {
-          const idx = tail.lastIndexOf(lastUser);
-          for (let i = idx - 1; i >= 0; i--) {
-            if (tail[i].role === 'assistant' && tail[i].text) { prevAsst = String(tail[i].text); break; }
-          }
-        }
-        const res = await runAsyncCrystallizer(db, cfg, {
-          projectKey: targetProj,
-          sessionUid,
-          source: sRow.source || sourceFlag,
-          policyHostSource: sRow.source || sourceFlag,
-          userText: userChunk,
-          assistantText: asstChunk,
-          prevAssistantText: prevAsst,
-          turnIndex: Number(tail[tail.length - 1]?.turn_index || sRow.turn_count),
-        });
-        if (res?.ok) {
-          seen[sessionUid] = Number(sRow.turn_count);
-          const keys = Object.keys(seen);
-          if (keys.length > 120) {
-            for (const k of keys.slice(0, keys.length - 120)) delete seen[k];
-          }
-          const tmpW = `${watcherStatePath}.tmp-${process.pid}`;
-          try {
-            fs.writeFileSync(tmpW, JSON.stringify(seen, null, 2), 'utf8');
-            fs.renameSync(tmpW, watcherStatePath);
-          } catch {
-            try { fs.unlinkSync(tmpW); } catch {}
-          }
-        }
-      } finally {
-        try { fs.unlinkSync(lockPath); } catch {}
-      }
+      const source = normalizeIdeId(getFlag('--source', 'agy'));
+      if (!source || !sessionUid.startsWith(source + ':')) return;
+      const own = resolveEffectiveConfig(cfg, source);
+      if (own.chronicle?.recordEnabled === false || !resolveTaskEngineChain(own, 'chronicle').chain.length) return;
+      if (!hasFlag('--drain')) enqueueStop(db, sessionUid, source);
+      await drainStops(db, own, { sessionUid, source,
+        index: () => indexAllSources(db, own, { sources: [source], skipGit: true }) });
       return;
     }
 
@@ -736,8 +663,21 @@ Usage:
         ? 'UserPromptSubmit'
         : (rawEvent === 'AgentStop' ? 'Stop' : rawEvent);
 
-      const emitHookEmpty = (host) => {
+      const elapsed = since => Math.max(0, Math.round(performance.now() - since));
+      const hookTiming = { startedAt: hookStart.ts, waitingMs: 0, radarMs: 0, semanticMs: 0 };
+      const emitHookEmpty = (host, reason = '') => {
         if (host === 'kiro') return;
+        // A missing receipt can mean the hook never ran or there was nothing
+        // to send. Record timing and a safe turn ID, never prompt, path or chat ID.
+        if (host === 'codex' && reason) {
+          try {
+            const dir = getPaths().locksDir;
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, 'codex-hook-empty.json'),
+              JSON.stringify({ ts: Date.now(), event, reason, ...hookTiming,
+                durationMs: elapsed(hookStart.clock) }), { mode: 0o600 });
+          } catch {}
+        }
         console.log('{}');
       };
       if (process.env.CROSSMEM_INTERNAL_CALL === '1') {
@@ -747,10 +687,15 @@ Usage:
       const rawIn = await readStdinText();
       let payload = {};
       if (rawIn.trim()) {
-        try { payload = JSON.parse(rawIn); } catch {}
+        try { payload = JSON.parse(rawIn.trim()); } catch {}
+      }
+      if (!payload || typeof payload !== 'object') payload = {};
+      if (explicitSource === 'codex' && typeof payload.turn_id === 'string'
+          && /^[A-Za-z0-9_-]{1,128}$/.test(payload.turn_id)) {
+        hookTiming.turnId = payload.turn_id;
       }
       const payloadIdeSource = normalizeIdeId(payload.source || '');
-      const convId = String(
+      const rawConversationId = String(
         payload.conversationId
         || payload.conversation_id
         || payload.sessionUid
@@ -760,13 +705,21 @@ Usage:
         || payload.threadId
         || ''
       ).trim();
+      // The local desktop route and the native session id identify the same thread.
+      const convId = explicitSource === 'codex' ? rawConversationId.replace(/^local:/, '') : rawConversationId;
       const convPrefixIde = convId.includes(':') ? normalizeIdeId(convId.split(':')[0]) : '';
+      if (explicitSource === 'codex' && (!convId || (convId.includes(':') && convPrefixIde !== 'codex'))) {
+        emitHookEmpty(explicitSource, 'unknown_chat');
+        return;
+      }
       const hookHost = convPrefixIde
         || explicitSource
         || payloadIdeSource
         || (Boolean(payload.hook_event_name) ? 'claude' : '')
         || 'agy';
       const sessionUid = convId && !convId.includes(':') ? `${hookHost}:${convId}` : convId;
+      const promptId = String(payload.message_id || payload.messageId || payload.turn_id || payload.turnId || '').trim();
+      const promptIdHash = promptId ? crypto.createHash('sha256').update(promptId).digest('hex') : '';
       const isCompactTrigger = Boolean(
         event === 'PostCompact'
         || triggerFlag === 'compact'
@@ -775,14 +728,54 @@ Usage:
       );
       cfg = resolveEffectiveConfig(cfg, hookHost);
       const injectMode = String(cfg.chronicle?.injectMode || 'on_demand');
+      if (event === 'CompactCheckpoint') {
+        // OpenCode asks for the approved source document while compacting.
+        // This is not a prompt or a new baseline: do not consume the radar,
+        // emit unrelated project cards, or advance delta delivery receipts.
+        const none = () => emitHookEmpty('opencode');
+        if (explicitSource !== 'opencode' || hookHost !== explicitSource || payloadIdeSource !== explicitSource ||
+            !['every_turn', 'session_start'].includes(injectMode) || !cfg.enabledSources?.includes('opencode') ||
+            sessionUid !== payload.conversation_id || !/^opencode:[^:\s]+$/u.test(sessionUid)) return none();
+        const { cwd, workspace } = payload;
+        if (typeof cwd !== 'string' || typeof workspace !== 'string' || !path.isAbsolute(cwd) ||
+            !path.isAbsolute(workspace) || path.relative(cwd, workspace)) return none();
+        const sr = db.prepare(`SELECT project_key, cwd FROM sessions
+          WHERE session_uid=? AND source=? AND native_id=? AND COALESCE(is_subagent,0)=0`)
+          .get(sessionUid, hookHost, sessionUid.slice('opencode:'.length));
+        if (!sr?.project_key || (payload.projectKey && payload.projectKey !== sr.project_key)) return none();
+        // Use the recorded session root when available (manual project
+        // assignments are supported), never a neighbouring linked workspace.
+        if (sr.cwd ? path.relative(sr.cwd, cwd)
+          : resolveProjectKey(cwd, { skipGit: true }).projectKey !== sr.project_key &&
+            resolveProjectKey(cwd).projectKey !== sr.project_key) return none();
+        const policy = resolveChronicleMemoryPolicy(cfg, { projectKey: sr.project_key, sessionUid, hostSource: hookHost });
+        const scope = policy.isChatIsolated ? sessionUid : '';
+        const id = makeDeterministicHandoffId(scope ? 'isolated:' + sessionUid : sessionUid);
+        const saved = db.prepare(`SELECT layer3_json FROM chronicle_topics
+          WHERE topic_id=? AND project_key=? AND kind='handoff' AND state='foreground_active'
+            AND last_session_uid=? AND last_source=? AND scope_session_uid=?`)
+          .get(id, sr.project_key, sessionUid, hookHost, scope);
+        let draft;
+        try { draft = JSON.parse(saved?.layer3_json || '{}'); } catch { return none(); }
+        if (draft?.checkpoint !== true || typeof draft.fullText !== 'string' || !draft.fullText.trim()) return none();
+        const approved = typeof draft.compactText === 'string' && draft.compactText.trim() ? draft.compactText : draft.fullText;
+        const additionalContext = sanitizePromptTags(approved);
+        console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext } }));
+        return;
+      }
+      // Kiro IDE command hooks can have only USER_PROMPT. They run in
+      // the project root. CLI V3 provides cwd and session_id on stdin.
       const wsPath = (Array.isArray(payload.workspacePaths) && payload.workspacePaths[0])
         ? String(payload.workspacePaths[0])
-        : String(payload.projectKey || payload.workspace || payload.cwd || '').trim();
+        : String(payload.projectKey || payload.workspace || payload.cwd || '').trim()
+          || (hookHost === 'kiro' ? process.cwd() : '');
       let projectKey = '';
       let isChildManuallyLocked = false;
+      let isKnownSubagent = false;
       if (sessionUid) {
-        const sr = db.prepare('SELECT project_key, manual_project_lock, parent_session_uid FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
+        const sr = db.prepare('SELECT project_key, manual_project_lock, parent_session_uid, COALESCE(is_subagent, 0) AS is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
         isChildManuallyLocked = Number(sr?.manual_project_lock || 0) === 1;
+        if (Number(sr?.is_subagent || 0) === 1) isKnownSubagent = true;
         if (sr?.project_key && (sr.project_key !== 'global-unassigned' || isChildManuallyLocked)) {
           projectKey = sr.project_key;
         }
@@ -793,6 +786,33 @@ Usage:
             projectKey = pr.project_key;
           }
         }
+      }
+      // Claude Code subagent transcripts use `agent-<hash>` session IDs even on Turn 1 before indexing.
+      if (hookHost === 'claude' && /^agent[-_]/i.test(convId)) {
+        isKnownSubagent = true;
+      }
+      // Detect unindexed AntiGravity subagents and native project_id on Turn 1 directly from conversation_summaries.db
+      if (hookHost === 'agy' && convId && (!projectKey || !isKnownSubagent)) {
+        try {
+          const agyLoc = discoverSourceLocations(cfg).agy;
+          const liveMeta = lookupAntigravityLiveSessionMeta(convId, agyLoc?.summariesDb);
+          if (liveMeta?.isSubagent) isKnownSubagent = true;
+          if (!projectKey && !isChildManuallyLocked && liveMeta?.projectId) {
+            const agyKey = `agy:${liveMeta.projectId}`;
+            const hit = db.prepare('SELECT project_key FROM projects WHERE project_key = ? LIMIT 1').get(agyKey);
+            if (hit?.project_key) projectKey = hit.project_key;
+          }
+        } catch {}
+      }
+      // First turn can arrive before the indexer knows the thread. Use the
+      // same native assignment as the Codex parser before falling back to cwd.
+      if (!projectKey && hookHost === 'codex' && sessionUid) {
+        const id = sessionUid.slice('codex:'.length);
+        const home = discoverSourceLocations(cfg).codex?.home;
+        const native = loadCodexNativeProjects({ codexHomes: home ? [home] : undefined, cfg, skipGit: true });
+        const assigned = native.threadToProject.get(id);
+        if (assigned) projectKey = native.projects.get(assigned)?.projectKey || '';
+        else if (native.projectlessThreads.has(id)) projectKey = 'global-unassigned';
       }
       // On Turn 1 (before incremental indexer runs), look up `/btw` parent directly in AntiGravity's `conversation_parents` table!
       let sideParentInfo = null;
@@ -832,16 +852,30 @@ Usage:
         } catch {}
       }
       const rawNativeProjId = String(payload.projectId || payload.project_id || process.env.ANTIGRAVITY_PROJECT_ID || '').trim();
-      if (!projectKey && rawNativeProjId && rawNativeProjId !== 'outside-of-project') {
+      if (hookHost === 'agy' && !projectKey && rawNativeProjId && rawNativeProjId !== 'outside-of-project') {
         const agyKey = rawNativeProjId.startsWith('agy:') ? rawNativeProjId : `agy:${rawNativeProjId}`;
         const hit = db.prepare('SELECT project_key FROM projects WHERE project_key = ? LIMIT 1').get(agyKey);
         if (hit?.project_key) projectKey = hit.project_key;
       }
       if (!projectKey && wsPath) {
-        try {
-          projectKey = resolveProjectKey(wsPath).projectKey;
-        } catch {
-          projectKey = resolveProjectKey(wsPath, { skipGit: true }).projectKey;
+        if (hookHost === 'agy') {
+          try {
+            const normWs = normalizeFsPathSafe(wsPath);
+            if (normWs) {
+              const agyMatches = db.prepare(`SELECT project_key FROM projects
+                WHERE (native_source = 'agy' OR project_key LIKE 'agy:%') AND COALESCE(isolated, 0) = 0
+                  AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(canonical_paths_json) THEN canonical_paths_json ELSE '[]' END)
+                    WHERE LOWER(value) = LOWER(?))`).all(normWs);
+              if (agyMatches.length === 1) projectKey = agyMatches[0].project_key;
+            }
+          } catch {}
+        }
+        if (!projectKey) {
+          try {
+            projectKey = resolveProjectKey(wsPath).projectKey;
+          } catch {
+            projectKey = resolveProjectKey(wsPath, { skipGit: true }).projectKey;
+          }
         }
       }
       if (!projectKey && sessionUid) {
@@ -852,9 +886,10 @@ Usage:
 
       const emitAgyInject = (msg) => {
         if (!msg) { console.log('{}'); return; }
+        // SessionStart rejects unknown protobuf fields, including the
+        // optional PreInvocation-only terminationBehavior control.
         console.log(JSON.stringify({
           injectSteps: [{ systemMessage: { systemMessage: msg } }],
-          terminationBehavior: '',
         }));
       };
 
@@ -865,10 +900,11 @@ Usage:
           return;
         }
         if (hookHost === 'codex') {
-          console.log(JSON.stringify({
-            hookSpecificOutput: { hookEventName, additionalContext: msg },
-          }));
-          return;
+          // The receipt records what we wrote to the host pipe, not merely a preview.
+          const output = JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: msg } });
+          return new Promise((resolve, reject) => {
+            process.stdout.write(output + '\n', error => error ? reject(error) : resolve());
+          });
         }
         if (hookHost === 'claude' || hookHost === 'opencode' || hookEventName === 'UserPromptSubmit' || hookEventName === 'PostCompact') {
           console.log(JSON.stringify({
@@ -927,12 +963,20 @@ Usage:
           const isFullBaseline = Boolean(!skipped && !optsMeta.deltaMode);
           const prevSinceFull = Number(prevMeta.turnsSinceFullBaseline || 0);
           const isIsolatedChat = Boolean(scObj?.memoryPolicy?.isChatIsolated);
+          // An unchanged check is not a zero-token delivery. Keep the previous
+          // successful write independently of the current radar observation.
+          const lastDelivery = skipped
+            ? prevMeta.lastDelivery || (!prevMeta.skippedUnchanged && prevMeta.approxTokens > 0
+              ? { event: prevMeta.event, ts: prevMeta.ts, approxTokens: prevMeta.approxTokens } : null)
+            : null;
           const telemetryMeta = {
+            ...(lastDelivery ? { lastDelivery } : {}),
             // Preserve the LAST ACTUALLY INJECTED digest/materialSig when skipping unchanged delta turns
             digest: skipped ? String(prevMeta.digest || '') : (optsMeta.digest !== undefined ? String(optsMeta.digest) : String(prevMeta.digest || '')),
             lastQueryHash: optsMeta.queryHash || String(prevMeta.lastQueryHash || ''),
             ts: skipped ? Number(prevMeta.ts || nowMs) : nowMs,
             lastCheckedTs: nowMs,
+            ...(hookHost === 'codex' ? { transportVersion: 3 } : {}),
             event: evName,
             projectKey,
             sessionUid: sessionUid || '',
@@ -943,10 +987,18 @@ Usage:
             approxTokens: Number(scObj?.approxTokens || 0),
             queryPreview: qPrev || String(prevMeta.queryPreview || ''),
             skippedUnchanged: skipped,
-            activated: Array.isArray(rInfo?.activated) ? rInfo.activated.slice(0, 8) : [],
-            revivedIds: Array.isArray(rInfo?.revivedIds) ? rInfo.revivedIds.slice(0, 8) : [],
-            excluded: Array.isArray(rInfo?.excluded) ? rInfo.excluded.slice(0, 8) : [],
+            activated: Array.isArray(rInfo?.activated) ? rInfo.activated : [],
+            revivedIds: Array.isArray(rInfo?.revivedIds) ? rInfo.revivedIds : [],
+            excluded: Array.isArray(rInfo?.excluded) ? rInfo.excluded : [],
             semanticUsed: Boolean(rInfo?.semanticUsed),
+            evaluatedCount: Number(rInfo?.evaluatedCount || 0),
+            localEvaluatedCount: Number(rInfo?.localEvaluatedCount || 0),
+            selectionMethod: rInfo?.selectionMethod || (rInfo?.semanticUsed ? 'semantic' : ''),
+            ...(sessionUid && rInfo && {
+              promptIdHash, radarSignature: rInfo.radarSignature,
+              indirectP2: rInfo.indirectP2 || [], indirectP3: rInfo.indirectP3 || [],
+            }),
+            fallbackReason: rInfo?.fallbackReason || '',
             semanticMs: Number(rInfo?.semanticMs || 0),
             materialSig: skipped ? String(prevMeta.materialSig || '') : (optsMeta.materialSig !== undefined ? String(optsMeta.materialSig) : String(prevMeta.materialSig || '')),
             turnsSinceInject: skipped ? (Number(prevMeta.turnsSinceInject || 0) + 1) : 0,
@@ -958,12 +1010,19 @@ Usage:
             qualityGateBypassedLocal: Boolean(optsMeta.qualityGateBypassedLocal),
             checkpointDiffUsed: Boolean(optsMeta.checkpointDiffUsed),
             turnCounter: Number(optsMeta.turnCounter ?? prevMeta.turnCounter ?? 0),
+            afterStop: false,
+            lastUserMark: optsMeta.userMark !== undefined ? String(optsMeta.userMark) : String(prevMeta.lastUserMark || ''),
           };
+          const missing = new Set(scObj?.coverage?.omitted || []);
+          const related = [...(scObj?._deltaSource?.plane2 || []), ...(scObj?._deltaSource?.plane3 || [])]
+            .filter(x => x.revived && x.revived !== 'INDIRECT_TOUCH' && !missing.has(x.card.topicId))
+            .map(x => x.card.topicId);
           // Store delta baseline maps ONLY on session-scoped entries; NEVER mirror isolated chats onto projectKey/_latest!
           if (stateKey) {
             hs[stateKey] = sessionUid
               ? {
                   ...telemetryMeta,
+                  related: skipped ? (prevMeta.related || []) : related,
                   injectedVersions: skipped ? (prevMeta.injectedVersions || {}) : (optsMeta.injectedVersions || prevMeta.injectedVersions || {}),
                   injectedMeta: skipped ? (prevMeta.injectedMeta || {}) : (optsMeta.injectedMeta || prevMeta.injectedMeta || {}),
                   tocMap: skipped ? (prevMeta.tocMap || {}) : (optsMeta.tocMap || prevMeta.tocMap || {}),
@@ -985,9 +1044,23 @@ Usage:
           }
           const prevSnap = snaps[stateKey] || {};
           const clearEmpty = Boolean(optsMeta.clearSnapshot);
-          const snap = skipped && prevSnap.rendered
-            ? { ...prevSnap, lastCheckedTs: nowMs, skippedUnchanged: true, queryPreview: qPrev || prevSnap.queryPreview || '' }
-            : { ...telemetryMeta, rendered: clearEmpty ? '' : String(scObj?.rendered || '').slice(0, 28_000) };
+          const snap = skipped
+            ? { ...prevSnap, lastCheckedTs: nowMs, skippedUnchanged: true,
+                ...(hookHost === 'codex' ? { lastCheck: { event, ...hookTiming, ts: nowMs,
+                  reason: 'skip-unchanged', durationMs: elapsed(hookStart.clock) } } : {}) }
+            : { ...telemetryMeta, rendered: clearEmpty ? '' : String(scObj?.rendered || '') };
+          if (!skipped && !clearEmpty && scObj?.coverage) snap.coverage = scObj.coverage;
+          if (!skipped && !clearEmpty && snap.rendered.includes('### Earlier plan from this chat (historical, verify current status)'))
+            snap.planIncluded = true;
+          // digest above identifies the whole showcase even during a delta.
+          // Fingerprint only the exact additionalContext written to stdout.
+          if (hookHost === 'codex' && !skipped && snap.rendered) {
+            Object.assign(snap, hookTiming, {
+              packageKind: event === 'PostCompact' ? 'post_compact' : event === 'SessionStart' ? 'session'
+                : optsMeta.deltaMode ? 'delta' : 'full',
+              contentSha256: crypto.createHash('sha256').update(snap.rendered, 'utf8').digest('hex'),
+            });
+          }
           if (snap.rendered || clearEmpty) {
             if (stateKey) snaps[stateKey] = snap;
             if (!isIsolatedChat) {
@@ -1001,11 +1074,12 @@ Usage:
       };
 
       const readTranscriptLiveMeta = (sUid, explicitPath = '') => {
-        if (!sUid && !explicitPath) return { checkpointSig: '', checkpointText: '', liveContextTokens: 0 };
+        if (!sUid && !explicitPath) return { checkpointSig: '', checkpointText: '', liveContextTokens: 0, liveUserMark: '' };
         let dbMax = 0;
         let liveTailMark = '';
         let checkpointText = '';
         let liveContextTokens = 0;
+        let liveUserMark = '';
         try {
           if (sUid) {
             const row = db.prepare(
@@ -1041,6 +1115,14 @@ Usage:
                 for (let i = lines.length - 1; i >= 0; i--) {
                   const ln = lines[i];
                   if (!ln) continue;
+                  if (!liveUserMark && ln.includes('"USER_INPUT"')) {
+                    try {
+                      const obj = JSON.parse(ln);
+                      if (obj?.type === 'USER_INPUT') {
+                        liveUserMark = String(obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? `line:${i}`);
+                      }
+                    } catch {}
+                  }
                   if (!liveContextTokens && ln.includes('"input_tokens"')) {
                     try {
                       const obj = JSON.parse(ln);
@@ -1059,7 +1141,7 @@ Usage:
                       }
                     } catch {}
                   }
-                  if (liveContextTokens && liveTailMark) break;
+                  if (liveContextTokens && liveTailMark && liveUserMark) break;
                 }
               } finally {
                 fs.closeSync(fd);
@@ -1067,7 +1149,7 @@ Usage:
             }
           }
         } catch {}
-        return { checkpointSig: `${dbMax}|${liveTailMark}`, checkpointText, liveContextTokens };
+        return { checkpointSig: `${dbMax}|${liveTailMark}`, checkpointText, liveContextTokens, liveUserMark };
       };
       const getSessionCheckpointSig = (sUid) => readTranscriptLiveMeta(sUid, payload.transcriptPath || '').checkpointSig;
 
@@ -1081,8 +1163,8 @@ Usage:
           try {
             const j = JSON.parse(fs.readFileSync(lockPath, 'utf8') || '{}');
             const age = Date.now() - Number(j.startedAt || 0);
-            if (age < 0 || age > 25_000) return false;
             const pid = Number(j.pid || 0);
+            if (age < 0 || (age > 25_000 && !(pid > 0 && j.token))) return false;
             if (pid > 0) {
               try { process.kill(pid, 0); return true; } catch { return false; }
             }
@@ -1100,11 +1182,25 @@ Usage:
       };
 
       if (event === 'SessionStart' || event === 'PostCompact') {
-        if (injectMode === 'on_demand' || !projectKey) { emitHookEmpty(hookHost); return; }
-        if (sessionUid) {
+        if (injectMode === 'on_demand' || !projectKey) { emitHookEmpty(hookHost, 'mode'); return; }
+        if (isKnownSubagent) { emitHookEmpty(hookHost); return; }
+        const isResumeStart = !isCompactTrigger
+          && event === 'SessionStart'
+          && String(payload.source || '').trim().toLowerCase() === 'resume';
+        if (isResumeStart && sessionUid) {
           try {
-            const subRow = db.prepare('SELECT is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-            if (subRow && Number(subRow.is_subagent) === 1) { emitHookEmpty(hookHost); return; }
+            const statePath = path.join(getPaths().locksDir, 'hook-radar-state.json');
+            if (fs.existsSync(statePath)) {
+              const hs = JSON.parse(fs.readFileSync(statePath, 'utf8')) || {};
+              const prev = hs[sessionUid];
+              if (prev && prev.digest && Object.keys(prev.injectedVersions || {}).length > 0) {
+                if (injectMode === 'every_turn') {
+                  // Resumed transcript already holds the Turn 1 baseline; let UserPromptSubmit deliver only the delta!
+                  emitHookEmpty(hookHost, 'skip-resume-baseline');
+                  return;
+                }
+              }
+            }
           } catch {}
         }
         const effectiveSessionUid = sessionUid || `${hookHost}:hook-${projectKey}`;
@@ -1112,14 +1208,21 @@ Usage:
           workspace: projectKey,
           sessionUid: effectiveSessionUid,
           hostSource: hookHost,
+          transportHost: hookHost,
           preset: isCompactTrigger ? 'balanced' : 'compact',
           stablePrefix: true,
+          restoreSession: isCompactTrigger,
+          // An earlier prompt's transient exclusions and archive matches
+          // must not replace the current chat checkpoint during recovery.
+          radarOverride: isCompactTrigger ? {} : null,
         });
         const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
         if (sc.ok && totalOpen > 0) {
           const digest = crypto.createHash('sha256').update(sc.rendered).digest('hex').slice(0, 16);
           const materialSig = computeMaterialSig(sc.rendered);
           const outEventName = event === 'PostCompact' ? 'PostCompact' : 'SessionStart';
+          await emitHookContext(outEventName, sc.rendered);
+          hookTiming.durationMs = elapsed(hookStart.clock);
           recordHookTelemetry(isCompactTrigger ? `${outEventName}:compact` : outEventName, sc, {
             digest,
             materialSig,
@@ -1129,24 +1232,34 @@ Usage:
             policySig: String(sc.policySig || ''),
             deltaMode: false,
           });
-          emitHookContext(outEventName, sc.rendered);
         } else {
-          emitHookEmpty(hookHost);
+          emitHookEmpty(hookHost, sc.ok ? 'no_cards' : 'showcase_error');
         }
         return;
       }
 
       if (event === 'UserPromptSubmit' || event === 'PreInvocation') {
-        const allowKiroSessionStart = hookHost === 'kiro' && injectMode === 'session_start';
-        if ((injectMode !== 'every_turn' && !allowKiroSessionStart) || !projectKey) { emitHookEmpty(hookHost); return; }
+        // Kiro and OpenCode use the first submitted prompt for session_start.
+        const firstPromptOnly = (hookHost === 'kiro' || hookHost === 'opencode') && injectMode === 'session_start';
+        if ((injectMode !== 'every_turn' && !firstPromptOnly) || !projectKey) { emitHookEmpty(hookHost, 'mode'); return; }
         // Skip subagent sessions so helper subagents never eat main-project memory tokens!
-        if (sessionUid) {
-          try {
-            const subRow = db.prepare('SELECT is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-            if (subRow && Number(subRow.is_subagent) === 1) { emitHookEmpty(hookHost); return; }
-          } catch {}
+        if (isKnownSubagent) { emitHookEmpty(hookHost); return; }
+        let rawHookQuery = String(payload.lastUserInput || payload.prompt || '').trim()
+          || (hookHost === 'kiro' ? String(process.env.USER_PROMPT || '').trim() : '');
+        if (hookHost === 'agy' && rawHookQuery) {
+          const userReqMatches = [...rawHookQuery.matchAll(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/g)]
+            .map((m) => String(m[1] || '').trim())
+            .filter(Boolean);
+          if (userReqMatches.length) {
+            rawHookQuery = userReqMatches[userReqMatches.length - 1];
+          } else if (
+            /^The following is a <SYSTEM_MESSAGE> not actually sent by the user\./.test(rawHookQuery)
+            || /^<SYSTEM_MESSAGE>[\s\S]*<\/SYSTEM_MESSAGE>$/.test(rawHookQuery)
+          ) {
+            rawHookQuery = '';
+          }
         }
-        const queryText = String(payload.lastUserInput || payload.prompt || process.env.USER_PROMPT || '').trim();
+        const queryText = userMessageContent(rawHookQuery, { forRanking: true });
         const queryHash = queryText
           ? crypto.createHash('sha256').update(queryText).digest('hex').slice(0, 16)
           : '';
@@ -1154,26 +1267,59 @@ Usage:
         let hState = {};
         try { if (fs.existsSync(statePath)) hState = JSON.parse(fs.readFileSync(statePath, 'utf8')) || {}; } catch {}
         const stateKey = sessionUid || projectKey;
-        const prev = hState[stateKey];
+        const rawPrev = hState[stateKey] || null;
+        const prev = (rawPrev && (
+          rawPrev.projectKey === projectKey
+          || (rawPrev.projectKey && projectKey && rawPrev.projectKey !== 'global-unassigned'
+            && projectKey !== 'global-unassigned'
+            && getLinkedProjectGroupKeys(db, projectKey).includes(rawPrev.projectKey))
+        )) ? rawPrev : null;
 
-        if (allowKiroSessionStart && prev && (prev.digest || prev.ts)) {
+        if (firstPromptOnly && sessionUid && prev?.digest) {
           emitHookEmpty(hookHost);
           return;
         }
 
-        // Avoid re-running inside multi-tool loops AND on subagent/background system wakeups
-        // where no new user message arrived (even if invocationNum resets to 1!),
-        // while ALWAYS firing on a genuinely new user prompt!
+        // Identical wording is not a turn identifier across separate user turns,
+        // AFTER Stop/PostInvocation or a new USER_INPUT transcript entry.
+        // Inside an active multi-tool loop of the SAME AntiGravity turn (invNum > 1,
+        // no Stop boundary, no new USER_INPUT step), skip immediately so background
+        // crystallization never floods mid-turn tool steps.
         const invNum = Number(payload.invocationNum || 1);
-        const isSameUserTurn = Boolean(queryHash && prev && prev.lastQueryHash === queryHash);
+        const earlyLiveMeta = hookHost === 'agy' ? readTranscriptLiveMeta(sessionUid, payload.transcriptPath || '') : null;
+        const earlyCheckpointAdvanced = Boolean(
+          earlyLiveMeta && sessionUid && prev?.lastCheckpointSig && earlyLiveMeta.checkpointSig
+          && earlyLiveMeta.checkpointSig !== String(prev.lastCheckpointSig)
+          && (
+            Number(earlyLiveMeta.checkpointSig.split('|')[0] || 0) > Number(String(prev.lastCheckpointSig).split('|')[0] || 0)
+            || (earlyLiveMeta.checkpointSig.split('|')[1] && earlyLiveMeta.checkpointSig.split('|')[1] !== String(prev.lastCheckpointSig).split('|')[1])
+          )
+        );
         const isInternalWakeup = Boolean(!queryHash && prev && (prev.lastCheckedTs || prev.ts || prev.digest));
-        if (isSameUserTurn || isInternalWakeup || (invNum > 1 && !queryHash)) {
+        if ((isInternalWakeup || (invNum > 1 && !queryHash)) && !isCompactTrigger && !payload.compacted && !payload.isPostCompaction && !earlyCheckpointAdvanced) {
           emitHookEmpty(hookHost);
+          return;
+        }
+        if (
+          event === 'PreInvocation'
+          && hookHost === 'agy'
+          && invNum > 1
+          && queryHash
+          && prev
+          && prev.lastQueryHash === queryHash
+          && !prev.afterStop
+          && !isCompactTrigger
+          && !payload.compacted
+          && !payload.isPostCompaction
+          && (!earlyLiveMeta?.liveUserMark || !prev.lastUserMark || earlyLiveMeta.liveUserMark === String(prev.lastUserMark))
+        ) {
+          emitHookEmpty(hookHost, 'same_invocation');
           return;
         }
 
         // Wait briefly if a Stop-hook realtime crystallizer is finishing a write for this exact session!
         const lockWait = await waitForSessionWriteLock(sessionUid);
+        hookTiming.waitingMs = lockWait.waitedMs;
         const writeInProgress = Boolean(lockWait.stillActive);
 
         let prevAsst = String(payload.prevAssistantText || '').trim();
@@ -1186,51 +1332,95 @@ Usage:
           } catch {}
         }
 
-        // Pre-Turn Radar with Strict Semantic Quality Gate:
-        // 1) Local radar runs NON-PERSISTENTLY to extract negation exclusions & archived FTS5 hints.
-        // 2) When semantic judge (gemini-decision-1) is available, it evaluates up to 64 OPEN cards directly
-        //    (ZERO FTS5/regex blind spots!) + up to 20 archived candidates with multi-topic decomposition.
-        // 3) Quality Gate: if NO semantic judge ran, NEVER lift cards on loose keyword/BM25 matches —
-        //    ONLY allow exact explicit references (exact topicId, exact filename, or exact full title)!
+        // Page over the policy-visible index under a single semantic deadline.
+        // If a page fails, use the same visibility rules and all local cards.
+        let fallbackReason = '';
+        const transportTimeLeft = hookHost === 'opencode' ? 3050 - elapsed(hookStart.clock) : Infinity;
+        const semanticBudgetMs = Math.min(Number(cfg.chronicle?.radarSemanticTimeoutMs || 2200), transportTimeLeft);
         let radarInfo = null;
         let qualityGateBypassedLocal = false;
+        let planOutline = '';
         const effectiveSessionUid = sessionUid || `${hookHost}:hook-${projectKey}`;
         if (cfg.chronicle?.radarEnabled !== false && queryText) {
+          const radarStart = performance.now();
+          let candidates;
           const localCandidate = buildLocalPreTurnRadar(db, cfg, {
             projectKey,
+            hostSource: hookHost,
             sessionUid: effectiveSessionUid,
             queryText,
             prevAssistantText: prevAsst,
             persist: false,
+            onCandidates: data => { candidates = data; },
           });
+          if (radarHosts.includes(hookHost) && sessionUid && candidates?.allRows?.length) {
+            planOutline = requestedPlan(db, sessionUid, projectKey, queryText);
+          }
           const radarRoute = resolveTaskEngineChain(cfg, 'radar');
-          const explicitCliRadar = String(radarRoute.routing?.byTask?.radar || '').startsWith('cli:');
-          if (
-            process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
-            && cfg.chronicle?.radarSemantic !== false
-            && !explicitCliRadar
-            && radarRoute.chain.includes('byok-gemini')
-          ) {
+          const radarEngine = radarRoute.routing.enabled && radarRoute.routing.byTask.radar;
+          const localOnly = radarEngine === 'local-index';
+          const explicitCliRadar = Boolean(radarEngine && !localOnly && radarEngine !== 'byok-gemini');
+          const semanticEnabled = process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1' && cfg.chronicle?.radarSemantic !== false;
+          const radarSignature = radarInputHash({ rows: candidates?.allRows, projectKey, queryHash, prevAssistantText: prevAsst, cfg });
+          const sameInput = sessionUid && prev?.radarSignature === radarSignature && !isCompactTrigger && !payload.compacted && !payload.isPostCompaction;
+          if (sameInput && event === 'PreInvocation' && (promptIdHash
+            ? promptIdHash === prev.promptIdHash : hookHost === 'agy' && invNum > 1)) {
+            emitHookEmpty(hookHost, 'same_invocation');
+            return;
+          }
+          if (semanticEnabled && sameInput && prev.semanticUsed && prev.selectionMethod !== 'local_vectors' && !planOutline) {
+            radarInfo = {
+              ok: true, semanticUsed: true, semanticMs: 0, selectionMethod: 'semantic_cache',
+              evaluatedCount: prev.evaluatedCount, activated: prev.activated, excluded: prev.excluded,
+              revivedIds: prev.revivedIds, revivedCount: prev.revived, indirectP2: prev.indirectP2, indirectP3: prev.indirectP3,
+            };
+          }
+          const semanticStart = performance.now();
+          // Keep one deadline across local inference, remote fallback and checkpoint comparison.
+          let triedLocal = false;
+          if (!radarInfo && semanticEnabled && (localOnly || !radarEngine) && semanticBudgetMs > 50) {
+            const vectors = await indexedQuery({cfg, host:hookHost, rows:candidates?.allRows,
+              excluded:localCandidate.excluded, text:queryText, budgetMs:Math.min(1800,semanticBudgetMs-50),
+              onLocalAttempt:() => { triedLocal = true; }});
+            hookTiming.semanticMs = elapsed(semanticStart);
+            if (vectors) {
+              radarInfo = {
+                ...rankLocalFallback(db, {candidates, localReport:localCandidate,
+                  sessionUid:effectiveSessionUid, queryText, prevAssistantText:prevAsst,
+                  prev:sessionUid && prev ? prev : {}, vectors, outline:planOutline}),
+                semanticMs:hookTiming.semanticMs,
+              };
+              setEphemeralRadarState(db, effectiveSessionUid, radarInfo);
+            }
+          }
+          const remainingMs = semanticBudgetMs - hookTiming.semanticMs;
+          if (!semanticEnabled) fallbackReason = 'semantic_disabled';
+          else if (remainingMs <= 0) fallbackReason = 'timeout';
+          else if (!radarRoute.routing?.byTask?.radar && planOutline) fallbackReason = 'local_plan';
+          else if ((localOnly || triedLocal) && !radarInfo) fallbackReason = 'local_unavailable';
+          else if (!explicitCliRadar && !radarRoute.chain.includes('byok-gemini')) fallbackReason = 'no_semantic_provider';
+          if (!radarInfo && !fallbackReason && !explicitCliRadar) {
             try {
               const refined = await refinePreTurnRadarWithDecisions(db, cfg, {
                 projectKey,
+                hostSource: hookHost,
                 sessionUid: effectiveSessionUid,
                 queryText,
                 prevAssistantText: prevAsst,
                 localReport: localCandidate,
-                timeoutMs: Number(cfg.chronicle?.radarSemanticTimeoutMs || 2200),
+                timeoutMs: remainingMs,
                 persist: true,
               });
-              if (refined && refined.ok && refined.semanticUsed) radarInfo = refined;
-            } catch {}
-          } else if (
-            process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
-            && cfg.chronicle?.radarSemantic !== false
-            && explicitCliRadar
-          ) {
+              if (refined?.ok && refined.semanticUsed) radarInfo = refined;
+              else fallbackReason = String(refined?.fallbackReason || '').toLowerCase() === 'timeout' ? 'timeout' : 'semantic_unavailable';
+            } catch { fallbackReason = 'semantic_error'; } finally { hookTiming.semanticMs = elapsed(semanticStart); }
+          } else if (!radarInfo && !fallbackReason && explicitCliRadar) {
             try {
               const cliRadar = await runPreTurnRadar(db, cfg, {
+                timeoutMs: semanticBudgetMs,
+                localReport: localCandidate,
                 projectKey,
+                hostSource: hookHost,
                 sessionUid: effectiveSessionUid,
                 queryText,
                 prevAssistantText: prevAsst,
@@ -1239,41 +1429,34 @@ Usage:
                 radarInfo = {
                   ok: true,
                   ...cliRadar.report,
-                  revivedIds: [],
-                  revivedCount: 0,
+                  evaluatedCount: cliRadar.evaluatedCount,
                   semanticUsed: true,
-                  semanticMs: 0,
+                  semanticMs: elapsed(semanticStart),
                   engine: cliRadar.provider || radarRoute.routing.byTask.radar,
                 };
-              }
-            } catch {}
+              } else fallbackReason = cliRadar?.reason === 'radar_timeout' ? 'timeout' : 'semantic_unavailable';
+            } catch { fallbackReason = 'semantic_error'; } finally { hookTiming.semanticMs = elapsed(semanticStart); }
           }
           if (!radarInfo) {
-            // Strict Quality Gate: without semantic AI judge, drop all fuzzy keyword hits; keep ONLY exact ID/file/title refs!
             qualityGateBypassedLocal = true;
-            const exactAct = Array.isArray(localCandidate?.exactActivated) ? localCandidate.exactActivated : [];
-            const exactRev = Array.isArray(localCandidate?.exactRevivedIds) ? localCandidate.exactRevivedIds : [];
-            const gatedReport = {
-              ok: true,
-              activated: exactAct,
-              revivedIds: exactRev,
-              revivedCount: exactRev.length,
-              shiftedAway: [],
-              indirectP2: exactAct.length ? (localCandidate?.indirectP2 || []) : [],
-              indirectP3: exactAct.length ? (localCandidate?.indirectP3 || []) : [],
-              excluded: localCandidate?.excluded || [],
-              semanticUsed: false,
-              semanticMs: 0,
-              rationale: exactAct.length
-                ? `Quality Gate (exact ref only): ${exactAct.length} exact hit(s)`
-                : 'Quality Gate: fuzzy keyword auto-lift disabled without semantic AI judge',
+            radarInfo = {
+              ...rankLocalFallback(db, {
+                candidates, localReport: localCandidate, sessionUid: effectiveSessionUid,
+                queryText, prevAssistantText: prevAsst, prev: sessionUid && prev ? prev : {}, outline: planOutline,
+              }),
+              fallbackReason, semanticMs: hookTiming.semanticMs,
             };
-            setEphemeralRadarState(db, effectiveSessionUid, gatedReport);
-            radarInfo = gatedReport;
+            setEphemeralRadarState(db, effectiveSessionUid, radarInfo);
           }
+          // Apply the same delivery policy to local, external and cached
+          // rankings. Session-wide restores have their own full baseline.
+          radarInfo.exactActivated = localCandidate.exactActivated || [];
+          radarInfo.targeted = radarInfo.exactActivated.length > 0 || hasRetrievalSubject(queryText);
+          radarInfo.radarSignature = radarSignature;
+          hookTiming.radarMs = elapsed(radarStart);
         }
 
-        const liveMeta = readTranscriptLiveMeta(sessionUid, payload.transcriptPath || '');
+        const liveMeta = earlyLiveMeta || readTranscriptLiveMeta(sessionUid, payload.transcriptPath || '');
         const curCheckpointSig = liveMeta.checkpointSig;
         const prevCheckpointSig = String(prev?.lastCheckpointSig || '');
         const checkpointAdvanced = Boolean(
@@ -1294,6 +1477,8 @@ Usage:
         if (
           rawIsPostCompact
           && liveMeta.checkpointText
+          && cfg.chronicle?.radarSemantic !== false && cfg.chronicle?.radarEnabled !== false
+          && semanticBudgetMs > hookTiming.semanticMs
           && process.env.CROSSMEM_SKIP_SEMANTIC_RADAR !== '1'
           && cpRadarRoute.chain.includes('byok-gemini')
         ) {
@@ -1302,7 +1487,8 @@ Usage:
               projectKey,
               sessionUid: effectiveSessionUid,
               checkpointText: liveMeta.checkpointText,
-              timeoutMs: 1800,
+              hostSource: hookHost,
+              timeoutMs: Math.min(1800, semanticBudgetMs - hookTiming.semanticMs),
             });
             if (cpRes?.ok && cpRes.usedDecision) checkpointDiff = cpRes;
           } catch {}
@@ -1312,19 +1498,33 @@ Usage:
           workspace: projectKey,
           sessionUid: effectiveSessionUid,
           hostSource: hookHost,
+          transportHost: hookHost,
           preset: 'compact',
           stablePrefix: true,
+          radarOverride: radarInfo && (rawIsPostCompact || firstPromptOnly)
+            ? { ...radarInfo, targeted: false } : radarInfo || {},
+          restoreSession: rawIsPostCompact,
+          [HOOK_PLAN]: planOutline,
+          priorityIds: radarInfo?.activated || [],
           checkpointDiff,
         });
         const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
         const curPolicySig = String(sc.policySig || '');
         const prevPolicySig = String(prev?.policySig || '');
         const policyChanged = Boolean(sessionUid && prevPolicySig && curPolicySig && curPolicySig !== prevPolicySig);
-        const isCompactionReset = Boolean(rawIsPostCompact || periodicRefreshDue || policyChanged);
+        const resetOldTransport = hookHost === 'codex' && prev && prev.transportVersion !== 3;
+        const isCompactionReset = Boolean(rawIsPostCompact || periodicRefreshDue || policyChanged || resetOldTransport);
         const prevHasToc = Boolean(sessionUid && prev && prev.tocMap && typeof prev.tocMap === 'object' && !Array.isArray(prev.tocMap) && Object.keys(prev.tocMap).length > 0);
-        if (!sc.ok || (totalOpen === 0 && !prevHasToc && !policyChanged)) { emitHookEmpty(hookHost); return; }
+        if (!sc.ok || (totalOpen === 0 && !prevHasToc && !policyChanged)) {
+          emitHookEmpty(hookHost, sc.ok ? 'no_cards' : 'showcase_error');
+          return;
+        }
         const hasBaseline = Boolean(!isCompactionReset && prevHasToc);
-        if (totalOpen === 0 && !hasBaseline) {
+        if (!hasBaseline && !sc.rendered && !policyChanged) {
+          emitHookEmpty(hookHost, 'no_matches');
+          return;
+        }
+        if ((totalOpen === 0 || !sc.rendered) && !hasBaseline) {
           if (policyChanged) {
             recordHookTelemetry(event, { ...sc, rendered: '', approxTokens: 0 }, {
               digest: '',
@@ -1352,6 +1552,7 @@ Usage:
 
         let outRendered = sc.rendered;
         let outTokens = sc.approxTokens;
+        let coverage = sc.coverage;
         let nextVers = sc.injectedVersions || {};
         let nextMeta = {};
         for (const [tid, hash] of Object.entries(nextVers)) {
@@ -1366,7 +1567,8 @@ Usage:
             currentContextTokens: liveMeta.liveContextTokens,
             currentTurn: nextTurnCounter,
             writeInProgress,
-            radarFocusIds: radarInfo?.semanticUsed ? (radarInfo.activated || []) : [],
+            radarFocusIds: radarInfo?.activated || [],
+            previousRelatedIds: prev?.related || [],
           });
           if (delta.unchanged) {
             recordHookTelemetry(event, { ...sc, approxTokens: 0 }, {
@@ -1381,19 +1583,23 @@ Usage:
               skippedUnchanged: true,
               qualityGateBypassedLocal,
               turnCounter: nextTurnCounter,
+              userMark: liveMeta.liveUserMark || '',
             });
-            emitHookEmpty(hookHost);
+            emitHookEmpty(hookHost, 'skip-unchanged');
             return;
           }
           outRendered = delta.rendered;
           outTokens = delta.approxTokens;
+          coverage = delta.coverage;
           nextVers = delta.injectedVersions;
           nextMeta = delta.injectedMeta || nextMeta;
           nextToc = delta.tocMap;
           isDelta = true;
         }
 
-        const outObj = { ...sc, rendered: outRendered, approxTokens: outTokens };
+        const outObj = { ...sc, coverage, rendered: outRendered, approxTokens: outTokens };
+        await emitHookContext(event === 'UserPromptSubmit' ? 'UserPromptSubmit' : 'PreInvocation', outRendered);
+        hookTiming.durationMs = elapsed(hookStart.clock);
         recordHookTelemetry(event, outObj, {
           digest,
           materialSig,
@@ -1410,24 +1616,31 @@ Usage:
           qualityGateBypassedLocal,
           checkpointDiffUsed: Boolean(checkpointDiff?.usedDecision),
           turnCounter: nextTurnCounter,
+          userMark: liveMeta.liveUserMark || '',
         });
 
-        emitHookContext(event === 'UserPromptSubmit' ? 'UserPromptSubmit' : 'PreInvocation', outRendered);
         return;
       }
 
       if (event === 'Stop' || event === 'PostInvocation') {
-        // Near-realtime non-blocking crystallization on IDE Stop hook:
-        // Fire ONLY when the agent truly finished its reply (fullyIdle !== false & NO_TOOL_CALL),
-        // immediately spawning a detached background worker (0 ms UI latency!) with a per-session write lock.
-        if (event === 'Stop' && cfg.chronicle?.realtimeStopHook !== false) {
+        // Stop signals are durable. The shared processor verifies the actual
+        // transcript boundary and handles retries outside the host's time limit.
+        if (event === 'PostInvocation' || cfg.chronicle?.realtimeStopHook !== false) {
           const termReason = String(payload.terminationReason || '').trim();
           const isFinalReply = payload.fullyIdle !== false && (!termReason || termReason === 'NO_TOOL_CALL');
-          let isSub = false;
-          if (sessionUid) {
+          const isSub = isKnownSubagent;
+          if (isFinalReply && !isSub && sessionUid) {
             try {
-              const subRow = db.prepare('SELECT is_subagent FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-              if (subRow && Number(subRow.is_subagent) === 1) isSub = true;
+              const sp = path.join(getPaths().locksDir, 'hook-radar-state.json');
+              if (fs.existsSync(sp)) {
+                const hs = JSON.parse(fs.readFileSync(sp, 'utf8')) || {};
+                if (hs[sessionUid] && typeof hs[sessionUid] === 'object') {
+                  hs[sessionUid].afterStop = true;
+                  const tmpSp = `${sp}.tmp-${process.pid}`;
+                  fs.writeFileSync(tmpSp, JSON.stringify(hs), 'utf8');
+                  try { fs.renameSync(tmpSp, sp); } catch { fs.writeFileSync(sp, JSON.stringify(hs), 'utf8'); }
+                }
+              }
             } catch {}
           }
           const hasStopCrystEngine = resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0;
@@ -1439,9 +1652,10 @@ Usage:
             && cfg.chronicle?.recordEnabled !== false
           ) {
             try {
+              enqueueStop(db, sessionUid, hookHost, hookTiming.turnId, hookStart.ts);
               const child = spawn(
                 process.execPath,
-                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--project', projectKey, '--source', hookHost],
+                ['--no-warnings', __filename, 'crystallize-turn', '--session', sessionUid, '--drain', '--source', hookHost],
                 {
                   detached: true,
                   stdio: 'ignore',
@@ -1459,18 +1673,6 @@ Usage:
           }
           emitHookEmpty(hookHost);
           return;
-        }
-        indexAllSources(db, cfg, { skipGit: true });
-        if (resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0 && cfg.chronicle?.recordEnabled !== false && projectKey && (payload.userText || payload.assistantText)) {
-          await runAsyncCrystallizer(db, cfg, {
-            projectKey,
-            sessionUid,
-            source: hookHost,
-            prevAssistantText: String(payload.prevAssistantText || ''),
-            userText: String(payload.userText || ''),
-            assistantText: String(payload.assistantText || ''),
-            turnIndex: Number(payload.turnIndex || 0),
-          });
         }
         emitHookEmpty(hookHost);
       }
@@ -1619,6 +1821,7 @@ Usage:
     console.error(`Unknown command: ${cmd}. Run "crossmem --help".`);
     process.exitCode = 1;
   } finally {
+    if (cmd === 'hook') stopHotCliBroker();
     db.close();
   }
 }

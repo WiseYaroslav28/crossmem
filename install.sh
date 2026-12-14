@@ -81,7 +81,7 @@ else
 fi
 
 # 4. Auto-configure detected IDEs (with automatic backups) + install SKILL.md
-echo "[3/4] Detecting IDEs (AntiGravity, Codex, Claude) & registering MCP + SKILL.md..."
+echo "[3/4] Detecting IDEs (AntiGravity, Codex, Claude, OpenCode) & registering MCP + SKILL.md..."
 node "$APP_DIR/bin/crossmem.js" setup
 
 # 5. Initial offline incremental index (0 API calls)
@@ -102,7 +102,7 @@ fi
 
 echo ""
 echo "=== CrossMem is installed and ready! ==="
-echo "  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools."
+echo "  1) Restart your IDE (AntiGravity / Codex / Claude / OpenCode) to activate the MCP tools."
 echo "  2) Fast cross-IDE search (< 50 ms) & shared Bookmarks work immediately with 0 API keys."
 if [ "$(uname -s)" = "Darwin" ] && { [ -d "/Applications/Codex.app" ] || [ -d "$HOME/Applications/Codex.app" ]; }; then
   node "$APP_DIR/bin/crossmem.js" shortcut codex >/dev/null 2>&1 || true
@@ -124,7 +124,7 @@ elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
   echo "    Enable full native AntiGravity UI (AntiGravity Features) for:"
   echo "      • Native topbar buttons (Search, Chronicle Memory, Bookmarks, Context % & Settings)"
   echo "      • 12-language UI translation (10,000+ strings), 5h/1w quota gauges & Multi-IDE Wrapped"
-  echo "      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & Claude"
+  echo "      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & OpenCode"
   echo "    (Modifies AntiGravity UI bundle; answer 'n' to keep zero-patch side panel only.)"
   SHOULD_INSTALL_AGY=0
   if [ "${CROSSMEM_INSTALL_AGY_UI:-}" = "1" ]; then

@@ -1,11 +1,12 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { getPaths } from './config.js';
+import { isMainThread } from 'node:worker_threads';
+import { findClientExecutable, getPaths, isCodexDesktopLauncher, systemMemoryPressure } from './config.js';
 
 /**
  * Hot Persistent CLI Worker Pool & Loopback Broker for Subscription CLIs:
@@ -15,8 +16,8 @@ import { getPaths } from './config.js';
  * - `claude` : Stdin-piped Claude Code CLI non-interactive worker (when installed)
  *
  * Security & Efficiency guarantees:
- * - Lazy start: ZERO background processes / RAM / CPU until a CLI runner is actually enabled & invoked.
- * - Idle auto-sleep: shuts down warm daemons after 15 minutes of inactivity (zero laptop battery drain).
+ * - Only enabled workers start on demand or on explicit prewarm by the broker owner.
+ * - One process per runner. AGY multiplexes by sessionId, Codex by threadId and turnId.
  * - Isolated sandboxes: `agy` uses `--app-data-dir crossmem-cli-worker`; `codex` uses empty read-only `crossmem-cli-sandbox` cwd —
  *   internal JSON prompts NEVER pollute user chats or CrossMem memory index!
  * - Loopback broker (`127.0.0.1` + random 32-byte Bearer token in `~/.crossmem/locks/cli-broker.json`):
@@ -36,9 +37,12 @@ export const CURATED_CLI_MODELS = Object.freeze({
   agy: [
     { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low · fast)' },
     { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+    { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
     { id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)' },
     { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
     { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
+    { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
+    { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
     { id: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)' },
   ],
   codex: [
@@ -59,11 +63,58 @@ export const CURATED_CLI_MODELS = Object.freeze({
 });
 
 const IDLE_SLEEP_MS = 15 * 60_000;
+const INIT_MS = 15_000;
+const SESSION_MS = 20_000;
+const MODEL_MS = 8000;
+const TRANSPORT_GRACE_MS = 2000;
+// Admission reserves memory per in-flight context, never one OS process per chat.
+// Keep the existing low-memory guard for a cold start and throttle bursts before it kicks in.
+const SESSION_HEADROOM = 512 * 1024 * 1024;
+const CLOSE_MS = 2000;
+// A conservative bound for one serialized request, including a possible
+// cold start. A prompt's generation timeout starts only when it is sent.
+function rpcBudgetMs(runner, timeoutMs) {
+  if (runner !== 'agy' && runner !== 'codex') return timeoutMs;
+  return INIT_MS + Math.min(timeoutMs, SESSION_MS) + (runner === 'agy' ? MODEL_MS + CLOSE_MS : 2 * CLOSE_MS) + timeoutMs;
+}
+
+// ACP separates cached reads from fresh input. Codex includes them in its
+// input count. Both include reasoning in output. Never forward raw metadata.
+function tokenUsage(raw, codex = false) {
+  if (!raw || typeof raw !== 'object') return;
+  const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  if (!['inputTokens', 'outputTokens', 'totalTokens'].some(k => Number.isSafeInteger(raw[k]))) return;
+  const cachedReadTokens = count(codex ? raw.cachedInputTokens : raw.cachedReadTokens);
+  const inputTokens = Math.max(0, count(raw.inputTokens) - (codex ? cachedReadTokens : 0));
+  const outputTokens = count(raw.outputTokens);
+  const thoughtTokens = count(codex ? raw.reasoningOutputTokens : raw.thoughtTokens);
+  const totalTokens = count(raw.totalTokens) || inputTokens + cachedReadTokens + outputTokens;
+  return { inputTokens, cachedReadTokens, outputTokens, thoughtTokens, totalTokens };
+}
+
+// Local progress observers receive only the number of older jobs. A closed
+// UI or rejected async observer must never disrupt or delay the RPC queue.
+function notifyQueue({ notify, ahead }) {
+  try { Promise.resolve(notify(ahead)).catch(() => {}); } catch {}
+}
 const LIVE_MODELS_TTL_MS = 10 * 60_000;
 let cachedCliDetection = null;
 let cachedCliDetectionAt = 0;
 const liveModelsCache = new Map(); // runner -> { models, defaultModel, live, source, at }
-let agyBgFetchRunning = false;
+let agyModelRequest = null;
+let agyRetryAfter = 0;
+
+// A runner can load the user's MCP configuration even with mcpServers: [].
+// Descendants must never register another broker, start a daemon or sync the DB.
+function runnerEnvironment() {
+  return {
+    ...process.env, CROSSMEM_INTERNAL_CALL: '1', CROSSMEM_CLI_CHILD: '1',
+    // agy's independent updater can create a visible terminal even if the
+    // immediate child is hidden. Leave interactive launches unaffected.
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+    VITC_INTERNAL_CLI_CALL: '1', CROSSMEM_NO_DAEMON: '1', CROSSMEM_NO_AUTO_SYNC: '1',
+  };
+}
 
 function resolveExecutable(cmd) {
   const isWin = process.platform === 'win32';
@@ -91,7 +142,14 @@ function resolveExecutable(cmd) {
     }
     if (cmd === 'codex') {
       for (const ad of appDataDirs) {
-        const jsPath = path.join(ad, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+        const pkg = path.join(ad, 'npm', 'node_modules', '@openai', 'codex');
+        // Direct ownership lets stop() terminate the app server itself, even
+        // when the npm shim would otherwise leave an orphaned subprocess.
+        const target = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+        const binary = path.join(pkg,'node_modules','@openai','codex-win32-' + process.arch,
+          'vendor',target + '-pc-windows-msvc','bin','codex.exe');
+        if (fs.existsSync(binary)) return { bin: binary, prefixArgs: [], found: true, resolvedPath: binary };
+        const jsPath = path.join(pkg, 'bin', 'codex.js');
         if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, resolvedPath: jsPath };
         const cmdPath = path.join(ad, 'npm', 'codex.cmd');
         if (fs.existsSync(cmdPath)) return { bin: cmdPath, prefixArgs: [], found: true, resolvedPath: cmdPath };
@@ -99,7 +157,7 @@ function resolveExecutable(cmd) {
       for (const la of localAppDirs) {
         for (const p of [
           path.join(la, 'Programs', 'Codex', 'resources', 'app.asar.unpacked', 'codex.exe'),
-          path.join(la, 'Programs', 'Codex', 'codex.exe'),
+          path.join(la, 'Programs', 'Codex', 'resources', 'codex.exe'),
         ]) {
           if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true, resolvedPath: p };
         }
@@ -116,15 +174,10 @@ function resolveExecutable(cmd) {
       }
     }
     if (cmd === 'claude') {
-      const cands = [path.join(realHome, '.local', 'bin', 'claude.exe')];
-      for (const la of localAppDirs) cands.push(path.join(la, 'Programs', 'claude', 'claude.exe'));
-      for (const p of cands) {
-        if (fs.existsSync(p)) return { bin: p, prefixArgs: [], found: true };
-      }
-      for (const ad of appDataDirs) {
-        const jsPath = path.join(ad, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
-        if (fs.existsSync(jsPath)) return { bin: process.execPath, prefixArgs: [jsPath], found: true, resolvedPath: jsPath };
-      }
+      const file = findClientExecutable('claude-code');
+      if (!file) return { bin: cmd, prefixArgs: [], found: false };
+      if (file.endsWith('.js')) return { bin: process.execPath, prefixArgs: [file], found: true, resolvedPath: file };
+      return { bin: file, prefixArgs: [], found: true };
     }
   }
 
@@ -135,6 +188,7 @@ function resolveExecutable(cmd) {
   for (const dir of pathEnv.split(sep).filter(Boolean)) {
     for (const ext of exts) {
       const full = path.join(dir, `${cmd}${ext}`);
+      if (cmd === 'codex' && isCodexDesktopLauncher(full)) continue;
       try {
         if (fs.existsSync(full) && fs.statSync(full).isFile()) {
           return { bin: full, prefixArgs: [], found: true };
@@ -172,55 +226,36 @@ function parseAgyModelsOutput(out) {
   return parsed;
 }
 
-function fetchAgyLiveModels(resolvedBin, force = false) {
-  const now = Date.now();
+// A slow or offline CLI must never stall the desktop bridge. All windows
+// share the in-flight probe. Only explicit refresh waits for its result.
+function requestAgyModels(resolvedBin, force = false) {
+  if (!resolvedBin?.found || process.env.CROSSMEM_CLI_CHILD === '1' || systemMemoryPressure().lowSystemMemory) return;
+  if (agyModelRequest) return agyModelRequest;
   const cached = liveModelsCache.get('agy');
-  if (!force && cached && (now - cached.at) < LIVE_MODELS_TTL_MS) return cached;
-  if (!resolvedBin?.found) {
-    return { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated', at: now };
-  }
-  try {
-    const out = execFileSync(resolvedBin.bin, [...resolvedBin.prefixArgs, 'models'], {
-      windowsHide: true,
-      timeout: 5000,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...process.env, CROSSMEM_INTERNAL_CALL: '1', CROSSMEM_CLI_CHILD: '1', VITC_INTERNAL_CLI_CALL: '1' },
-    });
-    const parsed = parseAgyModelsOutput(out);
-    if (parsed.length >= 2) {
-      const def = parsed[0]?.id || DEFAULT_CLI_MODELS.agy;
-      const entry = { models: parsed, defaultModel: def, live: true, source: 'agy models', at: now };
-      liveModelsCache.set('agy', entry);
-      return entry;
-    }
-  } catch {}
-  return cached || { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated', at: now };
-}
-
-function warmAgyModelsInBackground(resolvedBin) {
-  if (agyBgFetchRunning || !resolvedBin?.found) return;
-  const cached = liveModelsCache.get('agy');
-  if (cached && (Date.now() - cached.at) < LIVE_MODELS_TTL_MS) return;
-  agyBgFetchRunning = true;
-  try {
+  if (!force && (Date.now() < agyRetryAfter || (cached && Date.now() - cached.at < LIVE_MODELS_TTL_MS))) return;
+  agyModelRequest = new Promise((resolve) => {
     execFile(resolvedBin.bin, [...resolvedBin.prefixArgs, 'models'], {
       windowsHide: true,
       timeout: 6000,
       encoding: 'utf8',
-      env: { ...process.env, CROSSMEM_INTERNAL_CALL: '1', CROSSMEM_CLI_CHILD: '1', VITC_INTERNAL_CLI_CALL: '1' },
-    }, (err, stdout) => {
-      agyBgFetchRunning = false;
-      if (err) return;
-      const parsed = parseAgyModelsOutput(stdout);
-      if (parsed.length >= 2) {
-        liveModelsCache.set('agy', { models: parsed, defaultModel: parsed[0].id, live: true, source: 'agy models', at: Date.now() });
-        cachedCliDetection = null;
-      }
-    });
-  } catch {
-    agyBgFetchRunning = false;
-  }
+      env: runnerEnvironment(),
+    }, (err, stdout) => resolve(err ? '' : stdout));
+  }).catch(() => '').then(output => {
+    const parsed = parseAgyModelsOutput(output);
+    if (parsed.length < 2) {
+      agyRetryAfter = Date.now() + 60_000;
+      return;
+    }
+    liveModelsCache.set('agy', { models: parsed, defaultModel: parsed[0].id, live: true, source: 'agy models', at: Date.now() });
+    agyRetryAfter = 0;
+    cachedCliDetection = null;
+  }).finally(() => { agyModelRequest = null; });
+  return agyModelRequest;
+}
+
+export async function refreshInstalledClis({ force = false } = {}) {
+  await requestAgyModels(resolveExecutable('agy'), force);
+  return detectInstalledClis({ fetchModels: false, force });
 }
 
 function findCodexHomeDirs() {
@@ -368,11 +403,8 @@ export function detectInstalledClis(opts = {}) {
   const now = Date.now();
   const wantModels = opts.fetchModels !== false;
   if (!opts.force && cachedCliDetection && (now - cachedCliDetectionAt) < 60_000) {
-    // If caller wants live agy models and cache only had fallback, refresh agy models once!
-    const agyCached = cachedCliDetection.agy;
-    if (!wantModels || !agyCached?.installed || agyCached.liveModels) {
-      return cachedCliDetection;
-    }
+    if (wantModels && cachedCliDetection.agy?.installed) void requestAgyModels(resolveExecutable('agy'));
+    return cachedCliDetection;
   }
   const out = {};
   for (const runner of SUPPORTED_CLI_RUNNERS) {
@@ -380,13 +412,8 @@ export function detectInstalledClis(opts = {}) {
     const supportsWarmDaemon = runner === 'agy' || runner === 'codex';
     let info;
     if (runner === 'agy') {
-      if (res.found && wantModels) {
-        info = fetchAgyLiveModels(res, Boolean(opts.force));
-      } else {
-        const prev = liveModelsCache.get('agy');
-        if (res.found && !prev) warmAgyModelsInBackground(res);
-        info = prev || { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated' };
-      }
+      if (wantModels) void requestAgyModels(res, Boolean(opts.force));
+      info = liveModelsCache.get('agy') || { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated' };
     } else if (runner === 'codex') {
       info = fetchCodexLiveModels(Boolean(opts.force));
     } else if (runner === 'claude') {
@@ -416,6 +443,34 @@ function getIsolatedSandboxDir() {
   return dir;
 }
 
+// These flags apply only to the internal app-server process. TOML overlays
+// merge nested tables, so assigning an empty mcp_servers table is insufficient.
+const disabledCodexFeatures = ['hooks','memories','apps','plugins','shell_tool','shell_snapshot','multi_agent'];
+export function codexWorkerOverrides(home = process.env.CODEX_HOME || path.join(os.homedir(),'.codex')) {
+  const settings = [
+    ...disabledCodexFeatures.map(name => 'features.' + name + '=false'),
+    'check_for_update_on_startup=false', 'history.persistence="none"',
+    'web_search="disabled"', 'project_doc_max_bytes=0',
+  ];
+  const configPath = path.join(home,'config.toml');
+  if (fs.existsSync(configPath)) {
+    const names = /^\s*\[mcp_servers\.["']?([\w-]+)["']?\s*\]/gm;
+    for (const [,name] of fs.readFileSync(configPath,'utf8').matchAll(names)) {
+      settings.push('mcp_servers.' + name + '.enabled=false');
+    }
+  }
+  return settings.flatMap(value => ['-c',value]);
+}
+
+export function verifyCodexWorkerConfig(config) {
+  if (!config || Object.values(config.mcp_servers || {}).some(server => server?.enabled !== false)) {
+    throw new Error('codex_mcp_not_isolated');
+  }
+  if (disabledCodexFeatures.some(name => config.features?.[name] !== false)) {
+    throw new Error('codex_tools_not_isolated');
+  }
+}
+
 function extractJsonObject(rawText) {
   const s = String(rawText || '').trim();
   if (!s) return null;
@@ -441,8 +496,12 @@ class WarmJsonRpcWorker {
     this.ready = false;
     this.reqId = 1;
     this.pending = new Map();
-    this.activeTurn = null;
-    this.queue = Promise.resolve();
+    this.turns = new Map();
+    this.sessions = new Map();
+    this.starting = null;
+    this.supportsClose = false;
+    this.retiring = false;
+    this.inFlight = new Set();
     this.lastUsedAt = 0;
     this.startedAt = 0;
     this.turnsServed = 0;
@@ -456,8 +515,12 @@ class WarmJsonRpcWorker {
 
   touchIdleTimer() {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if ((this.runner === 'codex' || this.supportsClose) && brokerServer?.listening) {
+      this.idleTimer = null;
+      return;
+    }
     this.idleTimer = setTimeout(() => {
-      if (Date.now() - this.lastUsedAt >= IDLE_SLEEP_MS - 1000) {
+      if (!this.inFlight.size && Date.now() - this.lastUsedAt >= IDLE_SLEEP_MS - 1000) {
         this.stop();
       }
     }, IDLE_SLEEP_MS);
@@ -467,53 +530,72 @@ class WarmJsonRpcWorker {
   stop() {
     if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
     this.ready = false;
+    this.retiring = false;
+    this.sessions.clear();
     for (const [, h] of this.pending) h.reject(new Error(`${this.runner} warm daemon stopped`));
     this.pending.clear();
-    if (this.activeTurn) {
-      this.activeTurn.reject(new Error(`${this.runner} warm daemon stopped`));
-      this.activeTurn = null;
-    }
+    for (const turn of this.turns.values()) turn.reject(new Error('codex warm daemon stopped'));
+    this.turns.clear();
     if (this.rl) { try { this.rl.close(); } catch {} this.rl = null; }
     if (this.proc) {
-      try { this.proc.kill(); } catch {}
+      const child = this.proc;
       this.proc = null;
+      try { child.stdin.end(); } catch {}
+      try { if (child.exitCode == null && child.signalCode == null) child.kill(); } catch {}
     }
   }
 
-  sendRpc(method, params, timeoutMs = 25_000) {
+  sendRpc(method, params, timeoutMs = 25_000, signal) {
     return new Promise((resolve, reject) => {
       if (!this.proc || !this.proc.stdin || this.proc.exitCode !== null) {
         reject(new Error(`${this.runner} daemon stdin closed`));
         return;
       }
+      if (signal?.aborted) return reject(new Error('cli_cancelled'));
       const id = this.reqId++;
+      const settle = (fn, value) => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        fn(value);
+      };
+      const abort = () => settle(reject, new Error('cli_cancelled'));
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`${this.runner} RPC timeout on ${method}`));
+        settle(reject, new Error(`${this.runner} RPC timeout on ${method}`));
       }, timeoutMs);
       this.pending.set(id, {
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
+        resolve: value => settle(resolve, value),
+        reject: error => settle(reject, error),
       });
+      signal?.addEventListener('abort', abort, { once: true });
       try {
         this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
       } catch (err) {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        reject(err);
+        settle(reject, err);
       }
     });
   }
 
-  async ensureStarted() {
-    if (this.isAlive()) return;
+  ensureStarted() {
+    if (this.isAlive()) return Promise.resolve();
+    if (!this.starting) {
+      this.starting = this.start().catch(error => {
+        this.stop();
+        throw error;
+      }).finally(() => { this.starting = null; });
+    }
+    return this.starting;
+  }
+
+  async start() {
     this.stop();
     const resolved = resolveExecutable(this.runner);
     if (!resolved.found) throw new Error(`CLI "${this.runner}" is not installed on this machine.`);
 
+    const appDataDir = 'crossmem-cli-worker';
     const args = this.runner === 'agy'
-      ? [...resolved.prefixArgs, 'acp', '--stdio', '--app-data-dir', 'crossmem-cli-worker', '--disable-telemetry', '--include-default-customizations=false']
-      : [...resolved.prefixArgs, 'app-server', '--stdio'];
+      ? [...resolved.prefixArgs, 'acp', '--stdio', '--app-data-dir', appDataDir, '--disable-telemetry', '--include-default-customizations=false']
+      : [...resolved.prefixArgs, 'app-server', '--stdio', ...codexWorkerOverrides()];
 
     this.stderrTail = '';
     this.reqId = 1;
@@ -521,142 +603,318 @@ class WarmJsonRpcWorker {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       shell: false,
-      env: {
-        ...process.env,
-        CROSSMEM_INTERNAL_CALL: '1',
-        CROSSMEM_CLI_CHILD: '1',
-        VITC_INTERNAL_CLI_CALL: '1',
-      },
+      cwd: getIsolatedSandboxDir(),
+      env: runnerEnvironment(),
     });
     this.proc.stderr.on('data', (c) => {
       this.stderrTail = (this.stderrTail + c.toString('utf8')).slice(-1200);
     });
-    this.proc.on('exit', () => {
+    const child = this.proc;
+    const fail = () => { if (this.proc === child) this.stop(); };
+    child.once('error', fail);
+    child.stdin.on('error', fail);
+    child.stdout.on('error', fail);
+    child.stderr.on('error', fail);
+    child.on('exit', () => {
+      if (this.proc !== child) return;
       this.ready = false;
       for (const [, h] of this.pending) h.reject(new Error(`${this.runner} exited unexpectedly`));
       this.pending.clear();
-      if (this.activeTurn) {
-        this.activeTurn.reject(new Error(`${this.runner} exited during turn`));
-        this.activeTurn = null;
-      }
+      for (const turn of this.turns.values()) turn.reject(new Error('codex exited during turn'));
+      this.turns.clear();
     });
 
     this.rl = readline.createInterface({ input: this.proc.stdout });
+    this.rl.on('error', fail);
     this.rl.on('line', (ln) => {
+      if (this.proc !== child) return;
       const s = ln.trim();
       if (!s.startsWith('{')) return;
       let msg;
       try { msg = JSON.parse(s); } catch { return; }
-      if (msg.id && this.pending.has(msg.id)) {
+      if (!msg.method && this.pending.has(msg.id)) {
         const h = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
         if (msg.error) h.reject(new Error(JSON.stringify(msg.error)));
         else h.resolve(msg.result);
         return;
       }
-      if (!msg.method || !this.activeTurn) return;
-      if (this.runner === 'agy' && msg.method === 'session/update') {
+      if (!msg.method) return;
+      if (this.runner === 'agy') {
+        // Request IDs belong to a direction. A server request with an id
+        // matching ours is not the response to session/prompt.
+        if (msg.id != null) {
+          const reply = msg.method === 'session/request_permission'
+            ? { result: { outcome: { outcome: 'cancelled' } } }
+            : { error: { code: -32601, message: 'Unsupported client method' } };
+          try { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...reply }) + '\n'); } catch { fail(); }
+          return;
+        }
+        if (msg.method !== 'session/update') return;
+        const session = this.sessions.get(msg.params?.sessionId);
+        if (!session) return;
         const u = msg.params?.update || msg.params;
-        if (u?.sessionUpdate === 'agent_message_chunk' && u?.content?.text) {
-          this.activeTurn.chunks.push(u.content.text);
+        if (u?.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') {
+          session.chunks.push(u.content.text);
+        } else if (u?.sessionUpdate === 'usage_update') {
+          session.usage = tokenUsage(u._meta?.antigravity?.turnUsage) ?? session.usage;
         }
-      } else if (this.runner === 'codex') {
-        if (msg.method === 'item/agentMessage/delta' && msg.params?.delta) {
-          this.activeTurn.chunks.push(msg.params.delta);
-        } else if (msg.method === 'turn/completed') {
-          const t = this.activeTurn;
-          this.activeTurn = null;
-          t.resolve(msg.params);
-        }
+      } else if (msg.id != null) {
+        // Never approve server requests, including when the server happens
+        // to use an ID matching a pending request from this client.
+        try {
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id,
+            error: { code: -32601, message: 'Unsupported client method' } }) + '\n');
+        } catch { fail(); }
+      } else {
+        this.turns.get(msg.params?.threadId)?.notify(msg.method, msg.params);
       }
     });
 
-    await this.sendRpc('initialize', {
+    const initExpires = Date.now() + INIT_MS;
+    const init = await this.sendRpc('initialize', {
       protocolVersion: 1,
       clientInfo: { name: 'crossmem', version: '1.4.0' },
       capabilities: {},
-    }, 15_000);
+    }, INIT_MS);
+    if (this.proc !== child || child.exitCode != null) throw new Error('CLI closed during initialization');
+    this.supportsClose = !!init?.agentCapabilities?.sessionCapabilities?.close;
     this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n');
+    if (this.runner === 'codex') {
+      const effective = await this.sendRpc('config/read', {
+        cwd: getIsolatedSandboxDir(), includeLayers: false,
+      }, Math.max(1, initExpires - Date.now()));
+      verifyCodexWorkerConfig(effective?.config);
+      if (this.proc !== child || child.exitCode != null) throw new Error('Codex closed during verification');
+    }
     this.ready = true;
     this.startedAt = Date.now();
     this.lastUsedAt = Date.now();
     this.touchIdleTimer();
   }
 
-  runPrompt(promptText, model = '', timeoutMs = 45_000) {
-    const task = async () => {
-      const t0 = Date.now();
-      await this.ensureStarted();
-      const sandboxDir = getIsolatedSandboxDir();
-      const chunks = [];
-      this.activeTurn = { chunks, resolve: () => {}, reject: () => {} };
-
-      try {
-        if (this.runner === 'agy') {
-          const effModel = model || DEFAULT_CLI_MODELS.agy;
-          const sess = await this.sendRpc('session/new', { cwd: sandboxDir, mcpServers: [] }, Math.min(timeoutMs, 20_000));
-          const sid = sess?.sessionId;
-          if (!sid) throw new Error('agy session/new returned no sessionId');
-          if (effModel) {
-            try { await this.sendRpc('session/set_model', { sessionId: sid, modelId: effModel }, 8000); } catch {}
-          }
-          await this.sendRpc('session/prompt', {
-            sessionId: sid,
-            model: effModel || undefined,
-            effort: 'low',
-            prompt: [{ type: 'text', text: promptText }],
-          }, timeoutMs);
-          this.lastUsedAt = Date.now();
-          this.turnsServed++;
-          this.touchIdleTimer();
-          return { text: chunks.join('').trim(), elapsedMs: Date.now() - t0, modelUsed: effModel || sess?.models?.currentModelId || 'agy', warm: this.turnsServed > 1 };
-        }
-
-        // Codex app-server (ephemeral: true so internal JSON calls never pollute Codex Desktop's Recent sidebar!)
-        const thParams = { cwd: sandboxDir, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true };
-        if (model) thParams.model = model;
-        const th = await this.sendRpc('thread/start', thParams, Math.min(timeoutMs, 20_000));
-        const tid = th?.thread?.id || th?.threadId || th?.id;
-        if (!tid) throw new Error('codex thread/start returned no threadId');
-
-        const donePromise = new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
-            if (this.activeTurn) this.activeTurn = null;
-            reject(new Error('codex turn/completed timeout'));
-          }, timeoutMs);
-          this.activeTurn = {
-            chunks,
-            resolve: (v) => { clearTimeout(timer); resolve(v); },
-            reject: (e) => { clearTimeout(timer); reject(e); },
-          };
-        });
-        const turnParams = { threadId: tid, cwd: sandboxDir, input: [{ type: 'text', text: promptText }] };
-        if (model) turnParams.model = model;
-        await this.sendRpc('turn/start', turnParams, Math.min(timeoutMs, 15_000));
-        await donePromise;
-        this.lastUsedAt = Date.now();
-        this.turnsServed++;
-        this.touchIdleTimer();
-        return { text: chunks.join('').trim(), elapsedMs: Date.now() - t0, modelUsed: model || 'codex-default', warm: this.turnsServed > 1 };
-      } catch (err) {
-        // On broken pipe / timeout, reset daemon cleanly so next call recovers
-        this.stop();
-        throw err;
-      } finally {
-        this.activeTurn = null;
-      }
+  async prepare({ deadlineMs, cancelled, signal }) {
+    const warm = this.isAlive();
+    const remaining = ms => {
+      if (cancelled() || signal?.aborted) throw new Error('cli_cancelled');
+      if (!deadlineMs) return ms;
+      const left = deadlineMs - Date.now();
+      if (left <= 0) throw new Error('cli_timeout');
+      return Math.min(ms, left);
     };
+    const initBudget = remaining(INIT_MS);
+    const ready = this.ensureStarted();
+    if (deadlineMs) {
+      let timer;
+      try {
+        await Promise.race([ready, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('cli_timeout')), initBudget);
+        })]);
+      } finally { clearTimeout(timer); }
+    } else await ready;
 
-    const next = this.queue.then(task, task);
-    this.queue = next.catch(() => {});
-    return next;
+    return { warm, remaining, child: this.proc };
+  }
+
+  // One process owns the wire. Every service task starts a clean dialogue
+  // with precisely the context assembled by CrossMem for this operation.
+  async runAgy(job) {
+    const { promptText, model, timeoutMs, timing, signal } = job;
+    const { warm, remaining, child } = await this.prepare(job);
+    const effectiveModel = model || DEFAULT_CLI_MODELS.agy;
+    let sid;
+    let finished = false;
+    try {
+      const sess = await this.sendRpc('session/new', {
+        cwd: getIsolatedSandboxDir(), mcpServers: [],
+      }, remaining(Math.min(timeoutMs, SESSION_MS)));
+      if (this.proc !== child || !this.ready) throw new Error('agy session lost');
+      if (typeof sess?.sessionId !== 'string' || !sess.sessionId || this.sessions.has(sess.sessionId)) {
+        this.retiring = true;
+        throw new Error('agy did not return a unique sessionId');
+      }
+      sid = sess.sessionId;
+      const session = { chunks: [] };
+      this.sessions.set(sid, session);
+      if (effectiveModel) {
+        await this.sendRpc('session/set_model', { sessionId: sid, modelId: effectiveModel }, remaining(MODEL_MS));
+      }
+      if (this.proc !== child || !this.ready) throw new Error('agy session lost');
+      const budget = remaining(timeoutMs);
+      timing.generating = Date.now();
+      const response = await this.sendRpc('session/prompt', {
+        sessionId: sid, model: effectiveModel || undefined,
+        effort: /-(none|low|medium|high|xhigh|max)$/i.exec(effectiveModel)?.[1].toLowerCase(),
+        prompt: [{ type: 'text', text: promptText }],
+      }, budget, signal);
+      finished = true;
+      timing.usage = tokenUsage(response?.usage) ?? session.usage;
+      if (response?.stopReason && response.stopReason !== 'end_turn') {
+        throw new Error('agy stopped: ' + response.stopReason);
+      }
+      this.turnsServed++;
+      return { text: session.chunks.join('').trim(), modelUsed: effectiveModel || sess?.models?.currentModelId || 'agy', warm };
+    } catch (error) {
+      // A lost new-session reply leaves an inaccessible session. Drain
+      // siblings before replacing the transport instead of killing them.
+      if (this.proc === child && /RPC timeout on session\/new/.test(error.message)) this.retiring = true;
+      throw error;
+    } finally {
+      if (sid && this.proc === child) {
+        this.sessions.delete(sid);
+        if (timing.generating && !finished && this.ready) {
+          try {
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: sid } }) + '\n');
+          } catch { this.retiring = true; }
+        }
+        if (this.ready && this.supportsClose) {
+          try {
+            await this.sendRpc('session/close', { sessionId: sid }, CLOSE_MS);
+          } catch {
+            if (this.proc === child) this.retiring = true;
+          }
+        } else if (this.ready && !finished) this.retiring = true;
+      }
+    }
+  }
+
+  async runPrompt(job) {
+    const { timing } = job;
+    timing.started = Date.now();
+    this.inFlight.add(timing);
+    try {
+      return await (this.runner === 'agy' ? this.runAgy(job) : this.runCodex(job));
+    } finally {
+      this.inFlight.delete(timing);
+      this.lastUsedAt = Date.now();
+      // A short radar deadline may expire while other dialogues are still
+      // awaiting initialize. Only the last waiter can tear down a stalled start.
+      if (!this.inFlight.size && this.starting && !this.ready) {
+        const startup = this.starting;
+        this.stop();
+        await startup.catch(() => {});
+      } else if (!this.inFlight.size && this.retiring) this.stop();
+      else if (this.isAlive()) this.touchIdleTimer();
+    }
+  }
+
+  async runCodex(job) {
+    const { promptText, model, reasoningEffort, timeoutMs, timing, signal } = job;
+    const { warm, remaining, child } = await this.prepare(job);
+    const cwd = getIsolatedSandboxDir();
+    const ensureLive = () => {
+      if (this.proc !== child || !this.ready) throw new Error('codex thread lost');
+    };
+    let threadId;
+    let turnId;
+    let completed = false;
+    try {
+      const thread = await this.sendRpc('thread/start', {
+        cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
+        baseInstructions: 'Process the supplied text only. Return one JSON object. Never use tools.',
+        developerInstructions: 'No files, shell commands, other conversations or external data.',
+        model: model || undefined,
+      }, remaining(Math.min(timeoutMs, SESSION_MS)));
+      ensureLive();
+      const id = thread?.thread?.id || thread?.threadId;
+      if (typeof id !== 'string' || !id || this.turns.has(id)) {
+        this.retiring = true;
+        throw new Error('codex did not return a unique threadId');
+      }
+      threadId = id;
+      if (!thread.thread?.ephemeral) throw new Error('codex_thread_not_ephemeral');
+      const budget = remaining(timeoutMs);
+      const done = Promise.withResolvers();
+      const chunks = [];
+      // Notifications can race the turn/start reply. Keep only response
+      // events for this thread, then bind to the server-confirmed turn.
+      const early = [];
+      const notify = (method, params) => {
+        if (completed) return;
+        const id = params.turnId ?? params.turn?.id;
+        if (!id || (turnId && id !== turnId)) return;
+        if (!turnId) {
+          if (method === 'item/agentMessage/delta' || method === 'item/completed' ||
+              method === 'thread/tokenUsage/updated' || method === 'turn/completed') {
+            early.push([method, params]);
+          }
+          return;
+        }
+        if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+          chunks.push(params.delta);
+        } else if (method === 'item/completed' && params.item?.type === 'agentMessage' &&
+                   typeof params.item.text === 'string') {
+          // app-server can stream a commentary item before the final JSON.
+          chunks.length = 0;
+          if (params.item.phase !== 'commentary') chunks.push(params.item.text);
+        } else if (method === 'thread/tokenUsage/updated') {
+          // Each ephemeral thread has exactly one turn, possibly several model responses.
+          timing.usage = tokenUsage(params.tokenUsage?.total ?? params.tokenUsage?.last, true) ?? timing.usage;
+        } else if (method === 'turn/completed') {
+          completed = true;
+          const turn = params.turn;
+          if (turn?.status !== 'completed' || turn.error) {
+            done.reject(new Error('codex turn ' + (turn?.status || 'failed')));
+          } else {
+            done.resolve();
+          }
+        }
+      };
+      this.turns.set(threadId, { notify, reject: done.reject });
+      const abort = () => done.reject(new Error('cli_cancelled'));
+      const timer = setTimeout(() => done.reject(new Error('codex turn/completed timeout')), budget);
+      signal?.addEventListener('abort', abort, { once: true });
+      timing.generating = Date.now();
+      try {
+        const start = this.sendRpc('turn/start', {
+          threadId, cwd, input: [{ type: 'text', text: promptText, text_elements: [] }],
+          model: model || undefined, effort: reasoningEffort || undefined,
+        }, Math.min(budget, 15_000), signal).then(response => {
+          ensureLive();
+          if (typeof response?.turn?.id !== 'string' || !response.turn.id) throw new Error('codex missing turnId');
+          turnId = response.turn.id;
+          for (const event of early) notify(...event);
+          early.length = 0;
+        });
+        await Promise.all([start, done.promise]);
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      }
+      this.turnsServed++;
+      return { text: chunks.join('').trim(), modelUsed: thread.model || model || 'codex-default', warm };
+    } catch (error) {
+      // If creation went unacknowledged, drain siblings before recycling this
+      // worker. Never interrupt someone else's turn or restart on mere timeout.
+      if (this.proc === child && (/RPC timeout on thread\/start/.test(error.message) ||
+          (timing.generating && !turnId))) this.retiring = true;
+      throw error;
+    } finally {
+      if (threadId && this.proc === child) {
+        this.turns.delete(threadId);
+        if (turnId && !completed && this.ready) {
+          try {
+            await this.sendRpc('turn/interrupt', {threadId, turnId}, CLOSE_MS);
+          } catch { if (this.proc === child) this.retiring = true; }
+        }
+        if (this.proc === child && this.ready) {
+          try {
+            await this.sendRpc('thread/unsubscribe', {threadId}, CLOSE_MS);
+          } catch { if (this.proc === child) this.retiring = true; }
+        }
+      }
+    }
   }
 
   getStatus() {
+    const running = [...this.inFlight].find(t => t.generating) || this.inFlight.values().next().value;
     return {
       runner: this.runner,
       alive: this.isAlive(),
       pid: this.proc?.pid || 0,
+      slot: 1,
+      activeSessions: this.sessions.size + this.turns.size,
+      phase: running ? (running.generating ? 'generating' : 'setup') : 'idle',
+      activeMs: running ? Math.max(0, Date.now() - running.started) : 0,
       turnsServed: this.turnsServed,
       startedAt: this.startedAt,
       lastUsedAt: this.lastUsedAt,
@@ -687,7 +945,7 @@ async function runStdinOneShotCli(runner, promptText, model = '', timeoutMs = 45
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       shell: false,
-      env: { ...process.env, CROSSMEM_INTERNAL_CALL: '1', CROSSMEM_CLI_CHILD: '1', VITC_INTERNAL_CLI_CALL: '1' },
+      env: runnerEnvironment(),
     });
     let out = '';
     let err = '';
@@ -696,7 +954,8 @@ async function runStdinOneShotCli(runner, promptText, model = '', timeoutMs = 45
       reject(new Error(`${runner} CLI timeout (${timeoutMs}ms)`));
     }, timeoutMs);
     child.stdout.on('data', (c) => { out += c.toString('utf8'); });
-    child.stderr.on('data', (c) => { err += c.toString('utf8'); });
+    child.stderr.on('data', (c) => { if (err.length < 1200) err += c.toString('utf8').slice(0, 1200 - err.length); });
+    child.stdin.on('error', () => {}); // a short-lived CLI can exit before reading the prompt
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer);
@@ -717,6 +976,129 @@ async function runStdinOneShotCli(runner, promptText, model = '', timeoutMs = 45
   return { text, elapsedMs: Date.now() - t0, modelUsed: model || DEFAULT_CLI_MODELS[runner], warm: false };
 }
 
+// The broker multiplexes dialogues on a single stream per provider.
+// Independent jobs may overlap. Ordering within one analysis belongs to its caller.
+class WarmRunnerQueue {
+  constructor(runner) {
+    this.runner = runner;
+    this.worker = new WarmJsonRpcWorker(runner);
+    this.active = new Set();
+    this.queue = [];
+    this.reservedMs = 0;
+    this.closed = false;
+    this.draining = false;
+  }
+
+  get capacity() {
+    // Bound simultaneous provider work, not the number of dialogues or cards.
+    const available = os.freemem() - 1024 * 1024 * 1024;
+    return Math.max(1, Math.min(8, Math.floor(available / SESSION_HEADROOM)));
+  }
+
+  relieve() {
+    if (!this.active.size && systemMemoryPressure().lowSystemMemory && this.worker.proc) this.worker.stop();
+  }
+
+  runPrompt(args) {
+    return new Promise((resolve, reject) => {
+      if (this.closed || args.cancelled()) return reject(new Error('cli_cancelled'));
+      if (args.deadlineMs && this.queue.length) return reject(new Error('cli_busy'));
+      const reserved = args.deadlineMs ? Math.max(0, args.deadlineMs - Date.now()) : rpcBudgetMs(this.runner, args.timeoutMs);
+      this.reservedMs += reserved;
+      const job = { ...args, resolve, reject, reserved };
+      if (args.signal) {
+        const abort = () => {
+          const i = this.queue.indexOf(job);
+          if (i < 0) return;
+          this.queue.splice(i, 1);
+          this.reservedMs -= job.reserved;
+          reject(new Error('cli_cancelled'));
+          this.drain();
+        };
+        job.unwatch = () => args.signal.removeEventListener('abort', abort);
+        args.signal.addEventListener('abort', abort, { once: true });
+      }
+      this.queue.push(job);
+      this.drain();
+    });
+  }
+
+  rejectFirst(reason) {
+    const job = this.queue.shift();
+    job.unwatch?.();
+    this.reservedMs -= job.reserved;
+    job.reject(new Error(reason));
+  }
+
+  drain() {
+    if (this.closed || this.draining) return;
+    this.draining = true;
+    try {
+      this.relieve();
+      while (!this.closed && this.queue.length) {
+        const job = this.queue[0];
+        if (job.cancelled()) { this.rejectFirst('cli_cancelled'); continue; }
+        const worker = this.worker;
+        if (systemMemoryPressure().lowSystemMemory && !worker.isAlive()) {
+          if (this.active.size && !job.deadlineMs) break;
+          this.rejectFirst('cli_low_memory');
+          continue;
+        }
+        if (this.active.size >= this.capacity || worker.retiring) {
+          if (!job.deadlineMs) break;
+          this.rejectFirst('cli_busy');
+          continue;
+        }
+        this.queue.shift();
+        job.unwatch?.();
+        this.active.add(job);
+        job.timing.slot = 1;
+        if (job.ahead) {
+          job.ahead = 0;
+          notifyQueue({ notify: job.onQueue, ahead: 0 });
+        }
+        void this.execute(worker, job);
+      }
+      for (const [i, job] of this.queue.entries()) {
+        const ahead = this.active.size + i;
+        if (!job.onQueue || job.ahead === ahead || job.cancelled()) continue;
+        job.ahead = ahead;
+        notifyQueue({ notify: job.onQueue, ahead });
+      }
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  async execute(worker, job) {
+    try {
+      if (this.closed || job.cancelled()) throw new Error('cli_cancelled');
+      job.resolve(await worker.runPrompt(job));
+    } catch (error) {
+      job.reject(this.closed || job.cancelled() ? new Error('cli_cancelled') : error);
+    } finally {
+      this.active.delete(job);
+      this.reservedMs -= job.reserved;
+      if (!this.active.size && (!job.keepWarm || this.closed)) worker.stop();
+      this.drain();
+    }
+  }
+
+  stop() {
+    this.closed = true;
+    while (this.queue.length) this.rejectFirst('cli_cancelled');
+    this.worker.stop();
+  }
+
+  getStatus() {
+    const processStatus = this.worker.getStatus();
+    return {
+      ...processStatus, slots: [processStatus], capacity: this.capacity,
+      active: this.active.size, queued: this.queue.length,
+    };
+  }
+}
+
 class HotCliPool {
   constructor() {
     this.workers = new Map();
@@ -724,11 +1106,16 @@ class HotCliPool {
 
   getWorker(runner) {
     if (runner !== 'agy' && runner !== 'codex') return null;
-    if (!this.workers.has(runner)) this.workers.set(runner, new WarmJsonRpcWorker(runner));
+    if (!this.workers.has(runner)) this.workers.set(runner, new WarmRunnerQueue(runner));
     return this.workers.get(runner);
   }
 
-  async invokeJson({ runner, model = '', systemPrompt = '', userPrompt = '', timeoutMs = 45_000, keepWarm = true }) {
+  async invokeJson({ runner, model = '', reasoningEffort, systemPrompt = '', userPrompt = '', timeoutMs = 45_000, keepWarm = true, deadlineMs = 0 }, cancelled = () => false, onQueue, signal) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return { ok: false, reason: 'cli_timeout' };
+    if (deadlineMs) {
+      timeoutMs = Math.min(timeoutMs, deadlineMs - Date.now());
+      if (timeoutMs <= 0) return { ok: false, reason: 'cli_timeout' };
+    }
     const cleanRunner = String(runner || '').replace(/^cli:/i, '').toLowerCase();
     if (!SUPPORTED_CLI_RUNNERS.includes(cleanRunner)) {
       return { ok: false, reason: `unsupported_cli_${cleanRunner}` };
@@ -742,18 +1129,28 @@ class HotCliPool {
       String(userPrompt || '').trim(),
     ].join('\n').trim();
 
+    const timing = { queued: Date.now() };
+    const metrics = () => {
+      const end = Date.now();
+      const started = timing.started ?? end;
+      const generating = timing.generating ?? end;
+      return { elapsedMs: Math.max(0, end - timing.queued), queueMs: Math.max(0, started - timing.queued),
+        setupMs: Math.max(0, generating - started), generationMs: Math.max(0, end - generating),
+        ...(timing.slot ? { workerSlot: timing.slot } : {}),
+        ...(timing.usage ? { usage: timing.usage } : {}) };
+    };
     try {
       let res;
       if (cleanRunner === 'agy' || cleanRunner === 'codex') {
         const w = this.getWorker(cleanRunner);
-        res = await w.runPrompt(fullPrompt, model, timeoutMs);
-        if (!keepWarm) w.stop();
+        res = await w.runPrompt({ promptText: fullPrompt, model, reasoningEffort, timeoutMs, deadlineMs, timing, cancelled, onQueue, keepWarm, signal });
       } else {
+        timing.started = timing.generating = Date.now();
         res = await runStdinOneShotCli(cleanRunner, fullPrompt, model, timeoutMs);
       }
       const parsed = extractJsonObject(res.text);
       if (!parsed || typeof parsed !== 'object') {
-        return { ok: false, reason: `cli_${cleanRunner}_invalid_json`, elapsedMs: res.elapsedMs, rawPreview: res.text.slice(0, 180) };
+        return { ok: false, reason: `cli_${cleanRunner}_invalid_json`, ...metrics(), rawPreview: res.text.slice(0, 180) };
       }
       return {
         ok: true,
@@ -761,24 +1158,28 @@ class HotCliPool {
         provider: `cli:${cleanRunner}`,
         modelUsed: res.modelUsed,
         modelLabel: `${cleanRunner.toUpperCase()} CLI · ${res.modelUsed}`,
-        elapsedMs: res.elapsedMs,
+        ...metrics(),
         warm: Boolean(res.warm),
       };
     } catch (err) {
-      return { ok: false, reason: `cli_${cleanRunner}_error: ${String(err?.message || err).slice(0, 200)}` };
+      return { ok: false, ...metrics(), reason: `cli_${cleanRunner}_error: ${String(err?.message || err).slice(0, 200)}`,
+        ...(timing.generating ? { deliveryUnknown: true } : {}),
+        ...(/^cli_(busy|cancelled|low_memory)$/.test(err?.message) ? { noFallback: true } : {}) };
     }
   }
 
   getStatus() {
     const out = {};
     for (const r of ['agy', 'codex']) {
-      out[r] = this.workers.has(r) ? this.workers.get(r).getStatus() : { runner: r, alive: false, pid: 0, turnsServed: 0 };
+      out[r] = this.getWorker(r).getStatus();
     }
     return out;
   }
 
   stopAll() {
-    for (const w of this.workers.values()) w.stop();
+    for (const w of this.workers.values()) {
+      w.stop();
+    }
     this.workers.clear();
   }
 }
@@ -786,6 +1187,70 @@ class HotCliPool {
 const singletonPool = new HotCliPool();
 let brokerServer = null;
 let brokerInfo = null;
+let brokerStarting;
+let brokerEpoch = 0;
+
+// A warm but unused process should not keep the daemon running after all clients exit.
+export function hasPendingCliWork() {
+  for (const queue of singletonPool.workers.values()) {
+    if (queue.active.size || queue.queue.length) return true;
+  }
+  return false;
+}
+
+export function relieveIdleCliWorkers() {
+  for (const queue of singletonPool.workers.values()) queue.relieve();
+}
+
+// Only the owner can launch a worker. The handshake starts no dialogue,
+// sends no model requests and is shared with concurrent callers.
+export async function prewarmCliRunner(runner) {
+  if (!isMainThread || process.env.CROSSMEM_CLI_CHILD === '1' || !brokerServer?.listening) {
+    return { ok: false, reason: 'cli_broker_unavailable' };
+  }
+  const key = String(runner).replace(/^cli:/i, '').toLowerCase();
+  const queue = singletonPool.getWorker(key);
+  if (!queue) return { ok: false, reason: 'unsupported_cli' };
+  queue.relieve();
+  if (systemMemoryPressure().lowSystemMemory) return { ok: false, reason: 'cli_low_memory' };
+  if (queue.worker.retiring) return { ok: false, reason: 'cli_busy' };
+  const warm = queue.worker.isAlive();
+  try {
+    await queue.worker.ensureStarted();
+    if (!queue.worker.isAlive() || queue.closed) return { ok: false, reason: 'cli_cancelled' };
+    return { ok: true, runner: key, warm };
+  } catch (error) {
+    return { ok: false, reason: /^codex_.*_not_isolated$/.test(error.message) ? error.message : 'cli_start_failed' };
+  }
+}
+
+// Read only admission counters. No executable discovery, prewarm or retry.
+export async function readCliWorkload() {
+  try {
+    let workers;
+    if (brokerServer?.listening) {
+      workers = singletonPool.getStatus();
+    } else {
+      const live = readLiveBrokerInfo();
+      if (!live || !Number.isInteger(live.port) || live.port < 1 || live.port > 65535) return {};
+      const response = await fetch(`http://127.0.0.1:${live.port}/status`, {
+        headers: { authorization: `Bearer ${live.token}` },
+        redirect: 'error', signal: AbortSignal.timeout(150),
+      });
+      if (!response.ok) return {};
+      const body = await response.json();
+      if (!body?.ok) return {};
+      workers = body.workers;
+    }
+    const result = {};
+    for (const runner of ['agy', 'codex']) {
+      const w = workers?.[runner];
+      if (!w || ![w.active, w.queued, w.capacity].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+      result[runner] = { active: w.active, queued: w.queued, capacity: w.capacity, warm: Boolean(w.alive) };
+    }
+    return result;
+  } catch { return {}; }
+}
 
 function getBrokerInfoPath() {
   const dir = getPaths().locksDir;
@@ -808,12 +1273,23 @@ function readLiveBrokerInfo() {
 
 /**
  * Starts the lightweight loopback Hot CLI Broker (127.0.0.1 + Bearer token).
- * Consumes ~0 RAM/CPU when idle (daemons are spawned lazily only on first CLI call and auto-sleep after 15m).
+ * Spawns no CLI until demand. One warm AGY transport serves independent sessions.
  */
-export async function startHotCliBroker() {
+export function startHotCliBroker() {
+  if (!brokerStarting) {
+    const epoch = brokerEpoch;
+    brokerStarting = openBroker(epoch).finally(() => {
+      if (epoch === brokerEpoch) brokerStarting = undefined;
+    });
+  }
+  return brokerStarting;
+}
+
+async function openBroker(epoch) {
+  if (process.env.CROSSMEM_CLI_CHILD === '1') return { ok: false, reason: 'anti_recursion_guard' };
   if (brokerServer && brokerInfo) return { ok: true, ...brokerInfo, alreadyRunning: true };
   const existing = readLiveBrokerInfo();
-  if (existing && existing.pid !== process.pid) {
+  if (existing && (existing.pid !== process.pid || !isMainThread)) {
     return { ok: true, ...existing, external: true };
   }
 
@@ -834,9 +1310,27 @@ export async function startHotCliBroker() {
       for await (const c of req) chunks.push(c);
       let body = {};
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
-      const out = await singletonPool.invokeJson(body);
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(out));
+      if (server !== brokerServer || epoch !== brokerEpoch) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      // Admission synchronously reserves the worker before the first await.
+      // Tell the client how much time is already reserved, including this
+      // turn. No polling and no need to start another worker on contention.
+      // Only the private model RPC can cancel its own dialogue. Closing a
+      // compact panel merely detaches its view from the shared analysis.
+      const controller = new AbortController();
+      const disconnect = () => controller.abort();
+      res.once('close', disconnect);
+      const pending = singletonPool.invokeJson(body || {}, () => res.destroyed, undefined, controller.signal);
+      const runner = String(body?.runner || '').replace(/^cli:/i, '').toLowerCase();
+      const reserved = singletonPool.workers.get(runner)?.reservedMs || 0;
+      res.writeHead(200, { 'content-type': 'application/json', 'x-crossmem-reserved-ms': String(reserved) });
+      res.flushHeaders();
+      const out = await pending;
+      res.off('close', disconnect);
+      if (!res.destroyed) res.end(JSON.stringify(out));
       return;
     }
     res.writeHead(404);
@@ -849,25 +1343,62 @@ export async function startHotCliBroker() {
   });
   const addr = server.address();
   const port = Number(addr?.port || 0);
-  brokerServer = server;
-  brokerInfo = { pid: process.pid, port, token, startedAt: Date.now() };
+  if (epoch !== brokerEpoch) {
+    server.close();
+    return { ok: false, reason: 'cli_cancelled' };
+  }
+  // Multiple desktop hosts may bind at once. Publish only one complete
+  // descriptor and close the unused listeners before starting any worker.
+  const file = getBrokerInfoPath();
+  const gate = file + '.publishing';
+  const candidate = { pid: process.pid, port, token, startedAt: Date.now() };
+  let owned = false;
   try {
-    fs.writeFileSync(getBrokerInfoPath(), JSON.stringify(brokerInfo), { encoding: 'utf8', mode: 0o600 });
-  } catch {}
+    try {
+      if (fs.statSync(gate).mtimeMs < Date.now() - 30_000) fs.unlinkSync(gate);
+    } catch {}
+    try {
+      fs.writeFileSync(gate, JSON.stringify(candidate), { flag: 'wx', mode: 0o600 });
+      owned = true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      // Only on a publication collision. This is one rendezvous, not a poll.
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const winner = readLiveBrokerInfo();
+    if (winner) {
+      server.close();
+      return { ok: true, ...winner, external: true };
+    }
+    if (!owned) throw Error('cli_broker_busy');
+    fs.renameSync(gate, file);
+    owned = false;
+    brokerServer = server;
+    brokerInfo = candidate;
+  } catch (error) {
+    server.close();
+    return { ok: false, reason: error.code || 'cli_broker_unavailable' };
+  } finally {
+    if (owned) try { fs.unlinkSync(gate); } catch {}
+  }
   server.unref();
   return { ok: true, ...brokerInfo };
 }
 
 export function stopHotCliBroker() {
+  brokerEpoch++;
+  brokerStarting = undefined;
   singletonPool.stopAll();
   if (brokerServer) {
     try { brokerServer.close(); } catch {}
     brokerServer = null;
   }
-  try {
-    const cur = readLiveBrokerInfo();
-    if (cur && cur.pid === process.pid) fs.unlinkSync(getBrokerInfoPath());
-  } catch {}
+  if (brokerInfo) {
+    try {
+      const cur = readLiveBrokerInfo();
+      if (cur && cur.pid === process.pid && cur.token === brokerInfo.token) fs.unlinkSync(getBrokerInfoPath());
+    } catch {}
+  }
   brokerInfo = null;
 }
 
@@ -891,9 +1422,12 @@ export async function callCliJson(opts = {}) {
   const {
     runner = 'agy',
     model = '',
+    reasoningEffort,
+    signal,
     systemPrompt = '',
     userPrompt = '',
     timeoutMs = 45_000,
+    deadlineMs = 0,
     keepWarm = true,
     useBroker = true,
     bypassInternalGuard = false,
@@ -902,37 +1436,74 @@ export async function callCliJson(opts = {}) {
   if (!bypassInternalGuard && process.env.CROSSMEM_CLI_CHILD === '1') {
     return { ok: false, reason: 'anti_recursion_guard' };
   }
+  const remaining = (grace = 0) => deadlineMs
+    ? Math.min(timeoutMs, deadlineMs - Date.now()) : timeoutMs + grace;
+  const expired = { ok: false, reason: 'cli_timeout' };
+  if (remaining() <= 0) return expired;
 
   // Prefer shared warm broker in another long-lived process (e.g. antigravity-features-v2 daemon / crossmem ui)
-  if (useBroker && keepWarm) {
+  if (useBroker) {
+    if (brokerStarting && !deadlineMs) await brokerStarting;
     const ext = readLiveBrokerInfo();
-    if (ext && ext.pid !== process.pid && ext.port) {
+    const sharedRunner = /^(?:cli:)?(?:agy|codex)$/i.test(runner);
+    const unavailable = { ok: false, reason: 'cli_broker_unavailable', noFallback: true };
+    if (!ext && sharedRunner && !brokerServer?.listening &&
+        (!isMainThread || process.env.CROSSMEM_INTERNAL_CALL === '1')) return unavailable;
+    // Index workers share the daemon PID but have their own module instances.
+    if (ext && (ext.pid !== process.pid || !isMainThread) && ext.port) {
+      const ctrl = new AbortController();
+      const start = Date.now();
+      const arm = ms => setTimeout(() => ctrl.abort(), Math.min(2_147_483_647, ms));
+      const budget = rpcBudgetMs(String(runner).replace(/^cli:/i, '').toLowerCase(), timeoutMs);
+      let tid = arm(deadlineMs ? remaining() : budget + TRANSPORT_GRACE_MS);
       try {
-        const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), timeoutMs + 2000);
         const r = await fetch(`http://127.0.0.1:${ext.port}/invoke`, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
             authorization: `Bearer ${ext.token}`,
           },
-          body: JSON.stringify({ runner, model, systemPrompt, userPrompt, timeoutMs, keepWarm: true }),
-          signal: ctrl.signal,
+          body: JSON.stringify({ runner, model, reasoningEffort, systemPrompt, userPrompt, timeoutMs: remaining(), deadlineMs, keepWarm }),
+          signal: signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal,
+          redirect: 'error',
         });
-        clearTimeout(tid);
         if (r.ok) {
+          const reserved = Number(r.headers?.get('x-crossmem-reserved-ms'));
+          if (!deadlineMs && Number.isFinite(reserved) && reserved > budget) {
+            clearTimeout(tid);
+            tid = arm(reserved + TRANSPORT_GRACE_MS);
+          }
           const j = await r.json();
-          if (j && typeof j === 'object') return { ...j, viaBroker: true };
+          if (typeof j?.ok === 'boolean') return { ...j, viaBroker: true };
+          return { ok: false, viaBroker: true, deliveryUnknown: true, elapsedMs: Date.now() - start, reason: 'cli_broker_invalid_output' };
         }
-      } catch {
-        // Broker unreachable — fall back seamlessly to local in-process pool!
+        return { ok: false, viaBroker: true, reason: 'cli_broker_rejected', elapsedMs: Date.now() - start };
+      } catch (error) {
+        // A disconnect after dispatch does not establish that the provider
+        // stopped executing. Only a refused connection is safe to replay.
+        if (signal?.aborted) return { ok: false, viaBroker: true, reason: 'cli_cancelled', noFallback: true, elapsedMs: Date.now() - start };
+        if (ctrl.signal.aborted || error.cause?.code !== 'ECONNREFUSED') {
+          return { ok: false, viaBroker: true, deliveryUnknown: true, elapsedMs: Date.now() - start,
+            reason: ctrl.signal.aborted ? 'cli_timeout' : 'cli_broker_disconnected' };
+        }
+        if (sharedRunner) return { ...unavailable, viaBroker: true, elapsedMs: Date.now() - start };
+      } finally {
+        clearTimeout(tid);
       }
     }
   }
 
-  return singletonPool.invokeJson({ runner, model, systemPrompt, userPrompt, timeoutMs, keepWarm });
+  const localTimeout = remaining();
+  if (localTimeout <= 0) return expired;
+  // Never take progress callbacks from, or send them to, the HTTP broker.
+  return singletonPool.invokeJson({ runner, model, reasoningEffort, systemPrompt, userPrompt, timeoutMs: localTimeout, deadlineMs, keepWarm },
+    () => Boolean(signal?.aborted), opts.onQueue, signal);
 }
 
-process.once('exit', () => {
-  try { stopHotCliBroker(); } catch {}
-});
+// Background index workers also import the provider module and share the
+// daemon's PID. Their exit must not remove the main process's broker lock.
+if (isMainThread) {
+  process.once('exit', () => {
+    try { stopHotCliBroker(); } catch {}
+  });
+}

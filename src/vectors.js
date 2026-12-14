@@ -465,7 +465,7 @@ function invalidateVectorCache() {
   __vectorCache = { dbPath: '', modelId: '', mtimeMs: 0, rows: [] };
 }
 
-async function loadTransformersModule(runtimeDir) {
+export async function loadTransformersModule(runtimeDir) {
   if (__transformersMod && __transformersDir === runtimeDir) return __transformersMod;
   const pkgPath = getTransformersPkgPath(runtimeDir);
   if (!fs.existsSync(pkgPath)) throw new Error('Local ONNX vector runtime is not installed.');
@@ -663,9 +663,10 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
       `).all(maxSessions);
 
       const existingMap = new Map();
-      for (const r of vDb.prepare('SELECT doc_id, content_hash FROM vector_docs WHERE model_id = ?').all(modelId)) {
-        existingMap.set(r.doc_id, r.content_hash);
+      for (const r of vDb.prepare('SELECT doc_id, content_hash, project_key, is_subagent FROM vector_docs WHERE model_id = ?').all(modelId)) {
+        existingMap.set(r.doc_id, r);
       }
+      const moveDoc = vDb.prepare('UPDATE vector_docs SET project_key=?, is_subagent=? WHERE doc_id=? AND model_id=?');
 
       const msgStmt = crossmemDb.prepare(`
         SELECT turn_index, role, text FROM messages
@@ -675,7 +676,10 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
       `);
 
       const toEmbed = [];
+      const maxChunks = Number.isSafeInteger(opts.maxChunks) && opts.maxChunks > 0 ? opts.maxChunks : Infinity;
       for (const s of sessions) {
+        if (opts.allowedSources instanceof Set && !opts.allowedSources.has(s.source)) continue;
+        if (toEmbed.length >= maxChunks) break;
         const msgs = msgStmt.all(s.session_uid);
         if (!msgs.length) continue;
         // Pack up to 3 semantic chunks per session (opening + middle + latest) so every chat is searchable by meaning!
@@ -705,7 +709,12 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
         if (msgs.length > 6) takeChunk(msgs.slice(Math.floor(msgs.length / 2) - 1, Math.floor(msgs.length / 2) + 3), 1);
         if (msgs.length > 4) takeChunk(msgs.slice(-4), 2);
         for (const ch of chunks) {
-          if (existingMap.get(ch.docId) !== ch.hash) toEmbed.push(ch);
+          if (toEmbed.length >= maxChunks) break;
+          const prev = existingMap.get(ch.docId);
+          if (prev?.content_hash !== ch.hash) toEmbed.push(ch);
+          else if (prev.project_key !== ch.projectKey || prev.is_subagent !== ch.isSubagent) {
+            moveDoc.run(ch.projectKey, ch.isSubagent, ch.docId, modelId);
+          }
         }
       }
 
@@ -862,6 +871,12 @@ function loadVectorCache(vectorsDbPath, modelId) {
 
 export async function searchVectorsLocal(opts = {}) {
   const t0 = Date.now();
+  // null means unrestricted. An explicit empty set means nothing is allowed.
+  const allowedSources = opts.allowedSources instanceof Set ? opts.allowedSources : null;
+  const allowedProjectKeys = opts.allowedProjectKeys instanceof Set ? opts.allowedProjectKeys : null;
+  if (allowedSources?.size === 0 || allowedProjectKeys?.size === 0) {
+    return { ok: true, available: false, results: [], elapsedMs: Date.now() - t0 };
+  }
   const query = String(opts.query || '').trim();
   const { vectorsDbPath } = getPaths();
   const vDbPath = opts.vectorsDbPath || vectorsDbPath;
@@ -897,10 +912,7 @@ export async function searchVectorsLocal(opts = {}) {
       return { ok: false, available: false, results: [], elapsedMs: Date.now() - t0 };
     }
     const dim = qFloat.length;
-    const allowedSources = opts.allowedSources instanceof Set ? opts.allowedSources : null;
-    const allowedProjectKeys = opts.allowedProjectKeys instanceof Set && opts.allowedProjectKeys.size > 0
-      ? opts.allowedProjectKeys
-      : null;
+    const isolatedKeys = opts.isolatedKeys instanceof Set ? opts.isolatedKeys : null;
     const sessionUidFilter = String(opts.sessionUid || '').trim();
     const roleFilter = opts.role && opts.role !== 'all' ? String(opts.role).trim() : '';
     const includeSubagents = Boolean(opts.includeSubagents);
@@ -913,6 +925,7 @@ export async function searchVectorsLocal(opts = {}) {
       if (sessionUidFilter && r.sessionUid !== sessionUidFilter) continue;
       if (allowedSources && !allowedSources.has(r.source)) continue;
       if (allowedProjectKeys && !allowedProjectKeys.has(r.projectKey)) continue;
+      if (isolatedKeys?.has(r.projectKey) && opts.activeProjectKey !== r.projectKey) continue;
       if (roleFilter && r.role !== roleFilter) continue;
       if (!includeSubagents && r.isSubagent) continue;
       let dot = 0;

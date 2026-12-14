@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Un solo cerebro local para todas tus apps de programación con IA
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # Iniciar servidor MCP por stdio
 node ~/.crossmem/app/bin/crossmem.js ui              # Abrir Web UI local en http://127.0.0.1:39229
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # Previsualizar cambios en MCP y SKILL.md
-node ~/.crossmem/app/bin/crossmem.js setup           # Configurar automáticamente AntiGravity, Codex y Claude (con copia de seguridad)
+node ~/.crossmem/app/bin/crossmem.js setup           # Configurar automáticamente AntiGravity, Codex y OpenCode (con copia de seguridad)
 node ~/.crossmem/app/bin/crossmem.js index           # Indexación local incremental en todos los IDEs
 node ~/.crossmem/app/bin/crossmem.js status          # Estadísticas de BD, IDEs detectados y resumen de proveedores
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Redactor de secretos integrado:** enmascara `AIza...`, `sk-...`, `ghp_...`, credenciales en URLs, claves privadas y payloads enormes en `base64`.
 - **Cero primitivas de ejecución de código:** sin `eval`, `new Function`, `node:vm` ni `shell: true`.
 - **CI verificado:** `55+` pruebas unitarias automatizadas + E2E de interfaz en Chromium headless + auditoría de fugas de recursos en **Linux, Windows y macOS** (Node 22 y 24).
+
+---
+
+## 🤝 Colaboradores y comunidad
+
+Agradecimientos especiales a **[@Vldmrkh](https://github.com/Vldmrkh)** ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1), [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)), **[@DiMaSta16](https://github.com/DiMaSta16)** ([Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)), `@Soodoqie`, `Varim`, `Nilesh Sharma`, `@KvantMiloserdiya`, `ArkadiyShuvaev`, `Rub_paul`, `Kernell`, `Del137` y **Arseniy**.
 
 ---
 

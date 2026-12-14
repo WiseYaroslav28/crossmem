@@ -1,0 +1,10 @@
+{
+  "name": "crossmem-ui-build-tools",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "esbuild": "0.28.2",
+    "playwright": "1.62.1"
+  }
+}

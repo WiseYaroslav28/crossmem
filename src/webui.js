@@ -11,14 +11,21 @@ import {
   reassignSessionProject,
   saveChronicleCard,
 } from './chronicle.js';
+import { processCompletedTurns } from './chronicle_turns.js';
+import { handleTurnJobs } from './turn_jobs_api.js';
+import { chronicleViewOptions } from './chronicle_view.js';
+import { historySyncAction } from './history_sync.js';
 import {
   linkProjectsManually,
   listCleanProjects,
-  syncNativeProjectsAndAutoLinks,
   unlinkProjectsManually,
 } from './projects.js';
-import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
-import { applyProfileToAllIdes, getPaths, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
+import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
+import { streamCompactAnalysis } from './compact_bridge.js';
+import { listRecentSessions, resolveActiveSession, sessionSource } from './session_api.js';
+import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
+import { applyProfileToAllIdes, discoverSourceLocations, getPaths, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
   buildAnonymizedBugReport,
@@ -40,12 +47,14 @@ import { getMediaL1, registerMedia, searchMedia } from './media.js';
 import { enrichPendingMedia, getMediaStats, scanMediaSources } from './media_indexer.js';
 import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
 import { collectConfiguredKnowledgeDirs, discoverSuggestedKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
-import { indexAllSources } from './parsers/index.js';
+import { indexForCommand, requestIndexRefresh } from './index_jobs.js';
+import { lookupAntigravityDisplayTitle } from './parsers/antigravity.js';
 import {
   CURATED_CLI_MODELS,
   DEFAULT_CLI_MODELS,
   SUPPORTED_CLI_RUNNERS,
   detectInstalledClis,
+  refreshInstalledClis,
   getHotCliPoolStatus,
   startHotCliBroker,
   stopHotCliBroker,
@@ -59,10 +68,7 @@ import {
   getProviderStatus,
   importKeysFromToolkit,
   maskApiKey,
-  normalizeRoutingConfig,
   rerankSearchHitsWithDecisions,
-  resolveTaskEngineChain,
-  runAsyncCrystallizer,
   saveCustomProviderSettings,
   saveNamedConnection,
   testProviderConnection,
@@ -77,19 +83,17 @@ import {
 } from './vectors.js';
 import { IDE_APP_KEYS, IDE_CAPABILITIES, normalizeIdeId } from './ide_registry.js';
 import {
-  configureDesktopApps,
   detectDesktopApps,
   getAllIdeHookStatuses,
   getIdeHookStatus,
-  getLastHookContextSnapshot,
+  inspectSessionHookSnapshot,
   getLastHookInjectionState,
   isAnyCrystallizerLockActive,
   probeCodexHooksVerification,
-  syncAllIdeHooks,
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
-import { buildWrappedStats, getWrappedProgress, listWrappedChats } from './wrapped.js';
+import { buildWrappedStats, getWrappedProgress, IDE_META, listWrappedChats } from './wrapped.js';
 import {
   applyCrossmemUpdate,
   checkCrossmemUpdate,
@@ -101,7 +105,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.join(__dirname, 'webui.html');
-const UNIFIED_UI_JS_PATH = path.join(__dirname, 'unified_ui.js');
+import uiBundle from './ui_bundle.cjs';
 const WRAPPED_HTML_PATH = path.join(__dirname, 'wrapped_ui.html');
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
@@ -217,12 +221,21 @@ export function createWebUiServer(opts = {}) {
   const sseClients = new Set();
   let lastHttpActivityAt = 0;
   const broadcastEvent = (evName, payload = {}) => {
+    if (evName === 'chronicle_change') opts.onChronicleChanged?.();
     if (!sseClients.size) return;
     const frame = `event: ${evName}\ndata: ${JSON.stringify({ ts: Date.now(), ...payload })}\n\n`;
     for (const c of sseClients) {
       try { c.write(frame); } catch { sseClients.delete(c); }
     }
   };
+  // WAL events cover messages and bookmarks too. Invalidate the Chronicle
+  // badge only on a change to its rows. Never emit titles or chat identifiers.
+  let lastChronicleVersion;
+  function readChronicleVersion() {
+    try {
+      return JSON.stringify(db.prepare('SELECT count(*), max(updated_at), sum(version), (SELECT max(ts) FROM chronicle_jobs) AS processing FROM chronicle_topics').get());
+    } catch { return null; }
+  }
   let dbWatchTimer = null;
   let dbWatcher = null;
   try {
@@ -231,11 +244,18 @@ export function createWebUiServer(opts = {}) {
     if (fs.existsSync(dbDir)) {
       dbWatcher = fs.watch(dbDir, { persistent: false }, (_evType, fname) => {
         const name = String(fname || '');
+        if (name === 'config.json') opts.onProfileChanged?.();
         if (!name || name === dbBase || name === `${dbBase}-wal` || name === 'config.json' || name === 'providers.json') {
           if (dbWatchTimer) clearTimeout(dbWatchTimer);
           dbWatchTimer = setTimeout(() => {
             dbWatchTimer = null;
+            if (!sseClients.size && !opts.onChronicleChanged) return;
             broadcastEvent('db_change', { file: name || dbBase });
+            const version = readChronicleVersion();
+            if (version && version !== lastChronicleVersion) {
+              lastChronicleVersion = version;
+              broadcastEvent('chronicle_change');
+            }
           }, 350);
           dbWatchTimer.unref?.();
         }
@@ -303,17 +323,19 @@ export function createWebUiServer(opts = {}) {
         return;
       }
 
-      if (method === 'GET' && pathname === '/unified_ui.js') {
+      if (method === 'GET' && (pathname === '/unified_ui.js' || pathname === '/http_adapter.js')) {
         res.writeHead(200, {
           'Content-Type': 'application/javascript; charset=utf-8',
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
         });
-        res.end(fs.readFileSync(UNIFIED_UI_JS_PATH, 'utf8'));
+        res.end(pathname === '/http_adapter.js'
+          ? ['compact_transport.js', 'http_adapter.js'].map(file => fs.readFileSync(path.join(__dirname, file), 'utf8')).join('\n')
+          : uiBundle.unifiedSource());
         return;
       }
 
-      // Unified Multi-IDE CrossMem Wrapped (AGY · Codex · Claude)
+      // Use the same source catalog for the first paint and for aggregation.
       if (method === 'GET' && pathname === '/wrapped') {
         if (!fs.existsSync(WRAPPED_HTML_PATH)) {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -326,7 +348,8 @@ export function createWebUiServer(opts = {}) {
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': "default-src 'self' 'unsafe-inline' blob: data:; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none';",
         });
-        res.end(fs.readFileSync(WRAPPED_HTML_PATH, 'utf8'));
+        const catalog = JSON.stringify(IDE_META).replace(/</g, '\\u003c');
+        res.end(fs.readFileSync(WRAPPED_HTML_PATH, 'utf8').replace('/*__WRAPPED_IDES__*/null', () => catalog));
         return;
       }
 
@@ -343,7 +366,7 @@ export function createWebUiServer(opts = {}) {
         const project = (urlObj.searchParams.get('project') || '').trim();
         const sources = (urlObj.searchParams.get('sources') || 'all').trim();
         const limit = parseInt(urlObj.searchParams.get('limit') || '200', 10) || 200;
-        const data = await listWrappedChats({ db, query, project, sources, limit });
+        const data = await listWrappedChats({ db, cfg: getCfg(), query, project, sources, limit });
         return sendJson(res, 200, data);
       }
 
@@ -388,6 +411,7 @@ export function createWebUiServer(opts = {}) {
           'X-Content-Type-Options': 'nosniff',
         });
         res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now(), version })}\n\n`);
+        if (!sseClients.size) lastChronicleVersion = readChronicleVersion();
         sseClients.add(res);
         req.on('close', () => { sseClients.delete(res); });
         return;
@@ -395,36 +419,8 @@ export function createWebUiServer(opts = {}) {
 
       if (method === 'POST' && pathname === '/api/ui-prefs') {
         const body = await readJsonBody(req);
-        const uiPatch = {};
-        if (typeof body.lang === 'string' && body.lang.trim()) uiPatch.lang = body.lang.trim().slice(0, 12);
-        if (typeof body.starPromptDone === 'boolean') uiPatch.starPromptDone = body.starPromptDone;
-        if (typeof body.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = body.lastSeenWhatsNewVersion.trim().slice(0, 24);
-        if (typeof body.autoUpdate === 'boolean') uiPatch.autoUpdate = body.autoUpdate;
-        if (body.updateChannel === 'stable' || body.updateChannel === 'beta') uiPatch.updateChannel = body.updateChannel;
-        if (typeof body.ctxEnabled === 'boolean') uiPatch.ctxEnabled = body.ctxEnabled;
-        if (typeof body.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = body.ctxTopbarIndicator;
-        if (typeof body.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = body.ctxAutoAlert;
-        if (Number.isFinite(Number(body.ctxAlertThreshold))) {
-          uiPatch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(body.ctxAlertThreshold) / 5) * 5));
-        }
-        if (['default', 'wide', 'wider', 'full'].includes(body.chatWidth)) uiPatch.chatWidth = body.chatWidth;
-        if (typeof body.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = body.bookmarksEnabled;
-        if (typeof body.quotaEnabled === 'boolean') uiPatch.quotaEnabled = body.quotaEnabled;
-        if (typeof body.showLangPill === 'boolean') uiPatch.showLangPill = body.showLangPill;
-        if (typeof body.overlayEnabled === 'boolean') uiPatch.overlayEnabled = body.overlayEnabled;
-        if (typeof body.wizardCompleted === 'boolean') uiPatch.wizardCompleted = body.wizardCompleted;
-        if (typeof body.codexTrustBannerDismissed === 'boolean') uiPatch.codexTrustBannerDismissed = body.codexTrustBannerDismissed;
-        if (Array.isArray(body.dismissedIdePrompts)) {
-          uiPatch.dismissedIdePrompts = [...new Set(
-            body.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => IDE_APP_KEYS.includes(s))
-          )];
-        }
-        const targetIdeRaw = String(body.targetIde || '').trim().toLowerCase();
-        const targetIde = targetIdeRaw === 'all' ? 'all' : normalizeIdeProfileKey(targetIdeRaw);
-        const saved = targetIde === 'all'
-          ? patchAllIdeProfiles({ ui: uiPatch })
-          : (targetIde ? patchIdeProfile(targetIde, { ui: uiPatch }) : patchConfig({ ui: uiPatch }));
-        return sendJson(res, 200, { ok: true, uiPrefs: saved.ui, targetIde: targetIde || 'global', updateState: getCachedUpdateState(saved) });
+        const result = saveUiProfile(body);
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       if (method === 'GET' && pathname === '/api/vectors/status') {
@@ -445,7 +441,10 @@ export function createWebUiServer(opts = {}) {
         const embeddingProvider = String(body?.embeddingProvider || cfg?.search?.embeddingProvider || 'onnx');
         const ollamaEmbedModel = String(body?.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3');
         const geminiEmbedModel = String(body?.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001');
-        patchConfig({ search: { vectorEnabled: true, vectorModel: profile, embeddingProvider, ollamaEmbedModel, geminiEmbedModel } });
+        const vectorPatch = { search: { vectorEnabled: true, vectorModel: profile, embeddingProvider, ollamaEmbedModel, geminiEmbedModel } };
+        const targetIde = normalizeIdeProfileKey(body?.targetIde);
+        if (targetIde) patchIdeProfile(targetIde, vectorPatch);
+        else patchConfig(vectorPatch);
         void startVectorInstallAndIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
         return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) });
       }
@@ -460,6 +459,17 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, 200, { ok: true, started: true, status: getVectorStatus({ embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) });
       }
       if (method === 'POST' && pathname === '/api/vectors/uninstall') {
+        const body = await readJsonBody(req);
+        const targetIde = normalizeIdeProfileKey(body?.targetIde);
+        if (targetIde) {
+          const cfg = getCfg();
+          // Disabling a host must not remove a shared index in use by another IDE.
+          const shared = IDE_APP_KEYS.some(key => normalizeIdeProfileKey(key) !== targetIde
+            && resolveEffectiveConfig(cfg, key).search?.vectorEnabled);
+          const r = shared ? { ok: true, retainedForOtherIde: true } : await uninstallVectorRuntime();
+          if (r.ok) patchIdeProfile(targetIde, { search: { vectorEnabled: false } });
+          return sendJson(res, 200, { ...r, status: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }) });
+        }
         const r = await uninstallVectorRuntime();
         patchConfig({ search: { vectorEnabled: false } });
         return sendJson(res, 200, { ...r, status: getVectorStatus({ modelProfile: getCfg()?.search?.vectorModel }) });
@@ -490,63 +500,51 @@ export function createWebUiServer(opts = {}) {
 
       // Health & Status (zero secrets!)
       if (method === 'GET' && pathname === '/api/status') {
-        const cfg = getCfg();
+        const reqSessionUid = String(urlObj.searchParams.get('session') || urlObj.searchParams.get('sessionUid') || '').trim();
+        const reqHostSource = normalizeIdeProfileKey(urlObj.searchParams.get('host') || urlObj.searchParams.get('hostSource')) || sessionSource(reqSessionUid);
+        const cfg = resolveEffectiveConfig(getCfg(), reqHostSource);
         const uiPrefs = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
         if (!Number(uiPrefs.firstSeenAt)) {
           uiPrefs.firstSeenAt = Date.now();
           try { patchConfig({ ui: { firstSeenAt: uiPrefs.firstSeenAt } }); } catch {}
         }
-        try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
-        const recentSessions = db.prepare(`
-          SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
-                 s.turn_count, s.last_activity_at
-          FROM sessions s
-          LEFT JOIN projects p ON p.project_key = s.project_key
-          WHERE coalesce(s.is_subagent, 0) = 0 AND s.source != 'knowledge'
-          ORDER BY s.last_activity_at DESC
-          LIMIT 40
-        `).all();
-        const reqSessionUid = String(urlObj.searchParams.get('session') || urlObj.searchParams.get('sessionUid') || '').trim();
-        const reqHostSource = String(urlObj.searchParams.get('host') || urlObj.searchParams.get('hostSource') || '').trim().toLowerCase();
-        let activeRow = reqSessionUid ? recentSessions.find((r) => r.session_uid === reqSessionUid) : null;
-        if (reqSessionUid && !activeRow) {
-          activeRow = db.prepare(`
-            SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
-                   s.turn_count, s.last_activity_at
-            FROM sessions s
-            LEFT JOIN projects p ON p.project_key = s.project_key
-            WHERE s.session_uid = ? LIMIT 1
-          `).get(reqSessionUid) || null;
-          if (activeRow) recentSessions.unshift(activeRow);
+        void requestIndexRefresh(db, cfg)?.catch(() => {});
+        const recentSessions = listRecentSessions(db, reqHostSource);
+        const activeSession = resolveActiveSession(db, {
+          hostSource: reqHostSource, sessionUid: reqSessionUid,
+          isNewEmptyChat: ['1', 'true'].includes(urlObj.searchParams.get('isNewEmptyChat')),
+        });
+        if (activeSession?.sessionUid && !activeSession.isNewEmptyChat &&
+            !recentSessions.some(row => row.session_uid === activeSession.sessionUid)) {
+          recentSessions.unshift({
+            session_uid: activeSession.sessionUid, source: activeSession.source, title: activeSession.title,
+            project_key: activeSession.projectKey, project_label: activeSession.projectLabel,
+            turn_count: activeSession.turnCount, last_activity_at: activeSession.lastActivityAt,
+          });
         }
-        if (!activeRow && reqHostSource) {
-          activeRow = recentSessions.find((r) => String(r.source || '').toLowerCase() === reqHostSource) || null;
+        // Only enrich the explicitly selected AGY chat, never a recent-session fallback.
+        if (reqHostSource === 'agy' && activeSession?.source === 'agy'
+            && reqSessionUid.startsWith('agy:') && activeSession.sessionUid === reqSessionUid) {
+          const displayTitle = lookupAntigravityDisplayTitle(reqSessionUid.slice(4), discoverSourceLocations(cfg).agy.summariesDb);
+          if (displayTitle) activeSession.displayTitle = displayTitle;
         }
-        if (!activeRow) activeRow = recentSessions[0] || null;
-        const activeSession = activeRow
-          ? {
-              sessionUid: activeRow.session_uid,
-              source: activeRow.source,
-              title: activeRow.title,
-              projectKey: activeRow.project_key,
-              projectLabel: activeRow.project_label,
-              turnCount: activeRow.turn_count,
-              lastActivityAt: activeRow.last_activity_at,
-            }
-          : null;
-        maybeAutoUpdateInBackground(cfg);
+        if (!opts.disableAutoUpdate) maybeAutoUpdateInBackground(cfg);
+        const provider = getProviderStatus(cfg);
+        const customProvider = getCustomProviderSettings(cfg);
         return sendJson(res, 200, {
           ok: true,
           version: getCurrentCrossmemVersion() || version,
+          features: UI_FEATURES,
+          hasAiProvider: hasCompactProvider(cfg, provider, customProvider),
           platform: process.platform,
-          hostSource: activeSession?.source || 'agy',
+          hostSource: reqHostSource || activeSession?.source || 'agy',
           contextUsage: readSessionContextUsage(db, cfg, activeSession),
           updateState: getCachedUpdateState(cfg),
           database: getDatabaseStats(db, dbPath),
           media: getMediaStats(db),
-          provider: getProviderStatus(cfg),
+          provider,
           usage: getGeminiUsageReport(cfg),
-          customProvider: getCustomProviderSettings(cfg),
+          customProvider,
           keys: listMaskedGeminiKeys(),
           config: { ...cfg, ui: uiPrefs },
           uiPrefs,
@@ -555,9 +553,11 @@ export function createWebUiServer(opts = {}) {
           vectorStatus: getVectorStatus({ modelProfile: cfg?.search?.vectorModel }),
           desktopApps: detectDesktopApps(cfg),
           ideCapabilities: IDE_CAPABILITIES,
-          hookStatus: getIdeHookStatus(activeSession?.source || 'agy', { cfg }),
+          hookStatus: getIdeHookStatus(reqHostSource || activeSession?.source || 'agy', { cfg }),
           allHookStatuses: getAllIdeHookStatuses({ cfg }),
+          recordingProfiles: getRecordingProfiles(getCfg()),
           chronicleBusy: isAnyCrystallizerLockActive(getPaths().locksDir),
+          lastHookInjection: activeSession?.sessionUid ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey) : null,
           activeSession,
           recentSessions,
           projects: listCleanProjects(db, { includeUnassigned: false, activeProjectKey: activeSession?.projectKey || '', limit: 80 }),
@@ -629,9 +629,7 @@ export function createWebUiServer(opts = {}) {
       // Search (with Narrow-First filters, ONNX/Ollama/Gemini embeddings & Decision/Ollama/LLM rerank!)
       if (method === 'GET' && pathname === '/api/search') {
         const hostSource = String(urlObj.searchParams.get('hostSource') || '').trim().toLowerCase();
-        const cfg = (hostSource === 'agy' || hostSource === 'codex' || hostSource === 'claude')
-          ? resolveEffectiveConfig(loadConfig(), hostSource)
-          : getCfg();
+        const cfg = resolveEffectiveConfig(getCfg(), hostSource);
         const query = String(urlObj.searchParams.get('q') || '').trim();
         if (!query) return sendJson(res, 200, { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 });
         const srcRaw = String(urlObj.searchParams.get('sources') || '').trim();
@@ -639,15 +637,13 @@ export function createWebUiServer(opts = {}) {
         const rawScope = String(urlObj.searchParams.get('scope') || 'all').toLowerCase();
         const isChatScope = rawScope === 'chat' || rawScope === 'current';
         const scope = rawScope === 'project' ? 'project' : 'all';
-        const sessionUid = String(urlObj.searchParams.get('sessionUid') || '').trim() || undefined;
-        let workspace = String(urlObj.searchParams.get('workspace') || urlObj.searchParams.get('projectKey') || '').trim() || undefined;
-        if (scope === 'project' && !workspace && sessionUid) {
-          try {
-            const row = db.prepare('SELECT project_key, cwd FROM sessions WHERE session_uid = ? LIMIT 1').get(sessionUid);
-            if (row && row.project_key && row.project_key !== 'global-unassigned') workspace = row.project_key;
-            else if (row && row.cwd) workspace = row.cwd;
-          } catch {}
+        const rawUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
+        const sessionUid = ['1', 'true'].includes(urlObj.searchParams.get('isNewEmptyChat'))
+          || (hostSource && sessionSource(rawUid) !== normalizeIdeId(hostSource)) ? '' : rawUid;
+        if (isChatScope && !sessionUid) {
+          return sendJson(res, 200, { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 });
         }
+        const workspace = String(urlObj.searchParams.get('workspace') || urlObj.searchParams.get('projectKey') || '').trim() || undefined;
         const roleParam = String(urlObj.searchParams.get('role') || 'all').trim().toLowerCase();
         const role = roleParam === 'agent' ? 'assistant' : roleParam;
         const since = String(urlObj.searchParams.get('since') || '').trim() || undefined;
@@ -662,6 +658,8 @@ export function createWebUiServer(opts = {}) {
           workspace: scope === 'project' ? workspace : undefined,
           sessionUid: isChatScope ? sessionUid : undefined,
           activeSessionUid: sessionUid || undefined,
+          includeChronicle: !isChatScope,
+          includeMedia: !isChatScope,
           role,
           since,
           includeSubagents,
@@ -675,7 +673,7 @@ export function createWebUiServer(opts = {}) {
       // Trigger index refresh
       if (method === 'POST' && pathname === '/api/index') {
         const body = await readJsonBody(req);
-        const rep = indexAllSources(db, getCfg(), {
+        const rep = await indexForCommand(db, getCfg(), {
           force: Boolean(body.force),
           sources: Array.isArray(body.sources) ? body.sources : undefined,
           skipGit: true,
@@ -714,12 +712,18 @@ export function createWebUiServer(opts = {}) {
       }
 
       if (method === 'GET' && pathname === '/api/chronicle/planes') {
-        const cfg = getCfg();
-        try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
-        const projectKey = String(urlObj.searchParams.get('projectKey') || '').trim();
-        const sessionUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
-        const hostSource = String(urlObj.searchParams.get('hostSource') || 'agy').trim();
+        const rawUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
+        const hostSource = normalizeIdeProfileKey(urlObj.searchParams.get('hostSource')) || sessionSource(rawUid) || 'agy';
+        const cfg = resolveEffectiveConfig(getCfg(), hostSource);
+        void requestIndexRefresh(db, cfg)?.catch(() => {});
+        const activeSession = resolveActiveSession(db, {
+          hostSource, sessionUid: rawUid, allowRecent: false,
+          isNewEmptyChat: ['1', 'true'].includes(urlObj.searchParams.get('isNewEmptyChat')),
+        });
+        const sessionUid = activeSession.sessionUid;
+        const projectKey = rawUid && !sessionUid ? '' : String(urlObj.searchParams.get('projectKey') || activeSession.projectKey || '').trim();
         const data = listChronicleCardsByPlanes(db, {
+          ...chronicleViewOptions(urlObj.searchParams),
           projectKey: projectKey || 'global-unassigned',
           sessionUid,
           hostSource,
@@ -728,21 +732,28 @@ export function createWebUiServer(opts = {}) {
         const lastHookInjection = sessionUid
           ? getLastHookInjectionState(getPaths().locksDir, sessionUid, data.filterProjectKey || projectKey)
           : null;
-        return sendJson(res, 200, { ...data, lastHookInjection, hookStatus: getIdeHookStatus(hostSource || 'agy', { cfg }) });
+        return sendJson(res, 200, { ...data, activeSession, hostSource, lastHookInjection, hookStatus: getIdeHookStatus(hostSource, { cfg }) });
       }
 
       if (method === 'GET' && pathname === '/api/chronicle/context-preview') {
-        const cfg = getCfg();
-        const projectKey = String(urlObj.searchParams.get('projectKey') || 'global-unassigned').trim();
-        const sessionUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
-        const hostSource = String(urlObj.searchParams.get('hostSource') || 'agy').trim();
+        const rawUid = String(urlObj.searchParams.get('sessionUid') || '').trim();
+        const hostSource = normalizeIdeProfileKey(urlObj.searchParams.get('hostSource')) || sessionSource(rawUid) || 'agy';
+        const cfg = resolveEffectiveConfig(getCfg(), hostSource);
+        const active = resolveActiveSession(db, {
+          hostSource, sessionUid: rawUid, allowRecent: false,
+          isNewEmptyChat: ['1', 'true'].includes(urlObj.searchParams.get('isNewEmptyChat')),
+        });
+        const { sessionUid } = active;
+        const projectKey = rawUid && !sessionUid ? 'global-unassigned' : String(urlObj.searchParams.get('projectKey') || active.projectKey || 'global-unassigned').trim();
         const current = buildChronicleShowcase(db, cfg, {
           workspace: projectKey,
           sessionUid,
           hostSource,
+          transportHost: hostSource,
           preset: cfg.showcasePreset || 'compact',
         });
-        const lastInjected = getLastHookContextSnapshot(getPaths().locksDir, sessionUid, projectKey);
+        const lastInjected = !active.isNewEmptyChat && rawUid === sessionUid && active.projectKey === projectKey
+          ? await inspectSessionHookSnapshot(getPaths().locksDir, sessionUid, projectKey, hostSource, db, cfg) : null;
         return sendJson(res, 200, {
           ok: true,
           projectKey,
@@ -804,29 +815,32 @@ export function createWebUiServer(opts = {}) {
         });
       }
 
+      if (pathname === '/api/chronicle/jobs' && (method === 'GET' || method === 'POST')) {
+        const args = method === 'POST' ? await readJsonBody(req) : Object.fromEntries(urlObj.searchParams);
+        const result = await handleTurnJobs(db, getCfg(), args.hostSource, args, method === 'POST');
+        return sendJson(res, 200, result);
+      }
       if (method === 'POST' && pathname === '/api/chronicle/extract') {
         const body = await readJsonBody(req);
         const cfg = getCfg();
         const sessUid = String(body.sessionUid || '').trim();
         if (!sessUid) return sendJson(res, 400, { ok: false, error: 'sessionUid is required' });
-        const tail = db.prepare(`
-          SELECT turn_index, role, text FROM messages
-          WHERE session_uid = ? AND role IN ('user', 'assistant')
-          ORDER BY turn_index DESC LIMIT 12
-        `).all(sessUid).reverse();
-        const userText = tail.filter((m) => m.role === 'user').slice(-4).map((m) => m.text).join('\n\n');
-        const assistantText = tail.filter((m) => m.role === 'assistant').slice(-4).map((m) => m.text).join('\n\n');
-        const pk = String(body.projectKey || 'global-unassigned');
-        const r = await runAsyncCrystallizer(db, cfg, {
-          projectKey: pk,
-          sessionUid: sessUid,
-          source: String(body.source || 'agy'),
-          userText,
-          assistantText,
-          turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
-          skipGate: true,
+        const source = sessionSource(sessUid);
+        if (!source) return sendJson(res, 400, { ok: false, error: 'Unknown chat source' });
+        const profile = resolveEffectiveConfig(cfg, source);
+        await requestIndexRefresh(db, profile, source);
+        const r = await processCompletedTurns(db, profile, {
+          projectKey: body.projectKey, sessionUid: sessUid, source,
         });
         return sendJson(res, r?.ok ? 200 : 400, { ...r, appliedCount: Array.isArray(r?.applied) ? r.applied.length : 0 });
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/history-sync') {
+        const data = await readJsonBody(req);
+        const host = normalizeIdeProfileKey(data.hostSource) || sessionSource(data.sessionUid) || 'agy';
+        const cfg = resolveEffectiveConfig(getCfg(), host);
+        const result = await historySyncAction(db, cfg, data, host, () => broadcastEvent('history_sync'));
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       if (method === 'POST' && pathname === '/api/chronicle/save') {
@@ -959,42 +973,28 @@ export function createWebUiServer(opts = {}) {
         return sendJson(res, 200, saved);
       }
 
-      // Smart Compact: extract semantic LLM theses + auto-describe media L0 + links!
       if (method === 'POST' && pathname === '/api/compact/plan') {
         const body = await readJsonBody(req);
-        const cfg = getCfg();
-        const plan = await extractSmartCompactPlan(db, cfg, {
-          sessionUid: body.sessionUid,
-          workspace: body.workspace,
-          fullSession: Boolean(body.fullSession),
-          autoDescribeMedia: body.autoDescribeMedia !== false,
-          mediaEnrichLimit: body.mediaEnrichLimit !== undefined ? Number(body.mediaEnrichLimit) : 6,
-          useDecisionTriage: body.useDecisionTriage !== false,
+        const analyze = onProgress => analyzeCompact(db, getCfg(), body, {
+          onProgress,
           fetchImpl: opts.fetchImpl,
+          previewUrl: item => SAFE_PREVIEW_MIMES.has(item.mime) ? '/api/media/file/' + item.sha256 : '',
         });
-        if (plan.ok && Array.isArray(plan.mediaItems)) {
-          plan.mediaItems = plan.mediaItems.map((m) => ({
-            ...m,
-            previewUrl: SAFE_PREVIEW_MIMES.has(m.mime) ? `/api/media/file/${m.sha256}` : '',
-          }));
-        }
-        return sendJson(res, plan.ok ? 200 : 400, plan);
+        if (req.headers.accept === 'application/x-ndjson') return await streamCompactAnalysis(res, analyze);
+        const result = await analyze();
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       if (method === 'POST' && pathname === '/api/compact/compile') {
-        const body = await readJsonBody(req);
-        if (!body.plan || typeof body.plan !== 'object') {
-          return sendJson(res, 400, { ok: false, error: 'plan object is required' });
-        }
-        const compiled = compileCompactInstructions(body.plan, body.overrides || {});
-        return sendJson(res, 200, { ok: true, ...compiled });
+        const result = compileCompact(await readJsonBody(req));
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       // Subscription CLI detection, warm pool status & real pong test
       if (method === 'GET' && pathname === '/api/cli/status') {
         const fetchModels = urlObj.searchParams.get('models') !== '0';
         const force = urlObj.searchParams.get('force') === '1';
-        const cliTools = detectInstalledClis({ fetchModels, force });
+        const cliTools = fetchModels ? await refreshInstalledClis({ force }) : detectInstalledClis({ fetchModels: false, force });
         return sendJson(res, 200, {
           ok: true,
           cliTools,
@@ -1116,33 +1116,11 @@ export function createWebUiServer(opts = {}) {
         }
         if (typeof body.strictWorkspace === 'boolean') patch.strictWorkspace = body.strictWorkspace;
         if (['compact', 'balanced', 'deep'].includes(body.showcasePreset)) patch.showcasePreset = body.showcasePreset;
+        const targetIde = profileTarget(body.targetIde);
+        if (body.targetIde && !targetIde) return sendJson(res, 400, { ok: false, error: 'Unknown target IDE' });
         if (body.chronicle && typeof body.chronicle === 'object') {
-          patch.chronicle = {};
-          const allowedProvs = ['off', 'byok-gemini', 'native-light', 'openai-compat', 'anthropic', 'ollama', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude'];
-          if (allowedProvs.includes(body.chronicle.provider)) {
-            patch.chronicle.provider = body.chronicle.provider;
-          }
-          if (typeof body.chronicle.model === 'string') patch.chronicle.model = body.chronicle.model.trim().slice(0, 80);
-          if (typeof body.chronicle.recordEnabled === 'boolean') patch.chronicle.recordEnabled = body.chronicle.recordEnabled;
-          if (['every_turn', 'session_start', 'on_demand'].includes(body.chronicle.injectMode)) patch.chronicle.injectMode = body.chronicle.injectMode;
-          if (typeof body.chronicle.radarEnabled === 'boolean') patch.chronicle.radarEnabled = body.chronicle.radarEnabled;
-          if (typeof body.chronicle.decisionGate === 'boolean') patch.chronicle.decisionGate = body.chronicle.decisionGate;
-          if (Number.isFinite(Number(body.chronicle.decisionCap)) && Number(body.chronicle.decisionCap) >= 1000) {
-            patch.chronicle.decisionCap = Math.trunc(Number(body.chronicle.decisionCap));
-          }
-          if (body.chronicle.keyRotation === 'failover' || body.chronicle.keyRotation === 'round-robin') {
-            patch.chronicle.keyRotation = body.chronicle.keyRotation;
-          }
-          if (typeof body.chronicle.twoPhase === 'boolean') patch.chronicle.twoPhase = body.chronicle.twoPhase;
-          if (typeof body.chronicle.realtimeStopHook === 'boolean') patch.chronicle.realtimeStopHook = body.chronicle.realtimeStopHook;
-          if (typeof body.chronicle.waitForFreshMemory === 'boolean') patch.chronicle.waitForFreshMemory = body.chronicle.waitForFreshMemory;
-          if (typeof body.chronicle.activeConnectionId === 'string') patch.chronicle.activeConnectionId = body.chronicle.activeConnectionId.trim();
-          if (body.chronicle.routing && typeof body.chronicle.routing === 'object') {
-            patch.chronicle.routing = normalizeRoutingConfig({
-              ...(current.chronicle?.routing || {}),
-              ...body.chronicle.routing,
-            });
-          }
+          const previous = targetIde && targetIde !== 'all' ? resolveEffectiveConfig(current, targetIde) : current;
+          patch.chronicle = chronicleProfilePatch(body.chronicle, previous.chronicle);
         }
         const nextSearch = { ...(current.search || {}) };
         if (typeof body.smartSearch === 'boolean') nextSearch.smartSearch = body.smartSearch;
@@ -1169,22 +1147,6 @@ export function createWebUiServer(opts = {}) {
         if (body.modules && typeof body.modules === 'object') {
           for (const mk of ['smartSearch', 'projectMemoryEnabled', 'smartCompactEnabled', 'quotaEnabled']) {
             if (typeof body.modules[mk] === 'boolean') nextModules[mk] = body.modules[mk];
-          }
-        }
-        const targetIdeRaw = String(body.targetIde || '').trim().toLowerCase();
-        const targetIde = targetIdeRaw === 'all' ? 'all' : normalizeIdeProfileKey(targetIdeRaw);
-        const prevEffCh = (targetIde && targetIde !== 'all')
-          ? resolveEffectiveConfig(current, targetIde).chronicle
-          : (current.chronicle || {});
-        const hadAiBefore = String(prevEffCh.provider || 'off') !== 'off' || Boolean(prevEffCh.routing?.enabled);
-        if (patch.chronicle && patch.chronicle.injectMode !== undefined) {
-          patch.chronicle.injectModeExplicit = true;
-        } else if (patch.chronicle && !hadAiBefore && prevEffCh.injectModeExplicit !== true && String(prevEffCh.injectMode || 'on_demand') === 'on_demand') {
-          const nextProv = patch.chronicle.provider !== undefined ? String(patch.chronicle.provider || 'off') : String(prevEffCh.provider || 'off');
-          const nextRtOn = patch.chronicle.routing !== undefined ? Boolean(patch.chronicle.routing?.enabled) : Boolean(prevEffCh.routing?.enabled);
-          if (nextProv !== 'off' || nextRtOn) {
-            patch.chronicle.injectMode = 'every_turn';
-            if (patch.chronicle.recordEnabled === undefined) patch.chronicle.recordEnabled = true;
           }
         }
         let saved;
@@ -1219,20 +1181,8 @@ export function createWebUiServer(opts = {}) {
             chronicle: { ...current.chronicle, ...(patch.chronicle || {}) },
           });
         }
-        if (patch.chronicle && (patch.chronicle.injectMode !== undefined || patch.chronicle.recordEnabled !== undefined)) {
-          try {
-            const targetNorm = targetIde === 'all' ? 'all' : normalizeIdeId(targetIde);
-            syncAllIdeHooks(
-              String(saved?.chronicle?.injectMode || 'on_demand'),
-              {
-                cfg: saved,
-                targets: targetNorm || 'all',
-                recordEnabled: saved?.chronicle?.recordEnabled !== false,
-                onlyDetected: !targetNorm || targetNorm === 'all',
-              }
-            );
-          } catch {}
-        }
+        const hookFailure = syncAllIdeHooksForProfile(saved, targetIde, patch.chronicle);
+        if (hookFailure) return sendJson(res, 200, hookFailure);
         let customProvider = getCustomProviderSettings(saved);
         if (body.customProvider && typeof body.customProvider === 'object') {
           const cp = body.customProvider;
@@ -1260,11 +1210,12 @@ export function createWebUiServer(opts = {}) {
           if (Object.keys(cpPatch).length > 0) {
             // Clear any Toolkit-created named connection so flat Web UI settings actually take effect
             cpPatch.activeConnectionId = '';
+            if (targetIde && targetIde !== 'all') cpPatch.hostIde = targetIde;
             customProvider = saveCustomProviderSettings(cpPatch);
           }
         }
-        const latestCfg = opts.config ? saved : loadConfig();
-        return sendJson(res, 200, { ok: true, config: latestCfg, provider: getProviderStatus(latestCfg), customProvider });
+        const latestCfg = opts.config ? saved : resolveEffectiveConfig(loadConfig(), targetIde);
+        return sendJson(res, 200, { ok: true, config: latestCfg, activeProfile: targetIde, provider: getProviderStatus(latestCfg), customProvider });
       }
 
       if (method === 'POST' && pathname === '/api/keys') {
@@ -1296,14 +1247,7 @@ export function createWebUiServer(opts = {}) {
           const curCfg = loadConfig();
           const hadAiBefore = String(curCfg.chronicle?.provider || 'off') !== 'off' || Boolean(curCfg.chronicle?.routing?.enabled);
           if (!hadAiBefore) {
-            const chUp = { provider: 'byok-gemini', recordEnabled: true };
-            if (curCfg.chronicle?.injectModeExplicit !== true && String(curCfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
-              chUp.injectMode = 'every_turn';
-            }
-            const nextCfg = patchConfig({ chronicle: chUp });
-            if (chUp.injectMode) {
-              try { syncAllIdeHooks(chUp.injectMode, { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
-            }
+            patchConfig({ chronicle: { provider: 'byok-gemini' } });
           }
           return sendJson(res, 200, { ok: true, keyId, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
         }
@@ -1340,8 +1284,6 @@ export function createWebUiServer(opts = {}) {
 
       if (method === 'POST' && pathname === '/api/connections/save') {
         const body = await readJsonBody(req);
-        const beforeCfg = loadConfig();
-        const hadAiBefore = String(beforeCfg.chronicle?.provider || 'off') !== 'off' || Boolean(beforeCfg.chronicle?.routing?.enabled);
         const r = saveNamedConnection({
           id: body.id || '',
           protocol: body.protocol || 'openai-compat',
@@ -1351,10 +1293,6 @@ export function createWebUiServer(opts = {}) {
           liveModel: body.model || body.liveModel || '',
           activate: true,
         });
-        if (r?.ok && !hadAiBefore && beforeCfg.chronicle?.injectModeExplicit !== true && String(beforeCfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
-          const nextCfg = patchConfig({ chronicle: { injectMode: 'every_turn', recordEnabled: true } });
-          try { syncAllIdeHooks('every_turn', { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
-        }
         const latest = loadConfig();
         return sendJson(res, r?.ok ? 200 : 400, { ...r, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) });
       }
@@ -1368,8 +1306,11 @@ export function createWebUiServer(opts = {}) {
 
       if (method === 'POST' && pathname === '/api/providers/test') {
         const body = await readJsonBody(req);
-        const r = await testProviderConnection(getCfg(), {
-          provider: body.provider || getCfg()?.chronicle?.provider,
+        const target = profileTarget(body.targetIde);
+        if (body.targetIde && !target) return sendJson(res, 400, { ok: false, error: 'Unknown target IDE' });
+        const cfg = resolveEffectiveConfig(getCfg(), target);
+        const r = await testProviderConnection(cfg, {
+          provider: body.provider || cfg.chronicle?.provider,
           keyId: body.keyId || undefined,
           connectionId: body.connectionId || undefined,
           model: body.model || undefined,
@@ -1385,14 +1326,8 @@ export function createWebUiServer(opts = {}) {
         const sections = Array.isArray(body.sections) ? body.sections : (body.section ? [body.section] : ['chronicle', 'ui', 'modules']);
         const r = applyProfileToAllIdes(srcIde, sections);
         if (r?.ok && r.appliedSections?.includes('chronicle')) {
-          try {
-            syncAllIdeHooks(r.config?.chronicle?.injectMode || 'on_demand', {
-              cfg: r.config,
-              targets: 'all',
-              recordEnabled: r.config?.chronicle?.recordEnabled !== false,
-              onlyDetected: true,
-            });
-          } catch {}
+          const failure = syncAllIdeHooksForProfile(r.config, 'all', r.config.chronicle);
+          if (failure) Object.assign(r, failure);
         }
         return sendJson(res, 200, r);
       }
@@ -1536,7 +1471,7 @@ export function createWebUiServer(opts = {}) {
       if (method === 'POST' && pathname === '/api/setup') {
         const body = await readJsonBody(req);
         const targets = Array.isArray(body.targets) ? body.targets : [];
-        const r = configureDesktopApps({
+        const r = setupProfileApps({
           dryRun: Boolean(body.dryRun),
           useNpx: Boolean(body.useNpx),
           patchAsar: body.patchAsar !== false,
@@ -1554,7 +1489,7 @@ export function createWebUiServer(opts = {}) {
             });
           } catch {}
         }
-        return sendJson(res, 200, { ...r, ...(codexShortcut ? { codexShortcut } : {}) });
+        return sendJson(res, 200, { ...r, desktopApps: detectDesktopApps(getCfg()), ...(codexShortcut ? { codexShortcut } : {}) });
       }
 
       if (method === 'GET' && pathname === '/api/hooks/codex-verify') {

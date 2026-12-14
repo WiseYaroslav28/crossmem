@@ -108,7 +108,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
 
   # 4. Auto-configure detected IDEs (with automatic timestamped backups) + install SKILL.md
-  Write-Host '[3/4] Detecting IDEs (AntiGravity, Codex, Claude) & registering MCP + SKILL.md...' -ForegroundColor Cyan
+  Write-Host '[3/4] Detecting IDEs (AntiGravity, Codex, Claude, OpenCode) & registering MCP + SKILL.md...' -ForegroundColor Cyan
   & node (Join-Path $AppDir 'bin\crossmem.js') setup
   if ($LASTEXITCODE -ne 0) { throw "crossmem setup failed with exit code $LASTEXITCODE" }
 
@@ -162,7 +162,7 @@ try {
 
 Write-Host ''
 Write-Host '=== CrossMem is installed and ready! ===' -ForegroundColor Green
-Write-Host '  1) Restart your IDE (AntiGravity / Codex / Claude) to activate the MCP tools.' -ForegroundColor White
+Write-Host '  1) Restart your IDE (AntiGravity / Codex / Claude / OpenCode) to activate the MCP tools.' -ForegroundColor White
 Write-Host '  2) Fast cross-IDE search (< 50 ms) & shared Bookmarks work immediately with 0 API keys.' -ForegroundColor White
 Write-Host '  3) Optional AI Memory & Smart /compact: connect a Subscription CLI (agy/Codex/Gemini/Claude) or free Gemini API key.' -ForegroundColor White
 if ($codexShortcutCreated) {
@@ -188,7 +188,7 @@ if ($agyTip -like 'AGY_FEATURES:*') {
   Write-Host '    Enable full native AntiGravity UI (AntiGravity Features) for:' -ForegroundColor White
   Write-Host '      • Native topbar buttons (Search, Chronicle Memory, Bookmarks, Context % & Settings)' -ForegroundColor White
   Write-Host '      • 12-language UI translation (10,000+ strings), 5h/1w quota gauges & Multi-IDE Wrapped' -ForegroundColor White
-  Write-Host '      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & Claude' -ForegroundColor White
+  Write-Host '      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & OpenCode' -ForegroundColor White
   Write-Host '    (Modifies AntiGravity UI bundle; answer "n" to keep zero-patch side panel only.)' -ForegroundColor DarkGray
   $shouldInstallAgy = $false
   if ($env:CROSSMEM_INSTALL_AGY_UI -eq '1') {

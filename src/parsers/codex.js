@@ -110,6 +110,66 @@ function extractContentText(content) {
   return parts.join('\n').trim();
 }
 
+// Only a readable carry-over can replace the previous messages for analysis.
+// Modern Codex can emit just a marker plus encrypted_content, or repeat a
+// subset of old user prompts in replacement_history. Neither is a summary.
+function codexCheckpointText(payload) {
+  function summary(item) {
+    for (const value of [item?.summary, item?.message, item?.text, item?.content]) {
+      const text = extractContentText(value?.content ?? value?.text ?? value).trim();
+      if (!text || /^(?:\[MEDIA_IMAGE\]|\[?(?:context[ _-]?)?compact(?:ed|ion)(?: completed)?[.!\]]*|контекст сжат[.!]?)$/i.test(text)) continue;
+      return text;
+    }
+    return '';
+  }
+  const direct = summary(payload);
+  if (direct) return direct;
+  const history = payload?.replacement_history ?? payload?.replacementHistory;
+  if (!Array.isArray(history)) return '';
+  for (let i = history.length - 1; i >= 0; i--) {
+    const item = history[i];
+    if (item?.type === 'compaction' || item?.type === 'contextCompaction' ||
+        (item?.type === 'message' && item.phase === 'summary')) {
+      const text = summary(item);
+      if (text) return text;
+    }
+  }
+  return '';
+}
+
+function addCodexCheckpoint(stmts, sessionUid, messages, turnIndex, payload, nativeStep, createdAt) {
+  const last = messages.at(-1) || (turnIndex > 0 && stmts.lastMessage.get(sessionUid));
+  const since = Date.parse(last?.createdAt);
+  const until = Date.parse(createdAt);
+  let text = '';
+  // An empty native marker can follow a verified Smart Compact save. Only
+  // use a handoff saved for THIS chat after its last indexed turn and before
+  // this marker. A failed prior attempt must not hide newer messages.
+  if (last && last.role !== 'checkpoint' && since <= until) {
+    for (const row of stmts.handoffs.all(sessionUid)) {
+      const saved = Date.parse(row.updated_at);
+      if (!(since <= saved && saved <= until)) continue;
+      let layer;
+      try { layer = JSON.parse(row.layer3_json); } catch { continue; }
+      if (layer?.checkpoint === true && typeof layer.fullText === 'string' && layer.fullText.trim()) {
+        text = layer.fullText.trim();
+        break;
+      }
+    }
+  }
+  text = redactText(text || codexCheckpointText(payload));
+  if (!text || (last?.role === 'checkpoint' && last.text === text)) return turnIndex;
+  messages.push({ turnIndex, nativeStep, role: 'checkpoint', text, toolSummary: '', createdAt });
+  return turnIndex + 1;
+}
+
+// Codex Desktop also writes inbound agent coordination to response_item.
+// These input messages are not assistant replies in the user's conversation.
+function isAgentInput(item) {
+  return item?.type === 'agent_message' && Array.isArray(item.content)
+    && item.content.some(part => part?.type === 'input_text');
+}
+
 function inferNativeIdFromFilename(filePath) {
   const base = path.basename(filePath, '.jsonl');
   const uuidMatch = base.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
@@ -187,6 +247,75 @@ function resolveCodexProjectInfo(cwd, gitOriginUrl, skipGit, nativeId = '', code
   return resolveProjectKey(cwd, { skipGit });
 }
 
+function turnKey(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9_:-]{1,200}$/.test(id) ? id : '';
+}
+
+function assistantPhase(value) {
+  if (value === 'final_answer' || value === 'finalAnswer') return 'final_answer';
+  return value === 'commentary' ? 'commentary' : '';
+}
+
+function turnState(status) {
+  if (['completed', 'complete', 'success'].includes(status)) return 'completed';
+  if (['failed', 'interrupted', 'aborted', 'cancelled', 'canceled'].includes(status)) return 'aborted';
+  return 'pending';
+}
+
+// A running session can straddle an upgrade: the user prompt is already
+// indexed, while the final reply will be imported by the new adapter. Only
+// bind a verified suffix of that same native turn, never reinsert the texts.
+function restoreTurn(stmts, prev, id, state, messages, oldLimit) {
+  if (!id || !messages.length || messages[0].role !== 'user') return;
+  const first = prev.turn_count - messages.length;
+  const indexed = stmts.legacyTail.all(prev.session_uid, first);
+  if (first < 0 || indexed.length !== messages.length) return;
+  for (const [i, row] of indexed.entries()) {
+    const msg = messages[i];
+    if (row.turn_index !== first + i || row.role !== msg.role || row.turn_id ||
+        (row.text !== redactText(msg.text) && row.text !== redactText(msg.text, { maxLen: oldLimit }))) return;
+  }
+  for (const [i, msg] of messages.entries()) {
+    stmts.restoreMetadata.run(id, msg.phase || '', prev.session_uid, first + i);
+  }
+  stmts.recordTurn.run(prev.session_uid, id, first, state);
+}
+
+function recoverRolloutTurn(stmts, prev, filePath) {
+  // Bounded, one-time lookback. If the marker is outside the window, a
+  // fragment is not sufficient evidence to attribute it to the next user.
+  const end = prev.byte_offset;
+  const start = Math.max(0, end - 8 * 1024 * 1024);
+  const chunk = Buffer.alloc(end - start);
+  const fd = fs.openSync(filePath, 'r');
+  try { if (fs.readSync(fd, chunk, 0, chunk.length, start) !== chunk.length) return; }
+  finally { fs.closeSync(fd); }
+  const messages = [];
+  let id = '', state = 'pending';
+  for (const line of chunk.toString('utf8').split('\n')) {
+    if (!line.includes('"event_msg"') && !line.includes('"response_item"')) continue;
+    let item;
+    try { item = JSON.parse(line); } catch { continue; }
+    const p = item?.payload;
+    if (item?.type === 'event_msg' && p?.type === 'task_started') {
+      messages.length = 0;
+      id = turnKey(p.turn_id);
+      state = 'pending';
+    } else if (id && item?.type === 'event_msg' && (!p?.turn_id || p.turn_id === id)) {
+      if (p?.type === 'task_complete') state = 'completed';
+      if (p?.type === 'turn_aborted' || p?.type === 'task_failed') state = 'aborted';
+    } else if (id && item?.type === 'response_item' && (p?.type === 'message' || p?.type === 'agent_message')) {
+      if (isAgentInput(p)) continue;
+      const role = p.type === 'agent_message' ? 'assistant' : p.role;
+      if (role !== 'user' && role !== 'assistant') continue;
+      const text = extractContentText(p.content);
+      if (!text || (role === 'user' && /^<environment_context>[\s\S]*<\/environment_context>$/.test(text.trim()))) continue;
+      messages.push({ role, text, phase: assistantPhase(p.phase) });
+    }
+  }
+  if (state === 'pending') restoreTurn(stmts, prev, id, state, messages, 16000);
+}
+
 /**
  * Primary Codex Desktop SQLite reader (`CODEX_HOME/state_*.sqlite` + `thread_history_*.sqlite`).
  * Modern Codex Desktop migrates rollout .jsonl files into SQLite, so reading ONLY `sessions/`
@@ -212,8 +341,19 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
       ORDER BY COALESCE(updated_at_ms, updated_at * 1000, 0) DESC
     `).all();
 
+    const columns = table => new Set(hDb.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+    const itemsColumns = columns('thread_items');
+    const turnsColumns = columns('thread_turns');
+    const statusStmt = ['thread_id', 'turn_id', 'status'].every(col => turnsColumns.has(col))
+      ? hDb.prepare('SELECT status FROM thread_turns WHERE thread_id=? AND turn_id=?') : null;
+    const legacyId = itemsColumns.has('turn_id') && hDb.prepare(
+      'SELECT turn_id FROM thread_items WHERE thread_id=? AND rollout_ordinal=?');
+    const legacyItems = legacyId && hDb.prepare(`SELECT item_type,item_json FROM thread_items
+      WHERE thread_id=? AND turn_id=? AND rollout_ordinal<=? AND item_type IN ('userMessage','agentMessage')
+      ORDER BY rollout_ordinal`);
     const getItemsStmt = hDb.prepare(`
-      SELECT rollout_ordinal, created_at_ms, item_type, item_json
+      SELECT rollout_ordinal, created_at_ms, item_type, item_json,
+        ${itemsColumns.has('turn_id') ? 'turn_id' : 'NULL AS turn_id'}
       FROM thread_items
       WHERE thread_id = ?
         AND rollout_ordinal > ?
@@ -246,6 +386,29 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
       let expectedFilePath = `sqlite:${path.basename(histPath)}#${activeHistId}`;
 
       const prev = stmts.getByUid.get(sessionUid);
+      // Completion may update thread_turns without a new thread_items ordinal.
+      if (!opts.force && prev?.file_path === expectedFilePath && (thIdx < 5 || updatedMs !== prev.mtime_ms)) {
+        const last = stmts.latestTurn.get(sessionUid);
+        if (!last && legacyId) {
+          const step = stmts.latestStep.get(sessionUid)?.native_step;
+          const id = step != null && turnKey(legacyId.get(activeHistId, step)?.turn_id);
+          const state = id && turnState(statusStmt?.get(activeHistId, id)?.status);
+          if (state === 'pending' || (id && updatedMs !== prev.mtime_ms)) {
+            const old = legacyItems.all(activeHistId, id, step).flatMap(row => {
+              let item;
+              try { item = JSON.parse(row.item_json); } catch { return []; }
+              const user = row.item_type === 'userMessage';
+              const text = !user && typeof item?.text === 'string' ? item.text.trim() : extractContentText(item?.content);
+              return text ? [{ role: user ? 'user' : 'assistant', text, phase: assistantPhase(item.phase) }] : [];
+            });
+            restoreTurn(stmts, prev, id, state, old, 14000);
+          }
+        }
+        if (statusStmt && last?.state === 'pending') {
+          const fresh = turnState(statusStmt.get(activeHistId, last.turn_id)?.status);
+          if (fresh !== 'pending') stmts.recordTurn.run(sessionUid, last.turn_id, last.start_index, fresh);
+        }
+      }
       if (!opts.force && prev && prev.file_path === expectedFilePath && prev.mtime_ms === updatedMs) {
         // For the 5 freshest active threads, also check live MAX(rollout_ordinal) in case
         // Codex wrote new turns to thread_history before bumping state_*.sqlite updated_at.
@@ -317,8 +480,11 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
           continue;
         }
         if (it.item_type === 'contextCompaction') {
+          turnIdx = addCodexCheckpoint(stmts, sessionUid, newMessages, turnIdx, obj, ord,
+            toIsoFromMsOrSec(it.created_at_ms, 0));
           continue;
         }
+        const turnId = turnKey(it.turn_id || obj.turnId || obj.turn_id);
         if (it.item_type === 'userMessage') {
           const text = extractContentText(obj.content);
           if (!text) continue;
@@ -326,8 +492,9 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
           newMessages.push({
             turnIndex: turnIdx++,
             nativeStep: ord,
+            turnId,
             role: 'user',
-            text: redactText(text, { maxLen: 14000 }),
+            text: redactText(text),
             toolSummary: '',
             createdAt: ts,
           });
@@ -337,8 +504,10 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
           newMessages.push({
             turnIndex: turnIdx++,
             nativeStep: ord,
+            turnId,
+            phase: assistantPhase(obj.phase),
             role: 'assistant',
-            text: redactText(text, { maxLen: 14000 }),
+            text: redactText(text),
             toolSummary: '',
             createdAt: ts,
           });
@@ -376,6 +545,7 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
       const originator = String(th.originator || (th.source === 'vscode' ? 'Codex Desktop' : `Codex (${th.source || 'local'})`));
 
       if (needReset) {
+        stmts.deleteTurns.run(sessionUid);
         stmts.deleteMsgs.run(sessionUid);
         stmts.deleteSigs.run(sessionUid);
       }
@@ -390,11 +560,16 @@ function indexCodexSqlite(db, codexHome, titleIndex, codexNative, cfg, opts, stm
       const aggEntities = new Set();
       const aggCitations = new Set();
       for (const m of newMessages) {
-        stmts.insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt);
+        stmts.insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt, m.turnId || '', m.phase || '');
         const sig = extractSignalsFromText(m.text);
         for (const f of sig.files) aggFiles.add(f);
         for (const e of sig.entities) aggEntities.add(e);
         for (const c of sig.citations) aggCitations.add(c);
+      }
+      const starts = new Map();
+      for (const m of newMessages) if (m.turnId && !starts.has(m.turnId)) starts.set(m.turnId, m.turnIndex);
+      for (const [id, start] of starts) {
+        stmts.recordTurn.run(sessionUid, id, start, turnState(statusStmt?.get(activeHistId, id)?.status));
       }
       if (extraFiles.length) {
         const sig = extractSignalsFromText('', extraFiles);
@@ -464,9 +639,27 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
         started_at = CASE WHEN sessions.started_at != '' THEN sessions.started_at ELSE excluded.started_at END,
         last_activity_at = excluded.last_activity_at
     `),
+    latestStep: db.prepare('SELECT native_step FROM messages WHERE session_uid=? ORDER BY turn_index DESC LIMIT 1'),
+    lastMessage: db.prepare('SELECT role, text, created_at AS createdAt FROM messages WHERE session_uid=? ORDER BY turn_index DESC LIMIT 1'),
+    handoffs: db.prepare(`
+      SELECT c.layer3_json, c.updated_at FROM sessions s JOIN chronicle_topics c ON c.project_key = s.project_key
+      WHERE s.session_uid=? AND c.last_session_uid=s.session_uid AND c.last_source='codex'
+        AND c.kind='handoff' AND c.scope_session_uid IN ('',s.session_uid)
+        AND c.state='foreground_active' AND c.superseded_by IS NULL
+      ORDER BY c.updated_at DESC
+    `),
+    legacyTail: db.prepare('SELECT turn_id,turn_index,role,text FROM messages WHERE session_uid=? AND turn_index>=? ORDER BY turn_index'),
+    restoreMetadata: db.prepare("UPDATE messages SET turn_id=?, phase=? WHERE session_uid=? AND turn_index=? AND turn_id=''"),
+    deleteTurns: db.prepare('DELETE FROM native_turns WHERE session_uid = ?'),
+    latestTurn: db.prepare('SELECT turn_id, state, start_index FROM native_turns WHERE session_uid=? ORDER BY start_index DESC, rowid DESC LIMIT 1'),
+    recordTurn: db.prepare(`
+      INSERT INTO native_turns(session_uid, turn_id, start_index, state) VALUES (?, ?, ?, ?)
+      ON CONFLICT(session_uid, turn_id) DO UPDATE SET
+        state = CASE WHEN excluded.state='pending' THEN native_turns.state ELSE excluded.state END
+    `),
     insertMsg: db.prepare(`
-      INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at, turn_id, phase)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
   };
 
@@ -487,7 +680,14 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
       const fstat = fs.statSync(filePath);
       const mtimeMs = Math.round(fstat.mtimeMs);
 
-      // If SQLite already holds this exact thread at the same or newer timestamp, skip duplicate work!
+      // Desktop may keep appending non-chat events to a rollout while the
+      // public transcript has not changed. Switching between projections on
+      // mtime alone renumbers messages, breaks anchors and replays old turns.
+      // Once SQLite has native turn metadata, wait for that same projection
+      // to flush. CLI-only/unprojected transcripts still use JSONL.
+      const uid = 'codex:' + fileRolloutId;
+      if (stmts.getByUid.get(uid)?.file_path?.startsWith('sqlite:') && stmts.latestTurn.get(uid)) continue;
+      // Older Desktop databases may have neither phases nor native turn IDs.
       if (seenSqlite.has(fileRolloutId) && seenSqlite.get(fileRolloutId) >= mtimeMs - 2000) {
         continue;
       }
@@ -520,6 +720,19 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
       const newMessages = [];
       const pendingTools = [];
       const pendingFiles = [];
+      let lastTurn = prev && !chunk.reset && !opts.force && stmts.latestTurn.get(prev.session_uid);
+      if (!lastTurn && prev?.byte_offset && !chunk.reset && !opts.force) {
+        recoverRolloutTurn(stmts, prev, filePath);
+        lastTurn = stmts.latestTurn.get(prev.session_uid);
+      }
+      let currentId = lastTurn?.state === 'pending' ? lastTurn.turn_id : '';
+      const events = [];
+      function mark(id, state) {
+        if (!id) return;
+        events.push([id, turnIdx, state]);
+        if (state === 'pending') currentId = id;
+        else if (currentId === id) currentId = '';
+      }
 
       for (const rawLine of chunk.lines) {
         let o;
@@ -546,13 +759,30 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
           continue;
         }
 
+        if (o.type === 'compacted' || (o.type === 'event_msg' && p.type === 'context_compacted')) {
+          turnIdx = addCodexCheckpoint(stmts, 'codex:' + nativeId, newMessages, turnIdx, p,
+            typeof o.ordinal === 'number' ? o.ordinal : null, ts);
+          pendingTools.length = 0;
+          pendingFiles.length = 0;
+          continue;
+        }
+        if (o.type === 'event_msg') {
+          const id = turnKey(p.turn_id) || currentId;
+          if (p.type === 'task_started') mark(turnKey(p.turn_id), 'pending');
+          if (p.type === 'task_complete') mark(id, 'completed');
+          if (p.type === 'turn_aborted' || p.type === 'task_failed') mark(id, 'aborted');
+          continue;
+        }
         if (o.type === 'turn_context') {
+          if (turnKey(p.turn_id) && currentId !== p.turn_id) mark(p.turn_id, 'pending');
           if (p.cwd && !cwd) cwd = String(p.cwd);
           if (p.model) modelHint = String(p.model);
           continue;
         }
 
-        if (o.type !== 'response_item') continue;
+        if (o.type !== 'response_item' || isAgentInput(p)) continue;
+        const attributed = turnKey(p.internal_chat_message_metadata_passthrough?.turn_id || p.turn_id);
+        if (attributed && !currentId) mark(attributed, 'pending');
 
         if (p.type === 'function_call' || p.type === 'custom_tool_call') {
           if (p.name && pendingTools.length < 16) pendingTools.push(String(p.name));
@@ -572,7 +802,9 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
             turnIndex: turnIdx++,
             nativeStep: typeof o.ordinal === 'number' ? o.ordinal : null,
             role: p.role,
-            text: redactText(text, { maxLen: 16000 }),
+            turnId: currentId || attributed,
+            phase: p.role === 'assistant' ? assistantPhase(p.phase) : '',
+            text: redactText(text),
             toolSummary: p.role === 'assistant' && pendingTools.length ? [...new Set(pendingTools)].join(', ') : '',
             extraFiles: pendingFiles.splice(0),
             createdAt: ts || lastActivityAt,
@@ -588,7 +820,9 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
             turnIndex: turnIdx++,
             nativeStep: typeof o.ordinal === 'number' ? o.ordinal : null,
             role: 'assistant',
-            text: redactText(text, { maxLen: 16000 }),
+            turnId: currentId || attributed,
+            phase: assistantPhase(p.phase),
+            text: redactText(text),
             toolSummary: pendingTools.length ? [...new Set(pendingTools)].join(', ') : '',
             extraFiles: pendingFiles.splice(0),
             createdAt: ts || lastActivityAt,
@@ -621,6 +855,7 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
         : upsertProject(db, projInfo, cfg);
 
       if (chunk.reset || opts.force || !prev) {
+        stmts.deleteTurns.run(sessionUid);
         stmts.deleteMsgs.run(sessionUid);
         stmts.deleteSigs.run(sessionUid);
       }
@@ -635,12 +870,13 @@ export function indexCodexSessions(db, location, cfg, opts = {}) {
       const aggEntities = new Set();
       const aggCitations = new Set();
       for (const m of newMessages) {
-        stmts.insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt);
+        stmts.insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt, m.turnId || '', m.phase || '');
         const sig = extractSignalsFromText(m.text, m.extraFiles);
         for (const f of sig.files) aggFiles.add(f);
         for (const e of sig.entities) aggEntities.add(e);
         for (const c of sig.citations) aggCitations.add(c);
       }
+      for (const [id, start, state] of events) stmts.recordTurn.run(sessionUid, id, start, state);
       if (pendingFiles.length) {
         const sig = extractSignalsFromText('', pendingFiles);
         for (const f of sig.files) aggFiles.add(f);

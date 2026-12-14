@@ -1,6 +1,7 @@
 import { expandLinkedTopics } from './chronicle.js';
 import { getGraphBoostMap } from './graph.js';
 import { resolveProjectKey } from './project_key.js';
+import { normalizeFsPathSafe } from './projects.js';
 import { normalizeRerankEngine, rerankSearchHits } from './providers.js';
 import { normalizeEmbeddingProvider, normalizeVectorProfile, searchVectorsLocal } from './vectors.js';
 
@@ -100,30 +101,103 @@ export function resolveAllowedSources(cfg, sources, excludeSources) {
   return allowed;
 }
 
-export function resolveProjectFilter(db, cfg, workspaceOrKey, scope) {
-  const effScope = scope || (cfg?.strictWorkspace && workspaceOrKey ? 'project' : 'all');
-  let activeKey = '';
-  if (workspaceOrKey) {
-    // Allow direct project_key, exact label (case-insensitive), or filesystem path
-    const direct = db.prepare('SELECT project_key, linked_keys_json FROM projects WHERE project_key = ? OR LOWER(label) = LOWER(?) LIMIT 1').get(workspaceOrKey, workspaceOrKey);
-    if (direct) {
-      activeKey = direct.project_key;
-    } else {
-      const resolved = resolveProjectKey(workspaceOrKey, { skipGit: false });
-      const byResolved = db.prepare('SELECT project_key FROM projects WHERE project_key = ? LIMIT 1').get(resolved.projectKey);
-      if (byResolved) {
-        activeKey = byResolved.project_key;
-      } else {
-        const fuzzy = db.prepare('SELECT project_key FROM projects WHERE LOWER(label) LIKE LOWER(?) LIMIT 1').get(`%${workspaceOrKey}%`);
-        activeKey = fuzzy ? fuzzy.project_key : resolved.projectKey;
-      }
+function parseNormalizedPaths(jsonStr) {
+  try {
+    const arr = JSON.parse(jsonStr || '[]');
+    return Array.isArray(arr) ? arr.map(normalizeFsPathSafe).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pickWorkspaceProjectKey(db, rows, current = '', preferredKey = '') {
+  if (!rows.length) return '';
+  if (rows.length === 1) return rows[0].project_key;
+  if (current && rows.some((row) => row.project_key === current)) return current;
+  // Multiple project records without a session anchor only resolve when they are
+  // cross-IDE native shards of the SAME physical directory (all rows share at least
+  // one normalized canonical path and never collide within the same native IDE).
+  const loadProj = db.prepare(
+    'SELECT project_key, native_source, canonical_paths_json, isolated FROM projects WHERE project_key = ?'
+  );
+  const full = rows.map((r) => loadProj.get(r.project_key)).filter(Boolean);
+  if (full.length !== rows.length) return '';
+  const seenSources = new Set();
+  let sharedPaths = null;
+  for (const r of full) {
+    if (Number(r.isolated || 0) === 1) return '';
+    const src = String(r.native_source || '').trim().toLowerCase()
+      || (r.project_key.startsWith('agy:') ? 'agy' : (r.project_key.startsWith('codex:') ? 'codex' : ''));
+    if (src && seenSources.has(src)) return '';
+    if (src) seenSources.add(src);
+    const paths = parseNormalizedPaths(r.canonical_paths_json);
+    if (!paths.length) return '';
+    sharedPaths = sharedPaths ? sharedPaths.filter((p) => paths.includes(p)) : paths;
+    if (!sharedPaths.length) return '';
+  }
+  if (preferredKey && rows.some((r) => r.project_key === preferredKey)) return preferredKey;
+  const nonPrefixed = full.find((r) => !r.project_key.includes(':'));
+  return (nonPrefixed || full[0]).project_key;
+}
+
+// Scope boundaries must not depend on a fuzzy label match. Native projects
+// may have opaque IDs and multiple canonical workspace directories.
+export function resolveSearchProject(db, workspaceOrKey, sessionUid = '') {
+  const raw = String(workspaceOrKey || '').trim();
+  const session = sessionUid && db.prepare('SELECT project_key, cwd FROM sessions WHERE session_uid = ?').get(sessionUid);
+  const current = session?.project_key || '';
+  if (!raw && current && current !== 'global-unassigned') return current;
+  const name = raw || String(session?.cwd || '').trim();
+  if (!name) return '';
+  const byKey = db.prepare('SELECT project_key FROM projects WHERE project_key = ?');
+  if (byKey.get(name)) return name;
+  const local = resolveProjectKey(name, { skipGit: true });
+  const labels = db.prepare('SELECT project_key FROM projects WHERE label = ? COLLATE NOCASE').all(name);
+  if (labels.length) return pickWorkspaceProjectKey(db, labels, current, local.projectKey);
+  if (local.canonicalPath) {
+    const normLocal = normalizeFsPathSafe(local.canonicalPath);
+    const byPath = db.prepare(`SELECT project_key FROM projects
+      WHERE EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(canonical_paths_json)
+        THEN canonical_paths_json ELSE '[]' END) WHERE LOWER(value) = LOWER(?))`);
+    const paths = byPath.all(normLocal || local.canonicalPath);
+    if (paths.length) return pickWorkspaceProjectKey(db, paths, current, local.projectKey);
+    const resolved = resolveProjectKey(name, { skipGit: false });
+    if (byKey.get(resolved.projectKey)) return resolved.projectKey;
+    const normResolved = normalizeFsPathSafe(resolved.canonicalPath || '');
+    if (normResolved && normResolved !== normLocal) {
+      const roots = byPath.all(normResolved);
+      if (roots.length) return pickWorkspaceProjectKey(db, roots, current, resolved.projectKey);
     }
   }
+  return byKey.get(local.projectKey)?.project_key || '';
+}
+
+export function resolveProjectFilter(db, cfg, workspaceOrKey, scope, sessionUid = '') {
+  const effScope = scope || (cfg?.strictWorkspace && workspaceOrKey ? 'project' : 'all');
+  const activeKey = resolveSearchProject(db, workspaceOrKey, sessionUid);
 
   const allowedKeys = new Set();
-  if (effScope === 'project' && activeKey) {
+  if (effScope === 'project' && activeKey && activeKey !== 'global-unassigned') {
     allowedKeys.add(activeKey);
-  } else if (effScope === 'linked' && activeKey) {
+    // Include same-directory cross-IDE native shards auto-linked in projects.linked_keys_json
+    const activeRow = db.prepare(
+      'SELECT canonical_paths_json, linked_keys_json, isolated FROM projects WHERE project_key = ?'
+    ).get(activeKey);
+    const activePaths = parseNormalizedPaths(activeRow?.canonical_paths_json);
+    if (activeRow && !Number(activeRow.isolated || 0) && activePaths.length) {
+      const loadSibling = db.prepare('SELECT canonical_paths_json, isolated FROM projects WHERE project_key = ?');
+      let linked = [];
+      try { linked = JSON.parse(activeRow.linked_keys_json || '[]'); } catch {}
+      for (const lk of Array.isArray(linked) ? linked : []) {
+        const clean = String(lk || '').trim();
+        if (!clean || clean === 'global-unassigned') continue;
+        const sib = loadSibling.get(clean);
+        if (!sib || Number(sib.isolated || 0) === 1) continue;
+        const sibPaths = parseNormalizedPaths(sib.canonical_paths_json);
+        if (sibPaths.some((p) => activePaths.includes(p))) allowedKeys.add(clean);
+      }
+    }
+  } else if (effScope === 'linked' && activeKey && activeKey !== 'global-unassigned') {
     allowedKeys.add(activeKey);
     const row = db.prepare('SELECT linked_keys_json FROM projects WHERE project_key = ?').get(activeKey);
     if (row) {
@@ -140,6 +214,22 @@ export function resolveProjectFilter(db, cfg, workspaceOrKey, scope) {
   }
 
   return { scope: effScope, activeKey, allowedKeys, isolatedKeys };
+}
+
+function searchFilter(db, cfg, params) {
+  const current = params.scope === 'chat' || params.scope === 'current';
+  const uid = String(params.sessionUid || (current && params.activeSessionUid) || '').trim();
+  const scope = current ? 'all' : params.scope;
+  const anchor = uid || ((scope === 'project' || scope === 'linked') ? params.activeSessionUid : '');
+  const filter = resolveProjectFilter(db, cfg, params.workspace || params.projectKey, scope, anchor);
+  const scoped = filter.scope === 'project' || filter.scope === 'linked';
+  return { ...filter, sessionUid: uid, blocked: (current && !uid) || (scoped && !filter.allowedKeys.size)
+    || (!scoped && filter.scope !== 'all') };
+}
+
+function allowsProject(filter, key) {
+  if (filter.scope === 'all') return !filter.isolatedKeys.has(key) || filter.activeKey === key;
+  return filter.allowedKeys.has(key);
 }
 
 function makeSnippet(text, tokens, maxLen = 280) {
@@ -204,8 +294,12 @@ export function searchMemory(db, cfg, params = {}) {
     };
   }
 
-  const projFilter = resolveProjectFilter(db, cfg, params.workspace || params.projectKey, params.scope);
-  const sessionFilter = params.sessionUid ? String(params.sessionUid).trim() : '';
+  const projFilter = searchFilter(db, cfg, params);
+  if (projFilter.blocked) {
+    return { ok: true, elapsedMs: Date.now() - t0, mode: 'blocked_project', scope: projFilter.scope,
+      hits: [], chronicleHits: [], mediaHits: [], notice: 'No matching project or chat for the requested scope.' };
+  }
+  const sessionFilter = projFilter.sessionUid;
   const smartSearchOn = params.smartSearch !== undefined ? Boolean(params.smartSearch) : (cfg?.search?.smartSearch !== false);
   const graphEnabledOn = params.graphEnabled !== undefined ? Boolean(params.graphEnabled) : (cfg?.search?.graphEnabled !== false);
   const graphBoost = (graphEnabledOn && params.activeSessionUid) ? getGraphBoostMap(db, params.activeSessionUid) : new Map();
@@ -344,7 +438,7 @@ export function searchMemory(db, cfg, params = {}) {
   if (params.includeChronicle !== false) {
     try {
       const cExpr = buildFtsExpr(tokens, tokens.length > 2 ? 'OR' : 'AND');
-      const callerSess = String(params.sessionUid || '').trim();
+      const callerSess = sessionFilter;
       const cRows = db.prepare(`
         SELECT t.topic_id, t.project_key, t.kind, t.module_tag, t.title, t.state,
                t.epistemic_status, t.layer2_summary, t.last_source, t.scope_session_uid, t.updated_at,
@@ -361,13 +455,8 @@ export function searchMemory(db, cfg, params = {}) {
         .filter((c) => {
           const cs = String(c.scope_session_uid || '').trim();
           if (cs && cs !== callerSess) return false;
-          if ((projFilter.scope === 'project' || projFilter.scope === 'linked') && projFilter.allowedKeys.size) {
-            return projFilter.allowedKeys.has(c.project_key);
-          }
-          if (projFilter.scope === 'all' && (c.isolated === 1 || projFilter.isolatedKeys.has(c.project_key))) {
-            return projFilter.activeKey && c.project_key === projFilter.activeKey;
-          }
-          return true;
+          if (sessionFilter && cs !== sessionFilter) return false;
+          return allowsProject(projFilter, c.project_key);
         })
         .slice(0, 4)
         .map((c) => ({
@@ -388,13 +477,14 @@ export function searchMemory(db, cfg, params = {}) {
           ? projFilter.allowedKeys
           : null;
         const exp = expandLinkedTopics(db, chronicleHits.map((h) => h.topicId), { allowedKeys: allowed });
-        const scopeCheckStmt = db.prepare('SELECT scope_session_uid FROM chronicle_topics WHERE topic_id = ?');
+        const scopeCheckStmt = db.prepare('SELECT scope_session_uid, project_key FROM chronicle_topics WHERE topic_id = ?');
         for (const h of chronicleHits) {
           const rels = (exp.bySeed.get(h.topicId) || [])
             .filter((x) => {
               const sr = scopeCheckStmt.get(x.topicId);
               const rs = String(sr?.scope_session_uid || '').trim();
-              return !rs || rs === callerSess;
+              return sr && allowsProject(projFilter, sr.project_key)
+                && (sessionFilter ? rs === sessionFilter : !rs || rs === callerSess);
             })
             .slice(0, 3);
           h.linkedTopics = rels.map((x) => ({ topicId: x.topicId, title: x.title, relation: x.relation, state: x.state }));
@@ -413,16 +503,15 @@ export function searchMemory(db, cfg, params = {}) {
       const mRows = db.prepare(`
         SELECT sha256, kind, file_name, file_path, l0_summary, status, project_key, updated_at
         FROM media_index
-        WHERE LOWER(file_name) LIKE LOWER(?) OR LOWER(l0_summary) LIKE LOWER(?)
+        WHERE (LOWER(file_name) LIKE LOWER(?) OR LOWER(l0_summary) LIKE LOWER(?))
+          AND (? = '' OR EXISTS (
+            SELECT 1 FROM json_each(CASE WHEN json_valid(source_anchors_json) THEN source_anchors_json ELSE '[]' END)
+            WHERE json_extract(value, '$.sessionUid') = ?
+          ))
         ORDER BY updated_at DESC
         LIMIT 4
-      `).all(like, like);
-      mediaHits = mRows.filter((m) => {
-        if ((projFilter.scope === 'project' || projFilter.scope === 'linked') && projFilter.allowedKeys.size) {
-          return !m.project_key || projFilter.allowedKeys.has(m.project_key);
-        }
-        return true;
-      });
+      `).all(like, like, sessionFilter, sessionFilter);
+      mediaHits = mRows.filter(m => allowsProject(projFilter, m.project_key));
     } catch {}
   }
 
@@ -455,13 +544,13 @@ export function searchMemory(db, cfg, params = {}) {
 export async function searchMemoryEnhanced(db, cfg, params = {}) {
   const t0 = Date.now();
   const base = searchMemory(db, cfg, params);
-  if (!base.ok || base.mode === 'empty' || base.mode === 'blocked_sources') return base;
+  if (!base.ok || base.mode === 'empty' || base.mode === 'blocked_sources' || base.mode === 'blocked_project') return base;
 
   const query = String(params.query || '').trim();
   const limit = Math.max(1, Math.min(30, Number(params.limit || cfg?.search?.defaultLimit || 8)));
   const allowedSources = resolveAllowedSources(cfg, params.sources, params.excludeSources);
-  const projFilter = resolveProjectFilter(db, cfg, params.workspace || params.projectKey, params.scope);
-  const sessionFilter = params.sessionUid ? String(params.sessionUid).trim() : '';
+  const projFilter = searchFilter(db, cfg, params);
+  const sessionFilter = projFilter.sessionUid;
   const roleFilter = params.role && params.role !== 'all' ? String(params.role) : '';
   const vectorOn = params.vectorEnabled !== undefined ? Boolean(params.vectorEnabled) : Boolean(cfg?.search?.vectorEnabled);
   const rerankOn = params.rerankEnabled !== undefined ? Boolean(params.rerankEnabled) : Boolean(cfg?.search?.rerankEnabled);
@@ -486,9 +575,11 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
         geminiEmbedModel,
         allowedSources,
         allowedProjectKeys: (projFilter.scope === 'project' || projFilter.scope === 'linked') ? projFilter.allowedKeys : null,
+        isolatedKeys: projFilter.scope === 'all' ? projFilter.isolatedKeys : null,
+        activeProjectKey: projFilter.activeKey,
         sessionUid: sessionFilter,
         role: roleFilter,
-        includeSubagents: Boolean(params.includeSubagents || cfg?.search?.includeSubagents),
+        includeSubagents: Boolean(params.includeSubagents ?? cfg?.search?.includeSubagents),
         limit: Math.max(10, limit),
         vectorsDbPath: params.vectorsDbPath,
         fetchImpl: params.fetchImpl,
@@ -502,7 +593,14 @@ export async function searchMemoryEnhanced(db, cfg, params = {}) {
         hits.forEach((h, i) => {
           fused.set(keyOf(h), { item: { ...h }, rrf: 1 / (RRF_K + i + 1) });
         });
+        // Vector docs can predate a project move or session deletion. Check the
+        // authoritative row before a candidate can be sent to the reranker.
+        const checkSession = db.prepare('SELECT source, project_key, is_subagent FROM sessions WHERE session_uid = ?');
         vecRes.results.forEach((v, i) => {
+          const live = checkSession.get(v.sessionUid);
+          if (!live || live.source !== v.source || (live.project_key || '') !== v.projectKey ||
+              !allowsProject(projFilter, live.project_key) ||
+              (live.is_subagent && !(params.includeSubagents ?? cfg?.search?.includeSubagents))) return;
           const k = keyOf(v);
           const prev = fused.get(k);
           if (prev) {

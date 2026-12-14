@@ -20,8 +20,47 @@
       return Promise.resolve({ ok: false, error: 'CrossMem Codex++ backend unavailable.' });
     };
 
+    function subscribeContextUsage({ sessionUid }, notify) {
+      let stopped = false;
+      let source, last;
+      function deliver(data) {
+        if (stopped || !data?.ok || data.sessionUid !== sessionUid) return;
+        const signature = JSON.stringify(data.contextUsage);
+        if (signature !== last) { last = signature; notify(data); }
+      }
+      function dispose() {
+        stopped = true;
+        source?.close();
+        window.removeEventListener?.('pagehide', dispose);
+      }
+      // Older backends and standalone installations have RPC only. Take
+      // one sample there, without introducing a permanent polling loop.
+      async function start() {
+        const port = (await callBackend('contextStreamPort', {}))?.port;
+        if (stopped) return;
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return sample();
+        source = new window.EventSource('http://127.0.0.1:' + port
+          + '/api/bridge/context-usage?sessionUid=' + encodeURIComponent(sessionUid));
+        source.onmessage = event => { try { deliver(JSON.parse(event.data)); } catch {} };
+        source.onerror = () => {
+          if (source.readyState === 2) {
+            source.onerror = null;
+            sample();
+          }
+        };
+      }
+      function sample() {
+        if (!stopped) Promise.resolve(callBackend('getContextUsage', { sessionUid })).then(deliver).catch(() => {});
+      }
+      window.addEventListener?.('pagehide', dispose, { once: true });
+      start().catch(sample);
+      return dispose;
+    }
+
     const adapter = {
       getOverview: (d) => callBackend('getOverview', d),
+      getContextUsage: (d) => callBackend('getContextUsage', d),
+      subscribeContextUsage: hostSource === 'codex' ? subscribeContextUsage : undefined,
       getChronicle: (d) => callBackend('getChronicle', d),
       getContextPreview: (d) => callBackend('getContextPreview', d),
       previewBranchMerge: (d) => callBackend('previewBranchMerge', d),
@@ -37,6 +76,7 @@
       compactAnalyze: (d) => callBackend('compactAnalyze', d),
       compactCompile: (d) => callBackend('compactCompile', d),
       saveConfig: (d) => callBackend('saveConfig', d),
+      verifyCodexHooks: (d) => callBackend('verifyCodexHooks', d || {}),
       saveConnection: (d) => callBackend('saveConnection', d),
       refreshCliStatus: () => callBackend('refreshCliStatus', {}),
       testProvider: (d) => callBackend('testProvider', d),
@@ -50,6 +90,7 @@
       getQuota: (d) => callBackend('getQuota', d),
       checkUpdate: (ch) => callBackend('checkUpdate', { channel: ch }),
       applyUpdate: (ch) => callBackend('applyUpdate', { channel: ch }),
+      openWrapped: (d) => callBackend('openWrapped', d),
       openExternal: (url) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} },
     };
 

@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,14 +17,22 @@ import {
   reassignSessionProject,
   saveChronicleCard,
 } from './chronicle.js';
+import { requestIndexRefresh } from './index_jobs.js';
+import { processCompletedTurns } from './chronicle_turns.js';
+import { handleTurnJobs } from './turn_jobs_api.js';
+import { chronicleViewOptions } from './chronicle_view.js';
+import { historySyncAction } from './history_sync.js';
 import {
   linkProjectsManually,
   listCleanProjects,
-  normalizeFsPathSafe,
   syncNativeProjectsAndAutoLinks,
   unlinkProjectsManually,
 } from './projects.js';
-import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
+import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
+import { listRecentSessions, resolveActiveSession } from './session_api.js';
+import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
+import { findCodexRollout } from './context_breakdown.js';
 import {
   applyProfileToAllIdes,
   discoverSourceLocations,
@@ -32,6 +40,7 @@ import {
   loadConfig,
   loadProvidersSafe,
   patchConfig,
+  patchAllIdeProfiles,
   patchIdeProfile,
   resolveEffectiveConfig,
   saveConfig,
@@ -52,9 +61,6 @@ import {
   getPacificDateKey,
   getProviderStatus,
   maskApiKey,
-  normalizeRoutingConfig,
-  resolveTaskEngineChain,
-  runAsyncCrystallizer,
   saveCustomProviderSettings,
   saveNamedConnection,
   testProviderConnection,
@@ -64,15 +70,17 @@ import {
   DEFAULT_CLI_MODELS,
   detectInstalledClis,
   getHotCliPoolStatus,
+  refreshInstalledClis,
   startHotCliBroker,
   stopHotCliBroker,
 } from './cli_pool.js';
-import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
+import { readSessionTurns, resolveAllowedSources, resolveProjectFilter, searchMemory, searchMemoryEnhanced } from './search.js';
 import { readLiveCodexActiveRoute } from './hud.js';
 import { readCodexLiveQuota } from './quota.js';
 import {
   DEFAULT_CORE_DAEMON_PORT,
   detectMcpClientKind,
+  ensureCoreDaemonRunning,
   startCoreDaemonLeaseClient,
 } from './core_daemon.js';
 import {
@@ -83,18 +91,16 @@ import {
   maybeAutoUpdateInBackground,
   readSessionContextUsage,
 } from './updater.js';
-import { IDE_CAPABILITIES, IDE_IDS, normalizeIdeId } from './ide_registry.js';
+import { IDE_CAPABILITIES, normalizeIdeId } from './ide_registry.js';
 import {
-  configureDesktopApps,
   detectAntigravityFeaturesInstalled,
   detectDesktopApps,
   getAllIdeHookStatuses,
   getAntigravitySidecarPluginDir,
   getIdeHookStatus,
-  getLastHookContextSnapshot,
+  inspectSessionHookSnapshot,
   getLastHookInjectionState,
   probeCodexHooksVerification,
-  syncAllIdeHooks,
   syncBundledCrossmemSkills,
 } from './setup.js';
 
@@ -240,7 +246,7 @@ export function createCrossmemServer(opts = {}) {
   // 1. memory_search
   server.tool(
     'memory_search',
-    'Fast (<50ms) cross-IDE local memory search across AntiGravity, Codex, and Claude chats, Chronicle topic cards, and indexed media/docs. Supports source filtering, project isolation (strictWorkspace), recency decay, and anti-noise cutoff. When sharing retrieved facts with the user, attribute briefly and naturally (e.g. fast search elapsed ms or project memory).',
+    'Fast (<50ms) cross-IDE local memory search across AntiGravity, Codex, Claude, OpenCode, Kiro, local Markdown/Obsidian knowledge docs, Chronicle topic cards, and indexed media/PDFs. Supports source filtering, project isolation (strictWorkspace), recency decay, and anti-noise cutoff. When sharing retrieved facts with the user, attribute briefly and naturally (e.g. fast search elapsed ms or project memory).',
     {
       query: z.string().min(1).describe('Search keywords or natural phrase'),
       sources: z.array(z.enum(['all', 'agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge'])).optional().describe('Restrict search to specific IDEs/sources, e.g. ["codex", "kiro"]'),
@@ -270,7 +276,7 @@ export function createCrossmemServer(opts = {}) {
   // 2. memory_read_turns
   server.tool(
     'memory_read_turns',
-    'Read exact turns from any indexed session across AntiGravity, Codex, or Claude by sessionUid ("agy:<id>", "codex:<id>", "claude:<id>") and turn range.',
+    'Read exact turns from any indexed session across AntiGravity, Codex, Claude, OpenCode, Kiro, or local knowledge docs by sessionUid ("agy:<id>", "codex:<id>", "claude:<id>", "opencode:<id>", "kiro:<id>", "knowledge:<id>") and turn range.',
     {
       sessionUid: z.string().min(1).describe('Session UID returned by memory_search or memory_related'),
       turnFrom: z.number().int().min(0).optional().describe('Start turn index (0-based, default: 0)'),
@@ -286,7 +292,7 @@ export function createCrossmemServer(opts = {}) {
   // 3. memory_related
   server.tool(
     'memory_related',
-    'Cross-IDE Relation Graph lookup (~3ms): find sessions across AntiGravity, Codex, and Claude that share non-trivial files, code entities, or citations — plus parallel active chats in the same project.',
+    'Cross-IDE Relation Graph lookup (~3ms): find sessions across AntiGravity, Codex, Claude, OpenCode, Kiro, and local docs that share non-trivial files, code entities, or citations — plus parallel active chats in the same project.',
     {
       sessionUid: z.string().optional().describe('Anchor session UID'),
       files: z.array(z.string()).optional().describe('File paths or filenames to match across all IDEs'),
@@ -344,14 +350,15 @@ export function createCrossmemServer(opts = {}) {
       preset: z.enum(['compact', 'balanced', 'deep']).optional().describe('Detail budget: compact (~1.4K tok), balanced (~3.5K, default), deep (~7K)'),
       module: z.string().optional().describe('Filter cards by module tag'),
       focusItemId: z.string().optional().describe('Lazy drill-down: return full Layer 3 depth + revisions of one topic/decision ID'),
+      focusItemIds: z.array(z.string()).optional().describe('Load all requested topic IDs at full depth together. Pass sessionUid for private scopes.'),
       includeArchived: z.boolean().optional().describe('Also list archived topic TOC lines (default: false)'),
       fullSession: z.boolean().optional().describe('For scope="compact-prep": analyze entire session instead of only active window after latest checkpoint (default: false)'),
-      autoDescribeMedia: z.boolean().optional().describe('For scope="compact-prep": automatically generate L0 descriptions for pending images/PDFs/audio in this session when a provider is active (default: true)'),
+      autoDescribeMedia: z.boolean().optional().describe('For scope="compact-prep": automatically generate L0 descriptions for pending images/PDFs/audio in this session when a provider is active (default: false)'),
       mediaEnrichLimit: z.number().int().min(0).max(20).optional().describe('For scope="compact-prep": max pending media files to auto-describe per run (default: 6)'),
     },
     async (args) => {
       if (args.scope === 'compact-prep') {
-        const plan = await extractSmartCompactPlan(db, getCfg(), args);
+        const plan = await analyzeCompact(db, getCfg(), args, { fetchImpl: opts.fetchImpl });
         if (!plan.ok) return asTextResult(`Error: ${plan.error}`, true);
         return asTextResult(`${plan.rendered}\n\n*(~${plan.approxTokens} tokens)*`);
       }
@@ -368,11 +375,13 @@ export function createCrossmemServer(opts = {}) {
   // 5. memory_save
   server.tool(
     'memory_save',
-    'Create, enrich, change state, pin/unpin, or undo a versioned 3-layer Chronicle card (topic, decision, fact, cross-IDE handoff, or exploration). Supports automatic superseding of conflicting old decisions without deleting history.',
+    'Create, surgically update ([F1]..[FN] factOperations), resolve defects, link, change state, or undo a versioned 3-layer Chronicle card (topic, decision, fact, cross-IDE handoff, or exploration). Supports optimistic version concurrency (expectedVersion) and automatic superseding of conflicting old decisions without deleting history.',
     {
-      action: z.enum(['upsert', 'set_state', 'pin', 'unpin', 'undo']).optional().describe('Operation (default: upsert)'),
+      action: z.enum(['upsert', 'set_state', 'resolve_defect', 'set_defect_status', 'link', 'undo']).optional().describe('Operation (default: upsert)'),
       kind: z.enum(TOPIC_KINDS).optional().describe('Card type: topic | decision | fact | handoff | exploration'),
-      topicId: z.string().optional().describe('Existing card ID to update, pin, change state, or undo'),
+      topicId: z.string().optional().describe('Existing unpinned card ID to update, resolve defect, link, change state, or undo'),
+      expectedVersion: z.number().int().min(1).optional().describe('Optimistic concurrency guard: current card version so stale writes never overwrite newer revisions'),
+      restoreVersion: z.number().int().min(1).optional().describe('For action="undo": specific earlier revision number to restore (requires expectedVersion)'),
       workspace: z.string().optional().describe('Workspace path, folder name, or project_key'),
       title: z.string().optional().describe('Short clear Layer 1 title (<= 12 words)'),
       moduleTag: z.string().optional().describe('Module or area tag (e.g. "auth", "parsers", "ui")'),
@@ -380,7 +389,14 @@ export function createCrossmemServer(opts = {}) {
       epistemicStatus: z.enum(EPISTEMIC_STATUSES).optional().describe('Trust tag: user_canon | verified | unverified | disputed | refuted'),
       supersedesTopicId: z.string().optional().describe('Old conflicting decision/topic ID to automatically mark superseded_archived'),
       interruptedBy: z.string().optional().describe('Topic ID that interrupted/parked this topic'),
-      pinned: z.boolean().optional().describe('Lock card against automated LLM edits'),
+      fullText: z.string().optional().describe('Complete detailed source text. Omit for a summary-only or surgical factOperations update.'),
+      canonFacts: z.array(z.string()).optional().describe('Distinct additional facts to keep with the complete card.'),
+      factOperations: z.array(z.object({
+        op: z.enum(['ADD', 'UPDATE', 'MERGE', 'SUPERSEDE', 'DELETE']),
+        targetId: z.string().optional().describe('Single fact slot ID to modify, e.g. "F2"'),
+        targetIds: z.array(z.string()).optional().describe('Multiple fact slot IDs for MERGE/DELETE, e.g. ["F2", "F3"]'),
+        text: z.string().optional().describe('New or replacement fact text (omit for DELETE)'),
+      })).optional().describe('Surgical atomic operations on [F1]..[FN] fact slots without rewriting unchanged facts'),
       layer2Summary: z.string().optional().describe('Concise 2-3 sentence Layer 2 summary'),
       goal: z.string().optional().describe('Layer 3 goal'),
       rationale: z.string().optional().describe('Layer 3 rationale / why this decision was chosen'),
@@ -394,9 +410,21 @@ export function createCrossmemServer(opts = {}) {
         title: z.string(),
         status: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional(),
       })).optional().describe('Known defects/blockers'),
+      defectId: z.string().optional().describe('Defect ID for action="resolve_defect" or "set_defect_status"'),
+      defectTitle: z.string().optional().describe('Defect title to match for action="resolve_defect" or "set_defect_status"'),
+      defectStatus: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional().describe('Target defect status for action="set_defect_status"'),
+      resolutionNote: z.string().optional().describe('Short note explaining how the defect was fixed or verified'),
+      fromTopicId: z.string().optional().describe('Source card ID for action="link" (defaults to topicId)'),
+      toTopicId: z.string().optional().describe('Target card ID for action="link"'),
+      relation: z.enum(['interacts', 'subtopic_of', 'depends_on', 'supersedes', 'contradicts']).optional().describe('Link relation for action="link" (default: interacts)'),
       linkedFiles: z.array(z.string()).optional().describe('Related filenames or paths'),
       linkedMedia: z.array(z.string()).optional().describe('SHA-256 media IDs from memory_media'),
-      source: z.enum(['agy', 'codex', 'claude', 'user', '']).optional().describe('Originating IDE'),
+      sourceAnchors: z.array(z.object({
+        sessionUid: z.string(),
+        turnFrom: z.number().int().min(0).optional(),
+        turnTo: z.number().int().min(0).optional(),
+      })).optional().describe('Exact conversation turn anchors backing this card'),
+      source: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro', 'user', '']).optional().describe('Originating IDE'),
       sessionUid: z.string().optional().describe('Originating session UID'),
       changeReason: z.string().optional().describe('Short reason recorded in version history / lineage'),
     },
@@ -423,7 +451,7 @@ export function createCrossmemServer(opts = {}) {
       query: z.string().optional().describe('Search keywords for action="search"'),
       kind: z.enum(['all', 'image', 'pdf', 'audio', 'video', 'doc']).optional().describe('Media filter for action="search"'),
       kinds: z.array(z.enum(['image', 'pdf', 'audio'])).optional().describe('Kinds to process for action="enrich" (default: image, pdf, audio)'),
-      sources: z.array(z.enum(['agy', 'codex', 'claude'])).optional().describe('Sources to scan for action="scan"'),
+      sources: z.array(z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro'])).optional().describe('Sources to scan for action="scan"'),
       sha256: z.string().optional().describe('Full or prefix SHA-256 hash for action="get_l1"'),
       filePath: z.string().optional().describe('Absolute local path for action="register"'),
       workspace: z.string().optional().describe('Project path, label, or project_key'),
@@ -484,7 +512,7 @@ export function createCrossmemServer(opts = {}) {
   // 8. memory_status
   server.tool(
     'memory_status',
-    'Inspect CrossMem index health, indexed sessions/turns per IDE (AntiGravity, Codex, Claude), detected Desktop apps, Chronicle provider status (zero secrets), and optionally trigger an incremental or full reindex.',
+    'Inspect CrossMem index health, indexed sessions/turns per IDE (AntiGravity, Codex, Claude, OpenCode, Kiro, knowledge), detected Desktop apps, Chronicle provider status (zero secrets), and optionally trigger an incremental or full reindex.',
     {
       reindex: z.boolean().optional().describe('Run indexing right now (default: false)'),
       force: z.boolean().optional().describe('Full rebuild when reindex=true (default: false, incremental)'),
@@ -574,15 +602,6 @@ export function createCrossmemServer(opts = {}) {
     try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
   };
 
-  let cachedCliToolsVal = null;
-  let cachedCliToolsTs = 0;
-  const getCachedCliToolsMcp = (force = false) => {
-    if (!force && cachedCliToolsVal && (Date.now() - cachedCliToolsTs) < 60_000) return cachedCliToolsVal;
-    cachedCliToolsVal = detectInstalledClis({ fetchModels: false });
-    cachedCliToolsTs = Date.now();
-    return cachedCliToolsVal;
-  };
-
   const detectMcpHostSource = (explicit = '') => {
     const clean = normalizeIdeId(explicit);
     if (clean) return clean;
@@ -618,30 +637,6 @@ export function createCrossmemServer(opts = {}) {
     return '';
   };
 
-  const readRecentSessions = (limit = 40, preferredSource = '') => {
-    const src = normalizeIdeId(preferredSource);
-    if (src && IDE_IDS.includes(src)) {
-      return db.prepare(`
-        SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
-               s.turn_count, s.last_activity_at
-        FROM sessions s
-        LEFT JOIN projects p ON p.project_key = s.project_key
-        WHERE coalesce(s.is_subagent, 0) = 0
-        ORDER BY CASE WHEN s.source = ? THEN 0 ELSE 1 END ASC, s.last_activity_at DESC
-        LIMIT ?
-      `).all(src, limit);
-    }
-    return db.prepare(`
-      SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
-             s.turn_count, s.last_activity_at
-      FROM sessions s
-      LEFT JOIN projects p ON p.project_key = s.project_key
-      WHERE coalesce(s.is_subagent, 0) = 0
-      ORDER BY s.last_activity_at DESC
-      LIMIT ?
-    `).all(limit);
-  };
-
   const readProjectsSummary = (activeProjectKey = '') => {
     return listCleanProjects(db, {
       includeUnassigned: false,
@@ -651,149 +646,19 @@ export function createCrossmemServer(opts = {}) {
   };
 
   const resolveActiveSessionContext = (preferredSessionUid = '', ctxOpts = {}) => {
-    const host = detectMcpHostSource(ctxOpts.hostSource || '');
-    const explicitRaw = String(preferredSessionUid || '').trim();
-    // STRICT CROSS-IDE FIREWALL: NEVER allow an agy:* sessionUid to bind into Codex/Claude or vice versa!
-    const explicit = (host && explicitRaw.includes(':') && !explicitRaw.startsWith(`${host}:`)) ? '' : explicitRaw;
-    const pickRow = (uid) => {
-      if (!uid) return null;
-      return db.prepare(`
-        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-        FROM sessions s
-        LEFT JOIN projects p ON p.project_key = s.project_key
-        WHERE s.session_uid = ? LIMIT 1
-      `).get(uid) || null;
-    };
-    if (explicit) {
-      const r = pickRow(explicit);
-      if (r) return r;
-    }
-
-    const hintPath = normalizeFsPathSafe(ctxOpts.cwd || ctxOpts.workspace || (host === 'claude' ? process.env.CLAUDE_PROJECT_DIR : '') || '');
-
-    // STRICT IDE ISOLATION: Never leak AntiGravity's PreInvocation hook session into Codex or Claude!
-    if (host === 'codex') {
-      const envTid = String(process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || '').trim();
-      if (envTid) {
-        const hit = pickRow(envTid.startsWith('codex:') ? envTid : `codex:${envTid}`);
-        if (hit) return hit;
-      }
-      if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
-        try {
-          const liveRoute = readLiveCodexActiveRoute(getCfg());
-          const liveProjKey = liveRoute?.projectId
-            ? `codex:${liveRoute.projectId}`
-            : (liveRoute?.projectKey || 'global-unassigned');
-          // Brand-new empty chat in Codex Desktop -> honestly 0% empty session in selected project (NEVER hijack an old chat!)
-          if (liveRoute?.isNewEmptyChat) {
-            return {
-              sessionUid: '',
-              source: 'codex',
-              isNewEmptyChat: true,
-              title: '',
-              cwd: liveRoute.projectRoot || '',
-              projectKey: liveProjKey,
-              projectLabel: liveRoute.projectName || '',
-              turnCount: 0,
-              lastActivityAt: '',
-            };
-          }
-          if (liveRoute?.threadId) {
-            const hit = pickRow(`codex:${liveRoute.threadId}`);
-            if (hit) return hit;
-            // Fresh thread not yet flushed to SQLite -> honest 0-turn live stub bound to exact thread & project
-            return {
-              sessionUid: `codex:${liveRoute.threadId}`,
-              source: 'codex',
-              isNewEmptyChat: true,
-              title: '',
-              cwd: liveRoute.projectRoot || '',
-              projectKey: liveProjKey,
-              projectLabel: liveRoute.projectName || '',
-              turnCount: 0,
-              lastActivityAt: '',
-            };
-          }
-        } catch {}
-      }
-      if (hintPath) {
-        const byCwd = db.prepare(`
-          SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-                 p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-          FROM sessions s
-          LEFT JOIN projects p ON p.project_key = s.project_key
-          WHERE s.source = 'codex' AND coalesce(s.is_subagent, 0) = 0
-          ORDER BY s.last_activity_at DESC
-          LIMIT 60
-        `).all();
-        const exact = byCwd.find((r) => normalizeFsPathSafe(r.cwd) === hintPath || r.projectKey === ctxOpts.workspace);
-        if (exact) return exact;
-      }
-      return db.prepare(`
-        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-        FROM sessions s
-        LEFT JOIN projects p ON p.project_key = s.project_key
-        WHERE s.source = 'codex' AND coalesce(s.is_subagent, 0) = 0
-        ORDER BY s.last_activity_at DESC
-        LIMIT 1
-      `).get() || null;
-    }
-
-    if (host === 'claude') {
-      if (hintPath) {
-        const byCwd = db.prepare(`
-          SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-                 p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-          FROM sessions s
-          LEFT JOIN projects p ON p.project_key = s.project_key
-          WHERE s.source = 'claude' AND coalesce(s.is_subagent, 0) = 0
-          ORDER BY s.last_activity_at DESC
-          LIMIT 60
-        `).all();
-        const exact = byCwd.find((r) => normalizeFsPathSafe(r.cwd) === hintPath || r.projectKey === ctxOpts.workspace);
-        if (exact) return exact;
-      }
-      return db.prepare(`
-        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-        FROM sessions s
-        LEFT JOIN projects p ON p.project_key = s.project_key
-        WHERE s.source = 'claude' AND coalesce(s.is_subagent, 0) = 0
-        ORDER BY s.last_activity_at DESC
-        LIMIT 1
-      `).get() || null;
-    }
-
-    // AntiGravity (or unknown generic MCP client): check AGY PreInvocation hook first
-    const latestHook = getLastHookInjectionState(getPaths().locksDir, '', '');
-    if (latestHook?.sessionUid && (Date.now() - Number(latestHook.lastCheckedTs || latestHook.ts || 0)) < 24 * 3600_000) {
-      if (!host || latestHook.sessionUid.startsWith(`${host}:`)) {
-        const r = pickRow(latestHook.sessionUid);
-        if (r) return r;
-      }
-    }
-    if (host === 'agy') {
-      return db.prepare(`
-        SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-        FROM sessions s
-        LEFT JOIN projects p ON p.project_key = s.project_key
-        WHERE s.source = 'agy' AND coalesce(s.is_subagent, 0) = 0
-        ORDER BY s.last_activity_at DESC
-        LIMIT 1
-      `).get() || null;
-    }
-    return db.prepare(`
-      SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-             p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-      FROM sessions s
-      LEFT JOIN projects p ON p.project_key = s.project_key
-      WHERE coalesce(s.is_subagent, 0) = 0
-      ORDER BY s.last_activity_at DESC
-      LIMIT 1
-    `).get() || null;
+    const host = detectMcpHostSource(ctxOpts.hostSource);
+    const envThread = host === 'codex' ? String(process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || '').trim() : '';
+    const sessionUid = preferredSessionUid || (envThread && !envThread.startsWith('codex:') ? 'codex:' + envThread : envThread);
+    return resolveActiveSession(db, {
+      ...ctxOpts, sessionUid, hostSource: host,
+      cwd: ctxOpts.cwd || (host === 'claude' ? process.env.CLAUDE_PROJECT_DIR : ''),
+      readCodexRoute: () => {
+        if (process.env.CROSSMEM_NO_AUTO_SYNC === '1') return null;
+        try { return readLiveCodexActiveRoute(getCfg(host)); } catch { return null; }
+      },
+      hasCodexRollout: id => Boolean(findCodexRollout(discoverSourceLocations(getCfg(host)).codex.home, id)?.rollout_path),
+      readHook: host === 'codex' || host === 'claude' ? undefined : () => getLastHookInjectionState(getPaths().locksDir, '', ''),
+    });
   };
 
   const ensureUiFirstSeen = (cfg) => {
@@ -811,11 +676,15 @@ export function createCrossmemServer(opts = {}) {
     ensureNativeProjectsSynced(cfg);
     const activeSession = resolveActiveSessionContext(extra.initialSessionUid || '', {
       hostSource,
+      isNewEmptyChat: extra.isNewEmptyChat === true,
       workspace: extra.initialWorkspace || '',
       cwd: extra.initialCwd || '',
     });
     const locs = discoverSourceLocations(cfg);
     const desktopApps = detectDesktopApps(cfg, { locations: locs });
+    const client = hostSource === 'claude' ? String(server?.server?.getClientVersion?.()?.name || opts.clientName || '') : '';
+    const claudeVariant = opts.claudeVariant || (/claude[-_ ]?desktop/i.test(client) ? 'desktop'
+      : (/claude[-_ ]?code/i.test(client) || (hostSource === 'claude' && Boolean(process.env.CLAUDE_CODE || process.env.CLAUDE_PROJECT_DIR || process.env.CLAUDE_CODE_SSE_PORT))) ? 'code' : '');
     const allHookStatuses = getAllIdeHookStatuses({ cfg, locations: locs });
     const hostKeyForHooks = normalizeIdeId(hostSource || activeSession?.source || 'agy') || 'agy';
     const uiPrefs = ensureUiFirstSeen(cfg);
@@ -827,47 +696,42 @@ export function createCrossmemServer(opts = {}) {
       ...extra,
       ok: true,
       version: liveVersion,
+      features: UI_FEATURES,
       hostSource: hostSource || activeSession?.source || 'agy',
+      ...(claudeVariant && { claudeVariant }),
+      // An overview refresh can echo the last session's source as its host.
+      // Wrapped needs the actual MCP client, or all IDEs when that is unknown.
+      wrappedHost: detectMcpHostSource('') || '',
+      wrappedPort: Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT) || DEFAULT_CORE_DAEMON_PORT,
       contextUsage,
       updateState,
       database: getDatabaseStats(db, dbPath),
       media: getMediaStats(db),
       config: { ...cfg, ui: uiPrefs },
+      modules: cfg.modules || {},
+      searchPrefs: cfg.search || {},
       uiPrefs,
       provider: getProviderStatus(cfg),
       usage: getGeminiUsageReport(cfg),
-      cliTools: getCachedCliToolsMcp(false),
+      cliTools: detectInstalledClis({ fetchModels: false }),
       hotPool: getHotCliPoolStatus(),
       defaultCliModels: DEFAULT_CLI_MODELS,
       curatedCliModels: CURATED_CLI_MODELS,
       hookStatus: allHookStatuses[hostKeyForHooks] || allHookStatuses.agy,
       allHookStatuses,
+      recordingProfiles: getRecordingProfiles(getCfg()),
       ideCapabilities: IDE_CAPABILITIES,
-      lastHookInjection: activeSession
+      lastHookInjection: activeSession?.sessionUid
         ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey)
         : null,
       activeSession,
-      hasAiProvider: (() => {
-        const ps = getProviderStatus(cfg);
-        const cp = getCustomProviderSettings(cfg);
-        const compactChain = resolveTaskEngineChain(cfg, 'compact').chain;
-        if (compactChain.some((e) => e.startsWith('cli:'))) return true;
-        const m = String(ps?.mode || 'off');
-        if (m === 'off') return false;
-        if (m === 'byok-gemini') return Number(ps.geminiKeyCount || 0) > 0;
-        if (m === 'ollama') return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
-        if (m === 'anthropic') return Boolean(cp?.hasAnthropicKey || cp?.hasApiKey || process.env.ANTHROPIC_API_KEY);
-        if (m === 'openai-compat' || m === 'openrouter') {
-          return Boolean(ps.hasOpenAiCompat || cp?.openaiBaseUrl || cp?.hasOpenaiKey || cp?.hasApiKey);
-        }
-        return true;
-      })(),
+      hasAiProvider: hasCompactProvider(cfg),
       customProvider: getCustomProviderSettings(cfg),
       keys: listMaskedGeminiKeysForApp(),
       platform: process.platform,
       desktopApps,
       projects: readProjectsSummary(activeSession?.projectKey || ''),
-      recentSessions: readRecentSessions(40, hostSource),
+      recentSessions: listRecentSessions(db, hostSource),
     };
   };
 
@@ -956,7 +820,7 @@ export function createCrossmemServer(opts = {}) {
     'crossmem-search',
     {
       title: 'CrossMem Cross-IDE Search',
-      description: 'Search past decisions, bugs, files, and chats across AntiGravity, Codex, and Claude (<50ms offline).',
+      description: 'Search past decisions, bugs, files, docs, and chats across AntiGravity, Codex, Claude, OpenCode, and Kiro (<50ms offline).',
       argsSchema: {
         query: z.string().optional().describe('Optional search query'),
       },
@@ -968,7 +832,7 @@ export function createCrossmemServer(opts = {}) {
           content: {
             type: 'text',
             text: query
-              ? `Call \`memory_app_open\` with \`tab: "search"\` and \`query: ${JSON.stringify(query)}\` (or run \`memory_search\`) to search across AntiGravity, Codex, and Claude.`
+              ? `Call \`memory_app_open\` with \`tab: "search"\` and \`query: ${JSON.stringify(query)}\` (or run \`memory_search\`) to search across AntiGravity, Codex, Claude, OpenCode, Kiro, and local docs.`
               : 'Call `memory_app_open` with `tab: "search"` to open CrossMem cross-IDE search.',
           },
         },
@@ -1034,13 +898,14 @@ export function createCrossmemServer(opts = {}) {
     'memory_app_open',
     {
       title: 'CrossMem',
-      description: 'Open the native interactive CrossMem dashboard right inside your IDE (no browser required): cross-IDE search (<50ms), 3-plane Chronicle project memory, Smart /compact thesis builder, media index, step-by-step Setup Wizard (`tab: "wizard"`), per-chat settings (`tab: "chat-settings"`), and API key / Subscription CLI settings. Call when the user asks to open CrossMem, run setup wizard, configure this chat memory, or manage keys.',
+      description: 'Open the interactive CrossMem dashboard (inline inside MCP App hosts like Claude Desktop/Codex/AntiGravity, or automatically in the local browser for terminal hosts like Claude Code / Kiro CLI): cross-IDE search (<50ms), 3-plane Chronicle project memory, Smart /compact thesis builder, media index, step-by-step Setup Wizard (`tab: "wizard"`), per-chat settings (`tab: "chat-settings"`), and Gemini API key / Subscription CLI / Ollama settings. Call whenever the user asks to open CrossMem, run setup wizard, enable memory, configure this chat, or manage keys.',
       inputSchema: {
         tab: z.enum(['search', 'chronicle', 'compact', 'media', 'settings', 'wizard', 'chat-settings']).optional().describe('Initial view to display (default: chronicle; use "wizard" for step-by-step setup or "chat-settings" for per-chat settings)'),
         query: z.string().optional().describe('Optional initial search query'),
         workspace: z.string().optional().describe('Optional project_key or workspace folder path for the active chat'),
         cwd: z.string().optional().describe('Optional current working directory of this chat to bind exact project & session'),
-        sessionUid: z.string().optional().describe('Optional exact conversation sessionUid (e.g. agy:<id> or codex:<id>)'),
+        sessionUid: z.string().optional().describe('Optional exact conversation sessionUid (e.g. agy:<id>, codex:<id>, claude:<id>)'),
+        openBrowser: z.boolean().optional().describe('Force opening the local Web UI in the default browser (auto-enabled for terminal clients like Claude Code and Kiro CLI)'),
       },
       _meta: {
         ui: { resourceUri: CROSSMEM_APP_URI },
@@ -1079,12 +944,66 @@ export function createCrossmemServer(opts = {}) {
       const targetView = args.tab || (args.query ? 'search' : 'chronicle');
       const webQs = new URLSearchParams();
       if (targetView && targetView !== 'chronicle') webQs.set('view', targetView);
-      const boundSid = String(payload.activeSession?.sessionUid || args.sessionUid || '').trim();
-      if (boundSid && targetView === 'chat-settings') webQs.set('session', boundSid);
-      if (hostSource && (targetView === 'wizard' || targetView === 'chat-settings')) webQs.set('host', hostSource);
-      const webUrl = `http://127.0.0.1:39229/${webQs.toString() ? '?' + webQs.toString() : ''}`;
+      const boundSid = String(payload.activeSession?.sessionUid || '').trim();
+      if (boundSid) webQs.set('session', boundSid);
+      if (args.query && String(args.query).trim()) webQs.set('q', String(args.query).trim());
+      if (hostSource) webQs.set('host', hostSource);
+
+      let activePort = payload.wrappedPort;
+      const allowLiveDaemon = opts.disableCoreDaemon !== true
+        && process.env.CROSSMEM_NO_DAEMON !== '1'
+        && !process.env.NODE_TEST_CONTEXT
+        && (!process.env.CROSSMEM_HOME || opts.enableCoreDaemon === true || process.env.CROSSMEM_ENABLE_DAEMON === '1');
+      if (allowLiveDaemon) {
+        const ensured = await ensureCoreDaemonRunning({ port: activePort, binScript: BIN_SCRIPT_PATH }).catch(() => null);
+        if (ensured?.port) activePort = ensured.port;
+      }
+
+      const webUrl = `http://127.0.0.1:${activePort}/${webQs.toString() ? '?' + webQs.toString() : ''}`;
+      const clientCaps = server?.server?.getClientCapabilities?.() || opts.clientCapabilities || {};
+      const hasInlineMcpAppUi = Boolean(
+        clientCaps?.extensions?.['io.modelcontextprotocol/ui']
+        || clientCaps?.experimental?.['io.modelcontextprotocol/ui']
+        || payload.claudeVariant === 'desktop'
+        || hostSource === 'agy'
+        || hostSource === 'codex'
+      );
+      const shouldAutoOpenBrowser = args.openBrowser === true
+        || (args.openBrowser !== false && (
+          payload.claudeVariant === 'code'
+          || (!hasInlineMcpAppUi && (hostSource === 'claude' || hostSource === 'kiro'))
+        ));
+
+      let browserOpened = false;
+      if (shouldAutoOpenBrowser) {
+        if (typeof opts.openBrowserImpl === 'function') {
+          await opts.openBrowserImpl(webUrl, { view: targetView, hostSource, sessionUid: boundSid });
+          browserOpened = true;
+        } else if (
+          !opts.noOpenBrowser
+          && process.env.CROSSMEM_NO_OPEN !== '1'
+          && !process.env.CI
+          && !process.env.NODE_TEST_CONTEXT
+          && !process.env.CROSSMEM_HOME
+        ) {
+          try {
+            if (process.platform === 'win32') {
+              spawn('cmd', ['/c', 'start', '', webUrl], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+            } else if (process.platform === 'darwin') {
+              spawn('open', [webUrl], { detached: true, stdio: 'ignore' }).unref();
+            } else {
+              spawn('xdg-open', [webUrl], { detached: true, stdio: 'ignore' }).unref();
+            }
+            browserOpened = true;
+          } catch {}
+        }
+      }
+
+      payload.webUrl = webUrl;
+      payload.browserOpened = browserOpened;
       const cliHint = targetView === 'wizard' ? 'crossmem wizard' : (targetView === 'chat-settings' ? 'crossmem chat-settings' : 'crossmem ui');
-      const summary = `CrossMem v${curVer} native panel opened (view=${targetView}, ${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). Direct Web UI link (also works without IDE widgets): ${webUrl} (CLI: ${cliHint}).`;
+      const openLabel = browserOpened ? 'opened in browser & ready' : 'native panel opened';
+      const summary = `CrossMem v${curVer} ${openLabel} (view=${targetView}, ${tot.sessions || 0} sessions, ${tot.messages || 0} turns, ${tot.topics || 0} Chronicle topics, provider=${payload.provider?.mode || 'off'}). Direct Web UI link: ${webUrl} (CLI: ${cliHint}).`;
       return asAppResult(payload, summary);
     }
   );
@@ -1096,7 +1015,7 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem App State',
       description: 'Internal MCP App state/query reader (app-only visibility).',
       inputSchema: {
-        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1', 'verify_codex_hooks']),
+        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1', 'verify_codex_hooks', 'turn_jobs', 'diagnostics']),
         projectKey: z.string().optional(),
         query: z.string().optional(),
         source: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']).optional(),
@@ -1106,18 +1025,38 @@ export function createCrossmemServer(opts = {}) {
         includeSubagents: z.boolean().optional(),
         hostSource: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro']).optional(),
         force: z.boolean().optional(),
+        isNewEmptyChat: z.boolean().optional(),
         sessionUid: z.string().optional(),
         turnFrom: z.number().int().min(0).optional(),
         turnTo: z.number().int().min(0).optional(),
         kind: z.enum(['image', 'pdf', 'audio', 'doc', 'video', 'other']).optional(),
         sha256: z.string().optional(),
         limit: z.number().int().min(1).max(60).optional(),
+        offset: z.number().int().min(0).optional(),
+        viewScope: z.enum(['all', 'project', 'chat']).optional(),
+        viewSource: z.string().optional(),
+        viewPlane: z.enum(['plane1', 'plane2', 'plane3', 'archive']).optional(),
+        viewPinned: z.boolean().optional(),
+        viewQuery: z.string().max(300).optional(),
+        cardId: z.string().max(128).optional(),
+        sourceAnchorIndex: z.number().int().min(0).optional(),
+        sourceOffset: z.number().int().min(0).optional(),
       },
       _meta: { ui: { visibility: ['app'] } },
     },
     async (args) => {
       const host = detectMcpHostSource(args.hostSource || '');
       const cfg = getCfg(host);
+      if (args.action === 'diagnostics') {
+        const { runSelfDiagnostics } = await import('./diagnostics.js');
+        const report = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host });
+        // The embedded app needs checks, not local logs or installation paths.
+        return asAppResult({ ok: report.ok, checkedAt: report.checkedAt, overall: report.overall, summary: report.summary,
+          checks: report.checks.map(({ id, status, summary, readiness }) => ({ id, status, summary, readiness })) });
+      }
+      if (args.action === 'turn_jobs') {
+        return asAppResult(await handleTurnJobs(db, cfg, detectMcpHostSource('') || host, args));
+      }
       if (args.action === 'verify_codex_hooks') {
         const ver = await probeCodexHooksVerification({ cfg: loadConfig(), force: Boolean(args.force) });
         return asAppResult(ver);
@@ -1125,18 +1064,19 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'overview') {
         return asAppResult(buildOverviewPayload(cfg, {
           hostSource: host,
-          ...(args.sessionUid ? { initialSessionUid: args.sessionUid } : {}),
+          ...(args.isNewEmptyChat ? { isNewEmptyChat: true } : args.sessionUid ? { initialSessionUid: args.sessionUid } : {}),
         }));
       }
       if (args.action === 'chronicle') {
         ensureNativeProjectsSynced(cfg);
         const rawUid = String(args.sessionUid || '').trim();
         const crossIdeBlocked = Boolean(host && rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
-        const active = resolveActiveSessionContext(rawUid, { hostSource: host });
+        const active = resolveActiveSessionContext(rawUid, { hostSource: host, isNewEmptyChat: args.isNewEmptyChat });
         const sessUid = String(active?.sessionUid || '').trim();
         const hostSrc = host || active?.source || 'agy';
         const pk = (!crossIdeBlocked && args.projectKey) ? args.projectKey : (active?.projectKey || 'global-unassigned');
         const data = listChronicleCardsByPlanes(db, {
+          ...chronicleViewOptions(args),
           projectKey: pk,
           sessionUid: sessUid,
           hostSource: hostSrc,
@@ -1156,7 +1096,7 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'context_preview') {
         const rawUid = String(args.sessionUid || '').trim();
         const crossIdeBlocked = Boolean(host && rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
-        const active = resolveActiveSessionContext(rawUid, { hostSource: host });
+        const active = resolveActiveSessionContext(rawUid, { hostSource: host, isNewEmptyChat: args.isNewEmptyChat });
         const sessUid = String(active?.sessionUid || '').trim();
         const pk = String((!crossIdeBlocked && args.projectKey) ? args.projectKey : (active?.projectKey || 'global-unassigned')).trim();
         const hostSrc = host || active?.source || 'agy';
@@ -1166,7 +1106,8 @@ export function createCrossmemServer(opts = {}) {
           hostSource: hostSrc,
           preset: cfg.showcasePreset || 'compact',
         });
-        const lastInjected = hostSrc === 'agy' ? getLastHookContextSnapshot(getPaths().locksDir, sessUid, pk) : null;
+        const lastInjected = !crossIdeBlocked && !active?.isNewEmptyChat && rawUid === sessUid && active?.projectKey === pk
+          ? await inspectSessionHookSnapshot(getPaths().locksDir, sessUid, pk, hostSrc, db, cfg) : null;
         return asAppResult({
           ok: true,
           projectKey: pk,
@@ -1179,7 +1120,7 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'branch_merge_preview') {
         const rawUid = String(args.sessionUid || '').trim();
         const crossIdeBlocked = Boolean(host && rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
-        const active = resolveActiveSessionContext(rawUid, { hostSource: host });
+        const active = resolveActiveSessionContext(rawUid, { hostSource: host, isNewEmptyChat: args.isNewEmptyChat });
         const sessUid = String(active?.sessionUid || '').trim();
         const pk = String((!crossIdeBlocked && args.projectKey) ? args.projectKey : (active?.projectKey || '')).trim();
         const res = previewBranchMerge(db, cfg, { projectKey: pk, sessionUid: sessUid });
@@ -1188,7 +1129,7 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'cli_status') {
         return asAppResult({
           ok: true,
-          cliTools: getCachedCliToolsMcp(false),
+          cliTools: await refreshInstalledClis({ force: true }),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
@@ -1203,17 +1144,18 @@ export function createCrossmemServer(opts = {}) {
           : (args.source ? [args.source] : undefined);
         const rawUid = String(args.sessionUid || '').trim();
         const active = (searchArea === 'current' || searchArea === 'project')
-          ? resolveActiveSessionContext(rawUid, { hostSource: host })
+          ? resolveActiveSessionContext(rawUid, { hostSource: host, isNewEmptyChat: args.isNewEmptyChat, allowRecent: false })
           : null;
-        const effSessionUid = searchArea === 'current' ? String(active?.sessionUid || rawUid).trim() : '';
+        const effSessionUid = searchArea === 'current' ? String(active?.sessionUid || '').trim() : '';
+        if (searchArea === 'current' && !effSessionUid) return asAppResult({ ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 });
         const effWorkspace = searchArea === 'project' ? String(args.projectKey || active?.projectKey || '').trim() : '';
         const res = await searchMemoryEnhanced(db, cfg, {
           query: q,
           sources: searchArea === 'current' ? undefined : sourcesArr,
-          scope: searchArea === 'project' && effWorkspace ? 'project' : 'all',
+          scope: searchArea === 'project' ? 'project' : 'all',
           workspace: effWorkspace || undefined,
           sessionUid: effSessionUid || undefined,
-          activeSessionUid: String(active?.sessionUid || rawUid || '').trim() || undefined,
+          activeSessionUid: String(active?.sessionUid || '').trim() || undefined,
           role: args.role || 'all',
           includeSubagents: args.includeSubagents === true,
           limit: args.limit || 20,
@@ -1263,12 +1205,21 @@ export function createCrossmemServer(opts = {}) {
         action: z.enum([
           'config', 'ui_prefs', 'apply_profile_all', 'add_key', 'toggle_key', 'delete_key', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
-          'save_card', 'extract_chronicle', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
+          'save_card', 'history_sync', 'extract_chronicle', 'retry_turn_job', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
           'setup_ide', 'reindex', 'check_update', 'apply_update',
         ]),
         sections: z.array(z.enum(['ui', 'modules', 'chronicle', 'search'])).optional(),
-        sourceIde: z.enum(['agy', 'codex', 'claude']).optional(),
+        sourceIde: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro']).optional(),
+        targetIde: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro', 'all']).optional(),
         uiLang: z.string().optional(),
+        lang: z.string().optional(),
+        overlayEnabled: z.boolean().optional(),
+        wizardCompleted: z.boolean().optional(),
+        wizardDeferred: z.boolean().optional(),
+        wizardResume: z.enum(['start','verify_auto','verify_manual','connect_auto','connect_manual']).optional(),
+        retryTurnId: z.string().min(1).optional(),
+        codexTrustBannerDismissed: z.boolean().optional(),
+        dismissedIdePrompts: z.array(z.string()).optional(),
         ctxEnabled: z.boolean().optional(),
         ctxTopbarIndicator: z.boolean().optional(),
         ctxAutoAlert: z.boolean().optional(),
@@ -1277,6 +1228,10 @@ export function createCrossmemServer(opts = {}) {
         bookmarksEnabled: z.boolean().optional(),
         quotaEnabled: z.boolean().optional(),
         showLangPill: z.boolean().optional(),
+        showSearchButton: z.boolean().optional(),
+        showMemoryButton: z.boolean().optional(),
+        showBookmarksButton: z.boolean().optional(),
+        showContextButton: z.boolean().optional(),
         modules: z.record(z.string(), z.boolean()).optional(),
         smartSearch: z.boolean().optional(),
         graphEnabled: z.boolean().optional(),
@@ -1293,10 +1248,11 @@ export function createCrossmemServer(opts = {}) {
         lastSeenWhatsNewVersion: z.string().optional(),
         autoUpdate: z.boolean().optional(),
         updateChannel: z.enum(['stable', 'beta']).optional(),
-        provider: z.enum(['off', 'byok-gemini', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']).optional(),
+        provider: z.enum(['off', 'byok-gemini', 'openrouter', 'openai-compat', 'anthropic', 'ollama', 'native-light', 'cli:agy', 'cli:codex', 'cli:gemini', 'cli:claude']).optional(),
         model: z.string().optional(),
         decisionGate: z.boolean().optional(),
         recordEnabled: z.boolean().optional(),
+        radarEnabled: z.boolean().optional(),
         injectMode: z.enum(['every_turn', 'session_start', 'on_demand']).optional(),
         twoPhase: z.boolean().optional(),
         activeConnectionId: z.string().optional(),
@@ -1324,19 +1280,21 @@ export function createCrossmemServer(opts = {}) {
         projectKey: z.string().optional(),
         sessionUid: z.string().optional(),
         scope: z.enum(['project', 'chat']).optional(),
-        hostSource: z.enum(['agy', 'codex', 'claude', 'opencode']).optional(),
+        hostSource: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro']).optional(),
         includeExternal: z.boolean().optional(),
         externalSources: z.array(z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro'])).optional(),
         card: z.record(z.string(), z.any()).optional(),
+        history: z.record(z.string(), z.any()).optional(),
         targetProjectKey: z.string().optional(),
         moveSessionCards: z.boolean().optional(),
         createManual: z.boolean().optional(),
+        topicIds: z.array(z.string().min(1)).optional(),
         resolutions: z.record(z.string(), z.any()).optional(),
         switchToProjectScope: z.boolean().optional(),
         linkAction: z.enum(['link', 'unlink']).optional(),
         projectKeyA: z.string().optional(),
         projectKeyB: z.string().optional(),
-        setupTarget: z.enum(['antigravity', 'codex', 'claude', 'opencode', 'kiro']).optional(),
+        setupTarget: z.enum(['antigravity', 'codex', 'claude', 'claude-code', 'claude-desktop', 'opencode', 'kiro']).optional(),
       },
       _meta: { ui: { visibility: ['app'] } },
     },
@@ -1348,40 +1306,14 @@ export function createCrossmemServer(opts = {}) {
         const sections = Array.isArray(args.sections) && args.sections.length ? args.sections : ['chronicle', 'search', 'ui', 'modules'];
         const res = applyProfileToAllIdes(srcIde, sections);
         if (res?.ok && res.appliedSections?.includes('chronicle')) {
-          try {
-            syncAllIdeHooks(
-              String(res.config?.chronicle?.injectMode || 'on_demand'),
-              {
-                cfg: res.config,
-                targets: 'all',
-                recordEnabled: res.config?.chronicle?.recordEnabled !== false,
-                onlyDetected: true,
-              }
-            );
-          } catch {}
+          const failure = syncAllIdeHooksForProfile(res.config, 'all', res.config.chronicle);
+          if (failure) Object.assign(res, failure);
         }
         return asAppResult(res, '', !res?.ok);
       }
       if (args.action === 'ui_prefs') {
-        const uiPatch = {};
-        if (typeof args.uiLang === 'string' && args.uiLang.trim()) uiPatch.lang = args.uiLang.trim().slice(0, 12);
-        if (typeof args.starPromptDone === 'boolean') uiPatch.starPromptDone = args.starPromptDone;
-        if (typeof args.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = args.lastSeenWhatsNewVersion.trim().slice(0, 24);
-        if (typeof args.autoUpdate === 'boolean') uiPatch.autoUpdate = args.autoUpdate;
-        if (args.updateChannel === 'stable' || args.updateChannel === 'beta') uiPatch.updateChannel = args.updateChannel;
-        if (typeof args.ctxEnabled === 'boolean') uiPatch.ctxEnabled = args.ctxEnabled;
-        if (typeof args.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = args.ctxTopbarIndicator;
-        if (typeof args.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = args.ctxAutoAlert;
-        if (Number.isFinite(Number(args.ctxAlertThreshold))) {
-          uiPatch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(args.ctxAlertThreshold) / 5) * 5));
-        }
-        if (['default', 'wide', 'wider', 'full'].includes(args.chatWidth)) uiPatch.chatWidth = args.chatWidth;
-        if (typeof args.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = args.bookmarksEnabled;
-        if (typeof args.quotaEnabled === 'boolean') uiPatch.quotaEnabled = args.quotaEnabled;
-        if (typeof args.showLangPill === 'boolean') uiPatch.showLangPill = args.showLangPill;
-        const saved = host ? patchIdeProfile(host, { ui: uiPatch }) : patchConfig({ ui: uiPatch });
-        const eff = host ? resolveEffectiveConfig(saved, host) : saved;
-        return asAppResult({ ok: true, uiPrefs: eff.ui, updateState: getCachedUpdateState(eff) });
+        const result = saveUiProfile(args, host);
+        return asAppResult(result, '', !result.ok);
       }
       if (args.action === 'check_update') {
         const st = await checkCrossmemUpdate(current, { channel: args.updateChannel });
@@ -1408,21 +1340,9 @@ export function createCrossmemServer(opts = {}) {
         if (Array.isArray(args.enabledSources) && args.enabledSources.length === 0) {
           return asAppResult({ ok: false, error: 'Select at least one IDE source.' }, '', true);
         }
-        const chPatch = {};
-        if (args.provider !== undefined) chPatch.provider = args.provider;
-        if (typeof args.model === 'string') chPatch.model = args.model.trim().slice(0, 120);
-        if (typeof args.decisionGate === 'boolean') chPatch.decisionGate = args.decisionGate;
-        if (Number.isFinite(Number(args.decisionCap)) && Number(args.decisionCap) >= 1000) chPatch.decisionCap = Math.trunc(Number(args.decisionCap));
-        if (args.keyRotation === 'failover' || args.keyRotation === 'round-robin') chPatch.keyRotation = args.keyRotation;
-        if (typeof args.recordEnabled === 'boolean') chPatch.recordEnabled = args.recordEnabled;
-        if (typeof args.injectMode === 'string') chPatch.injectMode = args.injectMode;
-        if (typeof args.twoPhase === 'boolean') chPatch.twoPhase = args.twoPhase;
-        if (typeof args.activeConnectionId === 'string') chPatch.activeConnectionId = args.activeConnectionId.trim();
-        if (typeof args.realtimeStopHook === 'boolean') chPatch.realtimeStopHook = args.realtimeStopHook;
-        if (typeof args.waitForFreshMemory === 'boolean') chPatch.waitForFreshMemory = args.waitForFreshMemory;
-        if (args.routing && typeof args.routing === 'object') {
-          chPatch.routing = normalizeRoutingConfig({ ...(current.chronicle?.routing || {}), ...args.routing });
-        }
+        const target = profileTarget(args.targetIde, host);
+        const prev = target && target !== 'all' ? getCfg(target) : getCfg();
+        const chPatch = chronicleProfilePatch(args, prev.chronicle);
         const searchPatch = {};
         if (typeof args.smartSearch === 'boolean') searchPatch.smartSearch = args.smartSearch;
         if (typeof args.graphEnabled === 'boolean') searchPatch.graphEnabled = args.graphEnabled;
@@ -1454,21 +1374,10 @@ export function createCrossmemServer(opts = {}) {
           ...(Object.keys(modPatch).length ? { modules: modPatch } : {}),
           ...(Object.keys(chPatch).length ? { chronicle: chPatch } : {}),
         };
-        const savedRaw = host ? patchIdeProfile(host, fullPatch) : patchConfig(fullPatch);
-        const saved = host ? resolveEffectiveConfig(savedRaw, host) : savedRaw;
-        if (typeof args.injectMode === 'string' || typeof args.recordEnabled === 'boolean') {
-          try {
-            syncAllIdeHooks(
-              String(saved?.chronicle?.injectMode || 'on_demand'),
-              {
-                cfg: saved,
-                targets: host || 'all',
-                recordEnabled: saved?.chronicle?.recordEnabled !== false,
-                onlyDetected: !host,
-              }
-            );
-          } catch {}
-        }
+        const saved = target === 'all' ? patchAllIdeProfiles(fullPatch)
+          : target ? patchIdeProfile(target, fullPatch) : patchConfig(fullPatch);
+        const hookFailure = syncAllIdeHooksForProfile(saved, target, chPatch);
+        if (hookFailure) return asAppResult(hookFailure, '', true);
         const prevCp = getCustomProviderSettings(saved);
         const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
         const cpPatch = {};
@@ -1488,16 +1397,16 @@ export function createCrossmemServer(opts = {}) {
         let customProvider = prevCp;
         if (Object.keys(cpPatch).length > 0) {
           cpPatch.activeConnectionId = '';
-          if (host) cpPatch.hostIde = host;
+          if (target && target !== 'all') cpPatch.hostIde = target;
           customProvider = saveCustomProviderSettings(cpPatch);
         }
-        const latest = opts.config ? saved : getCfg(host);
+        const latest = opts.config ? saved : getCfg(target === 'all' ? host : target);
         return asAppResult({
           ok: true,
-          config: latest,
+          config: latest, activeProfile: target,
           provider: getProviderStatus(latest),
           customProvider: getCustomProviderSettings(latest),
-          hookStatus: getIdeHookStatus(host || 'agy', { cfg: latest }),
+          hookStatus: getIdeHookStatus(target && target !== 'all' ? target : host || 'agy', { cfg: latest }),
         });
       }
       if (args.action === 'save_connection') {
@@ -1519,47 +1428,45 @@ export function createCrossmemServer(opts = {}) {
         return asAppResult({ ...res, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) }, '', !res.ok);
       }
       if (args.action === 'test_provider') {
-        const res = await testProviderConnection(current, {
-          provider: args.provider || current?.chronicle?.provider,
+        const cfg = getCfg(profileTarget(args.targetIde, host));
+        const res = await testProviderConnection(cfg, {
+          provider: args.provider || cfg.chronicle?.provider,
+          keyId: args.keyId || undefined,
           connectionId: args.connectionId || undefined,
           model: args.model || undefined,
           timeoutMs: 45_000,
         });
         return asAppResult({ ...res, hotPool: getHotCliPoolStatus() }, '', !res.ok);
       }
+      if (args.action === 'history_sync') {
+        const result = await historySyncAction(db, current, args.history || {}, host);
+        return asAppResult(result, '', !result.ok);
+      }
       if (args.action === 'save_card') {
         const cardData = args.card && typeof args.card === 'object' ? args.card : {};
         const r = saveChronicleCard(db, current, { ...cardData, actor: 'user:mcp-app' });
         return asAppResult(r, '', !r.ok);
       }
+      if (args.action === 'retry_turn_job') {
+        return asAppResult(await handleTurnJobs(db, current, detectMcpHostSource('') || host, args, true));
+      }
       if (args.action === 'extract_chronicle') {
         const host = detectMcpHostSource(args.hostSource || '');
         const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const sessUid = String(active?.sessionUid || '').trim();
         if (!sessUid) return asAppResult({ ok: false, error: 'No active chat session found.' }, '', true);
-        const tail = db.prepare(`
-          SELECT turn_index, role, text FROM messages
-          WHERE session_uid = ? AND role IN ('user', 'assistant')
-          ORDER BY turn_index DESC LIMIT 12
-        `).all(sessUid).reverse();
-        const userText = tail.filter((m) => m.role === 'user').slice(-4).map((m) => m.text).join('\n\n');
-        const assistantText = tail.filter((m) => m.role === 'assistant').slice(-4).map((m) => m.text).join('\n\n');
-        const pk = String(args.projectKey || active?.projectKey || 'global-unassigned');
-        const r = await runAsyncCrystallizer(db, current, {
-          projectKey: pk,
-          sessionUid: sessUid,
-          source: active?.source || host || 'agy',
-          userText,
-          assistantText,
-          turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
-          skipGate: true,
+        const source = active.source || host;
+        const profile = resolveEffectiveConfig(current, source);
+        await requestIndexRefresh(db, profile, source);
+        const r = await processCompletedTurns(db, profile, {
+          projectKey: args.projectKey || active.projectKey, sessionUid: sessUid, source,
         });
         return asAppResult({ ...r, appliedCount: Array.isArray(r?.applied) ? r.applied.length : 0 }, '', !r?.ok);
       }
       if (args.action === 'assign_project') {
         const host = detectMcpHostSource(args.hostSource || '');
         const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const sessUid = String(active?.sessionUid || '').trim();
         const r = reassignSessionProject(db, current, {
           sessionUid: sessUid,
           targetProjectKey: String(args.targetProjectKey || '').trim(),
@@ -1571,11 +1478,12 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'branch_merge') {
         const host = detectMcpHostSource(args.hostSource || '');
         const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const sessUid = String(active?.sessionUid || '').trim();
         const pk = String(args.projectKey || active?.projectKey || '').trim();
         const r = mergeBranchToProject(db, current, {
           projectKey: pk,
           sessionUid: sessUid,
+          topicIds: args.topicIds,
           resolutions: args.resolutions || {},
           switchToProjectScope: args.switchToProjectScope !== false,
         });
@@ -1589,7 +1497,7 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'migrate_project') {
         const host = detectMcpHostSource(args.hostSource || '');
         const active = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-        const sessUid = String(args.sessionUid || active?.sessionUid || '').trim();
+        const sessUid = String(active?.sessionUid || '').trim();
         const targetPk = String(args.targetProjectKey || '').trim();
         const moved = reassignSessionProject(db, current, {
           sessionUid: sessUid,
@@ -1673,11 +1581,11 @@ export function createCrossmemServer(opts = {}) {
       }
       if (args.action === 'setup_ide') {
         if (!args.setupTarget) return asAppResult({ ok: false, error: 'setupTarget is required' }, '', true);
-        const res = configureDesktopApps({
+        const res = setupProfileApps({
           targets: [args.setupTarget],
           binScript: BIN_SCRIPT_PATH,
         });
-        return asAppResult({ ok: true, result: res, desktopApps: detectDesktopApps(getCfg()) });
+        return asAppResult({ ok: res.ok, error: res.error, result: res, desktopApps: detectDesktopApps(getCfg()) }, '', !res.ok);
       }
       if (args.action === 'reindex') {
         const rep = indexAllSources(db, current, { force: false });
@@ -1697,8 +1605,19 @@ export function createCrossmemServer(opts = {}) {
       inputSchema: {
         action: z.enum(['analyze', 'compile']),
         sessionUid: z.string().optional(),
-        hostSource: z.enum(['agy', 'codex', 'claude']).optional(),
+        hostSource: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro']).optional(),
         useAi: z.boolean().optional(),
+        isNewEmptyChat: z.boolean().optional(),
+        model: z.string().optional(),
+        allowFallback: z.boolean().optional(),
+        forceRefresh: z.boolean().optional(),
+        force: z.boolean().optional(),
+        fullSession: z.boolean().optional(),
+        autoDescribeMedia: z.boolean().optional(),
+        mediaEnrichLimit: z.number().int().min(0).max(48).optional(),
+        useDecisionTriage: z.boolean().optional(),
+        useCache: z.boolean().optional(),
+        workspace: z.string().optional(),
         lang: z.enum(['ru', 'en']).optional(),
         plan: z.record(z.string(), z.any()).optional(),
         overrides: z.record(z.string(), z.any()).optional(),
@@ -1708,135 +1627,17 @@ export function createCrossmemServer(opts = {}) {
     async (args) => {
       const host = detectMcpHostSource(args.hostSource || '');
       const cfg = getCfg(host);
-      const lang = args.lang === 'ru' ? 'ru' : 'en';
       if (args.action === 'compile') {
-        if (!args.plan || typeof args.plan !== 'object') {
-          return asAppResult({ ok: false, error: 'plan object is required' }, '', true);
-        }
-        const compiled = compileCompactInstructions(args.plan, args.overrides || {});
-        return asAppResult({ ok: true, ...compiled });
+        const result = compileCompact(args);
+        return asAppResult(result, '', !result.ok);
       }
-      const resolved = resolveActiveSessionContext(args.sessionUid || '', { hostSource: host });
-      const sessUid = String(resolved?.sessionUid || '').trim();
-      if (!sessUid || resolved?.isNewEmptyChat) {
-        return asAppResult({
-          ok: false,
-          isEmptyChat: true,
-          error: lang === 'ru' ? 'В текущем чате пока нет сообщений.' : 'No messages in active chat yet.',
-        }, '', true);
-      }
-      if (args.useAi !== false) {
-        const plan = await extractSmartCompactPlan(db, cfg, {
-          sessionUid: sessUid,
-          lang,
-          autoDescribeMedia: false,
-          useDecisionTriage: false,
-        });
-        if (!plan.ok) {
-          return asAppResult({
-            ok: false,
-            error: plan.error || plan.providerDetail || plan.providerError || 'Smart /compact failed',
-            providerError: plan.providerError || '',
-          }, '', true);
-        }
-        const theses = (Array.isArray(plan.theses) ? plan.theses : []).map((x, idx) => ({
-          id: String(x.id || `t${idx + 1}`),
-          tag: String(x.tag || 'note'),
-          recommendedMode: String(x.recommendedMode || 'brief'),
-          title: String(x.title || x.briefLine || x.detail || '').slice(0, 140),
-          detail: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
-          briefLine: String(x.briefLine || x.title || '').slice(0, 200),
-          text: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
-          origTokens: Number(x.origTokens || 0),
-          keepTokens: Number(x.keepTokens || 0),
-          briefTokens: Number(x.briefTokens || 0),
-        }));
-        const compiledObj = compileCompactInstructions(plan);
-        const compiled = typeof compiledObj === 'string'
-          ? compiledObj
-          : String(compiledObj?.compactPrompt || compiledObj?.rendered || plan.compactPrompt || plan.rendered || '');
-        const handoffMarkdown = String(compiledObj?.handoffMarkdown || plan.handoffMarkdown || '');
-        const mcpRelayPrompt = String(compiledObj?.mcpRelayPrompt || '');
-        const stObj = compiledObj?.stats || {};
-        return asAppResult({
-          ok: true,
-          mode: plan.usedLlm ? 'ai' : 'no_ai',
-          usedLlm: Boolean(plan.usedLlm),
-          providerMode: plan.providerMode || cfg?.chronicle?.provider || 'off',
-          providerError: plan.providerError || '',
-          modelUsed: plan.modelUsed || plan.engine || '',
-          modelLabel: plan.modelLabel || plan.modelUsed || plan.engine || '',
-          headline: String(plan.headline || ''),
-          summaryHeadline: String(plan.headline || ''),
-          mediaItems: Array.isArray(plan.mediaItems) ? plan.mediaItems : [],
-          window: plan.window || null,
-          stats: stObj,
-          beforeTokens: Number(stObj.totalOrigTokens || plan.window?.totalOrigTokens || plan.window?.windowTextTokens || 0),
-          afterTokens: Number(stObj.afterTokens || 0),
-          savedPct: Number(stObj.savedPct || 0),
-          summaryLine: plan.usedLlm
-            ? `AI (${plan.modelLabel || plan.modelUsed || plan.engine || 'auto'}) · ${theses.length} theses`
-            : 'Local telemetry only (connect AI or CLI)',
-          theses,
-          plan,
-          compiled,
-          handoffMarkdown,
-          mcpRelayPrompt,
-          agyCompactPrompt: String(compiledObj?.agyCompactPrompt || plan.agyCompactPrompt || ''),
-        });
-      }
-      const dig = prepareCompactDigest(db, cfg, { sessionUid: sessUid });
-      if (!dig.ok) return asAppResult({ ok: false, error: dig.error || 'Digest failed' }, '', true);
-      const kf = dig.buckets?.keepFull || {};
-      const theses = [];
-      for (const c of (Array.isArray(kf.cards) ? kf.cards : []).slice(0, 10)) {
-        theses.push({
-          id: `c_${c.topicId || theses.length + 1}`,
-          title: String(c.title || c.topicId || 'Card').slice(0, 140),
-          text: String(c.layer2Summary || c.summary || c.title || '').slice(0, 360),
-        });
-      }
-      for (const d of (Array.isArray(kf.openDefects) ? kf.openDefects : []).slice(0, 6)) {
-        theses.push({
-          id: `d_${theses.length + 1}`,
-          title: `[defect] ${String(d.title || d.description || '').slice(0, 128)}`,
-          text: String(d.description || d.title || '').slice(0, 360),
-        });
-      }
-      for (const a of (Array.isArray(dig.buckets?.briefAnchors) ? dig.buckets.briefAnchors : []).slice(0, 8)) {
-        theses.push({
-          id: `a_${theses.length + 1}`,
-          title: String(a.title || `#${a.turnIndex ?? theses.length + 1}`).slice(0, 140),
-          text: String(a.summary || a.snippet || a.text || a.title || '').slice(0, 360),
-        });
-      }
-      if (!theses.length) {
-        for (const rt of (Array.isArray(kf.recentTurns) ? kf.recentTurns : []).slice(-8)) {
-          const body = String(rt.text || rt.snippet || rt.content || '').replace(/\s+/g, ' ').trim();
-          if (!body) continue;
-          theses.push({
-            id: `r_${rt.turnIndex ?? theses.length + 1}`,
-            title: `#${rt.turnIndex ?? theses.length + 1} (${rt.role || 'turn'})`,
-            text: body.slice(0, 360),
-          });
-        }
-      }
-      const savedPct = Number(dig.stats?.savedPct ?? 0);
-      const compiled = String(
-        dig.compactPrompt
-        || dig.rendered
-        || (
-          (lang === 'ru' ? '/compact Сохрани обязательно:\n' : '/compact Preserve strictly:\n')
-          + theses.map((x) => `- ${x.text || x.title}`).join('\n')
-        )
-      );
-      return asAppResult({
-        ok: true,
-        mode: 'offline',
-        summaryLine: `Offline (0 API) · ${theses.length} key items · est. ~${savedPct}% saved`,
-        theses,
-        compiled,
+      const active = resolveActiveSessionContext(args.sessionUid, {
+        hostSource: host, workspace: args.workspace, isNewEmptyChat: args.isNewEmptyChat,
       });
+      const result = await analyzeCompact(db, cfg, {
+        ...args, sessionUid: active?.sessionUid || '', hostSource: host, isNewEmptyChat: active?.isNewEmptyChat,
+      }, { fetchImpl: opts.fetchImpl });
+      return asAppResult(result, '', !result.ok);
     }
   );
 

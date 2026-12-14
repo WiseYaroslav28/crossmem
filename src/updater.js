@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildActiveWindowSkeleton } from './compact.js';
 import { discoverSourceLocations, loadConfig } from './config.js';
-import { readLiveCodexThreads, readRolloutLastTokenUsage } from './hud.js';
+import { readCodexSessionUsage } from './codex_context.js';
+export { readCodexSessionUsage };
+import { readLiveCodexThreads } from './hud.js';
 import { readOpencodeContextUsage } from './parsers/opencode.js';
 import { detectDesktopApps, syncBundledCrossmemSkills } from './setup.js';
 
@@ -81,7 +83,7 @@ export function collectDetectedIdeKeys(apps = null) {
   const info = apps || detectDesktopApps();
   const out = [];
   if (info?.codex?.detected) out.push('codex');
-  if (info?.claude?.desktopDetected || info?.claude?.codeHistoryAvailable || info?.claude?.mcpConfigured) out.push('claude');
+  if (info?.claude?.detected || info?.claude?.desktopDetected || info?.claude?.codeDetected) out.push('claude');
   if (info?.antigravity?.detected) out.push('antigravity');
   return out;
 }
@@ -476,7 +478,8 @@ export function readSessionContextUsage(db, cfg, activeSession) {
   }
   const src = String(activeSession.source || String(activeSession.sessionUid || '').split(':')[0] || '').toLowerCase();
   const defaultSrcLim = src === 'codex' ? 258_400 : 200_000;
-  if (activeSession.isNewEmptyChat || !activeSession.sessionUid || activeSession.turnCount === 0) {
+  // A live Codex thread can already have telemetry before its first index pass.
+  if (activeSession.isNewEmptyChat || !activeSession.sessionUid || (activeSession.turnCount === 0 && src !== 'codex')) {
     return { available: true, percent: 0, tokensUsed: 0, contextLimit: defaultSrcLim, hasExactTokens: true, modelName: '' };
   }
   const uid = String(activeSession.sessionUid);
@@ -502,6 +505,8 @@ export function readSessionContextUsage(db, cfg, activeSession) {
 
   // 1. Codex: exact live token_count + model_context_window from rollout JSONL!
   if (src === 'codex') {
+    const { modelName, contextUsage } = readCodexSessionUsage(db, cfg, uid);
+    if (contextUsage) return contextUsage;
     try {
       const liveThreads = readLiveCodexThreads(cfg, 1, { onlyThreadId: nativeId });
       const hit = liveThreads.find((t) => t.sessionUid === uid || t.rawId === nativeId || t.id === nativeId);
@@ -516,22 +521,9 @@ export function readSessionContextUsage(db, cfg, activeSession) {
         };
       }
     } catch {}
-    try {
-      const row = db.prepare('SELECT file_path, model_hint FROM sessions WHERE session_uid = ? LIMIT 1').get(uid);
-      if (row?.file_path && !String(row.file_path).startsWith('sqlite:')) {
-        const live = readRolloutLastTokenUsage(row.file_path, 258_400);
-        if (live) {
-          return {
-            available: true,
-            percent: live.percent,
-            tokensUsed: live.tokensUsed,
-            contextLimit: live.contextLimit,
-            hasExactTokens: true,
-            modelName: String(row.model_hint || ''),
-          };
-        }
-      }
-    } catch {}
+    if (activeSession.turnCount === 0) {
+      return { available: true, percent: 0, tokensUsed: 0, contextLimit: defaultSrcLim, hasExactTokens: true, modelName };
+    }
   }
 
   // 2. AntiGravity / Claude: exact token usage from transcript tail when available

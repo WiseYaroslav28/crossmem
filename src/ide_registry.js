@@ -88,7 +88,7 @@ export const IDE_CAPABILITIES = Object.freeze({
     shortLabel: 'OpenCode',
     desktopLabel: 'OpenCode Desktop',
     parserFile: 'opencode.js',
-    beta: true,
+    beta: false,
     aliases: Object.freeze(['opencode', 'open-code', 'mcp-opencode', 'opencode-desktop']),
     capabilities: Object.freeze({
       parser: true,
@@ -96,7 +96,7 @@ export const IDE_CAPABILITIES = Object.freeze({
       skills: true,
       hooks: true,
       hookEngine: 'opencode-plugin-js',
-      hookEvents: Object.freeze(['experimental.chat.messages.transform', 'session.idle']),
+      hookEvents: Object.freeze(['experimental.chat.messages.transform', 'session.idle', 'experimental.session.compacting', 'session.hook:compaction']),
       hookRequiresTrustApproval: false,
       postCompactReinject: false,
       nativeTopbar: 'asar-patch',
@@ -121,7 +121,7 @@ export const IDE_CAPABILITIES = Object.freeze({
       skills: true,
       hooks: true,
       hookEngine: 'kiro-hooks-json',
-      hookEvents: Object.freeze(['PromptSubmit', 'AgentStop']),
+      hookEvents: Object.freeze(['UserPromptSubmit', 'Stop']),
       hookRequiresTrustApproval: false,
       postCompactReinject: false,
       nativeTopbar: 'mcp-app-only',
@@ -133,6 +133,9 @@ export const IDE_CAPABILITIES = Object.freeze({
 });
 
 export const IDE_IDS = Object.freeze(Object.keys(IDE_CAPABILITIES));
+// Integration maturity is independent of the installed package's update channel.
+// Preserve the full registry for search, existing profiles and explicit setup.
+export const PRIMARY_IDE_IDS = Object.freeze(IDE_IDS.filter(id => !IDE_CAPABILITIES[id].beta));
 export const IDE_APP_KEYS = Object.freeze(IDE_IDS.map((id) => IDE_CAPABILITIES[id].appKey));
 
 const ALIAS_TO_ID = new Map();

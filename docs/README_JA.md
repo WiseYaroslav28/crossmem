@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — すべての AI コーディングツールをつなぐ単一ローカル頭脳
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # stdio MCP サーバーを起動
 node ~/.crossmem/app/bin/crossmem.js ui              # http://127.0.0.1:39229 でローカル Web UI を開く
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # MCP と SKILL.md の変更内容をプレビュー
-node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity・Codex・Claude を自動設定（バックアップ付き）
+node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity・Codex・OpenCode を自動設定（バックアップ付き）
 node ~/.crossmem/app/bin/crossmem.js index           # 全 IDE のローカル差分インデックスを実行
 node ~/.crossmem/app/bin/crossmem.js status          # DB 統計・検出 IDE・プロバイダ概要を表示
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **内蔵シークレットマスク機能：** `AIza...`、`sk-...`、`ghp_...`、URL 内認証情報、秘密鍵、巨大な `base64` ペイロードを自動マスク。
 - **動的コード実行プリミティブ不使用：** `eval`、`new Function`、`node:vm`、`shell: true` は一切使用していません。
 - **CI 検証済み：** `55+` 件の自動ユニットテスト ＋ Headless Chromium UI E2E ＋ リソースリーク監査を **Linux・Windows・macOS**（Node 22 & 24）で実施。
+
+---
+
+## 🤝 コントリビューター＆コミュニティ
+
+**[@Vldmrkh](https://github.com/Vldmrkh)**（[PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)、[PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)）、**[@DiMaSta16](https://github.com/DiMaSta16)**（[Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)）、`@Soodoqie`、`Varim`、`Nilesh Sharma`、`@KvantMiloserdiya`、`ArkadiyShuvaev`、`Rub_paul`、`Kernell`、`Del137`、**Arseniy** の貢献とフィードバックに感謝します。
 
 ---
 

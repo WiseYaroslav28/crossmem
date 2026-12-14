@@ -7,11 +7,12 @@ import { detectInstalledClis } from './cli_pool.js';
 import { getPaths, loadConfig, loadProvidersSafe, resolveEffectiveConfig } from './config.js';
 import { getGeminiUsageReport, resolveTaskEngineChain } from './providers.js';
 import { countRedactions, redactText } from './redactor.js';
-import { IDE_IDS, normalizeIdeId } from './ide_registry.js';
+import { IDE_CAPABILITIES, IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import {
   detectAntigravityFeaturesInstalled,
   detectDesktopApps,
   getAllIdeHookStatuses,
+  readIdeHookHealth,
   probeCodexHooksVerification,
   syncAllIdeHooks,
   syncBundledCrossmemSkills,
@@ -24,6 +25,45 @@ export const DEFAULT_AGY_GITHUB_REPO = 'https://github.com/WiseYaroslav28/antigr
 export const DEFAULT_AGY_DAEMON_PORT = 39228;
 export const DEFAULT_CORE_DAEMON_PORT = 39229;
 export const MAX_DIAG_LOG_LINES = 25;
+
+// The daemon must not call its own HTTP endpoint. Scope the same health
+// snapshot to its DB connection so independent cores in one process stay isolated.
+const codexHealthProviders = new WeakMap();
+export function registerCodexHealthProvider(db, read) {
+  codexHealthProviders.set(db, read);
+  return () => {
+    if (codexHealthProviders.get(db) === read) codexHealthProviders.delete(db);
+  };
+}
+
+// Session counters are cumulative. A single abandoned reply during navigation
+// and a small number of failures in a long, healthy session are not incidents.
+export function codexBridgeIssue(stats) {
+  if (!stats || typeof stats !== 'object') return null;
+  const counts = {};
+  for (const key of ['received', 'delivered', 'lost', 'timeouts', 'inFlight', 'stale', 'obsolete', 'duplicates', 'rejected']) {
+    const value = stats[key];
+    counts[key] = Number.isSafeInteger(value) && value > 0 ? value : 0;
+  }
+  // Timeouts, stale and rejected replies are subsets of lost. Obsolete
+  // requests were filtered before dispatch and never count as a lost reply.
+  counts.lost = Math.max(counts.lost, counts.timeouts + counts.stale + counts.rejected);
+  const { received, delivered, lost, timeouts, inFlight, stale, obsolete, duplicates } = counts;
+  const completed = Math.max(received - inFlight, delivered + lost);
+  const severe = inFlight >= 8 || (lost >= 5 && lost * 2 >= completed);
+  const warning = inFlight >= 4 || (lost >= 3 && lost * 5 >= completed)
+    || (timeouts >= 2 && timeouts * 20 >= completed)
+    || (obsolete + duplicates >= 8 && obsolete + duplicates >= received);
+  if (!severe && !warning) return null;
+  return {
+    status: severe ? 'error' : 'warn',
+    summaryKey: 'diagCodexBridgeIssue',
+    detailKey: 'diagCodexBridgeStats',
+    summary: 'Codex panel connection issues',
+    detail: `${received} requests since connecting · ${lost} lost replies (${timeouts} timed out, ${stale} stale) · ${inFlight} pending · ${obsolete} obsolete requests · ${duplicates} duplicates`,
+    metrics: { codexOverview: counts },
+  };
+}
 
 // Direct bug-report server URL (isolated CrossMem Cloudflare Workspace, hard 8 KB TSPU-safe cap;
 // can be overridden via CROSSMEM_BUG_REPORT_URL or config.diagnostics.reportUrl)
@@ -113,7 +153,10 @@ async function probeLocalJson(url, timeoutMs = 1400, fetchImpl = globalThis.fetc
       ok: false,
       status: 0,
       elapsedMs: Date.now() - t0,
-      error: sanitizeForBugReport(String(err?.name === 'AbortError' ? 'timeout' : (err?.message || err))),
+      // Retain a safe failure class for reports, without forwarding paths or full network errors.
+      error: err?.name === 'AbortError' ? 'timeout'
+        : ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EACCES'].includes(err?.cause?.code)
+          ? err.cause.code : sanitizeForBugReport(String(err?.message || err)),
       data: null,
     };
   }
@@ -157,7 +200,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = []) {
   ];
   const seenFiles = new Set();
   const hits = [];
-  let criticalCount = 0;
+  const active = new Set(), critical = new Set();
 
   for (const c of candidates) {
     if (!c.file) continue;
@@ -173,11 +216,16 @@ function collectRecentSanitizedLogErrors(extraLogPaths = []) {
       if (/port\s+\d+\s+notice:\s*listen\s+EADDRINUSE/i.test(line)) continue;
       const clean = sanitizeForBugReport(line.trim(), { maxLen: 260 });
       if (!clean) continue;
-      // Only treat critical log lines from the last 30 minutes as active critical errors
+      // Use the same window for warnings and critical errors. Preserve older
+      // evidence in the diagnostic report. Undated lines stay actionable.
       const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
-      const isRecent = !tsMatch || (nowMs - Date.parse(tsMatch[1])) <= 30 * 60_000;
-      if (isRecent && LOG_CRITICAL_RE.test(clean)) criticalCount++;
-      hits.push(`[${c.tag}] ${clean}`);
+      const ts = tsMatch ? Date.parse(tsMatch[1]) : NaN;
+      const tagged = '[' + c.tag + '] ' + clean;
+      if (!Number.isFinite(ts) || nowMs - ts <= 30 * 60_000) {
+        active.add(tagged);
+        if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
+      }
+      hits.push(tagged);
     }
   }
   const deduped = [];
@@ -188,7 +236,8 @@ function collectRecentSanitizedLogErrors(extraLogPaths = []) {
     seenLines.add(ln);
     deduped.push(ln);
   }
-  return { lines: deduped.reverse(), criticalCount };
+  return { lines: deduped.reverse(), criticalCount: critical.size, active: [...active],
+    historicalCount: new Set(hits).size - active.size };
 }
 
 function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
@@ -316,9 +365,12 @@ function checkSearchIndexHealth(db, cfg) {
 function checkAiProvidersHealth(cfg) {
   try {
     const ch = cfg?.chronicle || {};
-    const mode = String(ch.provider || 'off').toLowerCase();
-    const { chain, routing } = resolveTaskEngineChain(cfg, 'compact');
-    if (chain.length === 0 || (mode === 'off' && !routing.enabled)) {
+    // Recording and compaction can use different primary engines. Checking
+    // only compact can report offline/healthy even when recording is broken.
+    const { chain: compact, routing } = resolveTaskEngineChain(cfg, 'compact');
+    const record = ch.recordEnabled === false ? [] : resolveTaskEngineChain(cfg, 'chronicle').chain;
+    const chain = [...new Set([...compact, ...record])];
+    if (chain.length === 0) {
       return {
         id: 'ai_providers',
         status: 'ok',
@@ -330,18 +382,18 @@ function checkAiProvidersHealth(cfg) {
     }
     const issues = [];
     const notes = [];
-    const primary = chain[0];
+    const primary = new Set([compact[0], record[0]].filter(Boolean));
     if (chain.includes('byok-gemini')) {
       const prov = loadProvidersSafe();
       const keys = Array.isArray(prov?.geminiKeys) ? prov.geminiKeys : [];
       const enabledKeys = keys.filter((k) => k && !k.disabled && String(k.key || '').trim().length > 0);
       const usage = getGeminiUsageReport(cfg);
       if (enabledKeys.length === 0) {
-        issues.push({ level: primary === 'byok-gemini' ? 'error' : 'warn', text: 'No enabled Gemini API keys' });
+        issues.push({ level: primary.has('byok-gemini') ? 'error' : 'warn', text: 'No enabled Gemini API keys' });
       } else {
         const errored = enabledKeys.filter((k) => k.lastError && /401|403|invalid|expired/i.test(String(k.lastError)));
         if (errored.length === enabledKeys.length) {
-          issues.push({ level: primary === 'byok-gemini' ? 'error' : 'warn', text: 'All Gemini keys returned auth errors (401/403)' });
+          issues.push({ level: primary.has('byok-gemini') ? 'error' : 'warn', text: 'All Gemini keys returned auth errors (401/403)' });
         } else {
           notes.push(`Gemini keys: ${enabledKeys.length} active (${Number(usage?.totalRequestsToday || 0)} req today)`);
         }
@@ -354,7 +406,7 @@ function checkAiProvidersHealth(cfg) {
         const cid = eng.slice(4);
         const info = cliTools?.[cid];
         if (!info?.installed) {
-          issues.push({ level: primary === eng ? 'error' : 'warn', text: `${cid.toUpperCase()} CLI binary not found` });
+          issues.push({ level: primary.has(eng) ? 'error' : 'warn', text: `${cid.toUpperCase()} CLI binary not found` });
         } else {
           const m = routing.cliModels?.[cid] || info.defaultModel || 'default';
           notes.push(`${cid.toUpperCase()} CLI (${m})`);
@@ -368,8 +420,8 @@ function checkAiProvidersHealth(cfg) {
       status: hasErr ? 'error' : (hasWarn ? 'warn' : 'ok'),
       summary: hasWarn
         ? issues.map((i) => i.text).join(' · ')
-        : `Active route: ${primary}${notes.length ? ` (${notes[0]})` : ''}`,
-      detail: `chain=[${chain.join(' → ')}]${notes.length ? ` · ${notes.join('; ')}` : ''}`,
+        : `Active route: ${[...primary].join(' · ')}${notes.length ? ` (${notes[0]})` : ''}`,
+      detail: `compact=[${compact.join(' → ')}] · chronicle=[${record.join(' → ')}]${notes.length ? ` · ${notes.join('; ')}` : ''}`,
       fixable: false,
       repairAction: '',
     };
@@ -385,12 +437,43 @@ function checkAiProvidersHealth(cfg) {
   }
 }
 
+export function describeIdeReadiness(cfg, apps, hooks, health, verification = null) {
+  const readiness = {};
+  for (const ide of IDE_IDS) {
+    const app = apps[ide === 'agy' ? 'antigravity' : ide];
+    const claude = ide === 'claude';
+    const desktopOnly = claude && app?.desktopDetected && !app.codeDetected;
+    if (claude && app?.desktopDetected) {
+      readiness.claudeDesktop = { detected: true, mcp: !!app.desktopMcpConfigured, read: 'manual', write: 'manual' };
+    }
+    if (desktopOnly || !app?.detected) continue;
+    const profile = resolveEffectiveConfig(cfg, ide);
+    const ch = profile.chronicle || {};
+    const model = resolveTaskEngineChain(profile, 'chronicle').chain[0] || '';
+    const h = hooks[ide];
+    const v = ide === 'codex' && verification?.state;
+    const evidence = health[ide];
+    const auto = ch.injectMode && ch.injectMode !== 'on_demand';
+    const read = !auto ? 'manual' : v === 'awaiting_trust' ? 'permission'
+      : !h?.injectEnabled || v === 'not_installed' ? 'missing'
+      : evidence?.error ? 'failed'
+      : (v ? v === 'active_verified' : evidence?.ts) ? 'sent' : 'waiting';
+    const write = ch.recordEnabled === false ? 'off' : v === 'awaiting_trust' ? 'permission'
+      : !h?.hasStop ? 'missing' : !model ? 'model' : 'installed';
+    readiness[ide] = { detected: true, mcp: !!(claude ? app.codeMcpConfigured : app.mcpConfigured),
+      history: !!(claude ? app.codeHistoryAvailable : app.historyAvailable), model, read, write, ...(evidence || {}) };
+  }
+  return readiness;
+}
+
 function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
   try {
     const apps = opts.apps || detectDesktopApps(cfg) || {};
     const hooks = getAllIdeHookStatuses({ cfg });
-    const ocAsar = apps.opencode?.detected ? getOpenCodeAsarPatchStatus() : null;
+    const health = readIdeHookHealth(opts.locksDir || getPaths().locksDir);
+    const ocAsar = apps.opencode?.desktopDetected ? getOpenCodeAsarPatchStatus() : null;
     const codexVerification = opts.codexVerification || null;
+    const readiness = describeIdeReadiness(cfg, apps, hooks, health, codexVerification);
 
     const connected = [];
     const warnings = [];
@@ -398,11 +481,23 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     const notes = [];
     const host = normalizeIdeId(hostSource) || String(hostSource || '').toLowerCase();
 
+    // Keep beta health visible, but never ask a primary host to repair optional clients.
+    const inScope = (ide) => {
+      const id = ide === 'claudeDesktop' ? 'claude' : ide;
+      return !IDE_CAPABILITIES[id]?.beta || host === id;
+    };
     const wantInject = (ideId) => resolveEffectiveConfig(cfg, ideId)?.chronicle?.injectMode !== 'on_demand';
 
-    if (apps.antigravity?.detected) {
-      if (apps.antigravity.mcpConfigured) connected.push('AntiGravity');
-      else (host === 'agy' ? errors : warnings).push('AntiGravity MCP not configured');
+    const agy = apps.antigravity;
+    const agyMcp = agy?.mcpState || (agy?.mcpDisabled ? 'disabled' : agy?.mcpConfigured ? 'configured' : 'missing');
+    const canConnectAgy = agy?.detected && host === 'agy' && agyMcp === 'missing';
+    const agyManual = agy?.detected && host === 'agy' && ['invalid', 'disabled'].includes(agyMcp);
+    if (agy?.detected) {
+      if (agyMcp === 'configured') connected.push('AntiGravity');
+      else if (agyMcp === 'disabled') notes.push('AntiGravity CrossMem MCP disabled in settings');
+      else (host === 'agy' ? errors : warnings).push(agyMcp === 'invalid'
+        ? 'AntiGravity mcp_config.json invalid or unreadable'
+        : 'AntiGravity CrossMem MCP not configured');
       if (wantInject('agy') && !hooks.agy?.installed) {
         warnings.push('AntiGravity PreInvocation hook missing');
       }
@@ -412,24 +507,38 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       else if (apps.codex?.detected) (host === 'codex' ? errors : warnings).push('Codex MCP not configured');
       if (codexVerification) {
         if (codexVerification.state === 'not_installed' && wantInject('codex')) {
-          warnings.push('Codex hooks not installed (UserPromptSubmit / PostCompact)');
+          warnings.push(codexVerification.probeError === 'windows-command-needs-update'
+            ? 'Codex hooks use an outdated Windows command. Enable automatic memory again to update it.'
+            : 'Codex hooks not installed (UserPromptSubmit / PostCompact)');
+        } else if (codexVerification.state === 'unknown') {
+          warnings.push('Codex automatic memory status unavailable');
         } else if (codexVerification.state === 'awaiting_trust') {
-          warnings.push('Codex hooks awaiting 1-time Trust approval in Codex (Settings → Hooks / Review hooks)');
-        } else if (codexVerification.state === 'trusted_unverified') {
-          notes.push('Codex hooks trusted (waiting for first chat execution)');
+          warnings.push('Codex automatic memory awaiting confirmation');
+        } else if (codexVerification.state === 'trusted_unverified' && wantInject('codex')) {
+          const explanation = {
+            no_cards: 'The last hook found no eligible cards in its memory scope.',
+            unknown_chat: 'The last hook could not identify its conversation.',
+            mode: 'The last hook was skipped by the active injection mode.',
+            showcase_error: 'The last hook could not prepare context.',
+          }[codexVerification.lastEmptyHook?.reason];
+          notes.push('Codex hooks approved. ' + (explanation || 'No memory delivery has been recorded since setup.'));
         } else if (codexVerification.state === 'active_verified') {
           notes.push('Codex hooks verified active');
         }
       } else if (wantInject('codex') && !hooks.codex?.installed) {
         warnings.push('Codex hooks.json missing (UserPromptSubmit / PostCompact)');
-      } else if (hooks.codex?.installed) {
-        warnings.push('Codex hooks awaiting 1-time Trust approval in Codex');
+      } else if (wantInject('codex') && hooks.codex?.installed) {
+        notes.push('Codex hooks installed. Approval and memory delivery have not been checked.');
       }
     }
-    if (apps.claude?.detected) {
-      if (apps.claude.mcpConfigured) connected.push('Claude');
-      else (host === 'claude' ? errors : warnings).push('Claude MCP not configured');
-      if (wantInject('claude') && !hooks.claude?.installed) {
+    if (readiness.claudeDesktop) {
+      if (readiness.claudeDesktop.mcp) connected.push('Claude Desktop');
+      else if (inScope('claude')) (host === 'claude' && !readiness.claude ? errors : warnings).push('Claude Desktop MCP not configured');
+    }
+    if (readiness.claude) {
+      if (readiness.claude.mcp) connected.push('Claude Code');
+      else if (inScope('claude')) (host === 'claude' ? errors : warnings).push('Claude Code MCP not configured');
+      if (inScope('claude') && wantInject('claude') && !hooks.claude?.installed) {
         warnings.push('Claude Code hooks missing');
       }
     }
@@ -445,14 +554,20 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     }
     if (apps.kiro?.detected) {
       if (apps.kiro.mcpConfigured) connected.push('Kiro');
-      else (host === 'kiro' ? errors : warnings).push('Kiro MCP not configured');
-      if (wantInject('kiro') && !hooks.kiro?.installed) {
+      else if (inScope('kiro')) (host === 'kiro' ? errors : warnings).push('Kiro MCP not configured');
+      if (inScope('kiro') && wantInject('kiro') && !hooks.kiro?.installed) {
         warnings.push('Kiro hooks missing');
       }
     }
 
+    for (const [ide, item] of Object.entries(readiness)) {
+      if (!inScope(ide)) continue;
+      if (item.error) warnings.push('OpenCode: ' + item.error);
+      if (item.write === 'missing') warnings.push(ide + ': recording hook missing');
+      if (item.read === 'missing' && hooks[ide]?.installed) warnings.push(ide + ': injection hook missing');
+    }
     const status = errors.length > 0 ? 'error' : (warnings.length > 0 ? 'warn' : 'ok');
-    const hookSummary = IDE_IDS.map((id) => {
+    const hookSummary = IDE_IDS.filter(inScope).map((id) => {
       if (id === 'codex' && codexVerification) return `codex=${codexVerification.state}`;
       return `${id}=${hooks[id]?.installed ? 'on' : 'off'}`;
     }).join(' · ');
@@ -464,10 +579,11 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
         : (warnings.length > 0
           ? `${connected.join(', ') || 'IDE'} · ${warnings[0]}`
           : (connected.length ? `Connected: ${connected.join(', ')}` : 'No desktop IDEs detected yet')),
-      detail: notes.length ? `${hookSummary} · ${notes.join('; ')}` : hookSummary,
-      fixable: errors.length > 0 || warnings.length > 0,
-      repairAction: 'resync_hooks',
+      detail: [agy?.detected ? 'AntiGravity CrossMem MCP=' + agyMcp : '', 'Hooks: ' + hookSummary, ...notes].filter(Boolean).join(' · '),
+      fixable: !agyManual && (errors.length > 0 || warnings.length > 0),
+      repairAction: canConnectAgy ? 'connect_agy_mcp' : agyManual ? '' : 'resync_hooks',
       connectedIdes: connected,
+      readiness,
       hookStatuses: hooks,
       codexVerification,
     };
@@ -531,8 +647,10 @@ export async function runSelfDiagnostics(opts = {}) {
 
   let daemonCheck;
   const coreOk = Boolean(coreProbe.ok && coreProbe.data?.ok);
-  const agyOk = Boolean(agyProbe.ok);
-  const agyExpected = hostSource === 'agy' || Boolean(agyInst?.installed);
+  const agyOk = Boolean(agyProbe.ok && agyProbe.data && typeof agyProbe.data.version === 'string' && agyProbe.data.version);
+  const agyFailure = agyProbe.error || (agyProbe.ok ? 'invalid /status' : 'HTTP ' + agyProbe.status);
+  // Standalone CrossMem's AGY sidecar does not require the optional Features daemon.
+  const agyExpected = Boolean((apps.antigravity?.featuresInstalled ?? agyInst?.installed) || apps.antigravity?.featuresConfigured);
   if (!coreOk) {
     daemonCheck = {
       id: 'daemons',
@@ -542,14 +660,14 @@ export async function runSelfDiagnostics(opts = {}) {
       fixable: true,
       repairAction: 'restart_daemon',
     };
-  } else if (hostSource === 'agy' && !agyOk) {
+  } else if (hostNorm === 'agy' && agyExpected && !agyOk) {
     daemonCheck = {
       id: 'daemons',
       status: 'error',
       summary: `AntiGravity Features daemon (:${agyPort}) offline`,
-      detail: `core(:${corePort})=ok (${coreProbe.elapsedMs}ms) · agy(:${agyPort})=${agyProbe.error || 'offline'}`,
-      fixable: true,
-      repairAction: 'restart_daemon',
+      detail: `core(:${corePort})=ok (${coreProbe.elapsedMs}ms) · agy(:${agyPort})=${agyFailure} · Restart AntiGravity and check the Features server`,
+      fixable: false,
+      repairAction: '',
     };
   } else if (agyExpected && !agyOk) {
     daemonCheck = {
@@ -573,9 +691,21 @@ export async function runSelfDiagnostics(opts = {}) {
     };
   }
 
+  // Keep the six-check contract and give an unreachable daemon precedence.
+  if (daemonCheck.status === 'ok') {
+    let health = coreProbe.data;
+    if (opts.inCoreDaemon) {
+      try { health = codexHealthProviders.get(db)?.(); } catch { health = null; }
+    }
+    if (health?.codexConnected === true) {
+      const issue = codexBridgeIssue(health.codexOverview);
+      if (issue) Object.assign(daemonCheck, issue);
+    }
+  }
+
   // 2–5. Synchronous fast checks
   const sqliteCheck = checkSqliteHealth(db, dbPath, cfg, { deep: Boolean(opts.deep) });
-  const ideCheck = checkIdeIntegrationHealth(rawCfg, hostSource, { apps, codexVerification });
+  const ideCheck = checkIdeIntegrationHealth(rawCfg, hostSource, { apps, codexVerification, locksDir: opts.locksDir });
   const aiCheck = checkAiProvidersHealth(cfg);
   const searchCheck = checkSearchIndexHealth(db, cfg);
 
@@ -583,13 +713,14 @@ export async function runSelfDiagnostics(opts = {}) {
   const logScan = collectRecentSanitizedLogErrors(opts.extraLogPaths || []);
   const logsCheck = {
     id: 'recent_logs',
-    status: logScan.criticalCount >= 3 ? 'error' : (logScan.lines.length > 0 ? 'warn' : 'ok'),
-    summary: logScan.lines.length === 0
-      ? 'No recent daemon errors'
-      : `${logScan.lines.length} recent error line(s) in logs`,
-    detail: logScan.lines.length > 0
-      ? logScan.lines[logScan.lines.length - 1]
-      : 'Logs clean (secrets & paths auto-redacted).',
+    status: logScan.criticalCount >= 3 ? 'error' : (logScan.active.length ? 'warn' : 'ok'),
+    summary: logScan.active.length
+      ? logScan.active.length + ' recent or undated error line(s) in logs'
+      : 'No errors in the last 30 minutes',
+    detail: logScan.active.at(-1) || (logScan.historicalCount
+      ? logScan.historicalCount + ' older error line(s) retained in the diagnostic history.'
+      : 'Logs clean (secrets & paths auto-redacted).'),
+    metrics: { active:logScan.active.length, historical:logScan.historicalCount },
     fixable: false,
     repairAction: '',
   };

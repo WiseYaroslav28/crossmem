@@ -1,0 +1,268 @@
+import './isolate-home.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import { DEFAULT_CONFIG, discoverSourceLocations, findClientExecutable } from '../src/config.js';
+import { detectInstalledClis } from '../src/cli_pool.js';
+import { IDE_IDS, IDE_CAPABILITIES, PRIMARY_IDE_IDS } from '../src/ide_registry.js';
+import { configureDesktopApps, detectDesktopApps, detectOpenCodeDesktopExe, syncAllIdeHooks, syncBundledCrossmemSkills } from '../src/setup.js';
+import { describeIdeReadiness, runSelfDiagnostics } from '../src/diagnostics.js';
+
+function fixture(file, text = '') {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, { mode: 0o755 });
+}
+
+test('profile folders, MCP settings and old history do not report any installed clients', () => {
+  const loc = discoverSourceLocations(DEFAULT_CONFIG);
+  for (const dir of [loc.kiro.home, loc.claude.configDir, path.dirname(loc.claude.desktopConfig)]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const detect = () => detectDesktopApps(DEFAULT_CONFIG, { findExecutable: () => '', opencodeDesktopExe: '' });
+  const bare = detect();
+  assert.equal(bare.kiro.detected, false);
+  assert.equal(bare.kiro.settingsAvailable, false);
+  assert.equal(bare.claude.detected, false);
+  assert.equal(bare.claude.settingsAvailable, false);
+  for (const file of [loc.kiro.mcpConfig, loc.claude.codeMcpConfig, loc.claude.desktopConfig, loc.agy.mcpConfig]) {
+    fixture(file, '{"mcpServers":{"crossmem":{"command":"crossmem"}}}');
+  }
+  fixture(loc.codex.configToml, '[mcp_servers.crossmem]');
+  fixture(loc.opencode.configJson, '{"mcp":{"crossmem":{"type":"local"}}}');
+  for (const dir of [loc.kiro.sessionsDir, loc.claude.projectsDir, loc.agy.brainDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const apps = detect();
+  for (const [name, app] of Object.entries(apps)) {
+    assert.equal(app.detected, false, name);
+    assert.equal(app.settingsAvailable, true, name);
+    assert.equal(app.mcpConfigured, true, name);
+  }
+  assert.equal(apps.codex.historyAvailable, false);
+  assert.equal(apps.claude.codeHistoryAvailable, true);
+  assert.equal(apps.kiro.historyAvailable, true);
+  assert.deepEqual(describeIdeReadiness(DEFAULT_CONFIG, apps, {}, {}), {});
+  const desktop = detectDesktopApps(DEFAULT_CONFIG, {
+    findExecutable: id => id === 'claude-desktop' ? 'desktop' : '', opencodeDesktopExe: '',
+  });
+  assert.equal(desktop.claude.codeDetected, false);
+  assert.deepEqual(Object.keys(describeIdeReadiness(DEFAULT_CONFIG, desktop, {}, {})), ['claudeDesktop']);
+});
+
+test('beta integrations require explicit setup and never trigger automatic repair in a primary host', async t => {
+  assert.deepEqual(PRIMARY_IDE_IDS, ['agy', 'codex', 'claude', 'opencode']);
+  assert.deepEqual(IDE_IDS.filter(id => IDE_CAPABILITIES[id].beta), ['kiro']);
+  const apps = detectDesktopApps(DEFAULT_CONFIG, { findExecutable: id => /^(claude|kiro)/.test(id) ? id : '', opencodeDesktopExe: '' });
+  assert.equal(apps.opencode.beta, false);
+  assert.equal(apps.claude.beta, false);
+  assert.equal(apps.claude.detected, true);
+  assert.equal(apps.kiro.detected, true);
+  assert.equal(apps.kiro.beta, true);
+  const loc = discoverSourceLocations(DEFAULT_CONFIG);
+  for (const dir of [loc.claude.configDir, loc.kiro.home]) fs.mkdirSync(dir, { recursive: true });
+  for (const name of ['claude', 'kiro-cli', 'opencode']) {
+    const exe = path.join(os.homedir(), '.local', 'bin', name + (process.platform === 'win32' ? '.exe' : ''));
+    fixture(exe);
+    t.after(() => fs.unlinkSync(exe));
+  }
+  const installed = detectDesktopApps(DEFAULT_CONFIG, { refreshClients: true });
+  for (const id of ['claude', 'kiro', 'opencode']) assert.ok(installed[id].detected, id);
+  const implicit = configureDesktopApps({ dryRun: true });
+  assert.ok(implicit.results.opencode);
+  assert.ok(implicit.results.claude);
+  assert.equal(implicit.results.kiro, undefined);
+  const skills = syncBundledCrossmemSkills({ dryRun: true });
+  assert.ok(skills.synced.claude);
+  assert.equal(skills.synced.kiro, undefined);
+  const repair = syncAllIdeHooks('every_turn', { apps, targets: 'all', onlyDetected: true, dryRun: true });
+  assert.equal(repair.results.claude.ok, true);
+  assert.equal(repair.results.claude.skipped, undefined);
+  assert.equal(repair.results.kiro.reason, 'beta-opt-in');
+  const manual = configureDesktopApps({ targets: ['claude-code', 'kiro', 'opencode'], dryRun: true, patchAsar: false });
+  assert.equal(manual.results.claude.beta, false);
+  assert.equal(manual.results.opencode.beta, false);
+  assert.equal(manual.results.kiro.beta, true);
+  const diag = await runSelfDiagnostics({ hostSource: 'agy', inCoreDaemon: true, cfg: DEFAULT_CONFIG, apps,
+    skipCodexTrustProbe: true, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }) });
+  const integration = diag.checks.find(c => c.id === 'ide_integration');
+  // Since Claude is now a primary IDE and unconfigured in this synthetic fixture, diagnostics flags it as 1-click fixable!
+  assert.equal(integration.status, 'warn', integration.summary);
+  assert.equal(integration.fixable, true);
+  for (const id of ['claude', 'claudeDesktop', 'kiro']) assert.ok(integration.readiness[id], id);
+});
+
+test('Windows discovery verifies executable files and separates npm Claude Code from Desktop', () => {
+  const home = os.homedir();
+  const local = process.env.LOCALAPPDATA;
+  const npm = path.join(process.env.APPDATA, 'npm');
+  const env = { LOCALAPPDATA: local, APPDATA: process.env.APPDATA, PATH: path.join(local, 'Programs', 'Claude') };
+  const find = id => findClientExecutable(id, { home, env, platform: 'win32' });
+  const desktop = path.join(local, 'Programs', 'Claude', 'Claude.exe');
+  const cli = path.join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+  fixture(desktop);
+  assert.equal(find('claude-desktop'), desktop);
+  assert.equal(find('claude-code'), '');
+  fixture(path.join(npm, 'claude.cmd'));
+  assert.equal(find('claude-code'), path.join(npm, 'claude.cmd'));
+  fixture(cli);
+  assert.equal(find('claude-code'), cli);
+  if (process.platform === 'win32') {
+    const apps = discoverSourceLocations(DEFAULT_CONFIG);
+    assert.ok(apps.claude.codeInstalled);
+    assert.ok(apps.claude.desktopInstalled);
+    const tools = detectInstalledClis({ fetchModels: false, force: true });
+    assert.equal(tools.claude.path, cli);
+    assert.ok(!DEFAULT_CONFIG.chronicle.routing.cliEnabled.includes('claude'));
+  }
+  fs.mkdirSync(path.join(npm, 'kiro.cmd'), { recursive: true });
+  assert.equal(find('kiro'), '');
+  for (const [id, file] of [
+    ['kiro', path.join(home, '.local', 'bin', 'kiro-cli.exe')],
+    ['opencode', path.join(npm, 'opencode.cmd')],
+    ['agy', path.join(local, 'agy', 'bin', 'agy.exe')],
+    ['codex', path.join(npm, 'codex.cmd')],
+  ]) {
+    fixture(file);
+    assert.equal(find(id), file);
+  }
+});
+
+test('AppContainer redirection and a Store application alias do not hide real clients', t => {
+  const home = path.join(os.homedir(), 'appcontainer');
+  const local = path.join(home, 'AppData', 'Local');
+  const pkg = path.join(local, 'Programs', 'ai.opencode.desktop');
+  const env = { LOCALAPPDATA: path.join(home, 'sandbox'), PATH: '' };
+  const opts = { home, platform: 'win32', env };
+  const alias = path.join(local, 'Microsoft', 'WindowsApps', 'claude-desktop.exe');
+  const target = path.join(home, 'WindowsApps', 'Claude_test', 'app', 'Claude.exe');
+  const stat = fs.statSync;
+  const readlink = fs.readlinkSync;
+  t.mock.method(fs, 'statSync', (name, ...args) => {
+    if (name === alias) throw Object.assign(new Error('alias'), { code: 'EACCES' });
+    return stat(name, ...args);
+  });
+  t.mock.method(fs, 'readlinkSync', (name, ...args) => name === alias ? target : readlink(name, ...args));
+  assert.equal(findClientExecutable('claude-desktop', opts), '');
+  fixture(target);
+  assert.equal(findClientExecutable('claude-desktop', opts), alias);
+  assert.equal(findClientExecutable('claude-code', opts), '');
+  fixture(path.join(pkg, 'OpenCode.exe'));
+  fixture(path.join(pkg, 'resources', 'opencode-cli.exe'));
+  assert.equal(findClientExecutable('opencode', opts), path.join(pkg, 'resources', 'opencode-cli.exe'));
+  if (process.platform === 'win32') assert.equal(detectOpenCodeDesktopExe(home), path.join(pkg, 'OpenCode.exe'));
+});
+
+test('Claude Code vs Claude Desktop memory_app_open UI delivery and surgical memory_save MCP schema', async () => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const { createCrossmemServer } = await import('../src/mcp_server.js');
+  const { openDatabase, upsertProject } = await import('../src/db.js');
+
+  const dbPath = path.join(os.tmpdir(), `cm-claude-mcp-${process.pid}-${Date.now()}.db`);
+  const db = openDatabase(dbPath);
+  upsertProject(db, { projectKey: 'claude-proj', label: 'ClaudeProj' }, DEFAULT_CONFIG);
+  const nowIso = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO sessions(session_uid, source, native_id, title, project_key, cwd, file_path, turn_count, is_subagent, started_at, last_activity_at)
+    VALUES ('claude:cc-101', 'claude', 'cc-101', 'Claude Code Setup', 'claude-proj', 'C:/dev/claude-proj', 'claude://101', 2, 0, ?, ?)
+  `).run(nowIso, nowIso);
+
+  const openedUrls = [];
+  const runWithClient = async (clientName, fn) => {
+    const { server } = createCrossmemServer({
+      db,
+      dbPath,
+      config: DEFAULT_CONFIG,
+      disableLiveHostIndex: true,
+      disableCoreDaemon: true,
+      openBrowserImpl: async (url, meta) => { openedUrls.push({ clientName, url, meta }); },
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: clientName, version: '2.1.346' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      await fn(client);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  };
+
+  try {
+    // 1. Claude Code CLI (terminal client) auto-opens browser with view=wizard & host=claude & session=claude:cc-101
+    await runWithClient('claude-code', async (client) => {
+      const res = await client.callTool({
+        name: 'memory_app_open',
+        arguments: { tab: 'wizard', sessionUid: 'claude:cc-101' },
+      });
+      assert.equal(res.isError, undefined);
+      assert.equal(res.structuredContent.browserOpened, true);
+      assert.equal(openedUrls.length, 1);
+      assert.match(openedUrls[0].url, /view=wizard/);
+      assert.match(openedUrls[0].url, /host=claude/);
+      assert.match(openedUrls[0].url, /session=claude%3Acc-101/);
+
+      // 2. Surgical memory_save operations pass through MCP Zod schema intact
+      const created = JSON.parse((await client.callTool({
+        name: 'memory_save',
+        arguments: {
+          workspace: 'claude-proj',
+          kind: 'decision',
+          title: 'Claude Code UI onboarding policy',
+          canonFacts: ['Initial draft fact one', 'Initial draft fact two'],
+          knownDefects: [{ title: 'Missing wizard auto-open', status: 'open' }],
+          source: 'claude',
+          sessionUid: 'claude:cc-101',
+        },
+      })).content[0].text);
+      assert.equal(created.ok, true);
+      const tid = created.card.topicId;
+
+      const updated = JSON.parse((await client.callTool({
+        name: 'memory_save',
+        arguments: {
+          topicId: tid,
+          expectedVersion: created.card.version,
+          factOperations: [
+            { op: 'UPDATE', targetId: 'F1', text: 'Claude Code auto-launches Web UI on memory_app_open.' },
+            { op: 'ADD', text: 'Claude Desktop renders SEP-1865 MCP App inline.' },
+          ],
+          changeReason: 'Surgical MCP factOperations verification',
+        },
+      })).content[0].text);
+      assert.equal(updated.ok, true);
+      assert.equal(updated.card.layer3.canonFacts.length, 3);
+      assert.match(updated.card.layer3.canonFacts[0].text, /auto-launches Web UI/);
+
+      const resolved = JSON.parse((await client.callTool({
+        name: 'memory_save',
+        arguments: {
+          action: 'resolve_defect',
+          topicId: tid,
+          defectTitle: 'Missing wizard auto-open',
+          resolutionNote: 'Verified via InMemoryTransport & real claude.exe 2.1.346',
+        },
+      })).content[0].text);
+      assert.equal(resolved.ok, true);
+      assert.equal(resolved.card.layer3.knownDefects[0].status, 'resolved');
+    });
+
+    // 3. Claude Desktop GUI renders inline SEP-1865 MCP App without popping an external browser tab
+    await runWithClient('claude-desktop', async (client) => {
+      const res = await client.callTool({
+        name: 'memory_app_open',
+        arguments: { tab: 'wizard' },
+      });
+      assert.equal(res.structuredContent.claudeVariant, 'desktop');
+      assert.equal(res.structuredContent.browserOpened, false);
+      assert.equal(openedUrls.length, 1);
+    });
+  } finally {
+    db.close();
+    for (const ext of ['', '-wal', '-shm']) {
+      try { fs.unlinkSync(dbPath + ext); } catch {}
+    }
+  }
+});

@@ -249,6 +249,8 @@ test('OpenCode Beta parser (v2 + v1), live context usage, MCP/plugin setup & iso
     assert.equal(liveCtx.usedTokens, 40000);
     assert.equal(liveCtx.contextWindow, 200000);
     assert.equal(liveCtx.pct, 20);
+    assert.equal(readOpencodeContextUsage(ocDbPath, 'ses_missing'), null);
+    assert.equal(readOpencodeContextUsage(ocDbPath)?.sessionId, liveCtx.sessionId);
 
     // 2. Incremental SQLite parser + secret redaction + FTS5 search
     const db = openDatabase(path.join(cmHome, 'memory.db'));

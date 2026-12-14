@@ -321,6 +321,82 @@
       display: flex; flex-direction: column; gap: 10px;
     }
 
+    /* Context X-Ray. The main scale is relative to the window, each detail to the used tokens. */
+    .cm-panel.cm-context {
+      font-size: 13px; line-height: 1.4; gap: 14px; color: var(--cm-fg);
+      font-variant-numeric: tabular-nums; container: cm-context / inline-size;
+    }
+    .cm-context :is(button, [role="meter"]) { font: inherit; color: inherit; }
+    .cm-context button { cursor: pointer; }
+    .cm-context button:focus-visible { outline: 2px solid var(--cm-indigo); outline-offset: 2px; }
+    .cm-context .cm-svg { display: inline-flex; flex: none; align-items: center; }
+    .cm-context .cm-svg svg { width: 15px; height: 15px; }
+    .cm-usage-head, .cm-usage-title, .cm-usage-summary, .cm-usage-label,
+    .cm-usage-bar-label, .cm-usage-item, .cm-usage-meta, .cm-usage-action {
+      display: flex; align-items: center; gap: 8px; min-width: 0;
+    }
+    .cm-usage-head { gap: 10px; }
+    .cm-context .cm-usage-chat {
+      display:flex; align-items:center; gap:7px; width:100%; min-width:0; margin-top:-6px;
+      padding:2px 0; background:none; border:0; text-align:start; color:var(--cm-fg);
+      font:600 13px/1.45 var(--cm-font); border-radius:5px;
+    }
+    .cm-usage-chat-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
+    .cm-usage-chat .cm-svg { color:var(--cm-muted); }
+    .cm-usage-chat[data-side="true"] .cm-svg:first-child { color:var(--cm-purple); }
+    .cm-usage-chat[aria-expanded="true"] .cm-svg:last-child { transform:rotate(180deg); }
+    .cm-context button.cm-usage-chat:hover, .cm-context button.cm-usage-chat:hover .cm-svg { color:var(--cm-indigo); }
+    .cm-usage-title { color: var(--cm-fg); font-weight: 600; font-size: 15px; letter-spacing: -.14px; margin-right: auto; }
+    .cm-usage-title .cm-svg { color: var(--cm-emerald); }
+    .cm-usage-model { min-width: 0; max-width: 55%; padding: 3px 8px; border-radius: 7px;
+      font: 600 12px/1.4 ui-monospace, Consolas, monospace;
+      overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      border: 1px solid var(--cm-border); background: var(--cm-hover); }
+    .cm-usage-summary { gap: 10px; align-items: baseline; flex-wrap: wrap; }
+    .cm-usage-pct { font-size: 31px; line-height: 1.1; letter-spacing: -.035em; font-weight: 700; }
+    .cm-usage-status, .cm-usage-saving { font-size: 12px; font-weight: 600; border-radius: 16px;
+      padding: 2px 9px; color: var(--cm-level, var(--cm-emerald)); background: var(--cm-hover); }
+    .cm-usage-count { margin-left: auto; color: var(--cm-muted); font-size: 14px; white-space: nowrap; }
+    .cm-context strong { font-weight: 650; color: var(--cm-fg); }
+    .cm-usage-scale, .cm-usage-meta, .cm-usage-action {
+      width: 100%; text-align: left; padding: 11px 12px; border-radius: 11px;
+      border: 1px solid var(--cm-border); background: var(--cm-hover);
+    }
+    .cm-context button:is(.cm-usage-scale,.cm-usage-action):hover { background: var(--cm-card); border-color: var(--cm-border-strong); }
+    .cm-usage-track { position: relative; display: flex; height: 10px;
+      border-radius: 8px; background: color-mix(in srgb, var(--cm-muted) 15%, var(--cm-bg)); }
+    .cm-usage-track > i { display: block; height: 100%; background: var(--cm-cat); }
+    .cm-usage-track > i:first-child { border-radius: 8px 0 0 8px; }
+    .cm-usage-track > i:last-child { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
+    .cm-usage-track[data-threshold]::after { content: ""; position: absolute; inset: -3px auto -3px var(--cm-threshold);
+      border-radius: 2px; width: 2px; background: var(--cm-muted); opacity: .85; }
+    .cm-usage-bar-label { margin-top: 11px; justify-content: space-between; flex-wrap: wrap; color: var(--cm-muted); }
+    .cm-usage-bar-label strong { display: inline-flex; align-items: center; gap: 6px; }
+    .cm-usage-scale[aria-expanded="true"] .cm-svg { transform: rotate(180deg); }
+    .cm-usage-grid { display: grid; gap: 10px 18px; grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .cm-usage-grid.expanded { grid-template-columns: 1fr; row-gap: 12px; }
+    .cm-usage-item { gap: 6px; justify-content: space-between; color: var(--cm-muted); }
+    .cm-usage-item .cm-svg { color: var(--cm-cat); }
+    .cm-usage-item strong { margin-left: auto; white-space: nowrap; }
+    .cm-usage-label { gap: 6px; overflow-wrap: anywhere; }
+    .expanded .cm-usage-label { color: var(--cm-fg); font-weight: 600; }
+    .cm-usage-grid .cm-usage-track { height: 6px; margin: 5px 0; }
+    .cm-usage-note { font-size: 12px; color: var(--cm-muted); }
+    [data-compact-status]:not([hidden]) { line-height: 1.4; color: var(--cm-fg); }
+    button[aria-describedby="cm-compact-status"]:disabled { opacity: .55; cursor: not-allowed; }
+    .cm-usage-meta { justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; color: var(--cm-muted);
+      padding: 8px 10px; font-size: 12px; border: none; }
+    .cm-usage-meta span { display: inline-flex; align-items: center; gap: 4px; }
+    .cm-usage-meta .cm-svg { color: var(--cm-emerald); }
+    .cm-usage-action .cm-svg { color: var(--cm-amber); }
+    .cm-usage-action .cm-usage-saving { margin-left: auto; flex: none; }
+    .cm-context button.cm-usage-action { font-weight: 650; font-size: 13.5px; padding-block: 12px; }
+    @container cm-context (max-width: 335px) {
+      .cm-usage-grid { grid-template-columns: 1fr; }
+      .cm-usage-head { flex-wrap: wrap; }
+      .cm-usage-model { order: 1; max-width: 100%; }
+      .cm-usage-action { flex-wrap: wrap; }
+    }
     /* AGY Features Popover / Panel card surface */
     .cm-panel {
       background: var(--cm-surface);
@@ -337,6 +413,7 @@
       display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0;
     }
     .cm-panel-title { font-size: 14px; font-weight: 700; color: var(--cm-fg); }
+    :is(.cm-pill, strong) > .cm-beta-pill { margin-inline-start: 5px; }
     .cm-beta-pill {
       font-size: 9.5px; font-weight: 800; letter-spacing: .04em;
       padding: 2px 6px; border-radius: 5px;
@@ -485,6 +562,41 @@
 
     /* 2-line calm Chronicle cards */
     .cm-list-cards { display: flex; flex-direction: column; gap: 6px; }
+    /* The panel owns the height budget. Only the middle track may scroll. */
+    .cm-panel.cm-sc-ready {
+      max-height: var(--cm-compact-height, min(664px, calc(100dvh - 96px)));
+      min-height: 0; gap: 8px; overflow: hidden; box-sizing: border-box;
+    }
+    .cm-sc-ready > :not(.cm-sc-scroll) { flex: none; min-width: 0; }
+    .cm-sc-ready > .cm-sticky-hdr { position: static; }
+    .cm-sc-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .cm-sc-scroll {
+      flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      scrollbar-width: thin; padding-right: 3px; overflow-wrap: anywhere;
+    }
+    .cm-sc-scroll > * { flex-shrink: 0; }
+    .cm-sc-dock { display: flex; flex-direction: column; gap: 8px; }
+    .cm-sc-dock .cm-row { min-width: 0; }
+    .cm-sc-ready .cm-sc-card { min-width: 0; }
+    @media (max-height: 610px), (max-width: 430px) {
+      .cm-sc-ready > .cm-sc-summary, .cm-sc-ready > .cm-sc-modelbar,
+      .cm-sc-ready > .cm-sc-legend, .cm-sc-ready .cm-beta-pill { display: none; }
+      .cm-sc-ready, .cm-sc-dock { gap: 5px !important; }
+      .cm-sc-ready .cm-sc-footer { gap: 4px; }
+      .cm-sc-ready .cm-panel-head { flex-wrap: wrap; }
+    }
+    .cm-quick-list { display:flex; flex-direction:column; }
+    .cm-quick-list > button.cm-info-link-row {
+      color:var(--cm-fg); padding:12px 9px; border:0; border-radius:7px;
+      font-size:12.5px; background:transparent; text-align:left;
+    }
+    .cm-quick-list > button.cm-info-link-row:hover { background:var(--cm-hover); }
+    .cm-quick-list > button + button { border-top:1px solid var(--cm-border); }
+    .cm-auto-state { display:flex; flex-direction:column; gap:5px; align-items:stretch; }
+    .cm-auto-state .cm-btn { justify-content:center; white-space:normal; padding:10px; }
+    .cm-auto-state .cm-btn:disabled { opacity:1; cursor:default; }
+    .cm-auto-state .cm-ready { color:var(--cm-emerald); border-color:var(--cm-emerald-bd); }
+    .cm-auto-state .cm-muted { text-align:center; }
     .cm-pm-wrap {
       display: flex; flex-direction: column;
       border-radius: 10px; border: 1px solid var(--cm-border);
@@ -534,6 +646,41 @@
       padding: 6px 10px; border-radius: 9px;
       background: var(--cm-card); border: 1px solid var(--cm-border);
     }
+    .cm-sc-progress {
+      display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px;
+      border: 1px solid var(--cm-border); border-radius: 12px; background: var(--cm-card);
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-sc-progress-line, .cm-sc-progress-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .cm-sc-progress-line { font-size: 13px; font-weight: 600; color: var(--cm-fg); }
+    .cm-sc-progress-pct { color: var(--cm-emerald); flex: none; }
+    .cm-sc-progress-track {
+      position: relative; height: 8px; border-radius: 8px; overflow: hidden; background: rgba(148,163,184,.18);
+    }
+    .cm-sc-progress-fill {
+      height: 100%; background: var(--cm-emerald-solid); border-radius: inherit; position: relative;
+      overflow: hidden; transition: width .45s ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .cm-sc-progress-track:not([aria-valuenow])::after, .cm-sc-progress-track[aria-valuenow="0"]::after {
+        content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--cm-emerald), transparent);
+        opacity: .5; animation: cm-sc-progress-light 1.65s linear infinite; transform: translateX(-100%);
+      }
+      .cm-sc-progress-fill::after {
+        content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+        background: linear-gradient(100deg,transparent 20%,rgba(255,255,255,.35),transparent 80%);
+        animation: cm-sc-progress-light 1.65s linear infinite;
+      }
+      @keyframes cm-sc-progress-light { to { transform: translateX(100%); } }
+    }
+    .cm-sc-progress-foot { flex-wrap: wrap; color: var(--cm-muted); font-size: 12px; }
+    .cm-sc-progress-model { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+    .cm-sc-progress-model .cm-svg { color: var(--cm-amber); flex: none; }
+    .cm-sc-progress-model span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cm-sc-elapsed { white-space: nowrap; }
+    .cm-sc-progress-foot:has(button) { border-top: 1px solid var(--cm-border); padding-top: 10px; }
     .cm-sc-tribar {
       display: flex; width: 100%; height: 5px; border-radius: 999px; overflow: hidden;
       background: rgba(148, 163, 184, 0.16); gap: 1px;
@@ -592,11 +739,13 @@
       display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
       padding-top: 6px; border-top: 1px solid var(--cm-border);
     }
+    .cm-btn.ghost { background: transparent; border-color: transparent; color: var(--cm-muted); }
+    .cm-btn.ghost:hover:not(:disabled) { background: var(--cm-hover); color: var(--cm-fg); border-color: transparent; }
     .cm-btn-solid-emerald {
       appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       background: var(--cm-emerald-solid); color: #052e16;
-      border: 1px solid var(--cm-emerald); border-radius: 8px;
-      padding: 7px 14px; font: 700 12px/1.1 var(--cm-font);
+      border: 1px solid var(--cm-emerald); border-radius: var(--cm-control-radius, 9px);
+      min-height: 32px; padding: 7px 14px; font: 700 12.5px/1.1 var(--cm-font);
       cursor: pointer; white-space: nowrap; transition: filter .13s;
     }
     .cm-btn-solid-emerald:hover:not(:disabled) { filter: brightness(1.08); }
@@ -615,16 +764,16 @@
       display: inline-flex; align-items: center; justify-content: center; color: var(--cm-fg);
     }
     .cm-set-tabs {
-      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
       padding: 4px; border-radius: 10px;
       background: var(--cm-card); border: 1px solid var(--cm-border);
     }
     .cm-set-tab {
       appearance: none; position: relative;
-      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px;
       padding: 7px 4px; border-radius: 8px; border: 1px solid transparent;
       background: transparent; color: var(--cm-muted);
-      font: 600 10.6px/1.1 var(--cm-font); cursor: pointer; white-space: nowrap;
+      font: 600 12px/1.25 var(--cm-font); cursor: pointer; overflow-wrap:anywhere;
     }
     .cm-set-tab:hover { color: var(--cm-fg); background: var(--cm-hover); }
     .cm-set-tab.active {
@@ -852,7 +1001,7 @@
     }
     .cm-wrapped-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .cm-wrapped-title { font-size: 12.6px; font-weight: 700; color: var(--cm-fg); }
-    .cm-wrapped-sub { font-size: 10.8px; color: var(--cm-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cm-wrapped-sub { font-size: 10.8px; color: var(--cm-muted); white-space: normal; line-height: 1.4; }
     .cm-svg { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
     /* Floating Modal Spotlight (1-in-1 with #agy-wn-toast) */
@@ -1067,6 +1216,12 @@
       color: var(--cm-fg); word-break: break-all; user-select: all;
     }
     [data-theme="light"] .cm-uninstall-cmd { background: rgba(15, 23, 42, 0.06); }
+    .cm-job-row {
+      display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 0;
+      border-top:1px solid var(--cm-border); font-size:12px; overflow-wrap:anywhere;
+    }
+    .cm-job-row .cm-settings-copy { flex:1 1 170px; display:grid; gap:4px; }
+    .cm-job-row[data-job-status="failed"] strong { color:var(--cm-danger); }
     .cm-new-ide-banner {
       display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
       padding: 9px 11px; border-radius: 10px;
@@ -1111,6 +1266,13 @@
   `;
 
   const SVG_ICONS = {
+    sideChat: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4v10a2 2 0 0 0 2 2h12m-5-5 5 5-5 5"/></svg>',
+    gauge: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>',
+    base: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>',
+    tools: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+    media: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+    scissors: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>',
+    chevron: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polyline points="6 9 12 15 18 9"/></svg>',
     search: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.4" y2="16.4"/></svg>',
     dossierPen: '<svg class="cm-dossier-svg" width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6.5"/><line x1="8" y1="9" x2="11" y2="9"/><line x1="8" y1="13" x2="10" y2="13"/><path class="cm-nib" d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12.5 14.5l-4 1 1-4Z"/></svg>',
     sparkle: '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
@@ -1170,18 +1332,15 @@
     const existing = typeof target.querySelector === 'function'
       ? target.querySelector('#cm-unified-ui-styles')
       : document.getElementById('cm-unified-ui-styles');
-    if (existing) return;
-    const st = document.createElement('style');
+    const css = STYLES + `/* @crossmem-styles */`;
+    const st = existing || document.createElement('style');
     st.id = 'cm-unified-ui-styles';
-    st.textContent = STYLES;
-    target.appendChild(st);
+    if (st.textContent !== css) st.textContent = css;
+    if (!existing) target.appendChild(st);
   }
 
   let tipSeq = 0;
-  let tipHandlersInstalled = false;
-  function installTooltipSupport() {
-    if (tipHandlersInstalled) return;
-    tipHandlersInstalled = true;
+  function installTooltipSupport(signal) {
     const probe = document.createElement('div');
     try { probe.popover = 'hint'; } catch {}
     if (probe.popover !== 'hint') {
@@ -1190,7 +1349,7 @@
         if (tgt && tgt.getAttribute && tgt.getAttribute('popover') === 'hint' && ev.newState === 'open') {
           try { tgt.popover = 'auto'; } catch {}
         }
-      }, true);
+      }, { capture: true, signal });
     }
     document.addEventListener('toggle', (ev) => {
       const tgt = ev.target;
@@ -1199,7 +1358,7 @@
       document.querySelectorAll(`[popovertarget="${CSS.escape(tgt.id)}"], [interestfor="${CSS.escape(tgt.id)}"]`).forEach((btn) => {
         btn.setAttribute('aria-expanded', String(isOpen));
       });
-    }, true);
+    }, { capture: true, signal });
   }
 
   function positionTipFallback(btn, pop) {
@@ -1342,7 +1501,6 @@
 
   function mountCrossmemUnifiedUi(adapter, opts = {}) {
     injectStylesOnce(opts.styleRoot || null);
-    installTooltipSupport();
 
     const i18nBundle = opts.i18n || globalScope.CROSSMEM_I18N || {};
     const UI_LANGS = i18nBundle.langs || i18nBundle.UI_LANGS || [
@@ -1360,14 +1518,19 @@
     const initialLang = resolveLang('', typeof navigator !== 'undefined' ? navigator.language : 'en');
     const rawInitialView = opts.initialView || opts.initialTab || 'chronicle';
     const initView = rawInitialView === 'media' ? 'search' : rawInitialView;
+    const foreground = new Set();
 
     const state = {
       lang: initialLang,
       secondaryLang: initialLang !== 'en' ? initialLang : 'ru',
       langManual: false,
       langMenuOpen: false,
-      view: initView, // 'chronicle' | 'search' | 'compact' | 'settings' | 'wizard' | 'chat-settings'
-      settingsTab: 'chat', // 'chat' | 'search' | 'models' | 'modules' | 'info'
+      view: initView, // 'chronicle' | 'search' | 'context' | 'compact' | 'settings' | 'wizard' | 'chat-settings'
+      contextExpanded: false,
+      contextBranchesOpen: false,
+      liveChat: null,
+      compactReturnView: 'chronicle',
+      settingsTab: 'preferences',
       modelsScope: 'all', // 'all' (global across all IDEs by default) | 'ide' (current IDE override)
       diagData: null,
       diagLoading: false,
@@ -1384,15 +1547,13 @@
       wizardKeyMsg: '',
       newIdeBusy: false,
       dismissedIdePromptsLocal: [],
-      codexTrustBannerDismissedLocal: false,
-      codexTrustBannerBusy: false,
-      busy: false,
+      memoryActionBusy: false,
+      memoryFallback: false,
+      get busy() { return foreground.size > 0; },
       vecPollTimer: null,
       overview: null,
       chronicle: null,
       chronicleLoading: false,
-      showWhatsNew: false,
-      whatsNewChecked: false,
       showTour: false,
       tourStep: 0,
       showUninstallConfirm: false,
@@ -1404,13 +1565,15 @@
       showStarPrompt: false,
       starPromptChecked: false,
       // Active context
-      hostSource: opts.hostSource || '',
+      hostSource: opts.hostSource || (opts.allowSessionPicker && opts.initialSessionUid?.includes(':')
+        ? opts.initialSessionUid.split(':')[0] : ''),
       sessionUid: opts.initialSessionUid || '',
       pinnedLiveRoute: false,
       liveIsNewEmptyChat: false,
       projectKey: opts.initialProjectKey || '',
       // Chronicle UI
       plane: 'plane1',
+      chrViewScope: 'all', chrViewSource: 'all', chrViewQuery: '', chrViewPinned: false,
       openCardId: '',
       chrDrawer: '', // '' | 'settings' | 'preview' | 'add' | 'assign' | 'merge'
       previewData: null,
@@ -1429,36 +1592,16 @@
       searchRes: null,
       mediaKind: 'all',
       mediaItems: null,
-      // 1-in-1 Smart Chat Compact
-      compactSessionUid: '',
-      compactLoading: false,
-      compactData: null,
-      compactPlan: null,
-      compactStats: null,
-      compactModes: {},
-      compactEditedTitles: {},
-      compactEditedDetails: {},
-      compactDeletedIds: [],
-      compactCustomNotes: [],
-      compactEditingId: '',
-      compactShowAddNote: false,
-      compactShowMedia: false,
-      compactShowRaw: false,
-      compactShortRelay: false,
-      compactCompiled: '',
-      compactHandoff: '',
-      compactRelay: '',
       // Settings & Updater
       connFormProto: '',
       showAddGeminiKey: false,
-      showSupportBox: false,
       showInfoLangGrid: false,
       updateBusy: false,
       cliRefreshing: false,
       liveConnected: false,
       lastFocusSyncAt: 0,
       toastTimer: null,
-      wizardTargetIde: 'all', // 'all' | 'agy' | 'codex' | 'opencode' | 'claude' | 'kiro'
+      wizardTargetIde: opts.hostSource || '', // 'all' | 'agy' | 'codex' | 'opencode' | 'claude' | 'kiro'
       wizardShowPerIde: false,
       wizardDone: false,
       wizardKeyTests: {},
@@ -1514,19 +1657,30 @@
     function openWrappedPage(extra = {}) {
       const yr = new Date().getFullYear();
       const params = new URLSearchParams({ lang: state.lang || 'en', year: String(yr) });
-      if (extra.sources) params.set('sources', String(extra.sources));
+      // A standalone overview may be populated from the last indexed session.
+      // Its source isn't evidence that the user opened Wrapped from that IDE.
+      const entry = String(opts.hostSource || adapter.getWrappedHost?.() || state.overview?.wrappedHost || '').trim().toLowerCase();
+      const host = entry === 'antigravity' ? 'agy' : entry;
+      const defaultSource = ['agy', 'codex', 'claude', 'opencode', 'kiro'].includes(host) ? host : 'all';
+      params.set('sources', extra.sources == null ? defaultSource : String(extra.sources).trim() || 'all');
       if (extra.period) params.set('period', String(extra.period));
+      if (extra.from) params.set('from', String(extra.from));
+      if (extra.to) params.set('to', String(extra.to));
       if (extra.scope) params.set('scope', String(extra.scope));
       if (extra.project) params.set('project', String(extra.project));
       if (extra.chats) params.set('chats', String(extra.chats));
       if (extra.format) params.set('format', String(extra.format));
       if (extra.slide) params.set('slide', String(extra.slide));
       if (typeof adapter.openWrapped === 'function') {
-        void adapter.openWrapped({ query: params.toString(), lang: state.lang || 'en', year: yr, ...extra });
+        void adapter.openWrapped({ lang: state.lang || 'en', year: yr, ...extra, query: params.toString() });
         showToast(t('wrappedOpening'));
         return;
       }
-      openExternal(`/wrapped?${params.toString()}`);
+      // A sidecar or MCP App is served in a separate origin without /wrapped.
+      const port = Number(state.overview?.wrappedPort);
+      const origin = opts.standaloneBrowser ? '' : 'http://127.0.0.1:' +
+        (Number.isInteger(port) && port > 0 && port < 65536 ? port : 39229);
+      openExternal(`${origin}/wrapped?${params.toString()}`);
     }
 
     function dismissStarPrompt({ openRepo = false, showThanks = false } = {}) {
@@ -1651,7 +1805,7 @@
           });
           if (st?.ok && state.overview) {
             state.overview.vectorStatus = st;
-            if (state.view === 'settings' && state.settingsTab === 'search') render();
+            if (!disposed && state.view === 'settings' && state.settingsTab === 'search') render();
           }
           if (!st?.busy) {
             clearInterval(state.vecPollTimer);
@@ -1670,18 +1824,6 @@
         state.lang = resolveLang(ui.lang, '');
         if (state.lang !== 'en') state.secondaryLang = state.lang;
       }
-      if (!state.whatsNewChecked && ov?.ok) {
-        state.whatsNewChecked = true;
-        const isPre = String(ov.version || '').includes('-');
-        const firstSeen = Number(ui.firstSeenAt || 0);
-        const minAge = Number(i18nBundle.spotlightMinAgeMs || 86400000);
-        const oldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= minAge;
-        const seen = String(ui.lastSeenWhatsNewVersion || '');
-        const spotId = String(i18nBundle.spotlightId || '');
-        if (i18nBundle.spotlightAutoPopup && spotId && !isPre && oldEnough && seen !== spotId && seen !== String(i18nBundle.version || '')) {
-          state.showWhatsNew = true;
-        }
-      }
       if (!state.starPromptChecked && ov?.ok) {
         state.starPromptChecked = true;
         let localDone = false;
@@ -1693,44 +1835,133 @@
           state.showStarPrompt = true;
         }
       }
-      if (!state.wizardAutoChecked && ov?.ok) {
-        state.wizardAutoChecked = true;
-        const hasKey = Number(ov.provider?.geminiKeyCount || 0) > 0 || Boolean(ov.provider?.hasOpenAiCompat);
-        const hasMode = String(ov.provider?.mode || ov.config?.chronicle?.provider || 'off') !== 'off';
-        const hasCli = Array.isArray(ov.config?.chronicle?.routing?.cliEnabled) && ov.config.chronicle.routing.cliEnabled.length > 0;
-        if (ui.wizardCompleted !== true && !hasKey && !hasMode && !hasCli && !opts.initialView && !opts.initialTab) {
-          state.view = 'wizard';
-          state.wizardStep = 1;
+      const ide = ov.hostSource || state.hostSource;
+      if (ov?.ok && ide && state.wizardAutoChecked !== ide) {
+        state.wizardAutoChecked = ide;
+        const prefs = wizardPreferences(ide);
+        if (state.view === 'wizard' && opts.initialView === 'wizard') {
+          resumeWizard(state.wizardTargetIde || ide);
+        } else if (!opts.initialView && !opts.initialTab && !prefs.wizardCompleted && !prefs.wizardDeferred && needsMemorySetup(ide)) {
+          resumeWizard(ide);
         }
       }
     }
 
     let overviewReqSeq = 0;
+    let pendingOverview;
     let chronicleReqSeq = 0;
     let chatSwitchSeq = 0;
-    async function loadOverview(silent = false) {
-      const mySeq = ++overviewReqSeq;
-      if (!silent) { state.busy = true; render(); }
+    let compactTick;
+    let compactBackground = false;
+    const compactSessions = new Map();
+    function newCompactSession(uid) {
+      return {
+        compactSessionUid: uid, compactLoading: false, compactProgress: null,
+        compactData: null, compactPlan: null, compactStats: null,
+        compactModes: {}, compactEditedTitles: {}, compactEditedDetails: {},
+        compactDeletedIds: [], compactCustomNotes: [], compactEditingId: '',
+        compactShowAddNote: false, compactShowMedia: false, compactShowRaw: false,
+        compactShortRelay: false, compactCompiled: '', compactHandoff: '',
+        compactDraft: null, compactRelay: '', action: {}, startedAt: 0,
+      };
+    }
+    let selectedCompact = newCompactSession('');
+    let compactAction = selectedCompact.action;
+    // Views read the selected session. Async callbacks keep the original
+    // session object, even across A -> B -> A while the model is working.
+    for (const key of Object.keys(selectedCompact).filter(k => k.startsWith('compact'))) {
+      Object.defineProperty(state, key, { enumerable: true,
+        get: () => selectedCompact[key],
+        set: value => { selectedCompact[key] = value; },
+      });
+    }
+    function trimCompactSessions() {
+      // Bound completed view state only. Running jobs survive every switch.
+      for (const [uid, job] of compactSessions) {
+        if (compactSessions.size <= 6) break;
+        if (job !== selectedCompact && !job.compactLoading && !job.action.pending) compactSessions.delete(uid);
+      }
+    }
+    function resetCompactSession(uid) {
+      if (uid && uid === selectedCompact.compactSessionUid) return;
+      clearTimeout(compactTick);
+      compactBackground = false;
+      state.contextExpanded = false;
+      selectedCompact = compactSessions.get(uid) || newCompactSession(uid);
+      compactAction = selectedCompact.action;
+      if (compactSessions.delete(uid)) compactSessions.set(uid, selectedCompact);
+      trimCompactSessions();
+    }
+    function compactRevision() {
+      const active = state.overview?.activeSession;
+      return active?.sessionUid === state.compactSessionUid && active?.turnCount != null
+        ? [active.projectKey, active.turnCount, active.lastActivityAt].join('|') : '';
+    }
+    function compactIsStale() {
+      const rev = compactRevision();
+      return !!(selectedCompact.revision && rev && selectedCompact.revision !== rev);
+    }
+    function showReadError(error, fallback) {
+      const message = error?.message || error?.error || (typeof error === 'string' ? error : fallback);
+      const timeout = /CrossMem bridge timeout\b/i.test(message)
+        || ['BRIDGE_TIMEOUT', 'ETIMEDOUT'].includes(error?.code)
+        || ['TimeoutError', 'AbortError'].includes(error?.name);
+      showToast(timeout ? t('overviewTimeout') : t('errPrefix') + message, true);
+    }
+
+    // View actions call loadOverview after writes, so a new read is the default.
+    // Background callers may join the latest matching request, never a previous
+    // visit to the same chat or a cached result.
+    function loadOverview(silent = false, { join = false } = {}) {
+      if (disposed) return Promise.resolve();
+      const followLive = opts.allowSessionPicker === false;
+      const usePinnedLive = followLive && state.pinnedLiveRoute;
+      const params = {
+        sessionUid: usePinnedLive
+          ? (state.liveIsNewEmptyChat ? '' : (state.sessionUid || ''))
+          : (followLive ? undefined : (state.sessionUid || undefined)),
+        isNewEmptyChat: usePinnedLive ? Boolean(state.liveIsNewEmptyChat) : undefined,
+        projectKey: followLive ? undefined : (state.projectKey || undefined),
+        hostSource: state.hostSource || undefined,
+      };
+      const key = JSON.stringify(params);
+      if (join && pendingOverview?.key === key) {
+        const { promise } = pendingOverview;
+        if (!silent && !foreground.has('overview')) { foreground.add('overview'); render(); }
+        return promise;
+      }
+      const request = pendingOverview = { key };
+      if (!silent) foreground.add('overview');
+      request.promise = readOverview(++overviewReqSeq, params, followLive);
+      if (!silent && pendingOverview === request) render();
+      return request.promise;
+    }
+
+    async function readOverview(mySeq, params, followLive) {
+      const startedAtRevision = contextRevision;
       try {
-        // In IDE-embedded panes (Codex/AGY/Claude), honor explicit live DOM context pushed via setContext()
-        // (e.g. Codex Desktop's React MemoryRouter active thread!) while still allowing backend auto-discovery
-        // when no DOM route has been pinned (e.g. SEP-1865 MCP App iframe).
-        const followLive = opts.allowSessionPicker === false;
-        const usePinnedLive = followLive && state.pinnedLiveRoute;
-        const d = await adapter.getOverview({
-          sessionUid: usePinnedLive
-            ? (state.liveIsNewEmptyChat ? '' : (state.sessionUid || ''))
-            : (followLive ? undefined : (state.sessionUid || undefined)),
-          isNewEmptyChat: usePinnedLive ? Boolean(state.liveIsNewEmptyChat) : undefined,
-          projectKey: followLive ? undefined : (state.projectKey || undefined),
-          hostSource: state.hostSource || undefined,
-        });
-        if (mySeq !== overviewReqSeq) return;
+        let d = await adapter.getOverview(params);
+        if (disposed || mySeq !== overviewReqSeq) return;
         if (!d || !d.ok) {
-          showToast(t('errPrefix') + (d?.error || 'overview failed'), true);
+          showReadError(d, 'overview failed');
           return;
         }
+        // A loading side tab has no server ID yet. Older bridges may also answer
+        // an unindexed side ID with the parent's last-known session.
+        const side = state.liveChat?.isSideChat && state.liveChat;
+        if (side && (!side.sessionUid || side.sessionUid !== d.activeSession?.sessionUid)) {
+          d = { ...d, activeSession: { sessionUid: side.sessionUid, source: 'codex', isNewEmptyChat: true,
+            projectKey: d.activeSession?.projectKey }, contextUsage: { available: false } };
+        }
+        // A slow overview may still contain the sample from before a push.
+        if (startedAtRevision !== contextRevision && state.overview?.activeSession?.sessionUid === d.activeSession?.sessionUid) {
+          d.contextUsage = state.overview.contextUsage;
+          if (d.contextUsage?.hasExactTokens && d.contextUsage.tokensUsed > 0) d.activeSession.isNewEmptyChat = false;
+        }
+        const previousDelivery = state.overview?.lastHookInjection?.ts || 0;
         state.overview = d;
+        if (d.hostSource === 'codex' && state.codexHookVerify?.state === 'trusted_unverified'
+            && d.lastHookInjection?.ts > previousDelivery) void verifyCodex(false);
         applyUiPrefsFromOverview(d);
         if (d.hostSource) state.hostSource = d.hostSource;
         const nextUid = String(d.activeSession?.sessionUid || '');
@@ -1743,18 +1974,20 @@
           state.projectKey = nextPk;
         }
         if (switchedChat) {
-          state.compactSessionUid = nextUid;
-          state.compactData = null;
-          state.compactPlan = null;
-          state.compactStats = null;
+          clearChronicleSession();
+          resetCompactSession(nextUid);
         } else if (!state.compactSessionUid) {
-          state.compactSessionUid = state.sessionUid || (followLive ? '' : (d.recentSessions?.[0]?.session_uid || ''));
+          resetCompactSession(state.sessionUid || (followLive ? '' : (d.recentSessions?.[0]?.session_uid || '')));
         }
       } catch (err) {
-        showToast(t('errPrefix') + (err?.message || err), true);
+        if (!disposed && mySeq === overviewReqSeq) showReadError(err, 'overview failed');
       } finally {
-        state.busy = false;
-        render();
+        if (!disposed && mySeq === overviewReqSeq) {
+          pendingOverview = null;
+          foreground.delete('overview');
+          syncContextSubscription();
+          render();
+        }
       }
     }
 
@@ -1780,7 +2013,8 @@
         return state.diagData;
       } finally {
         state.diagLoading = false;
-        render();
+        if (!disposed && silent && state.view !== 'settings') emitHeaderSnapshot();
+        else if (!disposed) render();
       }
     }
 
@@ -1818,47 +2052,102 @@
           }
         } catch {}
       }
-      const fallbackMd = `CrossMem Self-Diagnostics\nHost: ${state.hostSource || 'webui'}\nOverall: ${state.diagData?.overall || 'unknown'}\nNote: ${state.diagNote || ''}`;
+      const fallbackMd = `CrossMem Self-Diagnostics\nHost: ${state.hostSource || 'webui'}\nOverall: ${state.diagData?.overall || 'unknown'}`;
       const url = `${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/issues/new?labels=bug,self-diagnostics&body=${encodeURIComponent(fallbackMd)}`;
       state.diagReportBundle = { ok: true, reportId: 'local', markdown: fallbackMd, githubIssueUrl: url };
       return state.diagReportBundle;
     }
 
-    async function loadChronicle(silent = false) {
+    let previewSeq = 0;
+    let shownChronicleSession = '';
+    function clearChronicleSession() {
+      ++chronicleReqSeq;
+      ++previewSeq;
+      clearTimeout(state.pm?.searchTimer);
+      state.pm = null;
+      state.processingFromDiagnostics = false;
+      state.diagReceiptSession = '';
+      state.turnJobs = null;
+      foreground.delete('chronicle');
+      state.chronicle = null;
+      state.chronicleLoading = state.mergeBusy = false;
+      state.chrDrawer = state.openCardId = state.chrViewQuery = '';
+      state.chrViewPinned = false;
+      state.chrViewScope = state.chrViewSource = 'all';
+      state.plane = 'plane1';
+      state.mergePreview = state.previewData = null;
+      state.mergeResolutions = {};
+    }
+    async function loadChronicle(silent = false, { append = false } = {}) {
+      if (disposed) return;
+      const requestedUid = state.sessionUid;
+      if (shownChronicleSession && shownChronicleSession !== requestedUid) clearChronicleSession();
+      shownChronicleSession = requestedUid;
+      const previous = state.chronicle;
+      if (append && !previous?.page?.hasMore) return;
+      const filtered = state.view === 'chronicle' && (state.chrViewPinned || state.chrViewScope !== 'all'
+        || state.chrViewSource !== 'all' || Boolean(state.chrViewQuery?.trim()));
       const myChrSeq = ++chronicleReqSeq;
       state.chronicleLoading = true;
-      if (!silent) { state.busy = true; }
+      if (!silent) foreground.add('chronicle');
       render();
       try {
         const hostSrc = state.hostSource || state.overview?.activeSession?.source || 'agy';
         const d = await adapter.getChronicle({
+          ...(state.view === 'chronicle' ? {
+            viewScope: state.chrViewScope, viewSource: state.chrViewSource,
+            ...(state.openCardId ? { cardId: state.openCardId } : {}),
+            viewQuery: (state.chrViewQuery || '').slice(0, 300), viewPinned: !!state.chrViewPinned,
+            ...(!state.chrViewPinned && state.plane !== 'all' ? { viewPlane: state.plane } : {}),
+            offset: append ? previous.page.nextOffset : 0, limit: 36,
+          } : state.view === 'settings' && state.settingsTab === 'maintenance' ? { viewScope: 'all', limit: 1 } : {}),
           // Pass undefined when projectKey isn't resolved yet so backend resolves from sessionUid instead of poisoning with 'global-unassigned'!
           projectKey: state.projectKey || undefined,
           sessionUid: state.sessionUid || undefined,
           isNewEmptyChat: state.pinnedLiveRoute ? Boolean(state.liveIsNewEmptyChat) : undefined,
-          hostSource: ['agy', 'codex', 'claude'].includes(hostSrc) ? hostSrc : 'agy',
+          hostSource: ['agy', 'codex', 'claude', 'opencode', 'kiro'].includes(hostSrc) ? hostSrc : 'agy',
         });
-        if (myChrSeq !== chronicleReqSeq) return;
+        if (disposed || myChrSeq !== chronicleReqSeq || requestedUid !== state.sessionUid) return;
         if (!d || !d.ok) {
-          showToast(t('errPrefix') + (d?.error || 'chronicle failed'), true);
+          showReadError(d, 'chronicle failed');
         } else {
+          // A bridge can still reply from the previously selected thread. Some
+          // older adapters omit activeSession entirely and rely on request IDs.
+          const expectedUid = state.liveChat?.isSideChat ? state.liveChat.sessionUid : requestedUid;
+          if (d.activeSession && (expectedUid || state.liveChat?.isSideChat || state.liveIsNewEmptyChat)
+              && (d.activeSession.sessionUid || '') !== (expectedUid || '')) return;
+          // Older servers only expose the filtered counter. Reuse the last
+          // project total from this chat until the next unfiltered response.
+          if (filtered && d.viewTotals?.focus == null && previous &&
+              (previous.activeProjectKey || previous.filterProjectKey) === (d.activeProjectKey || d.filterProjectKey)) {
+            const focus = previous.viewTotals?.focus ?? previous.counts?.plane1;
+            if (focus != null) d.viewTotals = { ...d.viewTotals, focus };
+          }
+          if (append && previous) {
+            for (const key of ['plane1', 'plane2', 'plane3', 'archive']) {
+              const rows = [...(previous[key] || []), ...(d[key] || [])];
+              d[key] = [...new Map(rows.map(c => [c.topicId, c])).values()];
+            }
+          }
           state.chronicle = d;
           if (d.activeSession?.sessionUid && !state.sessionUid) state.sessionUid = d.activeSession.sessionUid;
           if (d.activeProjectKey) state.projectKey = d.activeProjectKey;
           else if (d.filterProjectKey) state.projectKey = d.filterProjectKey;
         }
       } catch (err) {
-        if (myChrSeq === chronicleReqSeq) showToast(t('errPrefix') + (err?.message || err), true);
+        if (!disposed && myChrSeq === chronicleReqSeq) showReadError(err, 'chronicle failed');
       } finally {
-        if (myChrSeq === chronicleReqSeq) {
+        if (!disposed && myChrSeq === chronicleReqSeq) {
           state.chronicleLoading = false;
-          state.busy = false;
+          foreground.delete('chronicle');
           render();
         }
       }
     }
 
     async function openMergeDrawer() {
+      const seq = ++previewSeq, uid = state.sessionUid;
+      const current = () => !disposed && seq === previewSeq && uid === state.sessionUid && state.chrDrawer === 'merge';
       state.chrDrawer = 'merge';
       state.mergeBusy = true;
       state.mergePreview = null;
@@ -1866,6 +2155,7 @@
       render();
       try {
         const d = await adapter.previewBranchMerge({ projectKey: state.projectKey, sessionUid: state.sessionUid });
+        if (!current()) return;
         state.mergePreview = d && d.ok ? d : { ok: false, error: d?.error || 'Preview failed' };
         if (d?.ok && Array.isArray(d.conflicts)) {
           for (const cf of d.conflicts) {
@@ -1873,127 +2163,162 @@
           }
         }
       } catch (err) {
-        state.mergePreview = { ok: false, error: String(err?.message || err) };
+        if (current()) state.mergePreview = { ok: false, error: String(err?.message || err) };
       } finally {
-        state.mergeBusy = false;
-        render();
+        if (current()) { state.mergeBusy = false; render(); }
       }
     }
 
     async function openContextPreview() {
+      const seq = ++previewSeq, uid = state.sessionUid;
+      const current = () => !disposed && seq === previewSeq && uid === state.sessionUid && state.chrDrawer === 'preview';
       state.chrDrawer = 'preview';
       state.previewData = null;
       render();
       try {
-        state.previewData = await adapter.getContextPreview({
+        const data = await adapter.getContextPreview({
           projectKey: state.projectKey || undefined,
           sessionUid: state.sessionUid || undefined,
           hostSource: state.hostSource || 'agy',
         });
+        if (!current()) return;
+        state.previewData = data;
       } catch (err) {
+        if (!current()) return;
         state.previewData = { ok: false, error: String(err?.message || err) };
       }
       render();
     }
 
+    // The media library is global. Project searches use only the media hits
+    // returned by the scoped search. A thread search cannot read the library.
+    function globalMedia() { return state.searchScope === 'media' && state.searchArea === 'all'; }
+    function searchKey() {
+      const q = state.searchQuery.trim();
+      if (globalMedia()) return JSON.stringify(['media', q, state.mediaKind]);
+      return JSON.stringify(['search', q, state.searchArea, state.sessionUid, state.projectKey,
+        state.searchRole, state.searchSubagents, state.searchSources]);
+    }
+    let searchSeq = 0;
     async function runSearch() {
-      if (state.searchScope === 'media') {
-        await loadMedia();
+      const q = state.searchQuery.trim();
+      const library = globalMedia();
+      const seq = ++searchSeq;
+      const key = searchKey();
+      const current = () => !disposed && seq === searchSeq && key === searchKey();
+      const chatting = state.searchArea === 'chat';
+      const active = state.view === 'search';
+      if (!library && (!q || (chatting && !state.sessionUid) ||
+          (state.searchArea === 'project' && (!state.projectKey || state.projectKey === 'global-unassigned')))) {
+        state.searchRes = null;
+        state.searchResultKey = '';
+        foreground.delete('search');
+        render();
         return;
       }
-      const q = state.searchQuery.trim();
-      if (!q) return;
-      state.busy = true;
-      render();
+      foreground.add('search');
+      refreshSearch();
       try {
-        const activeSrcs = Array.isArray(state.searchSources) && state.searchSources.length
-          ? state.searchSources
-          : ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge'];
-        state.searchRes = await adapter.search({
+        const result = library ? await adapter.getMedia({
           query: q,
-          searchArea: state.searchArea || 'all',
-          sources: state.searchArea === 'chat' ? [state.hostSource || 'codex'] : activeSrcs,
+          kind: state.mediaKind === 'all' ? undefined : state.mediaKind,
+          limit: 30,
+        }) : await adapter.search({
+          query: q,
+          // All transports accept current, including the MCP App schema.
+          searchArea: chatting ? 'current' : state.searchArea || 'all',
+          sources: chatting ? [state.hostSource || 'codex'] : state.searchSources,
           sessionUid: state.sessionUid || undefined,
           projectKey: state.projectKey || undefined,
           role: state.searchRole || 'all',
-          includeSubagents: Boolean(state.searchSubagents),
+          includeSubagents: !chatting && Boolean(state.searchSubagents),
           limit: 18,
         });
+        if (!current()) return;
+        if (result?.ok === false) throw Error(result.error || t('noHits'));
+        if (library) state.mediaItems = result?.items || [];
+        else state.searchRes = result;
+        state.searchResultKey = key;
       } catch (err) {
-        showToast(t('errPrefix') + (err?.message || err), true);
+        if (current()) {
+          state.searchResultKey = '';
+          showToast(t('errPrefix') + (err?.message || err), true);
+        }
       } finally {
-        state.busy = false;
-        render();
+        if (seq === searchSeq) {
+          foreground.delete('search');
+          if (active && state.view === 'search' && !disposed) refreshSearch();
+        }
       }
     }
 
-    async function loadMedia() {
-      state.busy = true;
-      render();
-      try {
-        const d = await adapter.getMedia({
-          query: state.searchQuery.trim(),
-          kind: state.mediaKind === 'all' ? undefined : state.mediaKind,
-          limit: 30,
-        });
-        state.mediaItems = d?.ok ? (d.items || []) : [];
-      } catch (err) {
-        showToast(t('errPrefix') + (err?.message || err), true);
-      } finally {
-        state.busy = false;
-        render();
-      }
+    function loadMedia() {
+      return runSearch();
     }
 
-    function buildCompactOverrides() {
-      return {
-        modes: state.compactModes,
-        editedTitles: state.compactEditedTitles,
-        editedDetails: state.compactEditedDetails,
-        deletedIds: state.compactDeletedIds,
-        customNotes: state.compactCustomNotes,
-      };
+    function recompileCompact(job = selectedCompact) {
+      const action = job.action;
+      const edit = action.edit = {};
+      action.manualText = '';
+      action.saved = undefined;
+      action.notice = '';
+      edit.ready = compileCompactEdit(job, edit);
+      return edit.ready;
     }
 
-    async function recompileCompact() {
-      const plan = state.compactPlan || state.compactData?.plan || state.compactData;
+    async function compileCompactEdit(job, edit) {
+      const plan = job.compactPlan || job.compactData?.plan || job.compactData;
       if (!plan) return;
       try {
         const d = await adapter.compactCompile({
           plan,
-          overrides: buildCompactOverrides(),
+          overrides: {
+            modes: job.compactModes, editedTitles: job.compactEditedTitles,
+            editedDetails: job.compactEditedDetails, deletedIds: job.compactDeletedIds,
+            customNotes: job.compactCustomNotes,
+          },
         });
+        if (disposed || job.action.edit !== edit) return;
         if (d?.ok) {
-          state.compactStats = d.stats || state.compactStats;
-          state.compactCompiled = String(d.compactPrompt || d.rendered || '');
-          state.compactHandoff = String(d.handoffMarkdown || '');
-          state.compactRelay = String(d.mcpRelayPrompt || '');
-          render();
-        }
-      } catch {}
+          job.compactStats = d.stats || job.compactStats;
+          job.compactCompiled = String(d.compactPrompt || d.rendered || '');
+          job.compactHandoff = String(d.handoffMarkdown || '');
+          job.compactDraft = d.handoffDraft || null;
+          job.compactRelay = String(d.mcpRelayPrompt || '');
+          if (job === selectedCompact) render();
+        } else edit.error = d || {};
+      } catch (error) { edit.error = error || {}; }
     }
 
     async function runCompactAnalyze(forceSessionUid = '', forceRefresh = false) {
+      if (disposed || compactAction.pending || blockBusyCompact()) return;
       const ov = state.overview || {};
-      const isLiveEmpty = Boolean(ov.activeSession?.isNewEmptyChat);
-      const sessUid = forceSessionUid
-        || state.compactSessionUid
-        || state.sessionUid
+      const sessUid = forceSessionUid || state.compactSessionUid || state.sessionUid
         || ov.activeSession?.sessionUid
         || (opts.allowSessionPicker !== false ? (ov.recentSessions?.[0]?.session_uid || '') : '');
-      if (isLiveEmpty || !sessUid) {
-        state.compactLoading = false;
+      if (ov.activeSession?.isNewEmptyChat || !sessUid) {
         state.compactData = { ok: false, isEmptyChat: true, error: t('scNoTurns') };
         render();
         return;
       }
-      state.compactSessionUid = sessUid;
-      state.compactLoading = true;
-      state.compactData = null;
-      state.compactPlan = null;
-      state.compactStats = null;
-      state.compactEditingId = '';
+      resetCompactSession(sessUid);
+      if (state.compactLoading) return;
+      const job = selectedCompact = newCompactSession(sessUid);
+      compactSessions.set(sessUid, job);
+      trimCompactSessions();
+      job.action.savedKey = compactAction.savedKey;
+      compactAction = job.action;
+      job.revision = compactRevision();
+      job.startedAt = Date.now();
+      job.compactLoading = true;
+      compactBackground = false;
       render();
+      const progress = update => {
+        if (disposed || !job.compactLoading || !update?.stage) return;
+        job.compactProgress = update;
+        if (update.elapsedMs > 0) job.startedAt = Math.min(job.startedAt, Date.now() - update.elapsedMs);
+        if (job === selectedCompact && state.view === 'compact' && !compactBackground) render();
+      };
       try {
         const d = await adapter.compactAnalyze({
           sessionUid: sessUid,
@@ -2001,66 +2326,57 @@
           useAi: true,
           forceRefresh: Boolean(forceRefresh),
           lang: (state.lang === 'ru' || state.lang === 'uk') ? 'ru' : 'en',
-        });
-        if (!d?.ok) {
-          showToast(t('errPrefix') + (d?.error || 'compact failed'), true);
-          state.compactData = { ok: false, error: d?.error || 'Smart Compact failed' };
-        } else {
-          const planObj = d.plan || d;
-          const theses = Array.isArray(d.theses) ? d.theses : (Array.isArray(planObj.theses) ? planObj.theses : []);
-          state.compactPlan = planObj;
-          state.compactData = {
-            ...d,
-            headline: d.headline || d.summaryHeadline || planObj.headline || '',
-            modelLabel: d.modelLabel || planObj.modelLabel || d.modelUsed || planObj.modelUsed || planObj.engine || '',
-            mediaItems: Array.isArray(d.mediaItems) ? d.mediaItems : (Array.isArray(planObj.mediaItems) ? planObj.mediaItems : []),
-            theses,
-            window: d.window || planObj.window || null,
-          };
-          state.compactModes = {};
-          state.compactEditedTitles = {};
-          state.compactEditedDetails = {};
-          state.compactDeletedIds = [];
-          state.compactCustomNotes = [];
-          for (const th of theses) {
-            state.compactModes[th.id] = th.recommendedMode || 'brief';
-          }
-          for (const mi of (state.compactData.mediaItems || [])) {
-            if (mi?.id) state.compactModes[mi.id] = mi.recommendedMode || 'brief';
-          }
-          state.compactStats = d.stats || null;
-          state.compactCompiled = String(d.compiled || d.compactPrompt || '');
-          state.compactHandoff = String(d.handoffMarkdown || '');
-          state.compactRelay = String(d.mcpRelayPrompt || '');
-          // Always ensure compiled stats, compactPrompt, handoffMarkdown, and mcpRelayPrompt are freshly populated
-          if (!state.compactStats || !state.compactCompiled || !state.compactRelay) {
-            await recompileCompact();
-          }
+        }, progress);
+        if (disposed) return;
+        if (!d?.ok) throw Error(d?.error || 'Smart Compact failed');
+        const plan = d.plan || d;
+        if (plan.sessionUid && plan.sessionUid !== sessUid) throw Error(t('scChangedChat'));
+        job.compactPlan = plan;
+        job.compactData = {
+          ...d,
+          headline: d.headline || d.summaryHeadline || plan.headline || '',
+          modelLabel: d.modelLabel || plan.modelLabel || d.modelUsed || plan.modelUsed || plan.engine || '',
+          mediaItems: Array.isArray(d.mediaItems) ? d.mediaItems : (Array.isArray(plan.mediaItems) ? plan.mediaItems : []),
+          theses: Array.isArray(d.theses) ? d.theses : (Array.isArray(plan.theses) ? plan.theses : []),
+          window: d.window || plan.window || null,
+        };
+        for (const item of [...job.compactData.theses, ...job.compactData.mediaItems]) {
+          if (item?.id) job.compactModes[item.id] = item.recommendedMode || 'brief';
+        }
+        job.compactStats = d.stats || null;
+        job.compactCompiled = String(d.compiled || d.compactPrompt || '');
+        job.compactHandoff = String(d.handoffMarkdown || '');
+        job.compactDraft = d.handoffDraft || plan.handoffDraft || null;
+        job.compactRelay = String(d.mcpRelayPrompt || '');
+        if (!job.compactStats || !job.compactCompiled || !job.compactRelay) {
+          progress({ stage: 'compile' });
+          await recompileCompact(job);
         }
       } catch (err) {
-        showToast(t('errPrefix') + (err?.message || err), true);
-        state.compactData = { ok: false, error: String(err?.message || err) };
+        if (disposed) return;
+        const error = String(err?.message || err);
+        job.compactData = { ok: false, error };
+        if (job === selectedCompact && state.view === 'compact') showToast(t('errPrefix') + error, true);
       } finally {
-        state.compactLoading = false;
-        render();
+        job.compactLoading = false;
+        trimCompactSessions();
+        if (!disposed && job === selectedCompact) {
+          const reopen = compactBackground && state.view === 'compact';
+          compactBackground = false;
+          render();
+          if (reopen) opts.onCompactReady?.();
+        }
       }
     }
 
-    function openCompactView() {
-      const ov = state.overview || {};
-      const hasAi = Boolean(ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'));
-      state.view = 'compact';
-      state.langMenuOpen = false;
-      render();
-      if (hasAi && !state.compactData && !state.compactLoading) {
-        void runCompactAnalyze();
-      }
-    }
+    function openCompactView() { controller.setView('compact'); }
 
     function srcBadgeText(ns) {
       if (ns === 'agy') return 'AGY';
       if (ns === 'codex') return 'Codex';
       if (ns === 'claude') return 'Claude';
+      if (ns === 'opencode') return 'OpenCode';
+      if (ns === 'kiro') return 'Kiro';
       if (ns === 'manual') return t('badgeCustom');
       return '';
     }
@@ -2076,8 +2392,7 @@
       const recEnabled = cfgCh.recordEnabled !== false;
       const injMode = String(cfgCh.injectMode || 'on_demand');
 
-      const counts = ch.counts || {};
-      const focusCount = Number(counts.plane1 || 0);
+      const focusCount = Number(ch.viewTotals?.focus ?? ch.counts?.plane1 ?? 0);
       const activePk = String(ch.activeProjectKey || ch.filterProjectKey || state.projectKey || 'global-unassigned');
       const isProjectless = Boolean(ch.memoryPolicy?.isProjectless || activePk === 'global-unassigned');
       const projLabel = isProjectless
@@ -2092,8 +2407,9 @@
       // Live Context Window % capsule (exact AGY Features style!)
       const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 200000 };
       const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
-      const ctxLvlCls = ctxPct >= 82 ? ' lvl-crit' : (ctxPct >= 65 ? ' lvl-warn' : '');
-      const ctxFillW = ctxPct > 0 ? Math.max(8, ctxPct) : 6;
+      const threshold = Number(ov.uiPrefs?.ctxAlertThreshold || ov.config?.ui?.ctxAlertThreshold || 80);
+      const ctxLvlCls = ctxPct >= threshold ? ' lvl-crit' : (ctxPct >= Math.max(40, threshold - 15) ? ' lvl-warn' : '');
+      const ctxFillW = ctxPct;
       const ctxTip = t('ctxTooltip', {
         pct: ctxPct,
         used: fmtCompactCount(ctx.tokensUsed || 0),
@@ -2199,6 +2515,7 @@
             type: 'button',
             class: 'cm-agy-circle-btn',
             'data-nav': 'search',
+            style: ov.uiPrefs?.showSearchButton === false ? 'display:none' : '',
             'aria-pressed': String(state.view === 'search'),
             'aria-label': t('navSearch'),
             title: t('navSearch'),
@@ -2209,6 +2526,7 @@
             type: 'button',
             class: 'cm-agy-chr-btn' + chrModeCls + ((state.extractBusy || ov.chronicleBusy) ? ' rec-sync' : ''),
             'data-nav': 'chronicle',
+            style: ov.uiPrefs?.showMemoryButton === false ? 'display:none' : '',
             'aria-pressed': String(state.view === 'chronicle'),
             'aria-label': t('navMemory'),
             title: t('navMemory'),
@@ -2223,15 +2541,16 @@
             el('span', { class: 'cm-chr-cnt', text: String(focusCount) }),
             el('span', { class: 'cm-chr-busy-spin', 'aria-hidden': 'true' }, svgIcon('hourglass')),
           ),
-          // 3) [ ▓▓▓ 84% ] Context Window -> Smart Chat Compact
+          // 3) Window usage is read-only. Analysis is a separate explicit action.
           el('button', {
             type: 'button',
             class: 'cm-ctx-mini-bar' + ctxLvlCls,
-            'data-nav': 'compact',
-            'aria-pressed': String(state.view === 'compact'),
-            'aria-label': t('scHeaderTitle'),
+            'data-nav': 'context',
+            style: ov.uiPrefs?.showContextButton === false ? 'display:none' : '',
+            'aria-pressed': String(state.view === 'context' || state.view === 'compact'),
+            'aria-label': t('cmCtxTitle'),
             title: ctxTip,
-            onclick: () => openCompactView(),
+            onclick: () => controller.setView('context'),
           },
             el('span', { class: 'cm-ctx-mini-track' },
               el('span', { class: 'cm-ctx-mini-fill', style: `width:${ctxFillW}%` }),
@@ -2241,35 +2560,25 @@
           // 4) [ 🎛 ] Settings Sliders Menu
           el('button', {
             type: 'button',
-            class: 'cm-ver-btn' + (hasUpd ? ' has-update' : ''),
+            class: 'cm-ver-btn' + (hasUpd ? ' has-update' : '') + (needsMemorySetup() ? ' cm-setup-pending' : ''),
             'data-nav': 'settings',
             'aria-pressed': String(state.view === 'settings'),
-            'aria-label': t('navSettings'),
-            title: hasUpd ? t('updateAvail', { v: upd.latestVersion }) : `CrossMem v${ov.version || i18nBundle.version || '1.7.0'}`,
+            'aria-label': needsMemorySetup() ? t('navSettings') + ' · ' + t('setupPending') : t('navSettings'),
+            title: needsMemorySetup() ? t('setupPending') : hasUpd ? t('updateAvail', { v: upd.latestVersion }) : `CrossMem v${ov.version || i18nBundle.version || '1.7.0'}`,
             onclick: () => {
-              state.view = state.view === 'settings' ? 'chronicle' : 'settings';
-              state.langMenuOpen = false;
-              render();
+              controller.setView(state.view === 'settings' ? 'chronicle' : 'settings', { settingsTab: defaultSettingsTab() });
             },
           },
             svgIcon('sliders2'),
             el('span', { class: 'cm-info-dot', 'aria-hidden': 'true' }),
           ),
           // 5) [ EN | RU ▾ ] Language Switcher
-          langWrap,
+          ov.uiPrefs?.showLangPill === false ? null : langWrap,
           dmBtn,
         ),
       );
 
       return el('div', { class: 'cm-sticky-shell' }, tb);
-    }
-
-    function closeWhatsNew(markSeen = true) {
-      state.showWhatsNew = false;
-      if (markSeen) {
-        void adapter.saveUiPrefs({ lastSeenWhatsNewVersion: i18nBundle.spotlightId || i18nBundle.version || '1.7.0' });
-      }
-      render();
     }
 
     function guideUrlForLang(langCode) {
@@ -2384,3166 +2693,21 @@
       );
     }
 
-    function renderWhatsNewCard() {
-      if (!state.showWhatsNew) return null;
-      return el('div', {
-        class: 'cm-modal-backdrop',
-        onclick: (e) => { if (e.target === e.currentTarget) closeWhatsNew(true); },
-      },
-        el('div', { class: 'cm-modal-card', 'data-panel': 'whats-new', role: 'dialog', 'aria-modal': 'true' },
-          el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-panel-title-wrap' },
-              svgIcon('sparkle'),
-              el('strong', { style: 'font-size:13.5px;', text: t('whatsNewTitle') }),
-            ),
-            el('button', { type: 'button', class: 'cm-icon-btn ghost', text: '✕', onclick: () => closeWhatsNew(true) }),
-          ),
-          el('div', { class: 'cm-muted', text: t('whatsNewSub') }),
-          el('div', { class: 'cm-drawer-box' },
-            el('strong', { style: 'font-size:11.8px;', text: t('wnDefaultTitle') }),
-            el('div', { class: 'cm-muted', text: '✓ ' + t('wnDefaultOn') }),
-            el('div', { class: 'cm-muted', text: '• ' + t('wnDefaultOff') }),
-          ),
-          el('ul', { class: 'cm-list' },
-            el('li', { text: t('wnNew1') }),
-            el('li', { text: t('wnNew2') }),
-            el('li', { text: t('wnNew3') }),
-            el('li', { text: t('wnNew4') }),
-          ),
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-btn primary sm',
-              onclick: () => { state.view = 'settings'; state.settingsTab = 'models'; closeWhatsNew(true); },
-            }, el('span', { text: t('wnCtaSettings') })),
-            el('button', { type: 'button', class: 'cm-btn sm', text: t('wnCtaGotIt'), onclick: () => closeWhatsNew(true) }),
-          ),
-        ),
-      );
-    }
+    // @crossmem-view history
+    // @crossmem-view chronicle
 
-    /* ========================================================================
-     * 1-in-1 «Память проекта» (Chronicle View)
-     * ======================================================================== */
-    function renderChronicleView() {
-      const ov = state.overview || {};
-      const ch = state.chronicle || {};
-      const cfgCh = ov.config?.chronicle || {};
-      const provMode = String(cfgCh.provider || ov.provider?.mode || 'off');
-      const recEnabled = cfgCh.recordEnabled !== false;
-      const injMode = String(cfgCh.injectMode || 'on_demand');
-      const waitFresh = Boolean(cfgCh.waitForFreshMemory);
-      const decGate = cfgCh.decisionGate !== false;
 
-      const activePk = String(ch.activeProjectKey || ch.filterProjectKey || state.projectKey || 'global-unassigned');
-      const memPol = ch.memoryPolicy || {
-        scope: activePk === 'global-unassigned' ? 'chat' : 'project',
-        isChatIsolated: activePk === 'global-unassigned',
-        isProjectless: activePk === 'global-unassigned',
-        hostSource: state.hostSource || 'agy',
-        includeExternal: true,
-        availableExternalSources: ['agy', 'codex', 'claude'].filter((x) => x !== (state.hostSource || 'agy')),
-        externalSources: ['agy', 'codex', 'claude'].filter((x) => x !== (state.hostSource || 'agy')),
-      };
-      const isProjectless = Boolean(memPol.isProjectless || activePk === 'global-unassigned');
-      const branchCardsCount = Number(ch.branchCardsCount || 0);
-      const counts = ch.counts || { plane1: 0, plane2: 0, plane3: 0, archive: 0 };
+    // @crossmem-view search
 
-      const statusBadgeLabel = provMode === 'off'
-        ? t('modePause')
-        : (!recEnabled ? t('modePause') : (injMode === 'on_demand' ? t('modeRecOnly') : t('modeAuto')));
 
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'chronicle' });
+    // @crossmem-view context
 
-      // Header row (1-in-1 with AntiGravity Features popover header)
-      const isChrLoading = Boolean(state.chronicleLoading || state.switchingChat || (!state.chronicle && state.busy));
-      panel.append(
-        el('div', { class: 'cm-panel-head' },
-          el('div', { class: 'cm-panel-title-wrap' },
-            svgIcon('dossierPen'),
-            el('span', { class: 'cm-panel-title', text: t('scGoMemory').replace(/\s*→\s*$/, '') }),
-            el('span', { class: 'cm-beta-pill', text: 'BETA' }),
-            el('span', { class: 'cm-status-pill' + (provMode === 'off' || !recEnabled ? ' muted' : ''), text: statusBadgeLabel }),
-          ),
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button',
-              class: 'cm-icon-btn' + (isChrLoading ? ' is-loading' : ''),
-              title: isChrLoading ? t('loading') : t('extractChat'),
-              style: isChrLoading ? 'opacity:0.65;' : '',
-              onclick: async () => {
-                if (!state.sessionUid) { await loadChronicle(false); return; }
-                const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
-                showToast(r?.ok ? `${t('saved')} (+${r.appliedCount || 0})` : (r?.error || 'Error'), !r?.ok);
-                await loadChronicle(false);
-              },
-            }, svgIcon('refresh')),
-            el('button', {
-              type: 'button',
-              class: 'cm-icon-btn' + (state.chrDrawer === 'settings' ? ' active' : ''),
-              'data-action': 'chronicle-settings',
-              title: t('modeSettings'),
-              text: '⚙',
-              onclick: () => { state.chrDrawer = state.chrDrawer === 'settings' ? '' : 'settings'; render(); },
-            }),
-          ),
-        ),
-      );
 
-      // Never fabricate a fake 'Автономный чат · Без папки · 0' panel while Chronicle is still loading!
-      if (!state.chronicle && isChrLoading) {
-        panel.append(
-          el('div', { class: 'cm-empty', 'data-chronicle-loading': '1', style: 'padding:22px 14px;display:flex;align-items:center;justify-content:center;gap:8px;' },
-            el('span', { text: '⏳' }),
-            el('span', { text: t('loading') || 'Loading…' }),
-          ),
-        );
-        return panel;
-      }
+    // @crossmem-view compact
 
-      // Drawer: Mode settings with rich ? toggletips
-      if (state.chrDrawer === 'settings') {
-        const saveChrMode = async (patch) => {
-          const r = await adapter.saveConfig(patch);
-          if (r?.ok) {
-            showToast(t('saved'));
-            await loadOverview(true);
-            await loadChronicle(true);
-          } else {
-            showToast(t('errPrefix') + (r?.error || 'Failed'), true);
-          }
-        };
 
-        const isInjectActive = recEnabled && injMode !== 'on_demand';
-        const isRecOnlyActive = recEnabled && injMode === 'on_demand';
+    // @crossmem-view settings
 
-        const cardInject = el('div', {
-          class: 'cm-mode-card' + (isInjectActive ? ' active' : ''),
-          onclick: () => { if (!isInjectActive) void saveChrMode({ recordEnabled: true, injectMode: 'every_turn' }); },
-        },
-          el('div', { class: 'cm-mode-head' },
-            el('span', { class: 'cm-mode-title' },
-              el('span', { text: (isInjectActive ? '● ' : '○ ') + t('modeInjectTitle') }),
-              makeHelpTip(t('modeInjectTitle'), t('tipModeInject')),
-            ),
-          ),
-          el('div', { class: 'cm-mode-sub', text: t('modeInjectSub') }),
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-scope-btn',
-              'aria-pressed': String(isInjectActive && injMode === 'every_turn'),
-              onclick: (e) => { e.stopPropagation(); void saveChrMode({ recordEnabled: true, injectMode: 'every_turn' }); },
-            }, el('span', { text: t('modeEvery') })),
-            makeHelpTip(t('modeEvery'), t('tipModeEvery')),
-            el('button', {
-              type: 'button', class: 'cm-scope-btn',
-              'aria-pressed': String(isInjectActive && injMode === 'session_start'),
-              onclick: (e) => { e.stopPropagation(); void saveChrMode({ recordEnabled: true, injectMode: 'session_start' }); },
-            }, el('span', { text: t('modeStart') })),
-            makeHelpTip(t('modeStart'), t('tipModeStart')),
-          ),
-          (isInjectActive && injMode === 'every_turn')
-            ? el('div', { class: 'cm-row', onclick: (e) => e.stopPropagation() },
-                el('label', { class: 'cm-chk' },
-                  el('input', {
-                    type: 'checkbox', checked: waitFresh,
-                    onchange: (e) => void saveChrMode({ waitForFreshMemory: Boolean(e.target.checked) }),
-                  }),
-                  el('span', { text: t('waitFresh') }),
-                ),
-                makeHelpTip(t('waitFresh'), t('tipWaitFresh')),
-              )
-            : null,
-          (isInjectActive && (state.hostSource === 'codex' || state.overview?.hookStatus?.requiresTrustApproval))
-            ? el('div', {
-                class: 'cm-info-callout',
-                style: 'margin-top:6px;font-size:11px;line-height:1.4;',
-                'data-codex-hook-trust-tip': '1',
-                onclick: (e) => e.stopPropagation(),
-                text: `🔐 ${t('codexHooksTrustTip')}`,
-              })
-            : null,
-        );
-
-        const cardRecOnly = el('div', {
-          class: 'cm-mode-card' + (isRecOnlyActive ? ' active' : ''),
-          onclick: () => { if (!isRecOnlyActive) void saveChrMode({ recordEnabled: true, injectMode: 'on_demand' }); },
-        },
-          el('div', { class: 'cm-mode-head' },
-            el('span', { class: 'cm-mode-title' },
-              el('span', { text: (isRecOnlyActive ? '● ' : '○ ') + t('modeRecOnly') }),
-              makeHelpTip(t('modeRecOnly'), t('tipModeRecOnly')),
-            ),
-          ),
-          el('div', { class: 'cm-mode-sub', text: t('modeRecOnlySub') }),
-        );
-
-        panel.append(
-          el('div', { class: 'cm-drawer-box', 'data-panel': 'chronicle-settings' },
-            el('strong', { text: t('modeTitle') }),
-            cardInject,
-            cardRecOnly,
-            el('div', { class: 'cm-row' },
-              el('label', { class: 'cm-chk' },
-                el('input', {
-                  type: 'checkbox', checked: decGate,
-                  onchange: (e) => void saveChrMode({ decisionGate: Boolean(e.target.checked) }),
-                }),
-                el('span', { text: t('gateLbl') }),
-              ),
-              makeHelpTip(t('gateLbl'), t('tipDecisionGate')),
-            ),
-            el('div', { class: 'cm-panel-head' },
-              el('button', {
-                type: 'button', class: 'cm-link-btn', text: `${provMode} · ${t('modelConfigureLink')}`,
-                onclick: () => { state.view = 'settings'; state.settingsTab = 'models'; render(); },
-              }),
-              el('div', { class: 'cm-row' },
-                el('button', {
-                  type: 'button', class: 'cm-btn sm',
-                  text: recEnabled ? t('modePauseBtn') : t('modeResumeBtn'),
-                  onclick: () => void saveChrMode({ recordEnabled: !recEnabled }),
-                }),
-                makeHelpTip(t('modePauseBtn'), t('tipModePause')),
-              ),
-            ),
-          ),
-        );
-      }
-
-      // Status strip + Inspect Agent Context button
-      panel.append(
-        el('div', { class: 'cm-panel-head' },
-          el('span', {
-            class: 'cm-muted',
-            text: `${t('agentSees')}: ${counts.plane1 || 0} ${t('p1').toLowerCase()} · ${counts.plane2 || 0} ${t('p2').toLowerCase()} · ${counts.plane3 || 0} ${t('p3').toLowerCase()}`,
-          }),
-          el('button', {
-            type: 'button', class: 'cm-link-btn', text: '👁 ' + t('agentCtx'),
-            onclick: () => void openContextPreview(),
-          }),
-        ),
-      );
-
-      if (state.chrDrawer === 'preview') {
-        const pd = state.previewData;
-        panel.append(
-          el('div', { class: 'cm-drawer-box', 'data-panel': 'context-preview' },
-            el('div', { class: 'cm-panel-head' },
-              el('strong', { text: '👁 ' + t('ctxTitle') }),
-              el('button', { type: 'button', class: 'cm-icon-btn ghost', text: '✕', onclick: () => { state.chrDrawer = ''; render(); } }),
-            ),
-            !pd
-              ? el('div', { class: 'cm-muted', text: t('loading') })
-              : el('pre', { class: 'cm-pre', text: pd.currentRendered || pd.error || '(empty)' }),
-          ),
-        );
-      }
-
-      // Scope Toolbar (Stage 1 + Stage 2)
-      const scopeBar = el('div', { class: 'cm-scope-bar', role: 'toolbar', 'aria-label': t('scopeProject') });
-      if (isProjectless) {
-        scopeBar.append(
-          el('span', { class: 'cm-scope-btn is-chat static', text: t('standaloneChat') }),
-          el('span', { class: 'cm-scope-hint', text: t('standaloneHint') }),
-          el('button', {
-            type: 'button', class: 'cm-scope-btn', 'data-action': 'assign-project', style: 'margin-left:auto;',
-            text: t('linkToProject'),
-            onclick: () => { state.chrDrawer = state.chrDrawer === 'assign' ? '' : 'assign'; render(); },
-          }),
-        );
-      } else {
-        const savePol = async (patch) => {
-          const r = await adapter.savePolicy({
-            projectKey: activePk,
-            sessionUid: state.sessionUid || undefined,
-            hostSource: memPol.hostSource || state.hostSource || 'agy',
-            ...patch,
-          });
-          if (r?.ok) { showToast(t('saved')); await loadChronicle(true); }
-          else showToast(t('errPrefix') + (r?.error || 'Failed'), true);
-        };
-
-        scopeBar.append(
-          el('div', { class: 'cm-scope-group', role: 'group' },
-            el('button', {
-              type: 'button', class: 'cm-scope-btn', 'data-scope-mode': 'project',
-              'aria-pressed': String(!memPol.isChatIsolated), text: t('scopeProject'),
-              onclick: () => { if (memPol.isChatIsolated) void savePol({ scope: 'project' }); },
-            }),
-            makeHelpTip(t('scopeProject'), t('tipScopeProject')),
-            el('button', {
-              type: 'button', class: 'cm-scope-btn is-chat', 'data-scope-mode': 'chat',
-              'aria-pressed': String(Boolean(memPol.isChatIsolated)), text: t('chatBranch'),
-              onclick: () => { if (!memPol.isChatIsolated) void savePol({ scope: 'chat' }); },
-            }),
-            makeHelpTip(t('chatBranch'), t('tipScopeBranch')),
-          ),
-        );
-
-        if (memPol.isChatIsolated) {
-          scopeBar.append(el('span', { class: 'cm-scope-hint', text: t('branchHint') }));
-        } else {
-          const hostKey = String(memPol.hostSource || state.hostSource || 'agy').toLowerCase();
-          const availExt = Array.isArray(memPol.availableExternalSources) && memPol.availableExternalSources.length
-            ? memPol.availableExternalSources.filter((s) => s !== hostKey)
-            : ['agy', 'codex', 'claude', 'opencode', 'kiro'].filter((s) => s !== hostKey);
-          const activeExt = Array.isArray(memPol.externalSources) ? memPol.externalSources : [];
-          const srcCounts = ch.sourceCounts || {};
-          const extLbls = { agy: 'AntiGravity', codex: 'Codex', claude: 'Claude', opencode: 'OpenCode', kiro: 'Kiro' };
-          const grpExt = el('div', { class: 'cm-scope-group', role: 'group' }, el('span', { class: 'cm-scope-hint', text: '+' }));
-          for (const sk of availExt) {
-            const isOn = Boolean(memPol.includeExternal && activeExt.includes(sk));
-            const sCnt = Number(srcCounts?.[sk]?.sessions || 0);
-            grpExt.append(
-              el('button', {
-                type: 'button', class: 'cm-scope-btn', 'data-ext-source': sk, 'aria-pressed': String(isOn),
-                onclick: () => {
-                  const base = memPol.includeExternal ? [...activeExt] : [];
-                  const next = isOn ? base.filter((x) => x !== sk) : [...new Set([...base, sk])];
-                  void savePol({ includeExternal: next.length > 0, externalSources: next });
-                },
-              },
-                el('span', { text: extLbls[sk] || sk }),
-                sCnt > 0 ? el('span', { class: 'cm-scope-badge', text: `·${sCnt}` }) : null,
-              ),
-            );
-          }
-          grpExt.append(makeHelpTip(t('extSources'), t('tipExtSources')));
-          scopeBar.append(el('span', { class: 'cm-scope-sep', role: 'separator' }), grpExt);
-        }
-
-        if (branchCardsCount > 0) {
-          scopeBar.append(
-            el('button', {
-              type: 'button', class: 'cm-scope-btn merge-cta', 'data-action': 'branch-merge',
-              text: `${t('mergeBranch')} (${branchCardsCount})`,
-              onclick: () => {
-                if (state.chrDrawer === 'merge') { state.chrDrawer = ''; render(); }
-                else void openMergeDrawer();
-              },
-            }),
-          );
-        }
-      }
-      panel.append(scopeBar);
-
-      // Plane tabs + project selector chip
-      const tabs = [
-        ['plane1', `${t('p1')} (${counts.plane1 || 0})`],
-        ['plane2', `${t('p2')} (${counts.plane2 || 0})`],
-        ['plane3', `${t('p3')} (${counts.plane3 || 0})`],
-        ['archive', `${t('arch')} (${counts.archive || 0})`],
-      ];
-      const projChipText = isProjectless ? t('noWs') : String(ch.filterProjectLabel || ch.activeProjectLabel || activePk);
-      panel.append(
-        el('div', { class: 'cm-nav-row' },
-          el('div', { class: 'cm-pills' }, ...tabs.map(([pk, lbl]) => el('button', {
-            type: 'button', class: 'cm-pill' + (state.plane === pk ? ' on' : ''), text: lbl,
-            onclick: () => { state.plane = pk; render(); },
-          }))),
-          el('button', {
-            type: 'button', class: 'cm-proj-chip', 'data-action': 'project-chip',
-            onclick: () => { state.chrDrawer = state.chrDrawer === 'assign' ? '' : 'assign'; render(); },
-          }, svgIcon('folder'), el('span', { text: `${projChipText} ▾` })),
-        ),
-      );
-
-      // Drawer: Branch Merge & Conflict Resolution
-      if (state.chrDrawer === 'merge') {
-        const mb = el('div', { class: 'cm-drawer-box', 'data-panel': 'branch-merge' });
-        mb.append(el('strong', { text: t('mergePanelTitle') }));
-        if (state.mergeBusy) {
-          mb.append(el('div', { class: 'cm-muted', text: t('mergeScanning') }));
-        } else if (!state.mergePreview || !state.mergePreview.ok) {
-          mb.append(el('div', { class: 'cm-muted', text: state.mergePreview?.error || t('mergeEmpty') }));
-        } else if (!state.mergePreview.totalCount) {
-          mb.append(el('div', { class: 'cm-muted', text: t('mergeEmpty') }));
-        } else {
-          const p = state.mergePreview;
-          mb.append(el('div', { class: 'cm-muted', text: t('mergeSummary', { total: p.totalCount, clean: p.cleanCount, conflicts: p.conflictCount }) }));
-          const confMap = new Map((p.conflicts || []).map((c) => [c.branchTopicId, c]));
-          for (const bc of (p.branchCards || []).slice(0, 14)) {
-            const cf = confMap.get(bc.topicId);
-            const row = el('div', { class: 'cm-card' }, el('strong', { text: (cf ? '⚠ ' : '✓ ') + bc.title }));
-            if (cf) {
-              row.append(el('div', { class: 'cm-muted', text: t('mergeConflictWith', { title: cf.projectTitle, reason: cf.reason }) }));
-              const curAct = state.mergeResolutions[bc.topicId]?.action || 'replace_project';
-              row.append(el('select', {
-                class: 'cm-select',
-                onchange: (e) => { state.mergeResolutions[bc.topicId] = { action: e.target.value, projectTopicId: cf.projectTopicId }; },
-              },
-                el('option', { value: 'replace_project', selected: curAct === 'replace_project', text: t('mergeActReplace') }),
-                el('option', { value: 'promote', selected: curAct === 'promote', text: t('mergeActBoth') }),
-                el('option', { value: 'keep_project', selected: curAct === 'keep_project', text: t('mergeActKeep') }),
-                el('option', { value: 'skip', selected: curAct === 'skip', text: t('mergeActSkip') }),
-              ));
-            }
-            mb.append(row);
-          }
-          mb.append(
-            el('div', { class: 'cm-row' },
-              el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.chrDrawer = ''; render(); } }),
-              el('button', {
-                type: 'button', class: 'cm-btn sm primary', text: t('mergeApply'),
-                onclick: async () => {
-                  const r = await adapter.mergeBranch({
-                    projectKey: activePk, sessionUid: state.sessionUid,
-                    resolutions: state.mergeResolutions, switchToProjectScope: true,
-                  });
-                  if (r?.ok) {
-                    state.chrDrawer = '';
-                    showToast(t('mergeDone', { promoted: r.promoted || 0, replaced: r.replaced || 0, kept: r.keptProject || 0 }));
-                    await loadChronicle(false);
-                  } else {
-                    showToast(t('errPrefix') + (r?.error || 'Merge failed'), true);
-                  }
-                },
-              }),
-            ),
-          );
-        }
-        panel.append(mb);
-      }
-
-      // Drawer: Assign Project & Cross-IDE Links
-      if (state.chrDrawer === 'assign') {
-        const ab = el('div', { class: 'cm-drawer-box', 'data-panel': 'assign-project' });
-        ab.append(el('strong', { text: isProjectless ? t('assignTitleStandalone') : t('assignTitleProject') }));
-        const projects = Array.isArray(ch.projects) && ch.projects.length ? ch.projects : (ov.projects || []);
-        const prSel = el('select', { class: 'cm-select' },
-          el('option', { value: '', text: t('assignSelectPh') }),
-          ...projects.map((pr) => {
-            const sb = srcBadgeText(pr.nativeSource);
-            const fCnt = Number(pr.folderCount || 0);
-            const fTag = pr.nativeSource ? (fCnt === 0 ? ` · ${t('badgeZeroDirs')}` : (fCnt > 1 ? ` · ${fCnt} ${t('badgeDirsShort')}` : '')) : '';
-            const tagPart = sb ? ` [${sb}${fTag}]` : '';
-            return el('option', {
-              value: pr.projectKey, selected: pr.projectKey === activePk,
-              text: `${pr.label}${tagPart} (${pr.cardCount || 0} ${t('topics')} · ${pr.sessionCount || 0} ${t('sessions')})`,
-            });
-          }),
-        );
-        const newInp = el('input', { type: 'text', class: 'cm-input', placeholder: t('assignNewPh') });
-        const mvChk = el('input', { type: 'checkbox', checked: true });
-        ab.append(prSel, newInp, el('label', { class: 'cm-chk' }, mvChk, el('span', { text: t('assignMoveChk') })));
-
-        const foot = el('div', { class: 'cm-row' },
-          el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.chrDrawer = ''; render(); } }),
-          el('button', {
-            type: 'button', class: 'cm-btn sm primary', text: t('assignApply'),
-            onclick: async () => {
-              const target = newInp.value.trim() || prSel.value;
-              if (!target) return;
-              const r = await adapter.assignProject({
-                sessionUid: state.sessionUid, targetProjectKey: target,
-                moveSessionCards: mvChk.checked, createManual: Boolean(newInp.value.trim()),
-              });
-              if (r?.ok) {
-                state.chrDrawer = ''; state.projectKey = r.projectKey || target;
-                showToast(t('assignDone', { label: r.projectLabel || target, moved: r.movedCards || 0 }));
-                await loadOverview(true); await loadChronicle(false);
-              } else {
-                showToast(t('errPrefix') + (r?.error || 'Failed'), true);
-              }
-            },
-          }),
-        );
-        if (isProjectless) {
-          foot.append(
-            el('button', {
-              type: 'button', class: 'cm-btn sm', text: t('assignMigrate'),
-              onclick: async () => {
-                const target = newInp.value.trim() || prSel.value;
-                if (!target) return;
-                const r = await adapter.migrateProject({
-                  sessionUid: state.sessionUid, targetProjectKey: target,
-                  moveSessionCards: mvChk.checked, createManual: Boolean(newInp.value.trim()),
-                });
-                if (r?.ok) {
-                  state.chrDrawer = ''; state.projectKey = r.projectKey || target;
-                  if (r.briefPrompt) copyText(r.briefPrompt, t('assignMigrateCopied', { label: r.projectLabel || target }));
-                  else showToast(t('assignDone', { label: r.projectLabel || target, moved: r.movedCards || 0 }));
-                  await loadOverview(true); await loadChronicle(false);
-                } else {
-                  showToast(t('errPrefix') + (r?.error || 'Failed'), true);
-                }
-              },
-            }),
-          );
-        }
-        ab.append(foot);
-
-        if (!isProjectless && activePk) {
-          const linkedList = Array.isArray(ch.activeProjectLinked) ? ch.activeProjectLinked : [];
-          ab.append(el('div', { class: 'cm-muted', style: 'padding-top:6px;border-top:1px solid var(--cm-border);', text: t('linkedProjectsTitle') }));
-          if (linkedList.length) {
-            ab.append(el('div', { class: 'cm-row' }, ...linkedList.map((lp) => el('button', {
-              type: 'button', class: 'cm-scope-btn', title: t('unlinkTip'),
-              text: `${lp.label}${lp.nativeSource ? ` [${srcBadgeText(lp.nativeSource)}]` : ''} ×`,
-              onclick: async () => {
-                const r = await adapter.linkProject({ action: 'unlink', projectKeyA: activePk, projectKeyB: lp.projectKey });
-                if (r?.ok) { showToast(t('unlinkedOk')); await loadChronicle(false); }
-              },
-            }))));
-          }
-          const linkedSet = new Set([activePk, ...linkedList.map((x) => x.projectKey)]);
-          const linkable = projects.filter((p) => !linkedSet.has(p.projectKey));
-          if (linkable.length) {
-            const lSel = el('select', { class: 'cm-select cm-grow' },
-              el('option', { value: '', text: t('linkAnotherPh') }),
-              ...linkable.map((p) => el('option', {
-                value: p.projectKey, text: `${p.label}${p.nativeSource ? ` [${srcBadgeText(p.nativeSource)}]` : ''}`,
-              })),
-            );
-            ab.append(el('div', { class: 'cm-row nowrap' }, lSel, el('button', {
-              type: 'button', class: 'cm-btn sm', text: t('linkBtn'),
-              onclick: async () => {
-                if (!lSel.value) return;
-                const r = await adapter.linkProject({ action: 'link', projectKeyA: activePk, projectKeyB: lSel.value });
-                if (r?.ok) { showToast(t('linkedOk')); await loadChronicle(false); }
-              },
-            })));
-          }
-          ab.append(el('button', {
-            type: 'button', class: 'cm-link-btn muted', style: 'align-self:flex-start;', text: t('detachStandalone'),
-            onclick: async () => {
-              const r = await adapter.assignProject({ sessionUid: state.sessionUid, targetProjectKey: 'global-unassigned', moveSessionCards: false });
-              if (r?.ok) { state.chrDrawer = ''; state.projectKey = 'global-unassigned'; showToast(t('detachedOk')); await loadChronicle(false); }
-            },
-          }));
-        }
-        panel.append(ab);
-      }
-
-      // Plane description hint
-      const hints = { plane1: t('p1Hint'), plane2: t('p2Hint'), plane3: t('p3Hint'), archive: t('archHint') };
-      panel.append(el('div', { class: 'cm-plane-hint', text: hints[state.plane] || '' }));
-
-      // Add topic drawer
-      if (state.chrDrawer === 'add') {
-        const ti = el('input', { type: 'text', class: 'cm-input', placeholder: t('addTitlePh') });
-        const su = el('textarea', { class: 'cm-textarea', rows: '3', placeholder: t('addSumPh') });
-        panel.append(
-          el('div', { class: 'cm-drawer-box' },
-            el('strong', { text: t('addTitle') }),
-            ti, su,
-            el('div', { class: 'cm-row' },
-              el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.chrDrawer = ''; render(); } }),
-              el('button', {
-                type: 'button', class: 'cm-btn sm primary', text: t('addSave'),
-                onclick: async () => {
-                  if (!ti.value.trim()) return;
-                  const r = await adapter.saveCard({
-                    projectKey: activePk, title: ti.value.trim(), layer2Summary: su.value.trim(),
-                    kind: 'decision', state: 'foreground_active',
-                    scopeSessionUid: memPol.isChatIsolated ? state.sessionUid : '',
-                  });
-                  if (r?.ok) { state.chrDrawer = ''; showToast(t('saved')); await loadChronicle(false); }
-                },
-              }),
-            ),
-          ),
-        );
-      }
-
-      // Cards list
-      let list = Array.isArray(ch[state.plane]) ? ch[state.plane] : [];
-      if (state.plane === 'archive' && list.length > 6) {
-        panel.append(el('input', {
-          type: 'text', class: 'cm-input', placeholder: t('filterArch'), value: state.archiveQuery,
-          oninput: (e) => { state.archiveQuery = e.target.value; render(); },
-        }));
-        if (state.archiveQuery.trim()) {
-          const q = state.archiveQuery.trim().toLowerCase();
-          list = list.filter((c) => `${c.title || ''} ${c.layer2Summary || ''}`.toLowerCase().includes(q));
-        }
-      }
-
-      if (!state.sessionUid && !list.length && (state.hostSource === 'codex' || state.hostSource === 'claude')) {
-        panel.append(el('div', { class: 'cm-empty' }, el('strong', { text: t('noActiveChatTitle') }), el('div', { style: 'margin-top:4px;', text: t('noActiveChatDesc') })));
-      } else if (!list.length) {
-        panel.append(el('div', { class: 'cm-empty', text: t('noCards') }));
-      } else {
-        const cardsBox = el('div', { class: 'cm-list-cards' });
-        const shown = (state.plane === 'archive' && !state.archiveShowAll && !state.archiveQuery) ? list.slice(0, 12) : list;
-        for (const c of shown) {
-          const isOpen = state.openCardId === c.topicId;
-          const l3 = c.layer3 || {};
-          const fCnt = Array.isArray(l3.canonFacts) ? l3.canonFacts.length : 0;
-          const lCnt = Array.isArray(c.links) ? c.links.length : 0;
-          const confCnt = Number(c.conflictCount || 0);
-          const metaStr = `${confCnt > 0 ? `!${confCnt} · ` : ''}${fCnt} ${t('factsShort')} · ${lCnt} ${t('linksShort')}`;
-          const wrap = el('div', { class: 'cm-pm-wrap' + (c.pinned ? ' is-pinned' : '') + (isOpen ? ' open' : '') },
-            el('button', {
-              type: 'button', class: 'cm-pm-row',
-              onclick: () => { state.openCardId = isOpen ? '' : c.topicId; render(); },
-            },
-              el('span', { class: 'cm-pm-dot ' + dotClassFor(c) }),
-              el('div', { class: 'cm-pm-body' },
-                el('div', { class: 'cm-pm-top' },
-                  el('span', { class: 'cm-pm-title', text: (c.pinned ? '📌 ' : '') + (c.title || c.topicId) }),
-                ),
-                c.layer2Summary ? el('div', { class: 'cm-pm-sub', text: c.layer2Summary }) : null,
-              ),
-              el('span', { class: 'cm-pm-meta' + (confCnt > 0 ? ' has-warn' : ''), text: metaStr }),
-              el('span', { class: 'cm-pm-chev', text: isOpen ? '⌄' : '›' }),
-            ),
-          );
-          if (isOpen) {
-            const det = el('div', { class: 'cm-detail' });
-            if (l3.goal) det.append(el('div', {}, el('strong', { text: `${t('goal')}: ` }), l3.goal));
-            if (c.layer2Summary) det.append(el('div', {}, el('strong', { text: `${t('summary')}: ` }), c.layer2Summary));
-            if (Array.isArray(l3.canonFacts) && l3.canonFacts.length) {
-              det.append(el('strong', { text: `${t('facts')} (${l3.canonFacts.length})` }));
-              det.append(el('ul', { class: 'cm-list' }, ...l3.canonFacts.map((f) => el('li', { text: `[${f.id || 'F'}] ${f.text || ''}` }))));
-            }
-            if (Array.isArray(c.linkedFiles) && c.linkedFiles.length) {
-              det.append(el('div', { class: 'cm-muted', text: `${t('files')}: ${c.linkedFiles.join(', ')}` }));
-            }
-            det.append(
-              el('div', { class: 'cm-row' },
-                el('button', {
-                  type: 'button', class: 'cm-btn sm', text: c.pinned ? t('unpin') : t('pin'),
-                  onclick: async () => { await adapter.saveCard({ topicId: c.topicId, projectKey: c.projectKey, pinned: !c.pinned }); await loadChronicle(true); },
-                }),
-                el('button', {
-                  type: 'button', class: 'cm-btn sm', text: state.plane === 'archive' ? t('restore') : t('toArchive'),
-                  onclick: async () => {
-                    await adapter.saveCard({ topicId: c.topicId, projectKey: c.projectKey, state: state.plane === 'archive' ? 'foreground_active' : 'completed_archived' });
-                    await loadChronicle(true);
-                  },
-                }),
-              ),
-            );
-            wrap.append(det);
-          }
-          cardsBox.append(wrap);
-        }
-        panel.append(cardsBox);
-      }
-
-      // Exact AGY Features Footer: full-width [+ Добавить тему] + [↻ Вся история]
-      panel.append(
-        el('div', { class: 'cm-row nowrap' },
-          el('button', {
-            type: 'button', class: 'cm-btn cm-grow', text: t('addTopic'),
-            onclick: () => { state.chrDrawer = state.chrDrawer === 'add' ? '' : 'add'; render(); },
-          }),
-          el('button', {
-            type: 'button', class: 'cm-btn',
-            title: t('extractChat'),
-            onclick: async () => {
-              if (!state.sessionUid) { await loadChronicle(false); return; }
-              state.extractBusy = true;
-              render();
-              try {
-                const r = await adapter.extractChronicle({ projectKey: activePk, sessionUid: state.sessionUid, hostSource: memPol.hostSource });
-                showToast(r?.ok ? `${t('saved')} (+${r.appliedCount || 0})` : (r?.error || 'Error'), !r?.ok);
-                await loadChronicle(false);
-              } finally {
-                state.extractBusy = false;
-                render();
-              }
-            },
-          }, svgIcon('refresh'), el('span', { text: t('refresh') })),
-        ),
-      );
-
-      // WebUI-only optional session switcher (never shown inside Codex / AGY bound panes)
-      if (ov.recentSessions && ov.recentSessions.length > 1 && opts.allowSessionPicker !== false) {
-        panel.append(
-          el('select', {
-            class: 'cm-select', 'aria-label': t('boundChat'),
-            onchange: (e) => {
-              const chosen = (ov.recentSessions || []).find((s) => s.session_uid === e.target.value);
-              state.sessionUid = e.target.value;
-              state.compactSessionUid = e.target.value;
-              state.compactData = null;
-              state.projectKey = chosen?.project_key || 'global-unassigned';
-              void loadOverview(true);
-              void loadChronicle(false);
-            },
-          }, ...ov.recentSessions.slice(0, 25).map((s) => el('option', {
-            value: s.session_uid, selected: s.session_uid === state.sessionUid,
-            text: `[${String(s.source || '').toUpperCase()}] ${(s.title || s.session_uid).slice(0, 56)}`,
-          }))),
-        );
-      }
-      return panel;
-    }
-
-    /* ========================================================================
-     * 1-in-1 Unified Search View (All | Chats | Memory | Media)
-     * ======================================================================== */
-    function renderSearchView() {
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'search' });
-      const inp = el('input', {
-        type: 'text', class: 'cm-input cm-grow',
-        placeholder: state.searchScope === 'media' ? t('mediaPh') : t('searchPh'),
-        value: state.searchQuery,
-        oninput: (e) => { state.searchQuery = e.target.value; },
-        onkeydown: (e) => { if (e.key === 'Enter') void runSearch(); },
-      });
-
-      const hasActiveChat = Boolean(state.sessionUid && !state.liveIsNewEmptyChat);
-      const hasActiveProj = Boolean(state.projectKey && state.projectKey !== 'global-unassigned');
-      if (state.searchArea === 'chat' && !hasActiveChat) state.searchArea = 'all';
-      if (state.searchArea === 'project' && !hasActiveProj) state.searchArea = 'all';
-      const selectedSrcs = new Set(Array.isArray(state.searchSources) && state.searchSources.length ? state.searchSources : ['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']);
-
-      const areaTabs = [
-        ['all', t('searchAreaAll'), false],
-        ['project', t('searchAreaProject'), !hasActiveProj],
-        ['chat', t('searchAreaChat'), !hasActiveChat],
-      ];
-      const roleTabs = [
-        ['all', t('searchRoleAll')],
-        ['user', t('searchRoleUser')],
-        ['assistant', t('searchRoleAi')],
-      ];
-      const scopeTabs = [
-        ['all', t('searchTabAll')],
-        ['chats', t('searchTabChats')],
-        ['memory', t('searchTabMemory')],
-        ['media', t('searchTabMedia')],
-      ];
-
-      panel.append(
-        el('div', { class: 'cm-row nowrap' },
-          inp,
-          el('button', { type: 'button', class: 'cm-btn primary', text: t('find'), onclick: () => void runSearch() }),
-        ),
-      );
-      if (state.searchScope !== 'media') {
-        // Row 1: Narrow-First scope (All | Project | Current chat) + Role (All | You | AI) + Subagents
-        panel.append(
-          el('div', { class: 'cm-nav-row', 'data-search-filters': 'scope' },
-            el('div', { class: 'cm-pills' }, ...areaTabs.map(([ar, lbl, dis]) => el('button', {
-              type: 'button',
-              class: 'cm-pill' + (state.searchArea === ar ? ' on' : ''),
-              'data-search-area': ar,
-              disabled: dis ? 'disabled' : null,
-              text: lbl,
-              onclick: () => {
-                if (dis) return;
-                state.searchArea = ar;
-                if (state.searchQuery.trim()) void runSearch();
-                else render();
-              },
-            }))),
-            el('div', { class: 'cm-row', style: 'gap:6px;' },
-              el('div', { class: 'cm-pills' }, ...roleTabs.map(([rk, lbl]) => el('button', {
-                type: 'button',
-                class: 'cm-pill' + (state.searchRole === rk ? ' on' : ''),
-                'data-search-role': rk,
-                text: lbl,
-                onclick: () => {
-                  state.searchRole = rk;
-                  if (state.searchQuery.trim()) void runSearch();
-                  else render();
-                },
-              }))),
-              state.searchArea !== 'chat'
-                ? el('label', { class: 'cm-chk', style: 'font-size:11px;' },
-                    el('input', {
-                      type: 'checkbox',
-                      checked: Boolean(state.searchSubagents),
-                      onchange: (e) => {
-                        state.searchSubagents = Boolean(e.target.checked);
-                        if (state.searchQuery.trim()) void runSearch();
-                        else render();
-                      },
-                    }),
-                    el('span', { text: t('searchSubagents') }),
-                  )
-                : null,
-            ),
-          ),
-        );
-      }
-      panel.append(
-        // Row 2: Content type (All | Chats | Memory | Media) + Multi-select IDE combination (AGY + Codex + Claude)
-        el('div', { class: 'cm-nav-row' },
-          el('div', { class: 'cm-pills' }, ...scopeTabs.map(([sc, lbl]) => el('button', {
-            type: 'button',
-            class: 'cm-pill' + (state.searchScope === sc ? ' on' : ''),
-            'data-search-scope': sc,
-            text: lbl,
-            onclick: () => {
-              state.searchScope = sc;
-              if (sc === 'media') void loadMedia();
-              else render();
-            },
-          }))),
-          state.searchScope !== 'media'
-            ? (state.searchArea === 'chat'
-                ? el('span', { class: 'cm-kbd-pill', text: String(state.hostSource || 'codex').toUpperCase() })
-                : el('div', { class: 'cm-pills', 'data-search-ide-multi': '1' }, ...[['agy', 'AGY'], ['codex', 'Codex'], ['claude', 'Claude'], ['opencode', 'OpenCode'], ['kiro', 'Kiro'], ['knowledge', '.md']].map(([s, lbl]) => {
-                    const isOn = selectedSrcs.has(s);
-                    return el('button', {
-                      type: 'button',
-                      class: 'cm-pill' + (isOn ? ' on' : ''),
-                      'data-search-ide': s,
-                      'aria-pressed': String(isOn),
-                      text: lbl,
-                      onclick: () => {
-                        const next = new Set(selectedSrcs);
-                        if (next.has(s)) {
-                          if (next.size > 1) next.delete(s);
-                        } else {
-                          next.add(s);
-                        }
-                        state.searchSources = [...next];
-                        if (state.searchQuery.trim()) void runSearch();
-                        else render();
-                      },
-                    });
-                  })))
-            : el('div', { class: 'cm-pills' }, ...[
-                ['all', t('mediaAll')],
-                ['image', t('mediaImages')],
-                ['pdf', t('mediaPdf')],
-                ['doc', t('mediaDocs')],
-              ].map(([k, lbl]) => el('button', {
-                type: 'button', class: 'cm-pill' + (state.mediaKind === k ? ' on' : ''), text: lbl,
-                onclick: () => { state.mediaKind = k; void loadMedia(); },
-              }))),
-        ),
-      );
-
-      if (state.searchScope === 'media') {
-        const items = state.mediaItems || [];
-        if (state.mediaItems === null) {
-          panel.append(el('div', { class: 'cm-empty', text: t('loading') }));
-        } else if (!items.length) {
-          panel.append(el('div', { class: 'cm-empty', text: t('noMedia') }));
-        } else {
-          for (const it of items) {
-            const sha = it.sha256 || '';
-            const kind = String(it.kind || 'file');
-            const fname = it.file_name || it.fileName || '';
-            const fpath = it.file_path || it.filePath || '';
-            const summary = it.l0_summary || it.l0Summary || fpath;
-            const thumbSrc = (kind === 'image' && sha && typeof adapter.mediaThumbUrl === 'function')
-              ? adapter.mediaThumbUrl(sha)
-              : '';
-            panel.append(
-              el('div', { class: 'cm-media-card' },
-                thumbSrc ? el('img', { class: 'cm-media-thumb', src: thumbSrc, alt: fname, loading: 'lazy' }) : null,
-                el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;min-width:0;' },
-                  el('div', { class: 'cm-panel-head' },
-                    el('div', { class: 'cm-row', style: 'min-width:0;flex:1;' },
-                      el('span', { class: 'cm-kind-badge', text: kind }),
-                      el('strong', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', text: fname }),
-                    ),
-                    fpath ? el('button', { type: 'button', class: 'cm-btn sm', text: t('copyPath'), onclick: () => copyText(fpath, t('pathCopied')) }) : null,
-                  ),
-                  el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: summary }),
-                ),
-              ),
-            );
-          }
-        }
-        return panel;
-      }
-
-      if (!state.searchRes) {
-        panel.append(el('div', { class: 'cm-empty', text: t('fallbackHint') }));
-      } else {
-        const sr = state.searchRes;
-        const hits = (state.searchScope === 'all' || state.searchScope === 'chats') ? (sr.hits || []) : [];
-        const cHits = (state.searchScope === 'all' || state.searchScope === 'memory') ? (sr.chronicleHits || []) : [];
-        if (!hits.length && !cHits.length) {
-          panel.append(el('div', { class: 'cm-empty', text: t('noHits') }));
-        } else {
-          if (cHits.length) {
-            panel.append(el('div', { class: 'cm-subhdr', text: `${t('chronicleHits')} (${cHits.length})` }));
-            for (const c of cHits) {
-              panel.append(el('div', { class: 'cm-card' },
-                el('strong', { text: c.title || c.topicId }),
-                el('div', { class: 'cm-muted', text: c.summary || '' }),
-              ));
-            }
-          }
-          if (hits.length) {
-            panel.append(el('div', { class: 'cm-subhdr', text: `${t('turnHits')} (${hits.length} · ${sr.elapsedMs || 0} ms)` }));
-            for (const h of hits) {
-              panel.append(el('div', { class: 'cm-card' },
-                el('div', { class: 'cm-panel-head' },
-                  el('strong', { text: `[${String(h.source || '').toUpperCase()}] ${h.title || h.sessionUid}` }),
-                  el('span', { class: 'cm-muted', text: `#${h.turnIndex} · ${h.projectLabel || ''}` }),
-                ),
-                el('div', { class: 'cm-muted', text: h.snippet || '' }),
-              ));
-            }
-          }
-        }
-      }
-      return panel;
-    }
-
-    /* ========================================================================
-     * 1-in-1 AntiGravity Features «Умное сжатие чата» (frame_08_38s.jpg)
-     * ======================================================================== */
-    function renderCompactView() {
-      const ov = state.overview || {};
-      const hasAi = Boolean(ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'));
-      const cd = state.compactData;
-      const theses = (cd?.ok && Array.isArray(cd.theses)) ? cd.theses : [];
-      const mediaItems = (cd?.ok && Array.isArray(cd.mediaItems)) ? cd.mediaItems : [];
-      const st = state.compactStats || cd?.stats || {};
-
-      const beforeTok = Number(st.totalOrigTokens || cd?.beforeTokens || cd?.window?.totalOrigTokens || ov.contextUsage?.tokensUsed || 0);
-      const afterTok = Number(st.afterTokens || cd?.afterTokens || 0);
-      const savedPct = beforeTok > 0 && afterTok >= 0
-        ? Math.max(0, Math.min(99, Number(st.savedPct ?? cd?.savedPct ?? Math.round(((beforeTok - afterTok) / beforeTok) * 100))))
-        : 0;
-
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'compact' });
-
-      // 1) Sticky Header row: ← Умное сжатие чата [BETA]   40k → 4.4k [-89%]  ✕
-      panel.append(
-        el('div', { class: 'cm-sticky-hdr' },
-          el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-panel-title-wrap' },
-              el('button', {
-                type: 'button', class: 'cm-icon-btn ghost', title: t('back'), text: '←',
-                onclick: () => { state.view = 'chronicle'; render(); },
-              }),
-              el('span', { class: 'cm-panel-title', text: t('scHeaderTitle') }),
-              el('span', { class: 'cm-beta-pill', text: 'BETA' }),
-            ),
-            el('div', { class: 'cm-row' },
-              (cd?.ok && beforeTok > 0)
-                ? el('div', { class: 'cm-sc-delta' },
-                    el('span', { text: fmtCompactCount(beforeTok) }),
-                    el('span', { text: '→' }),
-                    el('strong', { text: fmtCompactCount(afterTok) }),
-                    el('span', { class: 'cm-sc-saved-pill', text: `−${savedPct}%` }),
-                  )
-                : null,
-              el('button', {
-                type: 'button', class: 'cm-icon-btn ghost', text: '✕',
-                onclick: () => {
-                  if (typeof opts.onClose === 'function') opts.onClose();
-                  else { state.view = 'chronicle'; render(); }
-                },
-              }),
-            ),
-          ),
-        ),
-      );
-
-      if (!hasAi) {
-        panel.append(
-          el('div', { class: 'cm-card' },
-            el('div', { text: t('compactNeedsAi') }),
-            el('button', {
-              type: 'button', class: 'cm-btn primary sm', style: 'align-self:flex-start;',
-              text: t('compactGoSettings'),
-              onclick: () => { state.view = 'settings'; state.settingsTab = 'models'; render(); },
-            }),
-          ),
-        );
-        return panel;
-      }
-
-      // 2) Subtitle / headline
-      panel.append(el('div', { class: 'cm-muted', text: (cd?.ok && cd.headline) ? cd.headline : t('compactHint') }));
-
-      // 3) Model bar: resolves real active routing chain (`byTask.compact` -> `priority[0]` -> `cliEnabled[0]` -> base provider)
-      const resolveActiveTaskModelLabel = (ovObj, taskRole = 'compact') => {
-        const cfgCh0 = ovObj?.config?.chronicle || {};
-        const rt0 = cfgCh0.routing || {};
-        const cliTools0 = ovObj?.cliTools || {};
-        const cp0 = ovObj?.customProvider || {};
-        const baseMode = String(cfgCh0.provider || ovObj?.provider?.mode || 'off').trim().toLowerCase();
-        const chain = [];
-        const pushU = (e) => {
-          const s = String(e || '').trim().toLowerCase();
-          if (!s || s === 'off') return;
-          if (!chain.includes(s)) chain.push(s);
-        };
-        if (rt0.enabled) {
-          if (rt0.byTask && rt0.byTask[taskRole]) pushU(rt0.byTask[taskRole]);
-          if (Array.isArray(rt0.priority)) for (const pe of rt0.priority) pushU(pe);
-          if (Array.isArray(rt0.cliEnabled)) for (const cid of rt0.cliEnabled) pushU(`cli:${cid}`);
-        }
-        pushU(baseMode);
-        const primary = chain[0] || baseMode;
-        if (!primary || primary === 'off') return 'Gemini API';
-        if (primary.startsWith('cli:')) {
-          const cid = primary.slice(4);
-          const cliNames = { agy: 'AntiGravity CLI', codex: 'Codex CLI', gemini: 'Gemini CLI', claude: 'Claude CLI' };
-          const cliModel = String(rt0.cliModels?.[cid] || cliTools0?.[cid]?.defaultModel || '').trim();
-          const name = cliNames[cid] || `${cid.toUpperCase()} CLI`;
-          return cliModel ? `${cliModel} · ${name}` : name;
-        }
-        if (primary === 'byok-gemini') {
-          return String(cfgCh0.liveModel || cfgCh0.model || ovObj?.provider?.model || 'gemini-3.5-flash-lite');
-        }
-        if (primary === 'openai-compat' || primary === 'anthropic') {
-          const conns = Array.isArray(cp0.connections) ? cp0.connections : [];
-          const hit = conns.find((c) => c.protocol === primary && String(c.id || '') === String(cp0.activeConnectionId || ''))
-            || conns.find((c) => c.protocol === primary);
-          if (hit) return hit.liveModel ? `${hit.liveModel} · ${hit.label || primary}` : (hit.label || primary);
-          return String(cfgCh0.model || (primary === 'anthropic' ? 'Anthropic API' : 'OpenAI / Local'));
-        }
-        if (primary === 'ollama') return String(cfgCh0.model || 'Ollama');
-        return String(ovObj?.provider?.model || cfgCh0.model || primary);
-      };
-      const modelLabel = (cd?.ok && cd.modelLabel)
-        ? cd.modelLabel
-        : resolveActiveTaskModelLabel(ov, 'compact');
-      panel.append(
-        el('div', { class: 'cm-sc-modelbar' },
-          el('div', { class: 'cm-row' },
-            el('span', { style: 'color:var(--cm-amber);display:inline-flex;' }, svgIcon('zap')),
-            el('span', { style: 'font-size:11.8px;font-weight:600;', text: String(modelLabel) }),
-          ),
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-link-btn muted', text: t('scModelCfg'),
-              onclick: () => { state.view = 'settings'; state.settingsTab = 'models'; render(); },
-            }),
-            el('button', {
-              type: 'button', class: 'cm-icon-btn', disabled: state.compactLoading, title: t('analyze'),
-              onclick: () => void runCompactAnalyze('', true),
-            }, svgIcon('refresh')),
-          ),
-        ),
-      );
-
-      if (state.compactLoading) {
-        panel.append(el('div', { class: 'cm-empty', text: t('scAnalyzing') }));
-        return panel;
-      }
-
-      if (cd && !cd.ok) {
-        panel.append(
-          el('div', { class: 'cm-card' },
-            el('div', { style: 'color:var(--cm-danger);', text: cd.error || t('scNoTurns') }),
-            el('button', { type: 'button', class: 'cm-btn sm primary', style: 'align-self:flex-start;', text: t('analyze'), onclick: () => void runCompactAnalyze() }),
-          ),
-        );
-        return panel;
-      }
-
-      if (!cd?.ok) {
-        panel.append(
-          el('div', { class: 'cm-empty' },
-            el('button', { type: 'button', class: 'cm-btn primary', text: t('analyze'), onclick: () => void runCompactAnalyze() }),
-          ),
-        );
-        return panel;
-      }
-
-      // 4) 3-color proportional savings bar + legend + "Память проекта →"
-      const deletedSet = new Set(state.compactDeletedIds);
-      let kCnt = state.compactCustomNotes.length;
-      let bCnt = 0;
-      let dCnt = 0;
-      for (const th of theses) {
-        if (deletedSet.has(th.id)) { dCnt++; continue; }
-        const m = state.compactModes[th.id] || th.recommendedMode || 'brief';
-        if (m === 'keep') kCnt++;
-        else if (m === 'brief') bCnt++;
-        else dCnt++;
-      }
-      for (const mi of mediaItems) {
-        const m = state.compactModes[mi.id] || mi.recommendedMode || 'brief';
-        if (m === 'keep') kCnt++;
-        else if (m === 'brief') bCnt++;
-        else dCnt++;
-      }
-      const sumCnt = Math.max(1, kCnt + bCnt + dCnt);
-      panel.append(
-        el('div', { class: 'cm-sc-tribar' },
-          el('div', { class: 'cm-sc-seg-keep', style: `width:${Math.round((kCnt / sumCnt) * 100)}%` }),
-          el('div', { class: 'cm-sc-seg-brief', style: `width:${Math.round((bCnt / sumCnt) * 100)}%` }),
-          el('div', { class: 'cm-sc-seg-drop', style: `width:${Math.max(0, 100 - Math.round((kCnt / sumCnt) * 100) - Math.round((bCnt / sumCnt) * 100))}%` }),
-        ),
-        el('div', { class: 'cm-sc-legend' },
-          el('div', { class: 'cm-sc-leg-items' },
-            el('span', { class: 'cm-sc-leg-item' }, el('span', { class: 'cm-pm-dot' }), el('span', { text: `${t('scKeepCnt')}:` }), el('strong', { text: String(kCnt) })),
-            el('span', { class: 'cm-sc-leg-item' }, el('span', { class: 'cm-pm-dot rule' }), el('span', { text: `${t('scBriefCnt')}:` }), el('strong', { text: String(bCnt) })),
-            el('span', { class: 'cm-sc-leg-item' }, el('span', { class: 'cm-pm-dot bug' }), el('span', { text: `${t('scDropCnt')}:` }), el('strong', { text: String(dCnt) })),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-btn sm',
-            onclick: () => { state.view = 'chronicle'; render(); },
-          }, svgIcon('dossierPen'), el('span', { text: t('scGoMemory') })),
-        ),
-      );
-
-      // 5) Thesis Cards (exact match to frame_08_38s.jpg!)
-      const cardsWrap = el('div', { class: 'cm-list-cards' });
-      for (const th of theses) {
-        if (deletedSet.has(th.id)) continue;
-        const mode = state.compactModes[th.id] || th.recommendedMode || 'brief';
-        const curTitle = state.compactEditedTitles[th.id] ?? th.title ?? th.id;
-        const curDetail = state.compactEditedDetails[th.id] ?? th.detail ?? th.text ?? '';
-        const [tagTxt, tagCls] = tagLabelAndClass(th.tag, state.lang);
-        const origT = Number(th.origTokens || th.tokensBefore || 0);
-        const afterT = mode === 'drop'
-          ? 0
-          : (mode === 'keep' ? Number(th.keepTokens || Math.round(origT * 0.45)) : Number(th.briefTokens || th.tokensAfter || 50));
-
-        const card = el('div', { class: 'cm-sc-card' + (mode === 'drop' ? ' mode-drop' : ''), 'data-thesis-id': th.id });
-        if (state.compactEditingId === th.id) {
-          const tInp = el('input', { class: 'cm-input', value: curTitle });
-          const dInp = el('textarea', { class: 'cm-textarea', rows: '3', value: curDetail });
-          card.append(
-            tInp, dInp,
-            el('div', { class: 'cm-row' },
-              el('button', {
-                type: 'button', class: 'cm-btn sm primary', text: t('save'),
-                onclick: () => {
-                  state.compactEditedTitles[th.id] = tInp.value.trim() || th.title;
-                  state.compactEditedDetails[th.id] = dInp.value.trim();
-                  state.compactEditingId = '';
-                  void recompileCompact();
-                },
-              }),
-              el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.compactEditingId = ''; render(); } }),
-            ),
-          );
-        } else {
-          card.append(
-            el('div', { class: 'cm-panel-head', style: 'flex-wrap:nowrap;' },
-              el('strong', { style: 'font-size:12.5px;min-width:0;', text: curTitle }),
-              el('span', { class: `cm-sc-tag ${tagCls}`, text: tagTxt }),
-            ),
-            ...(curDetail ? [el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: curDetail })] : []),
-            el('div', { class: 'cm-panel-head' },
-              el('div', { class: 'cm-sc-seg-group' },
-                ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => el('button', {
-                  type: 'button',
-                  class: 'cm-sc-seg-btn' + (mode === mv ? ` on-${mv}` : ''),
-                  'data-thesis-mode': mv,
-                  text: lbl,
-                  onclick: () => { state.compactModes[th.id] = mv; render(); void recompileCompact(); },
-                })),
-              ),
-              el('div', { class: 'cm-row' },
-                origT > 0
-                  ? el('span', { class: 'cm-muted', style: 'font-variant-numeric:tabular-nums;', text: `~${fmtCompactCount(origT)} → ${afterT > 0 ? '~' + fmtCompactCount(afterT) : '0'}` })
-                  : null,
-                el('button', {
-                  type: 'button', class: 'cm-link-btn muted', text: `${t('scEdit')} ✎`,
-                  onclick: () => { state.compactEditingId = th.id; render(); },
-                }),
-              ),
-            ),
-          );
-        }
-        cardsWrap.append(card);
-      }
-
-      // User-added custom notes
-      state.compactCustomNotes.forEach((cn, idx) => {
-        cardsWrap.append(
-          el('div', { class: 'cm-prov-row active' },
-            el('span', { style: 'font-size:12px;', text: '✎ ' + cn.text }),
-            el('button', {
-              type: 'button', class: 'cm-icon-btn ghost', text: '✕',
-              onclick: () => { state.compactCustomNotes.splice(idx, 1); render(); void recompileCompact(); },
-            }),
-          ),
-        );
-      });
-      panel.append(cardsWrap);
-
-      // 6) Add custom note + Media count pill row
-      panel.append(
-        el('div', { class: 'cm-sc-add-row' },
-          el('button', {
-            type: 'button', class: 'cm-sc-add-btn', 'data-action': 'add-compact-note',
-            text: t('scAddNote'),
-            onclick: () => { state.compactShowAddNote = !state.compactShowAddNote; render(); },
-          }),
-          el('button', {
-            type: 'button',
-            class: 'cm-btn sm' + (state.compactShowMedia ? ' primary' : ''),
-            onclick: () => { state.compactShowMedia = !state.compactShowMedia; render(); },
-          }, svgIcon('clip'), el('span', { text: String(mediaItems.length) })),
-        ),
-      );
-
-      if (state.compactShowAddNote) {
-        const noteInp = el('input', { type: 'text', class: 'cm-input cm-grow', placeholder: t('scAddNotePh') });
-        const addFn = () => {
-          const val = noteInp.value.trim();
-          if (!val) return;
-          state.compactCustomNotes.push({ text: val, mode: 'keep' });
-          state.compactShowAddNote = false;
-          render();
-          void recompileCompact();
-        };
-        noteInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') addFn(); });
-        panel.append(
-          el('div', { class: 'cm-row nowrap' },
-            noteInp,
-            el('button', { type: 'button', class: 'cm-btn sm primary', text: t('addKey'), onclick: addFn }),
-          ),
-        );
-      }
-
-      if (state.compactShowMedia && mediaItems.length) {
-        const mb = el('div', { class: 'cm-drawer-box' });
-        for (const m of mediaItems) {
-          const mMode = state.compactModes[m.id] || m.recommendedMode || 'brief';
-          mb.append(
-            el('div', { class: 'cm-panel-head' },
-              el('span', { style: 'font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;', text: `[${m.kind || 'file'}] ${m.fileName || ''}` }),
-              el('div', { class: 'cm-sc-seg-group' },
-                ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => el('button', {
-                  type: 'button', class: 'cm-sc-seg-btn' + (mMode === mv ? ` on-${mv}` : ''), text: lbl,
-                  onclick: () => { state.compactModes[m.id] = mv; render(); void recompileCompact(); },
-                })),
-              ),
-            ),
-          );
-        }
-        panel.append(mb);
-      }
-
-      // 7) Optional raw compiled preview (when "Показать текст" clicked)
-      if (state.compactShowRaw) {
-        panel.append(
-          el('textarea', {
-            class: 'cm-textarea', rows: '6', value: state.compactCompiled,
-            oninput: (e) => { state.compactCompiled = e.target.value; },
-          }),
-        );
-      }
-
-      // 8) Footer Actions (exact match to frame_08_38s.jpg!)
-      panel.append(
-        el('div', { class: 'cm-sc-footer' },
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-link-btn muted', text: t('scReset'),
-              onclick: () => {
-                state.compactModes = {};
-                state.compactEditedTitles = {};
-                state.compactEditedDetails = {};
-                state.compactDeletedIds = [];
-                state.compactCustomNotes = [];
-                for (const th of theses) state.compactModes[th.id] = th.recommendedMode || 'brief';
-                render();
-                void recompileCompact();
-              },
-            }),
-            el('button', {
-              type: 'button', class: 'cm-link-btn muted',
-              text: state.compactShowRaw ? t('scHideText') : t('scShowText'),
-              onclick: () => { state.compactShowRaw = !state.compactShowRaw; render(); },
-            }),
-          ),
-          state.hostSource === 'codex'
-            ? el('div', {
-                class: 'cm-muted',
-                style: 'font-size:11.5px;line-height:1.4;padding:6px 9px;border-radius:8px;background:rgba(148,163,184,0.08);border:1px solid rgba(148,163,184,0.18);margin-bottom:6px;',
-                text: t('scCodexNote'),
-              })
-            : null,
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-btn', 'data-action': 'move-new-chat',
-              text: t('scMoveNewChat'),
-              onclick: async () => {
-                if (!state.compactHandoff && !state.compactCompiled) await recompileCompact();
-                const payload = state.compactShortRelay
-                  ? (state.compactRelay || state.compactHandoff || state.compactCompiled)
-                  : (state.compactHandoff || state.compactCompiled);
-                if (!payload) return;
-                if (typeof adapter.moveToNewChat === 'function') {
-                  try {
-                    const r = await adapter.moveToNewChat(payload);
-                    showToast(r?.message || t('copied'), r?.ok === false);
-                    return;
-                  } catch {}
-                }
-                copyText(payload, t('copied'));
-              },
-            }),
-            el('button', {
-              type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'compact-this-chat',
-              text: t('scCompactChat'),
-              onclick: async () => {
-                if (!state.compactCompiled) await recompileCompact();
-                const promptText = state.compactCompiled;
-                if (!promptText) return;
-                // Codex Desktop's native /compact (`thread/compact/start`) takes no text prompt:
-                // persist the user's curated checkpoint into Project Memory BEFORE running native /compact!
-                let checkpointSaved = false;
-                if (state.hostSource === 'codex' && typeof adapter.saveCard === 'function') {
-                  try {
-                    const handoffMd = String(state.compactHandoff || promptText).trim();
-                    const activePk = state.projectKey || state.overview?.projectKey || '';
-                    const memPol = state.overview?.memoryPolicy || {};
-                    const titleBase = String(state.compactData?.headline || 'Smart Compact checkpoint').trim().slice(0, 96);
-                    if (activePk && handoffMd) {
-                      const sr = await adapter.saveCard({
-                        projectKey: activePk,
-                        title: `Checkpoint: ${titleBase}`,
-                        layer2Summary: handoffMd.slice(0, 3200),
-                        kind: 'handoff',
-                        state: 'foreground_active',
-                        scopeSessionUid: memPol.isChatIsolated ? (state.compactSessionUid || state.sessionUid || '') : '',
-                      });
-                      checkpointSaved = Boolean(sr?.ok);
-                    }
-                  } catch {}
-                }
-                if (typeof adapter.sendToChat === 'function') {
-                  try {
-                    const r = await adapter.sendToChat(promptText, {
-                      handoffMarkdown: state.compactHandoff || '',
-                      checkpointSaved,
-                      hostSource: state.hostSource || '',
-                    });
-                    showToast(r?.message || t('sent'), r?.ok === false);
-                    return;
-                  } catch {}
-                }
-                copyText(promptText, t('copied'));
-              },
-            }),
-          ),
-        ),
-        // 9) 6-line short relay checkbox (exact match to frame_08_38s.jpg!)
-        el('label', { class: 'cm-chk', style: 'align-items:flex-start;' },
-          el('input', {
-            type: 'checkbox', checked: state.compactShortRelay, style: 'margin-top:2px;',
-            onchange: (e) => { state.compactShortRelay = Boolean(e.target.checked); render(); },
-          }),
-          el('span', { class: 'cm-muted', style: 'line-height:1.35;', text: t('scShortRelayTitle') + t('scShortRelaySub') }),
-        ),
-      );
-      return panel;
-    }
-
-    /* ========================================================================
-     * 1-in-1 AntiGravity Features Settings Menu `i` (Чат | Поиск | Модели | Модули | Инфо)
-     * ======================================================================== */
-    function renderSettingsView() {
-      const ov = state.overview || {};
-      const cfg = ov.config || {};
-      const cfgCh = cfg.chronicle || {};
-      const cfgSearch = cfg.search || ov.searchPrefs || {};
-      const cfgMods = cfg.modules || ov.modules || {};
-      const uiPrefs = ov.uiPrefs || cfg.ui || {};
-      const upd = ov.updateState || {};
-      const cp = ov.customProvider || {};
-      const cliTools = ov.cliTools || {};
-      const routing = cfgCh.routing || { enabled: false, cliEnabled: [], cliModels: {}, byTask: {}, keepWarm: true };
-      const usage = ov.usage || {};
-      const keys = ov.keys || [];
-      const curProv = String(cfgCh.provider || ov.provider?.mode || 'off');
-      const hasAi = Boolean(ov.hasAiProvider || (curProv && curProv !== 'off'));
-      const hasGeminiKey = Boolean(keys.length > 0 || (Array.isArray(usage.keys) && usage.keys.length > 0));
-      const verStr = 'v' + (ov.version || i18nBundle.version || '1.7.0');
-
-      // Backwards compatibility if anything sets 'apps'
-      if (state.settingsTab === 'apps') state.settingsTab = 'modules';
-
-      const sTabs = [
-        ['chat', 'sliders', t('setTabChat')],
-        ['search', 'search', t('setTabSearch')],
-        ['models', 'sparkle', t('setTabModels')],
-        ['modules', 'layers', t('setTabModules')],
-        ['info', 'refresh', t('setTabInfo')],
-      ];
-      const curTabLbl = (sTabs.find(([k]) => k === state.settingsTab) || sTabs[0])[2];
-      const activeHostKey = String(ov.hostSource || state.hostSource || opts.hostSource || 'agy').toLowerCase();
-      const activeIdeName = activeHostKey === 'codex' ? 'Codex' : (activeHostKey === 'claude' ? 'Claude' : 'AntiGravity');
-
-      const renderProfileScopeBar = (sections) => el('div', { class: 'cm-profile-bar', 'data-profile-ide': activeHostKey },
-        el('span', { class: 'cm-profile-bar-lbl' },
-          el('span', { class: 'cm-profile-dot' }),
-          el('span', { text: t('profileScopeBanner', { ide: activeIdeName }) }),
-        ),
-        typeof adapter.applyProfileToAll === 'function'
-          ? el('button', {
-              type: 'button',
-              class: 'cm-btn sm',
-              'data-action': 'apply-profile-all',
-              text: t('applyAllIdesBtn'),
-              onclick: async () => {
-                const r = await adapter.applyProfileToAll({ sourceIde: activeHostKey, sections });
-                showToast(r?.ok ? t('applyAllIdesDone', { ide: activeIdeName }) : (r?.error || 'Error'), !r?.ok);
-                await loadOverview(true);
-              },
-            })
-          : null,
-      );
-
-      const panel = el('div', { class: 'cm-panel', 'data-view': 'settings' });
-
-      // Sticky Brand header + exact 5-tab bar matching AntiGravity Features 1-in-1!
-      panel.append(
-        el('div', { class: 'cm-sticky-hdr' },
-          el('div', { class: 'cm-brand-hdr' },
-            el('div', { class: 'cm-brand-hdr-left' },
-              el('div', { class: 'cm-brand-logo' }, svgIcon('layers')),
-              el('div', {},
-                el('div', { style: 'font-size:13.5px;font-weight:700;line-height:1.2;', text: 'CrossMem' }),
-                el('div', { class: 'cm-muted', style: 'font-size:11px;', text: `${verStr} · ${curTabLbl}` }),
-              ),
-            ),
-            el('button', {
-              type: 'button', class: 'cm-icon-btn ghost', text: '✕',
-              onclick: () => {
-                if (typeof opts.onClose === 'function') opts.onClose();
-                else { state.view = 'chronicle'; render(); }
-              },
-            }),
-          ),
-          el('div', { class: 'cm-set-tabs' }, ...sTabs.map(([k, ic, lbl]) => el('button', {
-            type: 'button',
-            class: 'cm-set-tab' + (state.settingsTab === k ? ' active' : ''),
-            'data-settings-tab': k,
-            onclick: () => { state.settingsTab = k; render(); },
-          },
-            svgIcon(ic),
-            el('span', { text: lbl }),
-            (k === 'models' && hasAi) ? el('span', { class: 'cm-tab-dot' }) : null,
-            (k === 'info' && state.diagData?.overall === 'error')
-              ? el('span', { class: 'cm-tab-dot', style: 'background:var(--cm-danger);box-shadow:0 0 6px rgba(248,113,113,0.9);' })
-              : ((k === 'info' && upd.updateAvailable) ? el('span', { class: 'cm-tab-dot amber' }) : null),
-          ))),
-        ),
-      );
-
-      if (state.diagData?.overall === 'error' && state.settingsTab !== 'info') {
-        panel.append(
-          el('div', { class: 'cm-diag-alert', 'data-panel': 'diag-top-alert' },
-            el('span', { class: 'cm-row' },
-              el('span', { style: 'color:var(--cm-danger);display:inline-flex;' }, svgIcon('alertTriangle')),
-              el('span', { text: t('diagAlertBanner') }),
-            ),
-            el('button', {
-              type: 'button',
-              class: 'cm-btn sm primary',
-              text: t('diagTitle'),
-              onclick: () => { state.settingsTab = 'info'; state.diagExpanded = true; render(); },
-            }),
-          ),
-        );
-      }
-
-      // ────────────────────────────────────────────────────────────────────────
-      // TAB 1: ЧАТ (Chat Context + Chat Interface + Export .md & Receipt PNG)
-      // ────────────────────────────────────────────────────────────────────────
-      if (state.settingsTab === 'chat') {
-        const ctxEnabled = uiPrefs.ctxEnabled !== false;
-        const ctxTopbarOn = uiPrefs.ctxTopbarIndicator !== false;
-        const ctxAlertOn = uiPrefs.ctxAutoAlert !== false;
-        const ctxThresh = Number(uiPrefs.ctxAlertThreshold || 80);
-        const chatWidth = String(uiPrefs.chatWidth || 'default');
-        const bmOn = uiPrefs.bookmarksEnabled !== false;
-        const quotaOn = uiPrefs.quotaEnabled !== false && cfgMods.quotaEnabled !== false;
-        const langPillOn = Boolean(uiPrefs.showLangPill);
-        const overlayOn = uiPrefs.overlayEnabled !== false;
-
-        const saveUi = async (patch) => {
-          if (state.overview) {
-            state.overview.uiPrefs = { ...(state.overview.uiPrefs || {}), ...patch };
-            if (state.overview.config) state.overview.config.ui = { ...(state.overview.config.ui || {}), ...patch };
-          }
-          render();
-          await adapter.saveUiPrefs(patch);
-          showToast(t('saved'));
-          await loadOverview(true);
-        };
-
-        const threshValEl = el('span', { class: 'cm-host-badge', text: `${ctxThresh}%` });
-        const widthOpts = [
-          ['default', t('chatWidthStd')],
-          ['wide', '960px'],
-          ['wider', '1200px'],
-          ['full', t('chatWidthFull')],
-        ];
-        const curWidthLbl = (widthOpts.find(([k]) => k === chatWidth) || widthOpts[0])[1];
-
-        panel.append(
-          renderProfileScopeBar(['ui']),
-          // Card 1: Chat Context
-          el('div', { class: 'cm-card' },
-            el('div', { class: 'cm-switch-row' },
-              el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-subhdr', text: t('chatSecCtx') }),
-                makeHelpTip(t('chatSecCtx'), t('chatCtxTopbarSub')),
-              ),
-              makeSwitch(ctxEnabled, (v) => saveUi({ ctxEnabled: v }), { 'data-pref': 'ctxEnabled' }),
-            ),
-            el('div', { class: 'cm-sub-opts' + (ctxEnabled ? '' : ' disabled') },
-              el('div', { class: 'cm-switch-row' },
-                el('div', { class: 'cm-grow' },
-                  el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatCtxTopbar') }),
-                  el('div', { class: 'cm-muted', text: t('chatCtxTopbarSub') }),
-                ),
-                makeSwitch(ctxTopbarOn, (v) => saveUi({ ctxTopbarIndicator: v }), { 'data-pref': 'ctxTopbarIndicator' }),
-              ),
-              el('div', { class: 'cm-switch-row' },
-                el('div', { class: 'cm-grow' },
-                  el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatCtxAlert') }),
-                  el('div', { class: 'cm-muted', text: t('chatCtxAlertSub') }),
-                ),
-                makeSwitch(ctxAlertOn, (v) => saveUi({ ctxAutoAlert: v }), { 'data-pref': 'ctxAutoAlert' }),
-              ),
-              el('div', { style: 'padding-top:6px;border-top:1px solid var(--cm-border);display:flex;flex-direction:column;gap:4px;' },
-                el('div', { class: 'cm-panel-head' },
-                  el('span', { style: 'font-weight:600;font-size:12px;', text: t('chatCtxThreshold') }),
-                  threshValEl,
-                ),
-                el('input', {
-                  type: 'range', class: 'cm-range', min: '50', max: '95', step: '5', value: String(ctxThresh),
-                  'data-pref': 'ctxAlertThreshold',
-                  oninput: (e) => { threshValEl.textContent = `${e.target.value}%`; },
-                  onchange: (e) => saveUi({ ctxAlertThreshold: Number(e.target.value) }),
-                }),
-              ),
-            ),
-          ),
-
-          // Card 2: Chat Interface
-          el('div', { class: 'cm-card' },
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-subhdr', text: t('chatSecUx') }),
-              makeHelpTip(t('chatSecUx'), t('chatBookmarksLbl')),
-            ),
-            el('div', { style: 'display:flex;flex-direction:column;gap:6px;padding:2px 0 4px;' },
-              el('div', { class: 'cm-panel-head' },
-                el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('chatWidthLbl') }),
-                el('span', { class: 'cm-host-badge', text: curWidthLbl }),
-              ),
-              el('div', { class: 'cm-seg-group' },
-                ...widthOpts.map(([k, lbl]) => el('button', {
-                  type: 'button',
-                  class: 'cm-seg-btn' + (chatWidth === k ? ' active' : ''),
-                  'data-chat-width': k,
-                  text: lbl,
-                  onclick: () => saveUi({ chatWidth: k }),
-                })),
-              ),
-            ),
-            el('div', { class: 'cm-switch-row' },
-              el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('chatBookmarksLbl') }),
-              makeSwitch(bmOn, (v) => saveUi({ bookmarksEnabled: v }), { 'data-pref': 'bookmarksEnabled' }),
-            ),
-            el('div', { class: 'cm-switch-row' },
-              el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('chatQuotaLbl') }),
-              makeSwitch(quotaOn, async (v) => {
-                await adapter.saveConfig({ modules: { quotaEnabled: v } });
-                await saveUi({ quotaEnabled: v });
-              }, { 'data-pref': 'quotaEnabled' }),
-            ),
-            el('div', { class: 'cm-switch-row' },
-              el('div', { class: 'cm-grow' },
-                el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatLangPillLbl') }),
-                el('div', { class: 'cm-muted', text: t('chatLangPillSub') }),
-              ),
-              makeSwitch(langPillOn, (v) => saveUi({ showLangPill: v }), { 'data-pref': 'showLangPill' }),
-            ),
-            el('div', { class: 'cm-switch-row' },
-              el('div', { class: 'cm-grow' },
-                el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('chatOverlayLbl') }),
-                el('div', { class: 'cm-muted', text: t('chatOverlaySub') }),
-              ),
-              makeSwitch(overlayOn, (v) => saveUi({ overlayEnabled: v }), { 'data-pref': 'overlayEnabled' }),
-            ),
-          ),
-
-          // Action 1: Export chat to Markdown (.md)
-          el('button', {
-            type: 'button', class: 'cm-export-row', 'data-action': 'export-md',
-            onclick: async () => {
-              if (typeof adapter.exportChatMarkdown !== 'function') { showToast(t('errPrefix') + 'Unavailable', true); return; }
-              const r = await adapter.exportChatMarkdown({ sessionUid: state.sessionUid || undefined });
-              if (!r?.ok || !r.markdown) { showToast(t('errPrefix') + (r?.error || 'No chat'), true); return; }
-              downloadBlob(r.filename || 'chat.md', r.markdown, 'text/markdown;charset=utf-8');
-              showToast(t('chatExportDone'));
-            },
-          },
-            el('span', { class: 'cm-row' }, svgIcon('download'), el('span', { text: t('chatExportMd') })),
-            el('span', { class: 'cm-kbd-pill', text: '.md' }),
-          ),
-
-          // Action 2: Chat receipt / card (PNG)
-          el('button', {
-            type: 'button', class: 'cm-export-row', 'data-action': 'chat-receipt',
-            onclick: async () => {
-              if (typeof adapter.getChatReceiptData !== 'function') { showToast(t('errPrefix') + 'Unavailable', true); return; }
-              const r = await adapter.getChatReceiptData({ sessionUid: state.sessionUid || undefined });
-              if (!r?.ok) { showToast(t('errPrefix') + (r?.error || 'Error'), true); return; }
-              renderChatReceiptPng(r);
-              showToast(t('chatReceiptDone'));
-            },
-          },
-            el('span', { class: 'cm-row' }, svgIcon('receipt'), el('span', { text: t('chatReceiptBtn') })),
-            el('span', { class: 'cm-kbd-pill', text: 'PNG' }),
-          ),
-        );
-      }
-
-      // ────────────────────────────────────────────────────────────────────────
-      // TAB 2: ПОИСК (Per-IDE Search layers + Shared PC Embedding Engine + Rerank Engine!)
-      // ────────────────────────────────────────────────────────────────────────
-      if (state.settingsTab === 'search') {
-        const bm25On = cfgSearch.smartSearch !== false;
-        const graphOn = cfgSearch.graphEnabled !== false;
-        const vecOn = Boolean(cfgSearch.vectorEnabled);
-        const embProv = ['onnx', 'ollama', 'gemini'].includes(String(cfgSearch.embeddingProvider || 'onnx'))
-          ? String(cfgSearch.embeddingProvider || 'onnx')
-          : 'onnx';
-        const vecModel = String(cfgSearch.vectorModel || 'e5-small');
-        const ollamaEmbedModel = String(cfgSearch.ollamaEmbedModel || 'bge-m3');
-        const geminiEmbedModel = String(cfgSearch.geminiEmbedModel || 'gemini-embedding-001');
-        const rerankOn = Boolean(cfgSearch.rerankEnabled);
-        const rerankEngine = ['decision', 'ollama', 'llm'].includes(String(cfgSearch.rerankEngine || 'decision'))
-          ? String(cfgSearch.rerankEngine || 'decision')
-          : 'decision';
-        const vecSt = ov.vectorStatus || { phase: 'idle', indexedDocs: 0, profiles: [] };
-        if (vecSt.busy) ensureVectorPolling();
-
-        const layerParts = [];
-        if (bm25On) layerParts.push('FTS5+');
-        if (graphOn) layerParts.push('Graph');
-        if (vecOn && (vecSt.phase === 'ready' || vecSt.indexedDocs > 0)) {
-          layerParts.push(embProv === 'ollama' ? 'Ollama' : (embProv === 'gemini' ? 'Gemini' : 'ONNX'));
-        }
-        if (rerankOn) layerParts.push(rerankEngine === 'ollama' ? 'Rerank·Ollama' : (rerankEngine === 'llm' ? 'Rerank·LLM' : 'Rerank'));
-        layerParts.push('MCP');
-
-        const saveSearchPref = async (patch) => {
-          if (state.overview?.config) {
-            state.overview.config.search = { ...(state.overview.config.search || {}), ...patch };
-          }
-          render();
-          await adapter.saveConfig(patch);
-          showToast(t('saved'));
-          await loadOverview(true);
-        };
-
-        const searchCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-subhdr', text: t('searchSecMem') }),
-              makeHelpTip(t('searchSecMem'), t('searchBm25Sub')),
-            ),
-            el('span', { class: 'cm-kbd-pill', text: layerParts.join(' · ') }),
-          ),
-          // 1) Smart search (BM25+)
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchBm25Lbl') }),
-              el('div', { class: 'cm-muted', text: t('searchBm25Sub') }),
-            ),
-            makeSwitch(bm25On, (v) => saveSearchPref({ smartSearch: v }), { 'data-search-pref': 'smartSearch' }),
-          ),
-          // 2) Chat relation graph
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchGraphLbl') }),
-              el('div', { class: 'cm-muted', text: t('searchGraphSub') }),
-            ),
-            makeSwitch(graphOn, (v) => saveSearchPref({ graphEnabled: v }), { 'data-search-pref': 'graphEnabled' }),
-          ),
-          // 3) AI semantic search (ONNX CPU / Ollama GPU / Gemini API — shared index on PC)
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchVecLbl') }),
-              el('div', { class: 'cm-muted', text: t('searchVecSub') }),
-            ),
-            makeSwitch(vecOn, (v) => saveSearchPref({ vectorEnabled: v }), { 'data-search-pref': 'vectorEnabled' }),
-          ),
-        );
-
-        if (vecOn) {
-          const dotCls = vecSt.phase === 'ready' ? ' ok' : (vecSt.busy || vecSt.phase === 'cached' ? ' warn' : '');
-          const statusTxt = vecSt.phase === 'installing_runtime'
-            ? t('searchVecInstalling')
-            : vecSt.phase === 'downloading_model'
-              ? t('searchVecDownloading', { pct: vecSt.downloadPct || 0 })
-              : vecSt.phase === 'indexing'
-                ? t('searchVecIndexing', { done: vecSt.indexedDocs || 0, total: vecSt.totalDocs || 0 })
-                : vecSt.phase === 'ready'
-                  ? t('searchVecReady', { n: vecSt.indexedDocs || 0 })
-                  : vecSt.phase === 'cached'
-                    ? t('searchVecCached')
-                    : (vecSt.lastError ? `${t('errPrefix')}${vecSt.lastError}` : t('searchVecIdle'));
-          const pctBar = vecSt.phase === 'indexing' ? (vecSt.indexPct || 5) : (vecSt.phase === 'downloading_model' ? (vecSt.downloadPct || 5) : 0);
-
-          const vecBox = el('div', { class: 'cm-vec-box', 'data-embed-box': embProv },
-            el('div', { class: 'cm-muted', style: 'font-size:10.8px;', text: t('searchEmbedGlobalNote') }),
-            el('div', { class: 'cm-seg-group' },
-              ...[['onnx', t('searchEmbedOnnx')], ['ollama', t('searchEmbedOllama')], ['gemini', t('searchEmbedGemini')]].map(([pk, plbl]) => el('button', {
-                type: 'button',
-                class: 'cm-seg-btn' + (embProv === pk ? ' active' : ''),
-                'data-embed-provider': pk,
-                text: plbl,
-                onclick: () => saveSearchPref({ embeddingProvider: pk }),
-              })),
-            ),
-          );
-
-          if (embProv === 'onnx') {
-            vecBox.append(
-              el('div', { class: 'cm-seg-group' },
-                el('button', {
-                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'e5-small' ? ' active' : ''),
-                  text: t('searchVecFast'),
-                  onclick: () => saveSearchPref({ vectorModel: 'e5-small' }),
-                }),
-                el('button', {
-                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'gemma-300m' ? ' active' : ''),
-                  text: t('searchVecAcc'),
-                  onclick: () => saveSearchPref({ vectorModel: 'gemma-300m' }),
-                }),
-              ),
-            );
-          } else if (embProv === 'ollama') {
-            const olInp = el('input', {
-              type: 'text',
-              class: 'cm-input',
-              style: 'height:28px;font-size:11.5px;',
-              value: ollamaEmbedModel,
-              placeholder: t('searchOllamaEmbedPh'),
-              onchange: (e) => {
-                const v = e.target.value.trim();
-                if (v) void saveSearchPref({ ollamaEmbedModel: v });
-              },
-            });
-            vecBox.append(
-              el('div', { class: 'cm-pills' }, ...['bge-m3', 'qwen3-embedding', 'nomic-embed-text', 'mxbai-embed-large'].map((m) => el('button', {
-                type: 'button',
-                class: 'cm-pill' + (ollamaEmbedModel === m ? ' on' : ''),
-                text: m,
-                onclick: () => saveSearchPref({ ollamaEmbedModel: m }),
-              }))),
-              olInp,
-            );
-          } else {
-            vecBox.append(
-              el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('searchGeminiEmbedSub') }),
-            );
-          }
-
-          vecBox.append(
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-dot-sm' + dotCls }),
-              el('span', { class: 'cm-muted', style: 'font-size:11.5px;', text: statusTxt }),
-            ),
-          );
-          if (vecSt.busy) {
-            vecBox.append(
-              el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(4, pctBar)}%` })),
-            );
-          }
-          vecBox.append(
-            el('div', { class: 'cm-row' },
-              (embProv === 'gemini' && !hasGeminiKey)
-                ? el('button', {
-                    type: 'button', class: 'cm-btn sm', text: t('searchSetupGo'),
-                    onclick: () => { state.settingsTab = 'models'; render(); },
-                  })
-                : (!vecSt.modelCached && !vecSt.busy && embProv === 'onnx')
-                  ? el('button', {
-                      type: 'button', class: 'cm-btn sm primary', text: t('searchVecInstallBtn'),
-                      onclick: async () => {
-                        if (typeof adapter.vectorInstall !== 'function') return;
-                        const r = await adapter.vectorInstall({ embeddingProvider: embProv, modelProfile: vecModel, ollamaEmbedModel, geminiEmbedModel });
-                        if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                        ensureVectorPolling();
-                        render();
-                      },
-                    })
-                  : (!vecSt.busy)
-                    ? el('button', {
-                        type: 'button', class: 'cm-btn sm primary', text: t('searchVecSyncBtn'),
-                        onclick: async () => {
-                          if (typeof adapter.vectorSync !== 'function') return;
-                          const r = await adapter.vectorSync({ embeddingProvider: embProv, modelProfile: vecModel, ollamaEmbedModel, geminiEmbedModel });
-                          if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                          ensureVectorPolling();
-                          render();
-                        },
-                      })
-                    : null,
-              (embProv === 'onnx' && ((vecSt.runtimeInstalled && !vecSt.sharedWithAgy) || vecSt.indexedDocs > 0) && !vecSt.busy)
-                ? el('button', {
-                    type: 'button', class: 'cm-link-btn muted', text: t('searchVecRemoveBtn'),
-                    onclick: async () => {
-                      if (typeof adapter.vectorUninstall !== 'function') return;
-                      const r = await adapter.vectorUninstall();
-                      if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                      showToast(t('saved'));
-                      await loadOverview(true);
-                    },
-                  })
-                : null,
-            ),
-          );
-          searchCard.append(vecBox);
-        }
-
-        // 4) Precision Rerank (per-IDE toggle + engine picker: Gemini Decision | Ollama offline | API LLM)
-        searchCard.append(
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { style: 'font-weight:600;font-size:12.4px;', text: t('searchRerankLbl') }),
-              el('div', { class: 'cm-muted', text: (rerankEngine === 'decision' && !hasGeminiKey) ? t('searchRerankNeedKey') : t('searchRerankSub') }),
-            ),
-            makeSwitch(rerankOn, (v) => saveSearchPref({ rerankEnabled: v }), { 'data-search-pref': 'rerankEnabled' }),
-          ),
-        );
-        if (rerankOn) {
-          searchCard.append(
-            el('div', { class: 'cm-vec-box', 'data-rerank-engine-box': rerankEngine },
-              el('div', { class: 'cm-muted', style: 'font-size:11px;', text: t('searchRerankEngineLbl') }),
-              el('div', { class: 'cm-seg-group' },
-                ...[['decision', t('searchRerankDecision')], ['ollama', t('searchRerankOllama')], ['llm', t('searchRerankLlm')]].map(([ek, elbl]) => el('button', {
-                  type: 'button',
-                  class: 'cm-seg-btn' + (rerankEngine === ek ? ' active' : ''),
-                  'data-rerank-engine': ek,
-                  text: elbl,
-                  onclick: () => saveSearchPref({ rerankEngine: ek }),
-                })),
-              ),
-              (rerankEngine === 'decision' && !hasGeminiKey)
-                ? el('button', {
-                    type: 'button', class: 'cm-btn sm', style: 'align-self:flex-start;', text: t('searchSetupGo'),
-                    onclick: () => { state.settingsTab = 'models'; render(); },
-                  })
-                : null,
-            ),
-          );
-        }
-
-        // Card 2: Cross-IDE indexing & isolation
-        const enabled = new Set(Array.isArray(cfg.enabledSources) ? cfg.enabledSources : ['agy', 'codex', 'claude', 'opencode', 'kiro']);
-        const crossCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-subhdr', text: t('searchCrossIdeSec') }),
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-row' },
-              el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('strictLbl') }),
-              makeHelpTip(t('strictLbl'), t('tipStrictWorkspace')),
-            ),
-            makeSwitch(cfg.strictWorkspace !== false, async (v) => {
-              await adapter.saveConfig({ strictWorkspace: v });
-              showToast(t('saved')); await loadOverview(true);
-            }),
-          ),
-          el('div', { class: 'cm-row', style: 'padding-top:4px;border-top:1px solid var(--cm-border);' },
-            el('span', { class: 'cm-muted', text: t('sourcesLbl') }),
-            ...[['agy', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude'], ['opencode', 'OpenCode'], ['kiro', 'Kiro']].map(([s, lbl]) => el('label', { class: 'cm-chk' },
-              el('input', {
-                type: 'checkbox', checked: enabled.has(s),
-                onchange: async (e) => {
-                  if (e.target.checked) enabled.add(s); else enabled.delete(s);
-                  if (enabled.size === 0) { e.target.checked = true; enabled.add(s); return; }
-                  await adapter.saveConfig({ enabledSources: [...enabled] });
-                  showToast(t('saved')); await loadOverview(true);
-                },
-              }),
-              el('span', { text: lbl }),
-            )),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-btn sm', style: 'align-self:flex-start;', text: t('reindexBtn'),
-            onclick: async () => {
-              const r = await adapter.reindex();
-              showToast(r?.ok ? t('reindexed') : (r?.error || 'Error'), !r?.ok);
-              await loadOverview(true);
-            },
-          }),
-        );
-
-        panel.append(
-          renderProfileScopeBar(['search']),
-          el('button', {
-            type: 'button', class: 'cm-export-row', 'data-action': 'open-search-from-tab',
-            onclick: () => { state.view = 'search'; render(); },
-          },
-            el('span', { class: 'cm-row' }, svgIcon('search'), el('span', { text: t('searchOpenBtn') })),
-            el('span', { class: 'cm-kbd-pill', text: 'Ctrl+Shift+F' }),
-          ),
-          searchCard,
-          crossCard,
-        );
-      }
-
-      if (state.settingsTab === 'models') {
-        const modelsTargetIde = state.modelsScope === 'ide' ? activeHostKey : 'all';
-        const saveModelCfg = async (patch) => {
-          await adapter.saveConfig({ ...patch, targetIde: modelsTargetIde });
-          showToast(t('saved'));
-          await loadOverview(true);
-        };
-        panel.append(
-          el('div', { class: 'cm-profile-bar', 'data-models-scope': modelsTargetIde },
-            el('span', { class: 'cm-profile-bar-lbl' },
-              el('span', { class: 'cm-profile-dot' }),
-              el('span', {
-                text: modelsTargetIde === 'all'
-                  ? t('modelsScopeAllBanner')
-                  : t('profileScopeBanner', { ide: activeIdeName }),
-              }),
-            ),
-            el('div', { class: 'cm-seg-group', style: 'flex:0 0 auto;' },
-              el('button', {
-                type: 'button',
-                class: 'cm-seg-btn' + (modelsTargetIde === 'all' ? ' active' : ''),
-                'data-models-scope-btn': 'all',
-                text: t('modelsScopeAllBtn'),
-                onclick: () => { state.modelsScope = 'all'; render(); },
-              }),
-              el('button', {
-                type: 'button',
-                class: 'cm-seg-btn' + (modelsTargetIde !== 'all' ? ' active' : ''),
-                'data-models-scope-btn': 'ide',
-                text: t('modelsScopeIdeBtn', { ide: activeIdeName }),
-                onclick: () => { state.modelsScope = 'ide'; render(); },
-              }),
-            ),
-          ),
-        );
-        // 1. Connect Models card
-        const addKeyLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
-        const addKeyVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
-        const connectCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-row' },
-            el('span', { class: 'cm-subhdr', text: t('connectModelsTitle') }),
-            makeHelpTip(t('connectModelsTitle'), t('connectModelsSub')),
-          ),
-          el('div', { class: 'cm-muted', text: t('connectModelsSub') }),
-          el('div', { class: 'cm-conn-grid' },
-            el('button', {
-              type: 'button', class: 'cm-btn sm' + (state.showAddGeminiKey ? ' primary' : ''), text: '+ Gemini API',
-              onclick: () => { state.showAddGeminiKey = !state.showAddGeminiKey; state.connFormProto = ''; render(); },
-            }),
-            el('button', {
-              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'openai-compat' ? ' primary' : ''), text: '+ OpenAI / Local',
-              onclick: () => { state.connFormProto = state.connFormProto === 'openai-compat' ? '' : 'openai-compat'; state.showAddGeminiKey = false; render(); },
-            }),
-            el('button', {
-              type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'anthropic' ? ' primary' : ''), text: '+ Anthropic',
-              onclick: () => { state.connFormProto = state.connFormProto === 'anthropic' ? '' : 'anthropic'; state.showAddGeminiKey = false; render(); },
-            }),
-          ),
-        );
-        if (state.showAddGeminiKey) {
-          connectCard.append(
-            el('div', { class: 'cm-drawer-box' },
-              el('div', { class: 'cm-row nowrap' },
-                addKeyLbl, addKeyVal,
-                el('button', {
-                  type: 'button', class: 'cm-btn sm primary', text: t('addKey'),
-                  onclick: async () => {
-                    if (!addKeyVal.value.trim()) return;
-                    const r = await adapter.manageKey({ action: 'add', label: addKeyLbl.value.trim() || 'Primary', keyValue: addKeyVal.value.trim() });
-                    showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
-                    if (r?.ok) { state.showAddGeminiKey = false; await loadOverview(true); }
-                  },
-                }),
-              ),
-            ),
-          );
-        }
-        if (state.connFormProto) {
-          const lb = el('input', { class: 'cm-input', placeholder: 'Label (Ollama / OpenRouter / Claude)' });
-          const bu = el('input', { class: 'cm-input', placeholder: state.connFormProto === 'anthropic' ? 'https://api.anthropic.com' : 'http://127.0.0.1:11434/v1' });
-          const ak = el('input', { class: 'cm-input', type: 'password', placeholder: t('apiKeyPh') });
-          const mo = el('input', { class: 'cm-input', placeholder: t('modelLbl') });
-          connectCard.append(
-            el('div', { class: 'cm-drawer-box' }, lb, bu, ak, mo,
-              el('div', { class: 'cm-row' },
-                el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.connFormProto = ''; render(); } }),
-                el('button', {
-                  type: 'button', class: 'cm-btn sm primary', text: t('save'),
-                  onclick: async () => {
-                    const r = await adapter.saveConnection({
-                      protocol: state.connFormProto, label: lb.value.trim(),
-                      baseUrl: bu.value.trim(), apiKey: ak.value.trim(), model: mo.value.trim(),
-                    });
-                    if (r?.ok) { state.connFormProto = ''; showToast(t('saved')); await loadOverview(true); }
-                    else showToast(t('errPrefix') + (r?.error || 'Error'), true);
-                  },
-                }),
-              ),
-            ),
-          );
-        }
-        panel.append(connectCard);
-
-        // 2. Connected Models + Cascade Selector + 2-row CLI Subscriptions & Tandem (frame_02_9s.jpg!)
-        const namedConns = Array.isArray(cp.connections) ? cp.connections : [];
-        const activeCount = (keys.length > 0 ? 1 : 0) + namedConns.length;
-        const modelsCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-panel-head' },
-            el('span', { class: 'cm-subhdr', text: t('connectedModelsTitle') }),
-            el('span', { class: 'cm-host-badge', text: String(activeCount) }),
-          ),
-          el('div', { class: 'cm-muted', text: t('connectedModelsSub') }),
-        );
-
-        const isGemActive = curProv === 'byok-gemini';
-        const curGemModel = String(cfgCh.model || '');
-        const gemModelOpts = [
-          ['', t('autoCascadeLbl')],
-          ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite'],
-          ['gemini-3.1-flash-lite-preview', 'Gemini 3.1 Flash Lite'],
-          ['gemma-4-31b-it', 'Gemma 4 31B'],
-          ['gemma-4-26b-a4b-it', 'Gemma 4 26B A4B'],
-          ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash Lite'],
-        ];
-        if (curGemModel && !gemModelOpts.some(([id]) => id === curGemModel)) {
-          gemModelOpts.push([curGemModel, curGemModel]);
-        }
-        modelsCard.append(
-          el('div', { class: 'cm-prov-block' + (isGemActive ? ' active' : '') },
-            el('div', { class: 'cm-panel-head' },
-              el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
-                el('strong', { style: 'font-size:12px;', text: 'Google Gemini API' }),
-                el('span', { class: 'cm-host-badge', text: 'Gemini' }),
-              ),
-              el('button', {
-                type: 'button', class: 'cm-btn sm' + (isGemActive ? ' primary' : ''),
-                text: isGemActive ? t('activeBtn') : t('selectBtn'),
-                onclick: async () => { await saveModelCfg({ provider: 'byok-gemini' }); },
-              }),
-            ),
-            isGemActive
-              ? el('select', {
-                  class: 'cm-select',
-                  onchange: async (e) => {
-                    await saveModelCfg({ provider: 'byok-gemini', model: e.target.value });
-                  },
-                }, ...gemModelOpts.map(([id, lbl]) => el('option', { value: id, selected: id === curGemModel, text: lbl })))
-              : null,
-          ),
-        );
-
-        for (const cn of namedConns) {
-          const isCnAct = curProv === cn.protocol && String(cp.activeConnectionId || '') === String(cn.id || '');
-          modelsCard.append(
-            el('div', { class: 'cm-prov-row' + (isCnAct ? ' active' : '') },
-              el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-dot-sm ok' }),
-                el('strong', { style: 'font-size:12px;', text: cn.label || cn.protocol }),
-                el('span', { class: 'cm-host-badge', text: cn.protocol || 'API' }),
-              ),
-              el('button', {
-                type: 'button', class: 'cm-btn sm' + (isCnAct ? ' primary' : ''),
-                text: isCnAct ? t('activeBtn') : t('selectBtn'),
-                onclick: async () => {
-                  await saveModelCfg({ provider: cn.protocol, activeConnectionId: cn.id });
-                },
-              }),
-            ),
-          );
-        }
-
-        // CLI Subscriptions & Task Tandem box (2-row compact cards matching frame_02_9s.jpg!)
-        const cliBox = el('div', { class: 'cm-cli-box' },
-          el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-row' },
-              el('span', { style: 'color:var(--cm-amber);display:inline-flex;' }, svgIcon('zap')),
-              el('strong', { style: 'font-size:12px;', text: t('tandemTitle') }),
-              makeHelpTip(t('tandemTitle'), t('tipCliModels')),
-            ),
-            el('div', { class: 'cm-row' },
-              el('button', {
-                type: 'button', class: 'cm-icon-btn ghost', title: t('refresh'),
-                onclick: async () => {
-                  state.cliRefreshing = true; render();
-                  const r = await adapter.refreshCliStatus();
-                  if (r?.ok && state.overview) state.overview.cliTools = r.cliTools;
-                  state.cliRefreshing = false; render();
-                },
-              }, svgIcon('refresh')),
-              el('span', { class: 'cm-host-badge', text: t('hotPoolBadge') }),
-            ),
-          ),
-          el('div', { class: 'cm-muted', text: t('tandemSub') }),
-        );
-
-        const cliLabels = { agy: 'AntiGravity CLI (agy)', codex: 'Codex CLI', gemini: 'Gemini CLI', claude: 'Claude CLI' };
-        const cliChecks = {};
-        const cliModelSels = {};
-        for (const cid of ['agy', 'codex', 'gemini', 'claude']) {
-          const info = cliTools[cid] || { id: cid, installed: false, models: [] };
-          const installed = Boolean(info.installed);
-          const curEnabled = Array.isArray(routing.cliEnabled) && routing.cliEnabled.includes(cid);
-          const curModel = String(routing.cliModels?.[cid] || info.defaultModel || '');
-          const models = Array.isArray(info.models) && info.models.length
-            ? info.models
-            : [{ id: info.defaultModel || '', label: info.defaultModel || `Default ${cid}` }];
-          const chk = el('input', { type: 'checkbox', checked: curEnabled, disabled: !installed });
-          const sel = el('select', { class: 'cm-select', id: `cm-cli-model-${cid}`, style: 'max-width:210px;' },
-            ...models.map((m) => el('option', { value: m.id, selected: m.id === curModel, text: m.label || m.id || `Default ${cid}` })),
-          );
-          cliChecks[cid] = chk;
-          cliModelSels[cid] = sel;
-          cliBox.append(
-            el('div', { class: 'cm-cli-card' },
-              el('label', { class: 'cm-chk', title: installed ? (info.path || t('cliFound')) : t('cliMissing') },
-                chk,
-                el('span', { class: 'cm-dot-sm' + (installed ? ' ok' : '') }),
-                el('span', { style: installed ? 'font-weight:600;' : 'color:var(--cm-muted);', text: cliLabels[cid] }),
-              ),
-              el('div', { class: 'cm-cli-card-bottom' },
-                sel,
-                el('button', {
-                  type: 'button', class: 'cm-btn sm', disabled: !installed, text: t('testBtn'),
-                  onclick: async () => {
-                    const r = await adapter.testProvider({ provider: `cli:${cid}`, model: sel.value });
-                    showToast(r?.ok ? `✓ ${cid} OK (${r.elapsedMs || 0}ms)` : (r?.error || 'Failed'), !r?.ok);
-                  },
-                }),
-              ),
-            ),
-          );
-        }
-
-        const taskOpts = [
-          ['auto', t('roleAuto')],
-          ['byok-gemini', 'Gemini API'],
-          ...(['agy', 'codex', 'claude', 'gemini'].filter((c) => cliTools[c]?.installed).map((c) => [`cli:${c}`, `${c} CLI`])),
-        ];
-        const byTask = routing.byTask || {};
-        const mkRoleSel = (roleKey) => {
-          const curVal = String(byTask[roleKey] || 'auto');
-          const optsList = taskOpts.some(([v]) => v === curVal) ? taskOpts : [...taskOpts, [curVal, curVal]];
-          return el('select', { class: 'cm-select' }, ...optsList.map(([v, lbl]) => el('option', { value: v, selected: v === curVal, text: lbl })));
-        };
-        const selRadar = mkRoleSel('radar');
-        const selChr = mkRoleSel('chronicle');
-        const selCmp = mkRoleSel('compact');
-        const warmChk = el('input', { type: 'checkbox', checked: routing.keepWarm !== false });
-
-        cliBox.append(
-          el('div', { class: 'cm-tandem-grid' },
-            el('div', { class: 'cm-tandem-col' }, el('span', { class: 'cm-tandem-lbl', text: t('roleRadar') }), selRadar),
-            el('div', { class: 'cm-tandem-col' }, el('span', { class: 'cm-tandem-lbl', text: t('roleChronicle') }), selChr),
-            el('div', { class: 'cm-tandem-col' }, el('span', { class: 'cm-tandem-lbl', text: t('roleCompact') }), selCmp),
-          ),
-          el('div', { class: 'cm-panel-head' },
-            el('label', { class: 'cm-chk' }, warmChk, el('span', { text: t('hotDaemonChk') })),
-            el('button', {
-              type: 'button', class: 'cm-btn sm primary', text: t('saveCliTandem'),
-              onclick: async () => {
-                const nextEnabled = Object.entries(cliChecks).filter(([, c]) => c.checked).map(([k]) => k);
-                const nextModels = Object.fromEntries(Object.entries(cliModelSels).map(([k, s]) => [k, s.value]));
-                const nextByTask = {
-                  radar: selRadar.value !== 'auto' ? selRadar.value : '',
-                  chronicle: selChr.value !== 'auto' ? selChr.value : '',
-                  compact: selCmp.value !== 'auto' ? selCmp.value : '',
-                  historySync: String(byTask.historySync || ''),
-                };
-                // Keep priority list cleanly aligned with currently checked CLI runners (never leave stale unchecked CLI first!)
-                const enabledCliSet = new Set(nextEnabled.map((k) => `cli:${k}`));
-                const prevPriority = Array.isArray(routing.priority) ? routing.priority : [];
-                const nextPriority = [];
-                for (const item of prevPriority) {
-                  if (item.startsWith('cli:') && !enabledCliSet.has(item)) continue;
-                  if (!nextPriority.includes(item)) nextPriority.push(item);
-                }
-                for (const c of nextEnabled) {
-                  const eng = `cli:${c}`;
-                  if (!nextPriority.includes(eng)) nextPriority.unshift(eng);
-                }
-                if (hasGeminiKey && !nextPriority.includes('byok-gemini')) nextPriority.push('byok-gemini');
-                await saveModelCfg({
-                  routing: {
-                    ...routing,
-                    enabled: nextEnabled.length > 0 || Object.values(nextByTask).some(Boolean),
-                    cliEnabled: nextEnabled,
-                    cliModels: nextModels,
-                    priority: nextPriority,
-                    byTask: nextByTask,
-                    keepWarm: Boolean(warmChk.checked),
-                  },
-                });
-              },
-            }),
-          ),
-        );
-        modelsCard.append(cliBox);
-        panel.append(modelsCard);
-
-        // 3. Google Gemini API · Limits & 6-model RPD/RPM quota table
-        const usageModels = Array.isArray(usage.models) ? usage.models : [];
-        const totalToday = Number(
-          usage.totalRequestsToday !== undefined
-            ? usage.totalRequestsToday
-            : (usage.rpdUsed !== undefined ? usage.rpdUsed : keys.reduce((s, k) => s + Number(k.usedToday || k.rpdUsed || 0), 0)),
-        );
-        const totalCap = Math.max(1, usageModels.reduce((s, m) => s + Number(m.rpdLimit || 0), 0) || Number(usage.rpdLimit || 9500));
-        const pctTot = Math.min(100, Math.round((totalToday / totalCap) * 100));
-        const resetTxt = usage.resetInLabel ? ` · ${t('resetIn', { t: usage.resetInLabel })}` : '';
-
-        const kLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
-        const kVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
-        const keyCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-panel-head' },
-            el('span', { class: 'cm-subhdr', text: t('geminiLimitsTitle') }),
-            el('span', { class: 'cm-host-badge', text: `${totalToday} ${t('perDayShort')}` }),
-          ),
-          el('div', { class: 'cm-row' },
-            el('span', { class: 'cm-dot-sm' + (keys.length > 0 ? ' ok' : '') }),
-            el('span', { style: 'font-size:11.5px;font-weight:600;', text: t('totalReqs', { n: totalToday }) }),
-            resetTxt ? el('span', { class: 'cm-muted', text: resetTxt }) : null,
-          ),
-          el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(totalToday > 0 ? 3 : 0, pctTot)}%` })),
-        );
-
-        const usageKeys = (Array.isArray(usage.keys) && usage.keys.length) ? usage.keys : keys;
-        if (!usageKeys.length) {
-          keyCard.append(el('div', { class: 'cm-muted', text: t('noKeys') }));
-        } else {
-          for (const k of usageKeys) {
-            const kUsed = Number(k.usedToday || k.rpdUsed || 0);
-            keyCard.append(
-              el('div', { class: 'cm-prov-row' },
-                el('div', { class: 'cm-row' },
-                  el('span', { class: 'cm-dot-sm' + (!k.disabled ? ' ok' : '') }),
-                  el('strong', { style: 'font-size:11.8px;', text: k.label || 'Primary' }),
-                  el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:11px;', text: k.masked || '' }),
-                ),
-                el('div', { class: 'cm-row' },
-                  el('span', { class: 'cm-muted', style: 'font-variant-numeric:tabular-nums;', text: `${kUsed} req` }),
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm', text: k.disabled ? t('enable') : t('disable'),
-                    onclick: async () => { await adapter.manageKey({ action: 'toggle', id: k.id }); await loadOverview(true); },
-                  }),
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm danger', text: '✕',
-                    onclick: async () => { await adapter.manageKey({ action: 'delete', id: k.id }); await loadOverview(true); },
-                  }),
-                ),
-              ),
-            );
-          }
-        }
-
-        if (usageModels.length > 0) {
-          const tbl = el('div', { class: 'cm-gtable' },
-            el('div', { class: 'cm-gtable-head' },
-              el('span', { text: t('colKeyModels') }),
-              el('span', { style: 'text-align:right;', text: t('colRpd') }),
-              el('span', { style: 'text-align:right;', text: t('colRpm') }),
-            ),
-          );
-          for (const m of usageModels.slice(0, 8)) {
-            const uDay = Number(m.usedToday || 0);
-            const lDay = Number(m.rpdLimit || 0);
-            const uMin = Number(m.rpmUsed || 0);
-            const lMin = Number(m.rpmLimit || m.rpm || 0);
-            const dPct = lDay > 0 ? Math.min(100, Math.round((uDay / lDay) * 100)) : 0;
-            const mPct = lMin > 0 ? Math.min(100, Math.round((uMin / lMin) * 100)) : 0;
-            const dayCls = m.exhausted ? 'err' : (dPct >= 80 ? 'warn' : (uDay > 0 ? '' : 'muted'));
-            const minCls = uMin > 0 ? 'rpm' : 'muted';
-            tbl.append(
-              el('div', { class: 'cm-gtable-row' },
-                el('div', { class: 'cm-gtable-cell' },
-                  el('span', { class: 'cm-gtable-name', text: m.label || m.id }),
-                  m.category ? el('span', { class: 'cm-gtable-role', text: String(m.category) }) : null,
-                ),
-                el('div', { class: 'cm-gtable-cell' },
-                  el('span', { class: `cm-gtable-num ${dayCls}`, text: lDay > 0 ? `${uDay}/${fmtCompactCount(lDay)}` : String(uDay) }),
-                  el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${dPct}%;${m.exhausted ? 'background:var(--cm-danger);' : ''}` })),
-                ),
-                el('div', { class: 'cm-gtable-cell' },
-                  el('span', { class: `cm-gtable-num ${minCls}`, text: lMin > 0 ? `${uMin}/${lMin}` : String(uMin) }),
-                  el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${mPct}%;background:#60a5fa;` })),
-                ),
-              ),
-            );
-          }
-          keyCard.append(tbl);
-        }
-
-        keyCard.append(
-          el('div', { class: 'cm-row nowrap' },
-            kLbl, kVal,
-            el('button', {
-              type: 'button', class: 'cm-btn sm primary', text: t('addKey'),
-              onclick: async () => {
-                if (!kVal.value.trim()) return;
-                const r = await adapter.manageKey({ action: 'add', label: kLbl.value.trim() || 'Primary', keyValue: kVal.value.trim() });
-                showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
-                if (r?.ok) { kLbl.value = ''; kVal.value = ''; await loadOverview(true); }
-              },
-            }),
-          ),
-          el('div', { class: 'cm-tip-callout', text: t('multiKeyTip') }),
-        );
-        panel.append(keyCard);
-
-        // 4. Advanced settings (Decision 1 cap, key rotation, 2-phase extraction — 1-in-1 AGY Features!)
-        const curDecCap = Number(cfgCh.decisionCap || 9500);
-        const curRot = String(cfgCh.keyRotation || 'failover');
-        const twoPhaseOn = cfgCh.twoPhase !== false;
-        panel.append(
-          el('details', { class: 'cm-adv-details' },
-            el('summary', { class: 'cm-adv-summary', text: t('advSettingsSum') }),
-            el('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:8px;' },
-              el('div', { style: 'display:flex;flex-direction:column;gap:4px;' },
-                el('div', { class: 'cm-panel-head' },
-                  el('span', { style: 'font-weight:600;font-size:12px;', text: t('advDecCapLbl') }),
-                  el('span', { class: 'cm-host-badge', text: `${fmtCompactCount(curDecCap)} / d` }),
-                ),
-                el('div', { class: 'cm-seg-group' },
-                  ...[5000, 9500, 25000, 100000].map((cap) => el('button', {
-                    type: 'button',
-                    class: 'cm-seg-btn' + (curDecCap === cap ? ' active' : ''),
-                    text: cap >= 1000 ? `${cap / 1000}k` : String(cap),
-                    onclick: async () => { await saveModelCfg({ decisionCap: cap }); },
-                  })),
-                ),
-                el('div', { class: 'cm-muted', text: t('advDecCapSub') }),
-              ),
-              el('div', { style: 'display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:1px solid var(--cm-border);' },
-                el('span', { style: 'font-weight:600;font-size:12px;', text: t('advKeyRotLbl') }),
-                el('div', { class: 'cm-seg-group' },
-                  ...[['failover', t('advKeyRotFail')], ['round-robin', t('advKeyRotRR')]].map(([rk, rl]) => el('button', {
-                    type: 'button',
-                    class: 'cm-seg-btn' + (curRot === rk ? ' active' : ''),
-                    text: rl,
-                    onclick: async () => { await saveModelCfg({ keyRotation: rk }); },
-                  })),
-                ),
-              ),
-              el('div', { class: 'cm-switch-row' },
-                el('div', { class: 'cm-grow' },
-                  el('div', { style: 'font-weight:600;font-size:12px;', text: t('advTwoPhaseLbl') }),
-                  el('div', { class: 'cm-muted', text: t('advTwoPhaseSub') }),
-                ),
-                makeSwitch(twoPhaseOn, async (v) => {
-                  await saveModelCfg({ twoPhase: v });
-                }),
-              ),
-            ),
-          ),
-        );
-      }
-
-      // ────────────────────────────────────────────────────────────────────────
-      // TAB 4: МОДУЛИ (1-in-1 AntiGravity Features Modules + Connected IDEs!)
-      // ────────────────────────────────────────────────────────────────────────
-      if (state.settingsTab === 'modules') {
-        const tot = ov.database?.totals || {};
-        const primaryRouted = (() => {
-          if (routing.enabled) {
-            const first = routing.byTask?.chronicle || routing.byTask?.compact || (Array.isArray(routing.priority) ? routing.priority[0] : '') || (Array.isArray(routing.cliEnabled) && routing.cliEnabled[0] ? `cli:${routing.cliEnabled[0]}` : '');
-            if (first && first.startsWith('cli:')) {
-              const cid = first.slice(4);
-              const cm = routing.cliModels?.[cid] || cliTools?.[cid]?.defaultModel || '';
-              return cm ? `${cm} (${cid.toUpperCase()})` : `${cid.toUpperCase()} CLI`;
-            }
-            if (first === 'byok-gemini') return cfgCh.model || 'Gemini API';
-            if (first) return first;
-          }
-          return curProv === 'byok-gemini' ? (cfgCh.model || 'Gemini API')
-            : curProv === 'anthropic' ? 'Anthropic API'
-              : curProv === 'openai-compat' ? 'OpenAI / Local'
-                : curProv === 'off' ? '—' : curProv;
-        })();
-        const provLabel = primaryRouted;
-
-        const modDefs = [
-          {
-            key: 'smartSearch',
-            name: t('modSmartSearchName'),
-            desc: t('modSmartSearchDesc'),
-            requiresModel: false,
-            beta: false,
-            enabled: cfgMods.smartSearch !== false,
-          },
-          {
-            key: 'projectMemoryEnabled',
-            name: t('modProjMemName'),
-            desc: t('modProjMemDesc'),
-            requiresModel: true,
-            beta: true,
-            enabled: cfgMods.projectMemoryEnabled !== false && hasAi,
-          },
-          {
-            key: 'smartCompactEnabled',
-            name: t('modSmartCmpName'),
-            desc: t('modSmartCmpDesc'),
-            requiresModel: true,
-            beta: true,
-            enabled: cfgMods.smartCompactEnabled !== false && hasAi,
-          },
-          {
-            key: 'quotaEnabled',
-            name: t('modQuotaName'),
-            desc: t('modQuotaDesc'),
-            requiresModel: false,
-            beta: false,
-            enabled: cfgMods.quotaEnabled !== false && uiPrefs.quotaEnabled !== false,
-          },
-        ];
-
-        const modsCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-panel-head' },
-            el('span', { class: 'cm-subhdr', text: t('modSecTitle') }),
-            el('button', {
-              type: 'button', class: 'cm-btn sm', text: t('modModelPill', { m: provLabel }),
-              onclick: () => { state.settingsTab = 'models'; render(); },
-            }),
-          ),
-          el('div', { class: 'cm-muted', text: t('modStatsLine', { chats: tot.sessions || 0, cards: tot.topics || 0 }) }),
-        );
-
-        for (const m of modDefs) {
-          const reqBadge = m.requiresModel && !hasAi
-            ? el('button', {
-                type: 'button', class: 'cm-mod-req need', text: t('modReqNeed'),
-                onclick: () => { state.settingsTab = 'models'; render(); },
-              })
-            : el('span', { class: 'cm-mod-req' + (m.requiresModel ? ' ok' : ''), text: m.requiresModel ? t('modReqReady') : t('modReqBuiltin') });
-          modsCard.append(
-            el('div', { class: 'cm-mod-item' },
-              el('div', { class: 'cm-grow', style: 'display:flex;flex-direction:column;gap:4px;' },
-                el('div', { class: 'cm-row' },
-                  el('strong', { style: 'font-size:12.4px;', text: m.name }),
-                  reqBadge,
-                  m.beta ? el('span', { class: 'cm-beta-pill', text: 'BETA' }) : null,
-                ),
-                el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: m.desc }),
-              ),
-              makeSwitch(m.enabled, async (v) => {
-                if (m.requiresModel && v && !hasAi) {
-                  showToast(t('modNeedAiFirst'), true);
-                  state.settingsTab = 'models';
-                  render();
-                  return;
-                }
-                if (state.overview?.config) {
-                  state.overview.config.modules = { ...(state.overview.config.modules || {}), [m.key]: v };
-                }
-                await adapter.saveConfig({ modules: { [m.key]: v } });
-                if (m.key === 'quotaEnabled') await adapter.saveUiPrefs({ quotaEnabled: v });
-                showToast(t('saved'));
-                await loadOverview(true);
-              }, { 'data-module-key': m.key }),
-            ),
-          );
-        }
-
-        const apps = ov.desktopApps || {};
-        const appCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-panel-head' },
-            el('span', { class: 'cm-subhdr', text: t('appsTitle') }),
-            el('button', {
-              type: 'button', class: 'cm-btn sm star',
-              onclick: () => dismissStarPrompt({ openRepo: true, showThanks: false }),
-            }, svgIcon('star'), el('span', { text: t('modStarCrossmem') + ' ↗' })),
-          ),
-        );
-        for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex Desktop / CLI'], ['claude', 'Claude Desktop / Code'], ['opencode', 'OpenCode Desktop / CLI (Beta)'], ['kiro', 'Kiro IDE / CLI (Beta)']]) {
-          const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
-          const isConfigured = Boolean(info.mcpConfigured || info.configured);
-          const isDetected = Boolean(info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
-          appCard.append(
-            el('div', { class: 'cm-prov-row' + (isConfigured ? ' active' : '') },
-              el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-dot-sm' + (isConfigured ? ' ok' : (isDetected ? ' warn' : '')) }),
-                el('strong', { style: 'font-size:12px;', text: lbl }),
-                el('span', { class: 'cm-muted', text: isConfigured ? t('connected') : (isDetected ? t('detected') : t('notFound')) }),
-              ),
-              el('button', {
-                type: 'button', class: 'cm-btn sm' + (isConfigured ? '' : ' primary'), text: isConfigured ? t('resync') : t('connect'),
-                onclick: async () => {
-                  const r = await adapter.setupIde(aid);
-                  showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
-                  await loadOverview(true);
-                },
-              }),
-            ),
-          );
-        }
-
-        const agyInfo = (apps && !Array.isArray(apps) ? apps.antigravity : (Array.isArray(apps) ? apps.find((x) => x.id === 'antigravity') : null)) || {};
-        let agyUpgradeCard = null;
-        if (agyInfo.detected && !agyInfo.featuresInstalled) {
-          const isWin = String(ov.platform || (typeof navigator !== 'undefined' ? `${navigator.platform || ''} ${navigator.userAgent || ''}` : '')).toLowerCase().includes('win');
-          const agyInstallCmd = isWin
-            ? 'irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex'
-            : 'curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash';
-          agyUpgradeCard = el('div', { class: 'cm-card', style: 'border-color:rgba(16,185,129,0.34);background:rgba(16,185,129,0.06);' },
-            el('div', { class: 'cm-panel-head' },
-              el('strong', { style: 'font-size:12.4px;', text: `🚀 ${t('agyUpgradeTitle')}` }),
-              el('span', { class: 'cm-mod-req ok', text: t('agyUpgradeBadge') }),
-            ),
-            el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: t('agyUpgradeDesc') }),
-            el('code', {
-              style: 'display:block;font-size:10.8px;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,0.32);border:1px solid var(--cm-border);overflow-x:auto;white-space:nowrap;user-select:all;',
-              text: agyInstallCmd,
-            }),
-            el('div', { class: 'cm-row' },
-              el('button', {
-                type: 'button', class: 'cm-btn sm primary',
-                onclick: () => copyText(agyInstallCmd, t('agyUpgradeCopied')),
-              }, el('span', { text: `📋 ${t('agyUpgradeCopy')}` })),
-              el('button', {
-                type: 'button', class: 'cm-btn sm',
-                onclick: () => openExternal('https://github.com/WiseYaroslav28/antigravity-features-v2'),
-              }, el('span', { text: 'GitHub ↗' })),
-            ),
-          );
-        }
-
-        if (!state.kbStatus && !state.kbLoading && typeof adapter.getKbStatus === 'function') {
-          state.kbLoading = true;
-          Promise.resolve(adapter.getKbStatus())
-            .then((r) => { state.kbStatus = r && r.ok ? r : { dirs: [], indexedDocs: 0, indexedChunks: 0 }; })
-            .catch(() => { state.kbStatus = { dirs: [], indexedDocs: 0, indexedChunks: 0 }; })
-            .finally(() => { state.kbLoading = false; render(); });
-        }
-        const refreshKb = async () => {
-          if (typeof adapter.getKbStatus !== 'function') return;
-          try {
-            const r = await adapter.getKbStatus();
-            if (r && r.ok) state.kbStatus = r;
-          } catch {}
-          render();
-        };
-        const kbSt = state.kbStatus || {};
-        const kbDirs = Array.isArray(kbSt.dirs) ? kbSt.dirs : [];
-        const kbDirInput = el('input', {
-          type: 'text', class: 'cm-input', placeholder: t('kbAddPh'),
-          style: 'flex:1;min-width:0;',
-        });
-        const kbMirrorInput = el('input', {
-          type: 'text', class: 'cm-input', placeholder: t('kbMirrorPh'),
-          value: String(kbSt.mirrorDir || cfg?.knowledge?.mirrorDir || '.crossmem-kb'),
-          style: 'flex:1;min-width:0;',
-        });
-        const kbImportInput = el('input', {
-          type: 'text', class: 'cm-input', placeholder: t('kbImportPh'),
-          style: 'flex:1;min-width:0;',
-        });
-        const kbCard = (typeof adapter.kbManageDir === 'function' || typeof adapter.kbMirror === 'function')
-          ? el('div', { class: 'cm-card', 'data-kb-card': '1' },
-              el('div', { class: 'cm-panel-head' },
-                el('span', { class: 'cm-subhdr', text: t('kbTitle') }),
-                el('span', { class: 'cm-host-badge', text: t('kbStats', { docs: Number(kbSt.indexedDocs || 0), chunks: Number(kbSt.indexedChunks || 0) }) }),
-              ),
-              el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: t('kbSub') }),
-              el('div', { class: 'cm-row nowrap', style: 'margin-top:4px;' },
-                kbDirInput,
-                el('button', {
-                  type: 'button', class: 'cm-btn sm primary', disabled: state.kbBusy,
-                  text: t('kbAddBtn'),
-                  onclick: async () => {
-                    const dir = kbDirInput.value.trim();
-                    if (!dir) return;
-                    state.kbBusy = true; render();
-                    try {
-                      const r = await adapter.kbManageDir({ action: 'add', dir });
-                      if (!r?.ok) showToast(t('errPrefix') + (r?.error || 'Error'), true);
-                      else { kbDirInput.value = ''; showToast(t('saved')); }
-                    } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
-                    finally { state.kbBusy = false; await refreshKb(); }
-                  },
-                }),
-              ),
-              kbDirs.length
-                ? el('div', { style: 'display:flex;flex-direction:column;gap:4px;' },
-                    ...kbDirs.map((d) => el('div', { class: 'cm-prov-row' },
-                      el('span', { style: 'font-size:11.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: d.dir, text: d.dir }),
-                      el('button', {
-                        type: 'button', class: 'cm-btn sm', text: t('kbRemove'),
-                        onclick: async () => {
-                          state.kbBusy = true; render();
-                          try {
-                            await adapter.kbManageDir({ action: 'remove', dir: d.dir, projectKey: d.projectKey || '' });
-                            showToast(t('saved'));
-                          } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
-                          finally { state.kbBusy = false; await refreshKb(); }
-                        },
-                      }),
-                    )),
-                  )
-                : el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('kbEmpty') }),
-              el('div', { style: 'padding-top:8px;border-top:1px solid var(--cm-border);display:flex;flex-direction:column;gap:6px;' },
-                el('div', { class: 'cm-switch-row' },
-                  el('div', { class: 'cm-grow' },
-                    el('div', { style: 'font-weight:600;font-size:12px;', text: t('kbMirrorTitle') }),
-                    el('div', { class: 'cm-muted', text: t('kbAutoMirror') }),
-                  ),
-                  makeSwitch(Boolean(kbSt.mirrorEnabled || cfg?.knowledge?.mirrorEnabled), async (v) => {
-                    state.kbBusy = true; render();
-                    try {
-                      const r = await adapter.kbMirror({ targetDir: kbMirrorInput.value.trim() || '.crossmem-kb', autoMirror: v });
-                      showToast(r?.ok ? t('kbMirrorDone', { n: Number(r.totalCards || 0) }) : (r?.error || 'Error'), !r?.ok);
-                    } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
-                    finally { state.kbBusy = false; await refreshKb(); }
-                  }, { 'data-pref': 'kbMirrorEnabled' }),
-                ),
-                el('div', { class: 'cm-row nowrap' },
-                  kbMirrorInput,
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm', disabled: state.kbBusy,
-                    text: t('kbMirrorNow'),
-                    onclick: async () => {
-                      state.kbBusy = true; render();
-                      try {
-                        const r = await adapter.kbMirror({ targetDir: kbMirrorInput.value.trim() || '.crossmem-kb' });
-                        showToast(r?.ok ? t('kbMirrorDone', { n: Number(r.totalCards || 0) }) : (r?.error || 'Error'), !r?.ok);
-                      } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
-                      finally { state.kbBusy = false; await refreshKb(); }
-                    },
-                  }),
-                ),
-              ),
-              typeof adapter.importMemory === 'function'
-                ? el('div', { style: 'padding-top:8px;border-top:1px solid var(--cm-border);display:flex;flex-direction:column;gap:6px;' },
-                    el('div', { style: 'font-weight:600;font-size:12px;', text: t('kbImportTitle') }),
-                    kbImportInput,
-                    el('div', { class: 'cm-row' },
-                      el('button', {
-                        type: 'button', class: 'cm-btn sm', disabled: state.kbBusy,
-                        text: t('kbImportClaudeMem'),
-                        onclick: async () => {
-                          state.kbBusy = true; render();
-                          try {
-                            const r = await adapter.importMemory({ from: 'claude-mem', path: kbImportInput.value.trim() });
-                            showToast(r?.ok ? t('kbImportDone', { n: Number(r.sessionsImported || 0), cards: Number(r.cardsSaved || 0) }) : (r?.error || 'Error'), !r?.ok);
-                          } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
-                          finally { state.kbBusy = false; await refreshKb(); await loadOverview(true); }
-                        },
-                      }),
-                      el('button', {
-                        type: 'button', class: 'cm-btn sm', disabled: state.kbBusy,
-                        text: t('kbImportMd'),
-                        onclick: async () => {
-                          const pth = kbImportInput.value.trim();
-                          if (!pth) return;
-                          state.kbBusy = true; render();
-                          try {
-                            const r = await adapter.importMemory({ from: 'markdown-dir', path: pth, asCards: true });
-                            showToast(r?.ok ? t('kbImportDone', { n: Number(r.indexed?.updated || r.indexed?.scanned || 0), cards: Number(r.cardsSaved || 0) }) : (r?.error || 'Error'), !r?.ok);
-                          } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
-                          finally { state.kbBusy = false; await refreshKb(); await loadOverview(true); }
-                        },
-                      }),
-                    ),
-                  )
-                : null,
-            )
-          : null;
-
-        panel.append(
-          renderProfileScopeBar(['modules']),
-          modsCard,
-          appCard,
-          ...(kbCard ? [kbCard] : []),
-          ...(agyUpgradeCard ? [agyUpgradeCard] : []),
-          el('details', { class: 'cm-adv-details' },
-            el('summary', { class: 'cm-adv-summary', text: `${t('enginesTitle')} ▾` }),
-            el('div', { class: 'cm-eng-grid', style: 'margin-top:8px;' },
-              el('div', { class: 'cm-eng-item' }, el('strong', { text: t('engOfflineTitle') }), el('div', { class: 'cm-muted', text: t('engOfflineDesc') })),
-              el('div', { class: 'cm-eng-item best' }, el('strong', { text: t('engFreeTitle') }), el('div', { class: 'cm-muted', text: t('engFreeDesc') })),
-              el('div', { class: 'cm-eng-item warn' }, el('strong', { text: t('engCliTitle') }), el('div', { class: 'cm-muted', text: t('engCliDesc') }), el('div', { style: 'color:var(--cm-amber);font-size:10.8px;', text: t('engCliWarn') })),
-              el('div', { class: 'cm-eng-item best' }, el('strong', { text: t('engComboTitle') }), el('div', { class: 'cm-muted', text: t('engComboDesc') })),
-            ),
-          ),
-        );
-      }
-
-      if (state.settingsTab === 'info') {
-        // Exact 1-in-1 AntiGravity Features Info tab + Built-in Self-Diagnostics!
-        if (!state.diagData && !state.diagLoading && typeof adapter.getDiagnostics === 'function') {
-          void loadDiagnostics(true);
-        }
-        const tot = ov.database?.totals || {};
-        const autoUpdOn = uiPrefs.autoUpdate !== false;
-        const betaChOn = uiPrefs.updateChannel === 'beta';
-        const checkedHhMm = fmtTimeHHMM(upd.checkedAt);
-        const curLangObj = UI_LANGS.find((l) => l.code === state.lang) || UI_LANGS[0];
-
-        const updCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-dot-sm ' + (upd.updateAvailable ? 'warn' : 'ok') }),
-              el('strong', {
-                style: 'font-size:13px;',
-                text: upd.updateAvailable ? t('updateAvail', { v: upd.latestVersion }) : t('upToDate'),
-              }),
-            ),
-            el('span', { class: 'cm-ver-tag', text: verStr }),
-          ),
-          el('div', {
-            class: 'cm-muted',
-            text: `${verStr}${checkedHhMm ? ` · ${checkedHhMm}` : ''} · ${tot.sessions || 0} ${t('sessions')} · ${tot.topics || 0} ${t('topics')}`,
-          }),
-          el('div', {
-            class: 'cm-muted',
-            style: 'line-height:1.42;',
-            text: (() => {
-              const cleaned = String(upd.changelog || '')
-                .replace(/\*\*Full Changelog\*\*:\s*https?:\/\/\S+/gi, '')
-                .replace(/\*\*/g, '')
-                .replace(/^#+\s*/gm, '')
-                .replace(/\s+/g, ' ')
-                .trim();
-              return cleaned || t('whatsNewSub');
-            })(),
-          }),
-          el('div', { style: 'display:flex;justify-content:flex-end;' },
-            el('button', {
-              type: 'button', class: 'cm-link-btn', style: 'color:#60a5fa;', text: t('allReleases'),
-              onclick: () => openExternal(upd.releaseUrl || `${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/releases`),
-            }),
-          ),
-          el('div', { class: 'cm-row nowrap' },
-            upd.updateAvailable
-              ? el('button', {
-                  type: 'button', class: 'cm-btn-solid-emerald cm-grow', 'data-action': 'apply-update',
-                  disabled: state.updateBusy,
-                  onclick: async () => {
-                    if (typeof adapter.applyUpdate !== 'function') return;
-                    state.updateBusy = true; render();
-                    try {
-                      const r = await adapter.applyUpdate(betaChOn ? 'beta' : 'stable');
-                      showToast(r?.ok ? (r.message || t('saved')) : (r?.error || 'Update failed'), !r?.ok);
-                      await loadOverview(true);
-                    } finally { state.updateBusy = false; render(); }
-                  },
-                }, svgIcon('download'), el('span', { text: state.updateBusy ? t('updating') : t('updateNow', { v: upd.latestVersion }) }))
-              : el('button', {
-                  type: 'button', class: 'cm-btn cm-grow', 'data-action': 'check-update',
-                  disabled: state.updateBusy,
-                  onclick: async () => {
-                    if (typeof adapter.checkUpdate !== 'function') return;
-                    state.updateBusy = true; render();
-                    try {
-                      const r = await adapter.checkUpdate(betaChOn ? 'beta' : 'stable');
-                      if (r?.ok && state.overview) state.overview.updateState = r;
-                      showToast(r?.updateAvailable ? t('updateAvail', { v: r.latestVersion }) : t('upToDate'));
-                    } finally { state.updateBusy = false; render(); }
-                  },
-                }, svgIcon('refresh'), el('span', { text: state.updateBusy ? t('updating') : t('checkUpdates') })),
-            el('button', {
-              type: 'button', class: 'cm-btn', 'data-action': 'reload-ui',
-              onclick: async () => {
-                await loadOverview(false);
-                await loadChronicle(false);
-                showToast(t('saved'));
-              },
-            }, svgIcon('power'), el('span', { text: t('reloadUi') })),
-          ),
-        );
-
-        const switchCard = el('div', { class: 'cm-card' },
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { style: 'font-weight:600;font-size:12.2px;', text: t('autoUpdateLbl') }),
-              el('div', { class: 'cm-muted', text: t('autoUpdateSub') }),
-            ),
-            el('label', { class: 'cm-switch' },
-              el('input', {
-                type: 'checkbox', checked: autoUpdOn, 'data-pref': 'autoUpdate',
-                onchange: async (e) => {
-                  const val = Boolean(e.target.checked);
-                  await adapter.saveUiPrefs({ autoUpdate: val });
-                  showToast(t('saved')); await loadOverview(true);
-                },
-              }),
-              el('span', { class: 'cm-switch-slider' }),
-            ),
-          ),
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { class: 'cm-row' },
-                el('span', { style: 'font-weight:600;font-size:12.2px;', text: t('betaChannelLbl') }),
-                el('span', { class: 'cm-beta-pill', text: 'BETA' }),
-              ),
-              el('div', { class: 'cm-muted', text: t('betaChannelSub') }),
-            ),
-            el('label', { class: 'cm-switch' },
-              el('input', {
-                type: 'checkbox', checked: betaChOn, 'data-pref': 'updateChannel',
-                onchange: async (e) => {
-                  const nextCh = e.target.checked ? 'beta' : 'stable';
-                  await adapter.saveUiPrefs({ updateChannel: nextCh });
-                  if (typeof adapter.checkUpdate === 'function') {
-                    const r = await adapter.checkUpdate(nextCh);
-                    if (r?.ok && state.overview) state.overview.updateState = r;
-                  }
-                  showToast(t('saved')); await loadOverview(true);
-                },
-              }),
-              el('span', { class: 'cm-switch-slider' }),
-            ),
-          ),
-        );
-
-        // Built-in Self-Diagnostics card (6 checks · 1-click Fix/Restart · Anonymized Direct/GitHub Bug Report)
-        const diag = state.diagData;
-        const diagOverall = diag?.overall || 'ok';
-        const diagBadgeTxt = state.diagLoading
-          ? t('diagRunning')
-          : (diagOverall === 'error' ? t('diagErr') : (diagOverall === 'warn' ? t('diagWarn') : t('diagOk')));
-        const diagChecks = Array.isArray(diag?.checks) ? diag.checks : [];
-        const workerReady = Boolean(diag?.reportChannels?.workerReady);
-
-      const loadCodexHookVerify = async (force = false) => {
-        if (typeof adapter.verifyCodexHooks !== 'function') return null;
-        if (state.codexHookVerifyLoading) return state.codexHookVerify;
-        state.codexHookVerifyLoading = true;
-        render();
-        try {
-          const r = await adapter.verifyCodexHooks({ force });
-          if (r && r.ok) state.codexHookVerify = r;
-          return r;
-        } catch {
-          return null;
-        } finally {
-          state.codexHookVerifyLoading = false;
-          render();
-        }
-      };
-
-      const renderCodexVerificationCard = (verInput = null, cardOpts = {}) => {
-        const ver = verInput || state.codexHookVerify || null;
-        const stKey = ver?.state || 'awaiting_trust';
-        const stateMeta = {
-          not_installed: { icon: '⚪', color: 'var(--cm-muted)', cls: 'cm-info-callout' },
-          awaiting_trust: { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' },
-          trusted_unverified: { icon: '🟠', color: 'var(--cm-amber)', cls: 'cm-info-callout' },
-          active_verified: { icon: '🟢', color: 'var(--cm-emerald)', cls: 'cm-info-callout' },
-        }[stKey] || { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' };
-        const stateLbl = t(`codexState_${stKey}`);
-        const stateHint = t(`codexStateHint_${stKey}`);
-        const countTag = ver && ver.probedLive && ver.hooksTotal > 0
-          ? ` (${ver.trustedCount}/${ver.hooksTotal} trusted)`
-          : '';
-        return el('div', {
-          class: stateMeta.cls,
-          'data-codex-verify-state': stKey,
-          style: `display:flex;flex-direction:column;gap:5px;padding:${cardOpts.compact ? '8px 10px' : '10px 12px'};font-size:${cardOpts.compact ? '11px' : '11.6px'};line-height:1.42;`,
-        },
-          el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
-            el('strong', { style: `color:${stateMeta.color};font-size:${cardOpts.compact ? '11.4px' : '12px'};`, text: `${stateMeta.icon} Codex: ${stateLbl}${countTag}` }),
-            typeof adapter.verifyCodexHooks === 'function'
-              ? el('button', {
-                  type: 'button',
-                  class: 'cm-btn sm',
-                  'data-action': 'verify-codex-hooks',
-                  disabled: state.codexHookVerifyLoading,
-                  text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : `↻ ${t('wizAutoVerifyBtn')}`,
-                  onclick: (e) => { e.stopPropagation(); void loadCodexHookVerify(true); },
-                })
-              : null,
-          ),
-          el('div', { style: 'color:var(--cm-fg);opacity:0.92;', text: stateHint }),
-        );
-      };
-
-      const diagIdeCheck = diagChecks.find((c) => c.id === 'ide_integration');
-      const diagCodexVer = state.codexHookVerify || diagIdeCheck?.codexVerification || null;
-      const diagCard = el('div', { class: 'cm-card', 'data-panel': 'self-diagnostics' },
-          el('div', { class: 'cm-panel-head' },
-            el('div', { class: 'cm-row' },
-              el('span', { style: `color:${diagOverall === 'error' ? 'var(--cm-danger)' : (diagOverall === 'warn' ? 'var(--cm-amber)' : 'var(--cm-emerald)')};display:inline-flex;` }, svgIcon(diagOverall === 'error' ? 'alertTriangle' : 'activity')),
-              el('strong', { style: 'font-size:12.6px;', text: t('diagTitle') }),
-            ),
-            el('button', {
-              type: 'button',
-              class: `cm-diag-badge ${diagOverall}`,
-              'data-action': 'diag-toggle',
-              onclick: () => {
-                state.diagExpanded = !state.diagExpanded;
-                if (!state.diagData && !state.diagLoading) void loadDiagnostics(false);
-                else render();
-              },
-            }, el('span', { text: diagBadgeTxt }), el('span', { text: state.diagExpanded ? '▴' : '▾' })),
-          ),
-          el('div', { class: 'cm-muted', text: t('diagSub') }),
-          ...(state.diagExpanded && (state.hostSource === 'codex' || diagCodexVer)
-            ? [renderCodexVerificationCard(diagCodexVer, { compact: true })]
-            : []),
-          ...(state.diagExpanded && diagChecks.length
-            ? [el('div', { class: 'cm-diag-list' }, ...diagChecks.map((c) => {
-                const lblKey = `diagCheck_${c.id}`;
-                const chkTitle = t(lblKey) !== lblKey ? t(lblKey) : c.id;
-                return el('div', { class: 'cm-diag-item', 'data-diag-check': c.id, 'data-diag-status': c.status },
-                  el('span', { class: `cm-diag-dot ${c.status || 'ok'}` }),
-                  el('div', { class: 'cm-grow', style: 'min-width:0;' },
-                    el('div', { style: 'font-weight:600;font-size:11.6px;', text: chkTitle }),
-                    el('div', { class: 'cm-muted', style: 'font-size:11px;word-break:break-word;', text: c.summary || '' }),
-                    c.detail && c.status !== 'ok'
-                      ? el('div', { class: 'cm-muted', style: 'font-size:10.4px;opacity:0.8;word-break:break-word;', text: c.detail })
-                      : null,
-                  ),
-                );
-              }))]
-            : []),
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-btn sm', 'data-action': 'diag-run',
-              disabled: state.diagLoading,
-              onclick: () => { state.diagExpanded = true; void loadDiagnostics(false); },
-            }, svgIcon('refresh'), el('span', { text: state.diagLoading ? t('diagRunning') : t('diagRunBtn') })),
-            el('button', {
-              type: 'button', class: 'cm-btn sm' + (diagOverall === 'error' ? ' primary' : ''), 'data-action': 'diag-repair',
-              disabled: state.diagRepairing,
-              onclick: () => { state.diagExpanded = true; void runDiagnosticsRepair(); },
-            }, svgIcon('wrench'), el('span', { text: state.diagRepairing ? t('diagRepairing') : t('diagRepairBtn') })),
-            el('button', {
-              type: 'button', class: 'cm-btn sm', 'data-action': 'diag-report-toggle',
-              onclick: async () => {
-                state.diagReportOpen = !state.diagReportOpen;
-                state.diagSendResult = null;
-                if (state.diagReportOpen) {
-                  if (!state.diagData) await loadDiagnostics(false);
-                  await prepareBugReportBundle();
-                }
-                render();
-              },
-            }, svgIcon('send'), el('span', { text: t('diagReportBtn') })),
-          ),
-          ...(state.diagReportOpen
-            ? [el('div', { class: 'cm-drawer-box', 'data-panel': 'diag-report-box' },
-                el('div', { class: 'cm-muted', style: 'font-size:11px;color:var(--cm-emerald);', text: `🔒 ${t('diagReportPrivacy')}` }),
-                el('input', {
-                  type: 'text',
-                  class: 'cm-input',
-                  placeholder: t('diagNotePh'),
-                  value: state.diagNote,
-                  oninput: (e) => { state.diagNote = e.target.value; },
-                }),
-                state.diagReportBundle?.markdown
-                  ? el('div', { class: 'cm-diag-preview', text: state.diagReportBundle.markdown })
-                  : null,
-                el('div', { class: 'cm-row' },
-                  el('button', {
-                    type: 'button',
-                    class: 'cm-btn sm primary',
-                    'data-action': 'diag-send-direct',
-                    disabled: state.diagSending,
-                    title: workerReady ? '' : t('diagWorkerNotReady'),
-                    onclick: async () => {
-                      if (typeof adapter.submitBugReport !== 'function') {
-                        showToast(t('diagWorkerNotReady'), true);
-                        return;
-                      }
-                      state.diagSending = true;
-                      state.diagSendResult = null;
-                      render();
-                      try {
-                        const r = await adapter.submitBugReport({
-                          diagnostics: state.diagData || undefined,
-                          hostSource: state.hostSource || opts.hostSource || 'webui',
-                          userNote: state.diagNote || '',
-                        });
-                        state.diagSendResult = r;
-                        if (r?.ok) {
-                          showToast(t('diagSentOk', { id: r.reportId || 'ok' }));
-                        } else if (r?.notConfigured) {
-                          showToast(t('diagWorkerNotReady'), true);
-                        } else {
-                          showToast(t('errPrefix') + (r?.error || 'Error'), true);
-                        }
-                      } catch (err) {
-                        showToast(t('errPrefix') + (err?.message || err), true);
-                      } finally {
-                        state.diagSending = false;
-                        render();
-                      }
-                    },
-                  }, svgIcon('send'), el('span', { text: state.diagSending ? t('diagSending') : t('diagSendDirect') })),
-                  el('button', {
-                    type: 'button',
-                    class: 'cm-btn sm',
-                    'data-action': 'diag-open-github',
-                    onclick: async () => {
-                      const b = await prepareBugReportBundle();
-                      if (b?.markdown) copyText(b.markdown, t('diagReportCopied'));
-                      if (b?.githubIssueUrl) openExternal(b.githubIssueUrl);
-                    },
-                  }, el('span', { text: t('diagOpenGithub') })),
-                  el('button', {
-                    type: 'button',
-                    class: 'cm-btn sm',
-                    'data-action': 'diag-copy-report',
-                    onclick: async () => {
-                      const b = await prepareBugReportBundle();
-                      if (b?.markdown) copyText(b.markdown, t('diagReportCopied'));
-                    },
-                  }, el('span', { text: t('diagCopyReport') })),
-                ),
-                state.diagSendResult?.ok
-                  ? el('div', { style: 'font-size:11.2px;color:var(--cm-emerald);', text: `✓ ${t('diagSentOk', { id: state.diagSendResult.reportId || '' })}${state.diagSendResult.issueUrl ? ' · ' + state.diagSendResult.issueUrl : ''}` })
-                  : (state.diagSendResult?.notConfigured
-                    ? el('div', { class: 'cm-muted', style: 'font-size:11px;color:var(--cm-amber);', text: t('diagWorkerNotReady') })
-                    : null),
-              )]
-            : []),
-        );
-
-        panel.append(
-          updCard,
-          switchCard,
-          diagCard,
-          el('div', { class: 'cm-info-cta-grid' },
-            el('button', {
-              type: 'button', class: 'cm-btn primary', 'data-action': 'open-wizard',
-              onclick: () => { state.wizardStep = 1; state.wizardDone = false; state.closeTabBlocked = false; state.view = 'wizard'; render(); },
-            }, el('span', { text: `🚀 ${t('wizOpenBtn')}` })),
-            el('button', {
-              type: 'button', class: 'cm-btn', 'data-action': 'open-chat-settings',
-              onclick: () => { state.chatSetStep = 1; state.chatSetDone = false; state.chatSetWantProject = false; state.closeTabBlocked = false; state.view = 'chat-settings'; render(); void loadChronicle(true); },
-            }, el('span', { text: `💬 ${t('chatSetOpenBtn')}` })),
-          ),
-          el('button', {
-            type: 'button',
-            class: 'cm-wrapped-btn',
-            'data-action': 'open-wrapped',
-            onclick: () => openWrappedPage(),
-          },
-            el('span', { class: 'cm-wrapped-left' },
-              el('span', { class: 'cm-wrapped-ico', text: '✨' }),
-              el('span', { class: 'cm-wrapped-txt' },
-                el('span', { class: 'cm-wrapped-title', text: t('wrappedBtn', { y: new Date().getFullYear() }) }),
-                el('span', { class: 'cm-wrapped-sub', text: t('wrappedSub') }),
-              ),
-            ),
-            el('span', { style: 'font-size:13px;opacity:0.8;flex-shrink:0;', text: '↗' }),
-          ),
-          el('div', { class: 'cm-info-cta-grid' },
-            el('button', {
-              type: 'button', class: 'cm-btn star',
-              onclick: () => dismissStarPrompt({ openRepo: true, showThanks: false }),
-            }, svgIcon('star'), el('span', { text: t('starBtn') })),
-            el('button', {
-              type: 'button', class: 'cm-btn donate',
-              onclick: () => { state.showSupportBox = !state.showSupportBox; render(); },
-            }, svgIcon('heart'), el('span', { text: t('donateBtn') })),
-          ),
-          ...(state.showSupportBox
-            ? [el('div', { class: 'cm-card support-card', 'data-panel': 'support-box' },
-                el('div', { class: 'cm-row' }, svgIcon('heart'), el('strong', { text: t('supportTitle') })),
-                el('div', { class: 'cm-row' },
-                  el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeWeb'), onclick: () => openExternal(LINKS.tributeWeb || 'https://web.tribute.tg/d/SGR') }),
-                  el('button', { type: 'button', class: 'cm-btn sm donate', text: t('tributeTg'), onclick: () => openExternal(LINKS.tributeTg || 'https://t.me/tribute/app?startapp=dSGR') }),
-                ),
-                LINKS.cryptoEth
-                  ? el('div', { class: 'cm-row' },
-                      el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:10.8px;', text: `${t('cryptoLbl')}: ${LINKS.cryptoEth}` }),
-                      el('button', { type: 'button', class: 'cm-btn sm', text: t('copyAddr'), onclick: () => copyText(LINKS.cryptoEth, t('addrCopied')) }),
-                    )
-                  : null,
-              )]
-            : []),
-          el('button', {
-            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-whats-new',
-            onclick: () => { state.showWhatsNew = true; render(); },
-          },
-            el('span', { class: 'cm-row' }, el('span', { style: 'color:var(--cm-emerald);display:inline-flex;' }, svgIcon('sparkle')), el('span', { text: t('whatsNewTitle') })),
-            el('span', { class: 'cm-new-pill', text: 'NEW' }),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-guide',
-            onclick: () => openExternal(guideUrlForLang(state.lang)),
-          },
-            el('span', { class: 'cm-row' }, svgIcon('book'), el('span', { text: t('guideBtn') })),
-            el('span', { class: 'cm-muted', text: '↗' }),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-tour',
-            onclick: () => { state.showTour = true; state.tourStep = 0; render(); },
-          },
-            el('span', { class: 'cm-row' }, svgIcon('compass'), el('span', { text: t('tourBtn') })),
-            el('span', { class: 'cm-kbd-pill', text: t('tourStepsBadge') }),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-info-link-row', 'data-action': 'info-lang-toggle',
-            onclick: () => { state.showInfoLangGrid = !state.showInfoLangGrid; render(); },
-          },
-            el('span', { class: 'cm-row' }, svgIcon('globe'), el('span', { text: t('uiLangLbl') })),
-            el('span', { class: 'cm-muted', text: `${curLangObj.short} ▾` }),
-          ),
-          ...(state.showInfoLangGrid
-            ? [el('div', { class: 'cm-lang-grid' }, ...UI_LANGS.map((l) => el('button', {
-                type: 'button',
-                class: 'cm-lang-opt' + (l.code === state.lang ? ' active' : ''),
-                onclick: () => { setLang(l.code); state.showInfoLangGrid = false; render(); },
-              },
-                el('span', { class: 'cm-row' }, el('span', { class: 'cm-lang-code-tag', text: l.short }), el('span', { text: l.native })),
-                l.code === state.lang ? el('span', { text: '✓' }) : null,
-              )))]
-            : []),
-          el('button', {
-            type: 'button', class: 'cm-info-link-row',
-            onclick: () => openExternal(`${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/issues`),
-          },
-            el('span', { class: 'cm-row' }, svgIcon('chat'), el('span', { text: t('feedbackLbl') })),
-            el('span', { class: 'cm-muted', text: '↗' }),
-          ),
-          el('div', { class: 'cm-uninstall-foot' },
-            el('button', {
-              type: 'button', class: 'cm-uninstall-link', 'data-action': 'info-uninstall-toggle',
-              onclick: () => { state.showUninstallConfirm = !state.showUninstallConfirm; render(); },
-            }, svgIcon('trash'), el('span', { text: t('uninstallBtn') })),
-            state.showUninstallConfirm
-              ? (() => {
-                  const hostMeta = getCurrentHostUninstallMeta();
-                  const curScope = hostMeta && state.uninstallScope === 'ide' ? 'ide' : 'all';
-                  const warnMsg = curScope === 'ide' && hostMeta
-                    ? t('uninstallWarnIde', { ide: hostMeta.label })
-                    : t('uninstallWarn');
-                  const cmdText = getUninstallCommand(curScope);
-                  return el('div', { class: 'cm-uninstall-box', 'data-panel': 'uninstall-confirm' },
-                    hostMeta
-                      ? el('div', { class: 'cm-seg-group' },
-                          el('button', {
-                            type: 'button',
-                            class: 'cm-seg-btn' + (curScope === 'ide' ? ' active' : ''),
-                            'data-uninstall-scope': 'ide',
-                            text: t('uninstallScopeIde', { ide: hostMeta.label }),
-                            onclick: () => { state.uninstallScope = 'ide'; render(); },
-                          }),
-                          el('button', {
-                            type: 'button',
-                            class: 'cm-seg-btn' + (curScope === 'all' ? ' active' : ''),
-                            'data-uninstall-scope': 'all',
-                            text: t('uninstallScopeAll'),
-                            onclick: () => { state.uninstallScope = 'all'; render(); },
-                          }),
-                        )
-                      : null,
-                    el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: warnMsg }),
-                    el('div', { class: 'cm-uninstall-cmd', text: cmdText }),
-                    el('div', { class: 'cm-row' },
-                      el('button', {
-                        type: 'button', class: 'cm-btn sm', 'data-action': 'copy-uninstall-cmd',
-                        onclick: () => copyText(cmdText, t('uninstallCopied')),
-                      }, el('span', { text: t('uninstallCopyCmd') })),
-                      el('button', {
-                        type: 'button', class: 'cm-btn sm',
-                        onclick: () => { state.showUninstallConfirm = false; render(); },
-                      }, el('span', { text: t('cancel') })),
-                    ),
-                  );
-                })()
-              : null,
-          ),
-        );
-      }
-
-      return panel;
-    }
 
     function emitHeaderSnapshot() {
       if (typeof opts.onStateSync !== 'function') return;
@@ -5553,8 +2717,7 @@
       const provMode = String(cfgCh.provider || ov.provider?.mode || 'off');
       const recEnabled = cfgCh.recordEnabled !== false;
       const injMode = String(cfgCh.injectMode || 'on_demand');
-      const counts = ch.counts || {};
-      const focusCount = Number(counts.plane1 || 0);
+      const focusCount = Number(ch.viewTotals?.focus ?? ch.counts?.plane1 ?? 0);
       const activePk = String(ch.activeProjectKey || ch.filterProjectKey || state.projectKey || 'global-unassigned');
       const isProjectless = Boolean(ch.memoryPolicy?.isProjectless || activePk === 'global-unassigned');
       const projLabel = isProjectless
@@ -5563,7 +2726,7 @@
       const chrModeCls = (provMode === 'off' || !recEnabled)
         ? 'mode-pause'
         : (injMode === 'on_demand' ? 'mode-rec' : '');
-      const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 258400 };
+      const ctx = currentUsage(ov) || { available: true, percent: 0, tokensUsed: 0, contextLimit: 258400 };
       const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
       const ctxTip = t('ctxTooltip', {
         pct: ctxPct,
@@ -5572,10 +2735,15 @@
       });
       const uiPrefs = ov.uiPrefs || ov.config?.ui || {};
       const modPrefs = ov.modules || ov.config?.modules || {};
+      const identity = chatIdentity(ctx, ov.activeSession);
       try {
         opts.onStateSync({
           view: state.view,
           settingsTab: state.settingsTab,
+          defaultSettingsTab: defaultSettingsTab(),
+          setupPending: needsMemorySetup(),
+          compactLoading: state.compactLoading,
+          compactConfigured: Boolean(ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off')),
           lang: state.lang,
           secondaryLang: state.secondaryLang,
           langs: UI_LANGS,
@@ -5588,17 +2756,19 @@
           projLabel,
           isProjectless,
           chrModeCls,
+          awaitingMemoryReview: Boolean(state.hostSource === 'codex'
+            && state.codexHookVerify?.wantAutoInject && state.codexHookVerify.state === 'awaiting_trust'),
           chronicleBusy: Boolean(state.extractBusy || ov.chronicleBusy),
           lastHookInjectionTs: Number(ov.lastHookInjection?.ts || ch.lastHookInjection?.ts || 0),
           hasUpdate: Boolean(ov.updateState?.updateAvailable),
           diagOverall: String(state.diagData?.overall || 'ok'),
           diagErrorCount: Number(state.diagData?.summary?.error || 0),
-          codexTrustPending: Boolean(getActiveCodexTrustBannerInfo()),
-          codexTrustState: String(getActiveCodexTrustBannerInfo()?.state || ''),
-          codexTrustTip: t('codexBannerTopbarTip'),
           version: ov.version || '',
-          activeTitle: ov.activeSession?.title || '',
-          isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat),
+          activeTitle: identity.title,
+          isSideChat: identity.side,
+          hasChatSplit: identity.split,
+          ctxUnavailable: ctx.available === false || Boolean(ov.activeSession?.contextUnavailable),
+          isNewEmptyChat: Boolean(ov.activeSession?.isNewEmptyChat || ctx.indicatorOnly),
           switchingChat: Boolean(state.switchingChat),
           chronicleLoading: Boolean(state.chronicleLoading || !state.chronicle),
           hasChronicle: Boolean(state.chronicle),
@@ -5609,6 +2779,10 @@
             ctxAlertThreshold: Number(uiPrefs.ctxAlertThreshold || 80),
             chatWidth: String(uiPrefs.chatWidth || 'default'),
             bookmarksEnabled: uiPrefs.bookmarksEnabled !== false,
+            showSearchButton: uiPrefs.showSearchButton !== false,
+            showMemoryButton: uiPrefs.showMemoryButton !== false,
+            showBookmarksButton: uiPrefs.showBookmarksButton !== false,
+            showContextButton: uiPrefs.showContextButton !== false,
             quotaEnabled: uiPrefs.quotaEnabled !== false,
             showLangPill: Boolean(uiPrefs.showLangPill),
             overlayEnabled: uiPrefs.overlayEnabled !== false,
@@ -5622,24 +2796,32 @@
           labels: {
             navSearch: t('navSearch'),
             navMemory: t('navMemory'),
+            menuMemory: t('menuMemory'),
+            mainChat: t('cmCtxBranchMain'),
+            sideChat: t('cmCtxBranchSide'),
+            noContext: t('cmCtxNoData'),
+            autoConfirm: t('autoConfirm'),
             navSettings: t('navSettings'),
+            setupPending: t('setupPending'),
             langMenuTitle: t('langMenuTitle'),
             starToastTitle: t('starToastTitle'),
             starToastBody: t('starToastBody'),
             starCta: t('starCta'),
             starAlready: t('starAlready'),
             ctxAlertTitle: t('ctxAlertTitle'),
+            scProgressTitle: t('scProgressTitle'),
             ctxAlertBody: t('ctxAlertBody'),
             ctxAlertCompact: t('ctxAlertCompact'),
+            scCodexBusy: t('scCodexBusy'),
             ctxAlertDismiss: t('ctxAlertDismiss'),
           },
-          starPromptDue: Boolean(state.showStarPrompt && !state.showWhatsNew),
+          starPromptDue: Boolean(state.showStarPrompt),
         });
       } catch {}
     }
 
     function renderStarPromptToast() {
-      if (opts.hideTopbar || !state.showStarPrompt || state.showWhatsNew) return null;
+      if (opts.hideTopbar || !state.showStarPrompt) return null;
       return el('div', { class: 'cm-star-toast', role: 'dialog', 'aria-label': t('starToastTitle'), 'data-cm-star-toast': '1' },
         el('div', { class: 'cm-star-toast-head' },
           el('span', { class: 'cm-star-toast-title' },
@@ -5671,1455 +2853,40 @@
       );
     }
 
-    function renderWizardView() {
-      const ov = state.overview || {};
-      const cfg = ov.config || {};
-      const apps = ov.desktopApps || {};
-      const getAppInfo = (aid) => (
-        apps && !Array.isArray(apps)
-          ? apps[aid]
-          : (Array.isArray(apps) ? apps.find((x) => x.id === aid || String(x.id || '').startsWith(aid)) : null)
-      ) || {};
+    // @crossmem-view wizard
 
-      const ideCatalog = [
-        { key: 'agy', appKey: 'antigravity', label: 'AntiGravity' },
-        { key: 'codex', appKey: 'codex', label: 'Codex' },
-        { key: 'opencode', appKey: 'opencode', label: 'OpenCode' },
-        { key: 'claude', appKey: 'claude', label: 'Claude Code' },
-        { key: 'kiro', appKey: 'kiro', label: 'Kiro' },
-      ].map((item) => {
-        const info = getAppInfo(item.appKey);
-        const connected = Boolean(info.mcpConfigured || info.configured);
-        const detected = Boolean(connected || info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
-        return { ...item, connected, detected };
-      });
-      const visibleIdes = ideCatalog.filter((x) => x.detected);
-      const activeIdesForLabel = visibleIdes.length ? visibleIdes : ideCatalog.slice(0, 3);
-      const targetIde = ['all', 'agy', 'codex', 'opencode', 'claude', 'kiro'].includes(state.wizardTargetIde)
-        ? state.wizardTargetIde
-        : 'all';
-      const targetIdeObj = ideCatalog.find((x) => x.key === targetIde) || null;
-      const targetScopeSummary = targetIde === 'all'
-        ? t('wizScopeSummaryAll', { ides: activeIdesForLabel.map((x) => x.label).join(' · ') })
-        : t('wizScopeOnly', { ide: targetIdeObj ? targetIdeObj.label : targetIde.toUpperCase() });
 
-      const profOverride = (targetIde !== 'all' && cfg.profiles && cfg.profiles[targetIde]) ? cfg.profiles[targetIde] : null;
-      const uiPrefs = { ...(cfg.ui || {}), ...(ov.uiPrefs || {}), ...(profOverride?.ui || {}) };
-      const effChronicle = {
-        ...(cfg.chronicle || {}),
-        ...(profOverride?.chronicle || {}),
-        routing: { ...(cfg.chronicle?.routing || {}), ...(profOverride?.chronicle?.routing || {}) },
-      };
-      const effSearch = { ...(cfg.search || {}), ...(profOverride?.search || {}) };
+    // @crossmem-view chat_settings
 
-      const agyInstalled = Boolean(getAppInfo('antigravity')?.featuresInstalled || state.hostSource === 'agy');
-      const totalSteps = 6;
-      const step = Math.max(1, Math.min(totalSteps, Number(state.wizardStep || 1)));
-      const savedKeys = Array.isArray(ov.keys) ? ov.keys : [];
-      const keyCount = savedKeys.length;
-      const cliToolsMap = (ov.cliTools && typeof ov.cliTools === 'object') ? ov.cliTools : {};
-      const cliDefs = [
-        { id: 'agy', label: 'AntiGravity CLI (agy)' },
-        { id: 'codex', label: 'Codex CLI' },
-        { id: 'claude', label: 'Claude CLI' },
-        { id: 'gemini', label: 'Gemini CLI' },
-      ];
-      const installedClis = cliDefs.filter((c) => cliToolsMap[c.id]?.installed);
-      const enabledClis = Array.isArray(effChronicle.routing?.cliEnabled)
-        ? effChronicle.routing.cliEnabled.filter((id) => cliToolsMap[id]?.installed)
-        : [];
-      const overlayOn = uiPrefs.overlayEnabled !== false;
-      const vecOn = Boolean(effSearch.vectorEnabled);
-      const vecModel = String(effSearch.vectorModel || 'e5-small');
-      const vecSt = ov.vectorStatus || { phase: 'idle', indexedDocs: 0 };
-      if (vecSt.busy) ensureVectorPolling();
 
-      const pushNodes = (parent, ...nodes) => {
-        for (const n of nodes) {
-          if (n !== null && n !== undefined && n !== false) parent.append(n);
-        }
-      };
-
-      const makeWizOption = ({ active, title, sub, badge, badgeCls = 'ok', onclick }) => el('button', {
-        type: 'button',
-        class: 'cm-wiz-opt' + (active ? ' active' : ''),
-        'aria-pressed': String(Boolean(active)),
-        onclick,
-      },
-        el('span', { class: 'cm-wiz-radio', 'aria-hidden': 'true' }),
-        el('span', { class: 'cm-wiz-opt-body' },
-          el('span', { class: 'cm-wiz-opt-title' },
-            el('span', { text: title }),
-            badge ? el('span', { class: `cm-mod-req ${badgeCls}`, text: badge }) : null,
-          ),
-          sub ? el('span', { class: 'cm-wiz-opt-sub', text: sub }) : null,
-        ),
-      );
-
-      const fmtAddedDate = (ts) => {
-        if (!ts || !Number.isFinite(Number(ts))) return '';
-        try {
-          return new Date(Number(ts)).toLocaleDateString(state.lang || undefined, { day: 'numeric', month: 'short' });
-        } catch {
-          return '';
-        }
-      };
-
-      const runGeminiKeyTest = async (keyId) => {
-        if (!keyId || typeof adapter.testProvider !== 'function') return;
-        state.wizardKeyTests[keyId] = { busy: true, ok: null, msg: t('wizS2Testing') };
-        render();
-        try {
-          const r = await adapter.testProvider({ provider: 'byok-gemini', keyId });
-          if (r?.ok) {
-            state.wizardKeyTests[keyId] = { busy: false, ok: true, msg: `✓ ${t('wizS2TestOk', { ms: Number(r.elapsedMs || 0) })}` };
-          } else if (r?.code === 'AUTH_ERROR') {
-            state.wizardKeyTests[keyId] = { busy: false, ok: false, msg: `✕ ${t('wizS2TestAuthErr')}` };
-          } else if (r?.code === 'RATE_LIMITED' || r?.code === 'QUOTA_EXHAUSTED') {
-            state.wizardKeyTests[keyId] = { busy: false, ok: false, warn: true, msg: `⚠ ${t('wizS2TestQuotaErr')}` };
-          } else {
-            state.wizardKeyTests[keyId] = { busy: false, ok: false, msg: `✕ ${String(r?.error || 'Failed').slice(0, 90)}` };
-          }
-        } catch (err) {
-          state.wizardKeyTests[keyId] = { busy: false, ok: false, msg: `✕ ${String(err?.message || err).slice(0, 90)}` };
-        }
-        render();
-      };
-
-      const runCliTest = async (cid) => {
-        if (!cid || typeof adapter.testProvider !== 'function') return;
-        state.wizardCliTests[cid] = { busy: true, ok: null, msg: t('wizS2Testing') };
-        render();
-        try {
-          const r = await adapter.testProvider({ provider: `cli:${cid}` });
-          if (r?.ok) {
-            state.wizardCliTests[cid] = { busy: false, ok: true, msg: `✓ ${t('wizS2TestOk', { ms: Number(r.elapsedMs || 0) })}` };
-          } else {
-            state.wizardCliTests[cid] = { busy: false, ok: false, msg: `✕ ${String(r?.error || 'Failed').slice(0, 100)}` };
-          }
-        } catch (err) {
-          state.wizardCliTests[cid] = { busy: false, ok: false, msg: `✕ ${String(err?.message || err).slice(0, 100)}` };
-        }
-        render();
-      };
-
-      const finishWizard = async (goChronicle = false) => {
-        try { await adapter.saveUiPrefs({ wizardCompleted: true }); } catch {}
-        if (state.overview?.uiPrefs) state.overview.uiPrefs.wizardCompleted = true;
-        if (state.overview?.config?.ui) state.overview.config.ui.wizardCompleted = true;
-        if (goChronicle || !opts.standaloneBrowser) {
-          state.wizardDone = false;
-          state.view = 'chronicle';
-          render();
-          void loadChronicle(true);
-        } else {
-          state.wizardDone = true;
-          state.closeTabBlocked = false;
-          render();
-        }
-      };
-
-      const shortEngineTagForIde = (ideKey) => {
-        const pCh = (cfg.profiles && cfg.profiles[ideKey]?.chronicle) || cfg.chronicle || {};
-        const pRout = pCh.routing || {};
-        if (pRout.enabled && Array.isArray(pRout.cliEnabled) && pRout.cliEnabled.length) {
-          return pRout.cliEnabled.map((x) => x.toUpperCase()).join('+');
-        }
-        const pm = String(pCh.provider || 'off');
-        if (pm === 'byok-gemini') return 'Gemini';
-        if (pm === 'ollama') return 'Ollama';
-        if (pm === 'off') return t('wizBasicShort');
-        return pm;
-      };
-
-      const renderTargetScopeStrip = () => {
-        const strip = el('div', { class: 'cm-scope-strip', 'data-wizard-scope': targetIde });
-        const pills = el('div', { class: 'cm-pills', style: 'gap:5px;' });
-        pills.append(
-          el('button', {
-            type: 'button',
-            class: 'cm-pill' + (targetIde === 'all' ? ' on' : ''),
-            'data-target-ide': 'all',
-            text: `✦ ${t('wizScopeAll')}`,
-            onclick: () => { state.wizardTargetIde = 'all'; render(); },
-          }),
-        );
-        for (const ide of activeIdesForLabel) {
-          pills.append(
-            el('button', {
-              type: 'button',
-              class: 'cm-pill' + (targetIde === ide.key ? ' on' : ''),
-              'data-target-ide': ide.key,
-              text: `${ide.label} · ${shortEngineTagForIde(ide.key)}`,
-              onclick: () => { state.wizardTargetIde = ide.key; render(); },
-            }),
-          );
-        }
-        pushNodes(strip,
-          el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;' },
-            el('span', { style: 'font-size:11.4px;font-weight:700;color:var(--cm-fg);', text: t('wizScopeApplyLbl') }),
-            el('span', { class: 'cm-muted', style: 'font-size:11px;', text: targetScopeSummary }),
-          ),
-          pills,
-          el('div', { class: 'cm-muted', style: 'font-size:10.8px;line-height:1.4;', text: t('wizScopeNoRestartHint') }),
-        );
-        return strip;
-      };
-
-      const loadWizCodexVerify = async (force = false) => {
-        if (typeof adapter.verifyCodexHooks !== 'function') return null;
-        if (state.codexHookVerifyLoading) return state.codexHookVerify;
-        state.codexHookVerifyLoading = true;
-        render();
-        try {
-          const r = await adapter.verifyCodexHooks({ force });
-          if (r && r.ok) state.codexHookVerify = r;
-          return r;
-        } catch {
-          return null;
-        } finally {
-          state.codexHookVerifyLoading = false;
-          render();
-        }
-      };
-
-      const renderWizCodexVerifyCard = (compact = false) => {
-        const ver = state.codexHookVerify || null;
-        const stKey = ver?.state || (String(effChronicle.injectMode || 'on_demand') === 'on_demand' ? 'not_installed' : 'awaiting_trust');
-        const stateMeta = {
-          not_installed: { icon: '⚪', color: 'var(--cm-muted)', cls: 'cm-info-callout' },
-          awaiting_trust: { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' },
-          trusted_unverified: { icon: '🟠', color: 'var(--cm-amber)', cls: 'cm-info-callout' },
-          active_verified: { icon: '🟢', color: 'var(--cm-emerald)', cls: 'cm-info-callout' },
-        }[stKey] || { icon: '🟡', color: 'var(--cm-amber)', cls: 'cm-warn-callout' };
-        const countTag = ver && ver.probedLive && ver.hooksTotal > 0
-          ? ` (${ver.trustedCount}/${ver.hooksTotal} trusted)`
-          : '';
-        return el('div', {
-          class: stateMeta.cls,
-          'data-wiz-codex-perm': '1',
-          'data-codex-verify-state': stKey,
-          style: `display:flex;flex-direction:column;gap:5px;padding:${compact ? '8px 10px' : '10px 12px'};font-size:${compact ? '11.2px' : '11.8px'};line-height:1.45;`,
-        },
-          el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
-            el('strong', { style: `color:${stateMeta.color};font-size:${compact ? '11.6px' : '12.2px'};`, text: `${stateMeta.icon} Codex: ${t(`codexState_${stKey}`)}${countTag}` }),
-            typeof adapter.verifyCodexHooks === 'function'
-              ? el('button', {
-                  type: 'button',
-                  class: 'cm-btn sm',
-                  'data-action': 'verify-codex-hooks',
-                  disabled: state.codexHookVerifyLoading,
-                  text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : `↻ ${t('wizAutoVerifyBtn')}`,
-                  onclick: () => void loadWizCodexVerify(true),
-                })
-              : null,
-          ),
-          el('div', { text: t(`codexStateHint_${stKey}`) }),
-        );
-      };
-
-      const buildWizardPermissionsBox = () => {
-        const agyDet = Boolean(getAppInfo('antigravity').detected);
-        const codexDet = Boolean(getAppInfo('codex').detected || getAppInfo('codex').desktopDetected);
-        const ocDet = Boolean(getAppInfo('opencode').detected);
-        const claudeDet = Boolean(getAppInfo('claude').detected || getAppInfo('claude').codeHistoryAvailable);
-        const kiroDet = Boolean(getAppInfo('kiro').detected);
-        const inScope = (k) => targetIde === 'all' || targetIde === k;
-        const showCodex = codexDet && inScope('codex');
-        const mcpOnceNames = [];
-        if (claudeDet && inScope('claude')) mcpOnceNames.push('Claude');
-        if (kiroDet && inScope('kiro')) mcpOnceNames.push('Kiro');
-        const autoReadyNames = [];
-        if (agyDet && inScope('agy')) autoReadyNames.push('AntiGravity');
-        if (ocDet && inScope('opencode')) autoReadyNames.push('OpenCode');
-        if (!showCodex && !mcpOnceNames.length && !autoReadyNames.length) return null;
-
-        const box = el('div', {
-          'data-wiz-permissions': '1',
-          style: 'display:flex;flex-direction:column;gap:8px;padding:11px 13px;border-radius:10px;background:var(--cm-surface);border:1px solid var(--cm-border);font-size:11.8px;line-height:1.45;color:var(--cm-fg);',
-        },
-          el('strong', { style: 'font-size:12.4px;color:var(--cm-fg);', text: `🔐 ${t('wizPermTitle')}` }),
-        );
-        if (showCodex) {
-          box.append(renderWizCodexVerifyCard(true));
-        }
-        if (mcpOnceNames.length) {
-          box.append(
-            el('div', { style: 'font-size:11.5px;color:var(--cm-muted);' },
-              el('strong', { style: 'color:var(--cm-fg);', text: `${mcpOnceNames.join(' / ')}: ` }),
-              el('span', { text: t('wizPermMcpAllowOnce') }),
-            ),
-          );
-        }
-        if (autoReadyNames.length) {
-          box.append(
-            el('div', { style: 'font-size:11.5px;color:var(--cm-emerald);' },
-              el('span', { text: `✓ ${autoReadyNames.join(' · ')}: ${t('wizPermAutoReady')}` }),
-            ),
-          );
-        }
-        return box;
-      };
-
-      const wrap = el('div', { class: 'cm-card', 'data-view': 'wizard', style: 'max-width:640px;margin:0 auto;padding:15px 17px;gap:12px;' });
-
-      if (state.wizardDone) {
-        const agyApp = getAppInfo('antigravity');
-        const codexApp = getAppInfo('codex');
-        const opencodeApp = getAppInfo('opencode');
-        const claudeApp = getAppInfo('claude');
-        const kiroApp = getAppInfo('kiro');
-        const isWin = String(ov.platform || (typeof navigator !== 'undefined' ? `${navigator.platform || ''} ${navigator.userAgent || ''}` : '')).toLowerCase().includes('win');
-        const agyInstallCmd = isWin
-          ? 'irm https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1 | iex'
-          : 'curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh | bash';
-
-        const ideRows = [];
-        if (agyApp.detected) {
-          ideRows.push({
-            key: 'agy',
-            node: el('div', { style: 'display:flex;flex-direction:column;gap:4px;' },
-              el('div', { text: agyApp.featuresInstalled ? `• AntiGravity: ${t('wizDoneAgyReady')}` : `• AntiGravity: ${t('wizDoneAgyNeed')}` }),
-              !agyApp.featuresInstalled
-                ? el('div', { class: 'cm-row', style: 'gap:6px;padding-left:10px;' },
-                    el('code', { style: 'font-size:10.6px;padding:4px 7px;border-radius:6px;background:rgba(0,0,0,0.3);border:1px solid var(--cm-border);overflow-x:auto;white-space:nowrap;max-width:420px;', text: agyInstallCmd }),
-                    el('button', { type: 'button', class: 'cm-btn sm', text: t('copyAddr'), onclick: () => copyText(agyInstallCmd, t('agyUpgradeCopied')) }),
-                  )
-                : null,
-            ),
-          });
-        }
-        if (codexApp.detected || codexApp.desktopDetected) {
-          ideRows.push({ key: 'codex', node: el('div', { text: `• Codex Desktop: ${t('wizDoneCodexHint')}` }) });
-        }
-        if (opencodeApp.detected) {
-          ideRows.push({ key: 'opencode', node: el('div', { text: `• OpenCode Desktop: ${t('wizDoneOpencodeHint')}` }) });
-        }
-        if (claudeApp.detected || claudeApp.codeHistoryAvailable) {
-          ideRows.push({ key: 'claude', node: el('div', { text: `• Claude Code: ${t('wizDoneClaudeHint')}` }) });
-        }
-        if (kiroApp.detected) {
-          ideRows.push({ key: 'kiro', node: el('div', { text: `• Kiro: ${t('wizDoneKiroHint')}` }) });
-        }
-        const launchedHost = String(state.hostSource || opts.hostSource || '').toLowerCase();
-        if (launchedHost) {
-          ideRows.sort((a, b) => (a.key === launchedHost ? -1 : (b.key === launchedHost ? 1 : 0)));
-        }
-
-        const nextStepsBox = el('div', { style: 'display:flex;flex-direction:column;gap:8px;padding:12px 13px;border-radius:10px;background:var(--cm-surface);border:1px solid var(--cm-border);font-size:12px;line-height:1.48;color:var(--cm-fg);' });
-        if (overlayOn) {
-          pushNodes(nextStepsBox,
-            el('strong', { style: 'font-size:12.6px;color:var(--cm-emerald);', text: t('wizDoneFullTitle') }),
-            ...ideRows.map((r) => r.node),
-            el('div', { class: 'cm-muted', style: 'padding-top:6px;border-top:1px solid var(--cm-border);font-size:11.4px;', text: `• ${t('wizSumChatCmd')}` }),
-          );
-        } else {
-          pushNodes(nextStepsBox,
-            el('strong', { style: 'font-size:12.6px;color:var(--cm-emerald);', text: t('wizDoneMinTitle') }),
-            el('div', { text: `• ${t('wizDoneMinBody')}` }),
-            el('div', { text: `• ${t('wizSumChatCmd')}` }),
-            el('div', { text: `• ${t('wizSumBrowser')}` }),
-          );
-        }
-
-        pushNodes(wrap,
-          el('div', { style: 'display:flex;flex-direction:column;gap:6px;padding:6px 0;' },
-            el('strong', { style: 'font-size:17px;color:var(--cm-emerald);', text: `✓ ${t('wizDoneThankYou')}` }),
-            el('div', { class: 'cm-muted', style: 'font-size:12.4px;line-height:1.48;', text: t('wizDoneCanClose') }),
-          ),
-          buildWizardPermissionsBox(),
-          nextStepsBox,
-          state.closeTabBlocked
-            ? el('div', { class: 'cm-info-callout', text: t('wizDoneCloseHint') })
-            : null,
-          el('div', { class: 'cm-panel-head', style: 'padding-top:10px;border-top:1px solid var(--cm-border);' },
-            el('div', { class: 'cm-row', style: 'gap:6px;' },
-              el('button', {
-                type: 'button', class: 'cm-btn sm', 'data-action': 'wiz-restart',
-                text: `↺ ${t('wizDoneRestart')}`,
-                onclick: () => { state.wizardDone = false; state.wizardStep = 1; state.closeTabBlocked = false; render(); },
-              }),
-              el('button', {
-                type: 'button', class: 'cm-link-btn muted', 'data-action': 'wiz-open-panel',
-                text: `${t('wizDoneOpenPanel')} →`,
-                onclick: () => { state.wizardDone = false; state.view = 'chronicle'; render(); void loadChronicle(true); },
-              }),
-            ),
-            el('button', {
-              type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'wiz-close-tab',
-              text: t('wizDoneCloseTabBtn'),
-              onclick: () => {
-                try { window.close(); } catch {}
-                setTimeout(() => { state.closeTabBlocked = true; render(); }, 120);
-              },
-            }),
-          ),
-        );
-        return wrap;
-      }
-
-      pushNodes(wrap,
-        el('div', { class: 'cm-panel-head', style: 'align-items:flex-start;flex-wrap:nowrap;' },
-          el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
-            el('strong', { style: 'font-size:15.5px;color:var(--cm-fg);', text: agyInstalled ? t('wizTitleAgy') : t('wizTitle') }),
-            el('span', { class: 'cm-muted', text: t('wizStepOf', { cur: step, total: totalSteps }) }),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-btn sm', style: 'flex-shrink:0;', 'data-action': 'wiz-close',
-            text: `✕ ${t('wizClose')}`,
-            onclick: () => void finishWizard(false),
-          }),
-        ),
-        el('div', { style: 'display:flex;gap:6px;' },
-          ...[1, 2, 3, 4, 5, 6].map((n) => el('button', {
-            type: 'button',
-            style: `flex:1;height:5px;border:none;border-radius:999px;cursor:pointer;padding:0;background:${n <= step ? 'var(--cm-emerald, #10b981)' : 'var(--cm-border)'};opacity:${n === step ? '1' : (n < step ? '0.65' : '0.45')};`,
-            title: t('wizStepOf', { cur: n, total: totalSteps }),
-            onclick: () => { state.wizardStep = n; render(); },
-          })),
-        ),
-        el('div', { class: 'cm-live-banner' },
-          el('span', { class: 'cm-dot-sm ok', style: 'margin-top:4px;' }),
-          el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
-            el('strong', { style: 'font-size:11.8px;color:var(--cm-emerald);', text: t('wizLiveBadge') }),
-            el('span', { style: 'font-size:11.2px;color:var(--cm-muted);', text: t('wizLiveSub') }),
-          ),
-        ),
-      );
-
-      if (step === 1) {
-        pushNodes(wrap,
-          el('div', { class: 'cm-muted', style: 'font-size:11.4px;', text: `${t('wizScopeApplyLbl')} ${t('wizScopeSummaryAll', { ides: activeIdesForLabel.map((x) => x.label).join(' · ') })}` }),
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('wizS1Title') }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.45;', text: t('wizS1Sub') }),
-          el('div', { class: 'cm-pills', style: 'flex-wrap:wrap;gap:6px;' },
-            ...UI_LANGS.map((l) => el('button', {
-              type: 'button',
-              class: 'cm-pill' + (state.lang === l.code ? ' on' : ''),
-              text: `${l.short} · ${l.native}`,
-              onclick: () => setLang(l.code, true),
-            })),
-          ),
-          el('div', { style: 'display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--cm-border);' },
-            makeWizOption({
-              active: overlayOn,
-              title: t('wizModeFull'),
-              sub: t('wizModeFullSub'),
-              onclick: async () => {
-                await adapter.saveUiPrefs({ overlayEnabled: true, targetIde: 'all' });
-                showToast(t('saved'));
-                await loadOverview(true);
-              },
-            }),
-            makeWizOption({
-              active: !overlayOn,
-              title: t('wizModeMinimal'),
-              sub: t('wizModeMinimalSub'),
-              onclick: async () => {
-                await adapter.saveUiPrefs({ overlayEnabled: false, targetIde: 'all' });
-                showToast(t('saved'));
-                await loadOverview(true);
-              },
-            }),
-          ),
-        );
-      } else if (step === 2) {
-        const keyLabelInput = el('input', {
-          type: 'text', class: 'cm-input', placeholder: t('wizS2KeyLabelPh'),
-          style: 'width:170px;flex-shrink:0;',
-        });
-        const keyInput = el('input', {
-          type: 'password', class: 'cm-input', placeholder: t('wizS2KeyPh'),
-          style: 'flex:1;min-width:0;',
-        });
-
-        const keysBox = el('div', { style: 'display:flex;flex-direction:column;gap:6px;' });
-        if (keyCount === 0) {
-          pushNodes(keysBox,
-            el('div', { class: 'cm-key-row' },
-              el('div', { style: 'font-size:11.8px;line-height:1.45;color:var(--cm-muted);', text: t('wizS2NoKeys') }),
-              (Array.isArray(ov.toolkitSecretsFound) && ov.toolkitSecretsFound.length > 0)
-                ? el('button', {
-                    type: 'button', class: 'cm-btn sm primary', style: 'align-self:flex-start;margin-top:4px;',
-                    text: t('wizS2ImportToolkit'),
-                    onclick: async () => {
-                      const r = await adapter.manageKey({ action: 'import-toolkit' });
-                      showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
-                      await loadOverview(true);
-                    },
-                  })
-                : null,
-            ),
-          );
-        } else {
-          pushNodes(keysBox,
-            el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;' },
-              el('strong', { style: 'font-size:12px;color:var(--cm-emerald);', text: `✓ ${t('wizS2KeysListHdr', { n: keyCount })}` }),
-              el('span', { class: 'cm-muted', style: 'font-size:10.8px;', text: t('wizS2NoAccessNote') }),
-            ),
-          );
-          for (const k of savedKeys) {
-            const tst = state.wizardKeyTests[k.id] || null;
-            const dateStr = fmtAddedDate(k.addedAt);
-            const metaParts = [];
-            if (dateStr) metaParts.push(t('wizS2AddedDate', { d: dateStr }));
-            if (k.source === 'imported') metaParts.push('AntiGravity Features');
-            metaParts.push(`${Number(k.rpdUsed || 0)} ${t('perDayShort')}`);
-            const rowCls = 'cm-key-row' + (tst?.ok === true ? ' ok' : (tst?.ok === false ? ' err' : ''));
-            const row = el('div', { class: rowCls, 'data-key-id': k.id },
-              el('div', { class: 'cm-panel-head', style: 'flex-wrap:nowrap;gap:8px;' },
-                el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
-                  el('div', { class: 'cm-row', style: 'gap:6px;' },
-                    el('span', { class: 'cm-dot-sm' + (!k.disabled ? ' ok' : '') }),
-                    el('strong', { style: 'font-size:12px;', text: k.label || 'Primary' }),
-                    el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:11px;', text: k.masked || '' }),
-                  ),
-                  el('span', { class: 'cm-muted', style: 'font-size:10.8px;', text: metaParts.join(' · ') }),
-                ),
-                el('div', { class: 'cm-row', style: 'flex-shrink:0;gap:5px;' },
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm', disabled: Boolean(tst?.busy),
-                    'data-action': 'test-gemini-key',
-                    text: tst?.busy ? t('wizS2Testing') : t('wizS2TestBtn'),
-                    onclick: () => void runGeminiKeyTest(k.id),
-                  }),
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm danger', title: t('del'),
-                    text: '✕',
-                    onclick: async () => {
-                      await adapter.manageKey({ action: 'delete', id: k.id });
-                      delete state.wizardKeyTests[k.id];
-                      showToast(t('saved'));
-                      await loadOverview(true);
-                    },
-                  }),
-                ),
-              ),
-            );
-            if (tst && tst.msg && !tst.busy) {
-              row.append(
-                el('span', {
-                  class: 'cm-test-badge ' + (tst.ok ? 'ok' : (tst.warn ? 'warn' : 'err')),
-                  style: 'align-self:flex-start;',
-                  text: tst.msg,
-                }),
-              );
-            }
-            keysBox.append(row);
-          }
-        }
-
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('wizS2Title') }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.48;', text: t('wizS2Sub') }),
-          el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('wizS2KeySharedNote') }),
-          keysBox,
-          el('div', { style: 'padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--cm-border);font-size:11.6px;line-height:1.48;color:var(--cm-fg);', text: t('wizS2Steps') }),
-          el('div', { class: 'cm-warn-callout' },
-            el('strong', { style: 'display:block;font-size:12.2px;color:#fbbf24;margin-bottom:3px;', text: `💡 ${t('wizS2ProjTipTitle')}` }),
-            el('div', { style: 'font-size:11.5px;opacity:0.95;', text: t('wizS2ProjTipBody') }),
-          ),
-          el('div', { class: 'cm-row' },
-            el('button', {
-              type: 'button', class: 'cm-btn sm primary',
-              text: t('wizS2OpenStudio'),
-              onclick: () => openExternal('https://aistudio.google.com/apikey'),
-            }),
-            el('button', {
-              type: 'button', class: 'cm-btn sm soon', disabled: true, 'aria-disabled': 'true',
-              text: `🎬 ${t('wizS2Video')}`,
-            }),
-          ),
-          el('div', { class: 'cm-row', style: 'gap:6px;' },
-            keyLabelInput,
-            keyInput,
-            el('button', {
-              type: 'button', class: 'cm-btn sm primary', disabled: state.wizardBusy,
-              text: t('wizS2AddKey'),
-              onclick: async () => {
-                const kv = keyInput.value.trim();
-                if (!kv) return;
-                state.wizardBusy = true; state.wizardKeyMsg = ''; render();
-                try {
-                  const lbl = keyLabelInput.value.trim() || `Project #${keyCount + 1}`;
-                  const r = await adapter.manageKey({ action: 'add', label: lbl, keyValue: kv });
-                  if (!r?.ok) {
-                    state.wizardKeyMsg = r?.error || 'Failed to add key';
-                    showToast(state.wizardKeyMsg, true);
-                  } else {
-                    await adapter.saveConfig({ targetIde, provider: 'byok-gemini', decisionGate: true, recordEnabled: true });
-                    keyInput.value = '';
-                    state.wizardKeyMsg = '✓ ' + t('saved');
-                    showToast(t('saved'));
-                    await loadOverview(true);
-                    const newKeyId = r.keyId || (Array.isArray(r.keys) && r.keys[r.keys.length - 1]?.id);
-                    if (newKeyId) void runGeminiKeyTest(newKeyId);
-                  }
-                } catch (err) {
-                  state.wizardKeyMsg = String(err?.message || err);
-                  showToast(state.wizardKeyMsg, true);
-                } finally { state.wizardBusy = false; render(); }
-              },
-            }),
-          ),
-          state.wizardKeyMsg ? el('div', { style: 'font-size:11.6px;color:var(--cm-emerald);', text: state.wizardKeyMsg }) : null,
-        );
-      } else if (step === 3) {
-        const curProv = String(effChronicle.provider || 'off');
-        const routingOn = Boolean(effChronicle.routing?.enabled);
-        const applyPreset = async (patch) => {
-          state.wizardBusy = true; render();
-          try {
-            await adapter.saveConfig({ ...patch, targetIde });
-            showToast(t('saved'));
-            await loadOverview(true);
-          } finally { state.wizardBusy = false; render(); }
-        };
-
-        const toggleCliSelection = async (cid, checked) => {
-          const nextSet = new Set(enabledClis);
-          if (checked) nextSet.add(cid);
-          else nextSet.delete(cid);
-          const nextList = [...nextSet];
-          await applyPreset({
-            provider: keyCount > 0 ? 'byok-gemini' : 'off',
-            decisionGate: keyCount > 0,
-            recordEnabled: true,
-            routing: {
-              enabled: nextList.length > 0,
-              cliEnabled: nextList,
-              priority: [...nextList.map((x) => `cli:${x}`), ...(keyCount > 0 ? ['byok-gemini'] : [])],
-            },
-          });
-        };
-
-        const optBox = el('div', { style: 'display:flex;flex-direction:column;gap:8px;' });
-        pushNodes(optBox,
-          makeWizOption({
-            active: curProv === 'byok-gemini' && !routingOn,
-            title: t('wizS3PresetGemini'),
-            sub: t('wizS3PresetGeminiSub'),
-            badge: keyCount > 0 ? `🔑 ${keyCount}` : t('chatSetBadgeRec'),
-            onclick: () => void applyPreset({ provider: 'byok-gemini', decisionGate: true, recordEnabled: true, routing: { enabled: false, cliEnabled: [] } }),
-          }),
-        );
-
-        const cliLabelSummary = enabledClis.length
-          ? enabledClis.map((x) => x.toUpperCase()).join(' + ')
-          : (installedClis.length ? installedClis.map((x) => x.id.toUpperCase()).join(' / ') : 'CLI');
-        pushNodes(optBox,
-          makeWizOption({
-            active: routingOn,
-            title: t('wizS3PresetTandem', { cli: cliLabelSummary }),
-            sub: t('wizS3PresetTandemSub', { cli: cliLabelSummary }),
-            badge: installedClis.length ? `${t('wizS3Detected')}: ${installedClis.length}` : '',
-            onclick: () => {
-              const chosen = enabledClis.length ? enabledClis : (installedClis[0] ? [installedClis[0].id] : []);
-              if (!chosen.length) { showToast(t('wizS3CliNeedPick'), true); return; }
-              void applyPreset({
-                provider: keyCount > 0 ? 'byok-gemini' : 'off',
-                decisionGate: keyCount > 0,
-                recordEnabled: true,
-                routing: { enabled: true, cliEnabled: chosen, priority: [...chosen.map((x) => `cli:${x}`), ...(keyCount > 0 ? ['byok-gemini'] : [])] },
-              });
-            },
-          }),
-        );
-
-        // Always show individual CLI picker + live Test button + Subscription Quota warning when CLI mode is selected or CLIs are installed
-        if (routingOn || installedClis.length > 0) {
-          const cliListBox = el('div', { class: 'cm-drawer-box', 'data-wiz-cli-box': '1' });
-          pushNodes(cliListBox,
-            el('div', { style: 'font-size:11.6px;font-weight:700;color:var(--cm-fg);', text: t('wizS3PickClisLbl') }),
-            el('div', { class: 'cm-warn-callout', style: 'padding:7px 9px;font-size:11.2px;', text: `⚠️ ${t('wizS3CliQuotaWarn')}` }),
-          );
-          for (const cd of cliDefs) {
-            const info = cliToolsMap[cd.id] || { installed: false };
-            const isInst = Boolean(info.installed);
-            const isSel = routingOn && enabledClis.includes(cd.id);
-            const tst = state.wizardCliTests[cd.id] || null;
-            const cRow = el('div', { class: 'cm-key-row' + (isSel ? ' ok' : '') },
-              el('div', { class: 'cm-panel-head', style: 'flex-wrap:nowrap;gap:8px;' },
-                el('label', { class: 'cm-chk', style: 'min-width:0;' },
-                  el('input', {
-                    type: 'checkbox',
-                    checked: isSel,
-                    disabled: !isInst || state.wizardBusy,
-                    onchange: (e) => void toggleCliSelection(cd.id, Boolean(e.target.checked)),
-                  }),
-                  el('span', { class: 'cm-dot-sm' + (isInst ? ' ok' : '') }),
-                  el('span', { style: isInst ? 'font-weight:600;color:var(--cm-fg);' : 'color:var(--cm-muted);', text: cd.label }),
-                  el('span', {
-                    class: 'cm-mod-req' + (isInst ? ' ok' : ''),
-                    text: isInst ? t('wizS3Detected') : t('wizS3CliNotFound'),
-                  }),
-                ),
-                el('button', {
-                  type: 'button', class: 'cm-btn sm', disabled: !isInst || Boolean(tst?.busy),
-                  'data-action': `test-cli-${cd.id}`,
-                  text: tst?.busy ? t('wizS2Testing') : t('wizS2TestBtn'),
-                  onclick: () => void runCliTest(cd.id),
-                }),
-              ),
-            );
-            if (tst && tst.msg && !tst.busy) {
-              cRow.append(
-                el('span', { class: 'cm-test-badge ' + (tst.ok ? 'ok' : 'err'), style: 'align-self:flex-start;', text: tst.msg }),
-              );
-            }
-            cliListBox.append(cRow);
-          }
-          optBox.append(cliListBox);
-        }
-
-        // Ollama option + Test Ollama button
-        pushNodes(optBox,
-          makeWizOption({
-            active: curProv === 'ollama' && !routingOn,
-            title: t('wizS3PresetOllama'),
-            sub: t('wizS3PresetOllamaSub'),
-            onclick: () => void applyPreset({ provider: 'ollama', recordEnabled: true, routing: { enabled: false, cliEnabled: [] } }),
-          }),
-        );
-        if (curProv === 'ollama' && !routingOn) {
-          const oTst = state.wizardOllamaTest;
-          const oBox = el('div', { class: 'cm-row', style: 'padding-left:8px;' },
-            el('button', {
-              type: 'button', class: 'cm-btn sm', disabled: Boolean(oTst?.busy),
-              text: oTst?.busy ? t('wizS2Testing') : t('wizS2TestBtn'),
-              onclick: async () => {
-                state.wizardOllamaTest = { busy: true, ok: null, msg: t('wizS2Testing') };
-                render();
-                try {
-                  const r = await adapter.testProvider({ provider: 'ollama' });
-                  state.wizardOllamaTest = r?.ok
-                    ? { busy: false, ok: true, msg: `✓ ${t('wizS3OllamaTestOk', { n: Number(r.modelCount || 0) })}` }
-                    : { busy: false, ok: false, msg: `✕ ${String(r?.error || 'Ollama not running').slice(0, 90)}` };
-                } catch (err) {
-                  state.wizardOllamaTest = { busy: false, ok: false, msg: `✕ ${String(err?.message || err).slice(0, 90)}` };
-                }
-                render();
-              },
-            }),
-          );
-          if (oTst && oTst.msg && !oTst.busy) {
-            oBox.append(el('span', { class: 'cm-test-badge ' + (oTst.ok ? 'ok' : 'err'), text: oTst.msg }));
-          }
-          optBox.append(oBox);
-        }
-
-        // Honest basic mode (NO "simplest" label!)
-        pushNodes(optBox,
-          makeWizOption({
-            active: curProv === 'off' && !routingOn,
-            title: t('wizS3PresetAgent'),
-            sub: t('wizS3PresetAgentSub'),
-            onclick: () => void applyPreset({ provider: 'off', recordEnabled: true, routing: { enabled: false, cliEnabled: [] } }),
-          }),
-        );
-
-        // Section B: Local CPU Semantic Search (ONNX ~130 MB / ~210 MB — PC-wide shared index)
-        const vecSection = el('div', { class: 'cm-drawer-box', style: 'margin-top:4px;', 'data-wiz-vec': '1' });
-        pushNodes(vecSection,
-          el('div', { class: 'cm-switch-row' },
-            el('div', { class: 'cm-grow' },
-              el('div', { style: 'font-weight:700;font-size:12.6px;color:var(--cm-fg);', text: `🧠 ${t('wizS3VecTitle')}` }),
-              el('div', { class: 'cm-muted', style: 'line-height:1.42;', text: t('wizS3VecSub') }),
-              el('div', { class: 'cm-muted', style: 'font-size:10.8px;margin-top:2px;color:var(--cm-emerald);opacity:0.9;', text: t('wizS3VecPcWideNote') }),
-            ),
-            makeSwitch(vecOn, async (v) => {
-              await applyPreset({ vectorEnabled: v, embeddingProvider: 'onnx', vectorModel: vecModel });
-            }),
-          ),
-        );
-        if (vecOn) {
-          const statusTxt = vecSt.phase === 'installing_runtime'
-            ? t('searchVecInstalling')
-            : vecSt.phase === 'downloading_model'
-              ? t('searchVecDownloading', { pct: vecSt.downloadPct || 0 })
-              : vecSt.phase === 'indexing'
-                ? t('searchVecIndexing', { done: vecSt.indexedDocs || 0, total: vecSt.totalDocs || 0 })
-                : vecSt.phase === 'ready'
-                  ? t('searchVecReady', { n: vecSt.indexedDocs || 0 })
-                  : vecSt.phase === 'cached'
-                    ? t('searchVecCached')
-                    : (vecSt.lastError ? `${t('errPrefix')}${vecSt.lastError}` : t('searchVecIdle'));
-          const pctBar = vecSt.phase === 'indexing' ? (vecSt.indexPct || 5) : (vecSt.phase === 'downloading_model' ? (vecSt.downloadPct || 5) : 0);
-          pushNodes(vecSection,
-            makeWizOption({
-              active: vecModel === 'e5-small',
-              title: t('wizS3VecFast'),
-              sub: t('wizS3VecFastSub'),
-              badge: t('chatSetBadgeRec'),
-              onclick: () => void applyPreset({ vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'e5-small' }),
-            }),
-            makeWizOption({
-              active: vecModel === 'gemma-300m',
-              title: t('wizS3VecSmart'),
-              sub: t('wizS3VecSmartSub'),
-              onclick: () => void applyPreset({ vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'gemma-300m' }),
-            }),
-            el('div', { class: 'cm-row' },
-              el('span', { class: 'cm-dot-sm' + (vecSt.phase === 'ready' ? ' ok' : (vecSt.busy || vecSt.phase === 'cached' ? ' warn' : '')) }),
-              el('span', { class: 'cm-muted', style: 'font-size:11.4px;', text: statusTxt }),
-            ),
-            vecSt.busy
-              ? el('div', { class: 'cm-bar-track' }, el('div', { class: 'cm-bar-fill', style: `width:${Math.max(5, pctBar)}%` }))
-              : null,
-            (!vecSt.busy && typeof adapter.vectorInstall === 'function')
-              ? el('button', {
-                  type: 'button', class: 'cm-btn sm primary', style: 'align-self:flex-start;',
-                  text: vecSt.modelCached ? t('searchVecSyncBtn') : t('searchVecInstallBtn'),
-                  onclick: async () => {
-                    const fn = vecSt.modelCached ? adapter.vectorSync : adapter.vectorInstall;
-                    const r = await fn({ embeddingProvider: 'onnx', modelProfile: vecModel });
-                    if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                    ensureVectorPolling();
-                    render();
-                  },
-                })
-              : null,
-          );
-        }
-
-        const perIdeToggle = el('div', { style: 'display:flex;flex-direction:column;gap:6px;' },
-          el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
-            el('span', { class: 'cm-muted', style: 'font-size:11.4px;', text: `${t('wizScopeApplyLbl')} ${targetScopeSummary}` }),
-            el('button', {
-              type: 'button',
-              class: 'cm-link-btn muted',
-              'data-action': 'wiz-toggle-per-ide',
-              text: state.wizardShowPerIde ? `▾ ${t('wizScopePerIdeHide')}` : `⚙ ${t('wizScopePerIdeToggle')}`,
-              onclick: () => {
-                state.wizardShowPerIde = !state.wizardShowPerIde;
-                if (!state.wizardShowPerIde) state.wizardTargetIde = 'all';
-                render();
-              },
-            }),
-          ),
-          state.wizardShowPerIde ? renderTargetScopeStrip() : null,
-        );
-
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('wizS3Title') }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.45;', text: t('wizS3Sub') }),
-          perIdeToggle,
-          optBox,
-          vecSection,
-        );
-      } else if (step === 4) {
-        const autoOn = String(effChronicle.injectMode || 'on_demand') !== 'on_demand';
-        const codexDetectedHere = Boolean((getAppInfo('codex').detected || getAppInfo('codex').desktopDetected) && (targetIde === 'all' || targetIde === 'codex'));
-        if (codexDetectedHere && !state.codexHookVerify && !state.codexHookVerifyLoading && typeof adapter.verifyCodexHooks === 'function') {
-          void loadWizCodexVerify(false);
-        }
-        const otherDetectedNames = [];
-        if (getAppInfo('antigravity').detected && (targetIde === 'all' || targetIde === 'agy')) otherDetectedNames.push('AntiGravity');
-        if (getAppInfo('opencode').detected && (targetIde === 'all' || targetIde === 'opencode')) otherDetectedNames.push('OpenCode');
-        if ((getAppInfo('claude').detected || getAppInfo('claude').codeHistoryAvailable) && (targetIde === 'all' || targetIde === 'claude')) otherDetectedNames.push('Claude Code');
-        if (getAppInfo('kiro').detected && (targetIde === 'all' || targetIde === 'kiro')) otherDetectedNames.push('Kiro');
-
-        pushNodes(wrap,
-          el('div', { 'data-wiz-auto-memory': '1', style: 'display:flex;flex-direction:column;gap:10px;' },
-            el('div', { style: 'font-weight:700;font-size:14.5px;color:var(--cm-fg);', text: `🧠 ${t('wizAutoTitle')}` }),
-            el('div', { class: 'cm-muted', style: 'line-height:1.48;', text: t('wizAutoSub') }),
-            el('div', { class: 'cm-info-callout', style: 'display:flex;flex-direction:column;gap:3px;padding:10px 12px;' },
-              el('strong', { style: 'color:var(--cm-emerald);font-size:12.2px;', text: `🟢 ${t('wizAutoTier1Title')}` }),
-              el('div', { style: 'font-size:11.4px;color:var(--cm-muted);', text: t('wizAutoTier1Sub') }),
-            ),
-            el('div', {
-              style: `display:flex;flex-direction:column;gap:8px;padding:12px 13px;border-radius:10px;background:var(--cm-surface);border:1px solid ${autoOn ? 'var(--cm-emerald)' : 'var(--cm-border)'};`,
-            },
-              el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
-                el('strong', { style: 'font-size:12.4px;color:var(--cm-fg);', text: `⚡ ${t('wizAutoTier2Title')}` }),
-                autoOn ? el('span', { class: 'cm-mod-req ok', text: `✓ ${t('wizAutoEnabledBadge')}` }) : null,
-              ),
-              el('div', { class: 'cm-muted', style: 'font-size:11.6px;line-height:1.45;', text: t('wizAutoTier2Sub') }),
-              el('div', { class: 'cm-row', style: 'gap:8px;margin-top:2px;flex-wrap:wrap;' },
-                el('button', {
-                  type: 'button',
-                  class: autoOn ? 'cm-btn sm' : 'cm-btn-solid-emerald',
-                  'data-action': 'wiz-enable-auto-mem',
-                  disabled: state.wizardBusy,
-                  text: autoOn ? `✓ ${t('wizAutoEnabledBadge')}` : t('wizAutoEnableBtn'),
-                  onclick: async () => {
-                    state.wizardBusy = true; render();
-                    try {
-                      await adapter.saveConfig({ targetIde, injectMode: 'every_turn', recordEnabled: true });
-                      showToast(t('saved'));
-                      await loadOverview(true);
-                      if (codexDetectedHere) await loadWizCodexVerify(true);
-                    } finally {
-                      state.wizardBusy = false; render();
-                    }
-                  },
-                }),
-                el('button', {
-                  type: 'button',
-                  class: 'cm-btn sm',
-                  'data-action': 'wiz-auto-mem-later',
-                  disabled: state.wizardBusy,
-                  text: t('wizAutoLaterBtn'),
-                  onclick: async () => {
-                    if (autoOn) {
-                      state.wizardStep = 5;
-                      render();
-                      return;
-                    }
-                    state.wizardStep = 5;
-                    render();
-                  },
-                }),
-              ),
-            ),
-            codexDetectedHere ? renderWizCodexVerifyCard(false) : null,
-            (autoOn && otherDetectedNames.length)
-              ? el('div', { style: 'font-size:11.6px;color:var(--cm-emerald);padding:2px 4px;', text: `🟢 ${otherDetectedNames.join(' · ')}: ${t('wizAutoOtherIdesReady')}` })
-              : null,
-          ),
-        );
-      } else if (step === 5) {
-        if (!state.kbStatus && !state.kbLoading && typeof adapter.getKbStatus === 'function') {
-          state.kbLoading = true;
-          Promise.resolve(adapter.getKbStatus())
-            .then((r) => { state.kbStatus = r && r.ok ? r : { dirs: [], suggestedDirs: [], indexedDocs: 0, indexedChunks: 0 }; })
-            .catch(() => { state.kbStatus = { dirs: [], suggestedDirs: [], indexedDocs: 0, indexedChunks: 0 }; })
-            .finally(() => { state.kbLoading = false; render(); });
-        }
-        const refreshWizKb = async () => {
-          if (typeof adapter.getKbStatus === 'function') {
-            try {
-              const r = await adapter.getKbStatus();
-              if (r && r.ok) state.kbStatus = r;
-            } catch {}
-          }
-          await loadOverview(true);
-        };
-        const kbSt = state.kbStatus || {};
-        const kbDirs = Array.isArray(kbSt.dirs) ? kbSt.dirs : [];
-        const suggestedDirs = (Array.isArray(kbSt.suggestedDirs) ? kbSt.suggestedDirs : []).slice(0, 12);
-        const allProjects = Array.isArray(ov.projects) ? ov.projects : [];
-        const projLabelByKey = new Map(allProjects.map((p) => [p.projectKey, p.label || p.projectKey]));
-
-        const kbDirInp = el('input', { type: 'text', class: 'cm-input', placeholder: t('kbAddPh'), style: 'flex:1;min-width:0;' });
-        const scopeSel = el('select', {
-          class: 'cm-select',
-          style: 'max-width:210px;',
-          onchange: (e) => { state.wizardKbScope = String(e.target.value || 'global'); },
-        },
-          el('option', { value: 'global', selected: state.wizardKbScope === 'global', text: t('wizS4ScopeGlobal') }),
-          ...allProjects.slice(0, 40).map((pr) => el('option', {
-            value: pr.projectKey,
-            selected: state.wizardKbScope === pr.projectKey,
-            text: t('wizS4ScopeProject', { p: (pr.label || pr.projectKey).slice(0, 34) }),
-          })),
-        );
-
-        const sugBox = el('div', { style: 'display:flex;flex-direction:column;gap:6px;' });
-        if (suggestedDirs.length > 0) {
-          pushNodes(sugBox,
-            el('div', { style: 'display:flex;flex-direction:column;gap:2px;' },
-              el('strong', { style: 'font-size:12.2px;color:var(--cm-fg);', text: t('wizS4SuggestedTitle') }),
-              el('span', { class: 'cm-muted', style: 'font-size:11px;line-height:1.4;', text: t('wizS4LaterHint') }),
-            ),
-          );
-          for (const sd of suggestedDirs) {
-            const isAdded = Boolean(sd.alreadyAdded);
-            const srcBadge = sd.isObsidian ? 'Obsidian' : (sd.source ? String(sd.source).toUpperCase() : '');
-            sugBox.append(
-              el('div', {
-                class: 'cm-dir-item' + (isAdded ? ' active' : ''),
-                style: 'cursor:default;',
-              },
-                el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;' },
-                  el('div', { class: 'cm-row', style: 'gap:6px;' },
-                    el('strong', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', text: sd.label }),
-                    srcBadge ? el('span', { class: 'cm-host-badge', text: srcBadge }) : null,
-                    !sd.isObsidian
-                      ? el('span', { class: 'cm-mod-req ok', text: t('wizS4ChatsReadyPill') })
-                      : null,
-                  ),
-                  el('span', { class: 'cm-muted', style: 'font-size:10.6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: sd.dir, text: sd.dir }),
-                ),
-                el('button', {
-                  type: 'button',
-                  class: 'cm-btn sm' + (isAdded ? '' : ' primary'),
-                  style: 'flex-shrink:0;',
-                  disabled: state.wizardBusy,
-                  text: isAdded ? `✓ ${t('wizS4MdConnected')}` : `+ ${t('wizS4ReadMdBtn', { n: Number(sd.mdCount || 0) })}`,
-                  onclick: async () => {
-                    if (typeof adapter.kbManageDir !== 'function') return;
-                    state.wizardBusy = true; render();
-                    try {
-                      const r = await adapter.kbManageDir({
-                        action: isAdded ? 'remove' : 'add',
-                        dir: sd.dir,
-                        projectKey: sd.isObsidian ? '' : (sd.projectKey || ''),
-                      });
-                      showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
-                      await refreshWizKb();
-                    } finally { state.wizardBusy = false; render(); }
-                  },
-                }),
-              ),
-            );
-          }
-        }
-
-        const suggestedPathSet = new Set(suggestedDirs.map((d) => String(d.dir || '').toLowerCase()));
-        const extraManualDirs = kbDirs.filter((d) => !suggestedPathSet.has(String(d.dir || '').toLowerCase()));
-
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('wizS4Title') }),
-          el('div', { class: 'cm-info-callout' },
-            el('strong', { style: 'display:block;color:var(--cm-emerald);margin-bottom:3px;', text: `✓ ${t('wizS4ChatsAuto')}` }),
-            el('div', { style: 'font-size:11.4px;color:var(--cm-muted);', text: t('wizS4Sub') }),
-          ),
-          suggestedDirs.length > 0 ? sugBox : null,
-          extraManualDirs.length
-            ? el('div', { style: 'display:flex;flex-direction:column;gap:4px;' },
-                ...extraManualDirs.map((d) => el('div', { class: 'cm-prov-row', style: 'font-size:11.5px;' },
-                  el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
-                    el('span', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', title: d.dir, text: `📁 ${d.dir}` }),
-                    el('span', { class: 'cm-muted', style: 'font-size:10.6px;', text: d.projectKey ? t('wizS4ScopeProject', { p: projLabelByKey.get(d.projectKey) || d.projectKey }) : t('wizS4ScopeGlobal') }),
-                  ),
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm', text: t('kbRemove'),
-                    onclick: async () => {
-                      await adapter.kbManageDir({ action: 'remove', dir: d.dir, projectKey: d.projectKey || '' });
-                      showToast(t('saved'));
-                      await refreshWizKb();
-                    },
-                  }),
-                )),
-              )
-            : null,
-          typeof adapter.kbManageDir === 'function'
-            ? el('div', { style: 'display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--cm-border);' },
-                el('span', { style: 'font-weight:600;font-size:12px;color:var(--cm-fg);', text: t('wizS4ManualTitle') }),
-                el('div', { class: 'cm-row', style: 'gap:6px;' },
-                  kbDirInp,
-                  scopeSel,
-                  el('button', {
-                    type: 'button', class: 'cm-btn sm primary', disabled: state.wizardBusy,
-                    text: t('kbAddBtn'),
-                    onclick: async () => {
-                      const dir = kbDirInp.value.trim();
-                      if (!dir) return;
-                      state.wizardBusy = true; render();
-                      try {
-                        const pk = state.wizardKbScope === 'global' ? '' : state.wizardKbScope;
-                        const r = await adapter.kbManageDir({ action: 'add', dir, projectKey: pk });
-                        if (r?.ok) { kbDirInp.value = ''; showToast(t('saved')); await refreshWizKb(); }
-                        else showToast(t('errPrefix') + (r?.error || 'Error'), true);
-                      } finally { state.wizardBusy = false; render(); }
-                    },
-                  }),
-                ),
-              )
-            : null,
-          el('div', { class: 'cm-switch-row', style: 'padding-top:6px;border-top:1px solid var(--cm-border);' },
-            el('span', { style: 'font-weight:600;font-size:12px;color:var(--cm-fg);line-height:1.4;', text: t('wizS4MirrorLbl') }),
-            makeSwitch(Boolean(cfg?.knowledge?.mirrorEnabled), async (v) => {
-              if (typeof adapter.kbMirror === 'function') {
-                await adapter.kbMirror({ targetDir: cfg?.knowledge?.mirrorDir || '.crossmem-kb', autoMirror: v });
-                showToast(t('saved'));
-                await loadOverview(true);
-              }
-            }),
-          ),
-        );
-      } else {
-        const curProv = String(effChronicle.provider || 'off');
-        const routingOn = Boolean(effChronicle.routing?.enabled);
-        const cliSummary = enabledClis.length ? enabledClis.map((x) => x.toUpperCase()).join(' + ') : 'CLI';
-        const humanEngine = routingOn
-          ? t('wizS3PresetTandem', { cli: cliSummary })
-          : curProv === 'byok-gemini'
-            ? t('wizS3PresetGemini')
-            : curProv === 'ollama'
-              ? t('wizS3PresetOllama')
-              : curProv === 'off'
-                ? t('wizS3PresetAgent')
-                : curProv;
-        const langMeta = UI_LANGS.find((l) => l.code === state.lang);
-        const kbCount = (Array.isArray(cfg?.knowledge?.dirs) ? cfg.knowledge.dirs.length : 0)
-          + Object.values(cfg?.knowledge?.projectDirs || {}).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:15px;color:var(--cm-emerald);', text: `✓ ${t('wizS5Title')}` }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.48;', text: t('wizS5Sub') }),
-          el('div', { style: 'display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:10px;background:var(--cm-surface);border:1px solid var(--cm-border);font-size:12.2px;line-height:1.45;color:var(--cm-fg);' },
-            el('div', { text: `✓ ${t('wizSumScope')}: ${targetScopeSummary}` }),
-            el('div', { text: `✓ ${t('wizSumLang')}: ${langMeta ? langMeta.native : state.lang.toUpperCase()} · ${overlayOn ? t('wizModeFull') : t('wizModeMinimal')}` }),
-            el('div', { text: `✓ ${t('wizSumEngine')}: ${humanEngine}` }),
-            el('div', { text: `✓ ${t('wizSumAutoMem')}: ${String(effChronicle.injectMode || 'on_demand') !== 'on_demand' ? t('wizAutoEnabledBadge') : t('wizAutoLaterBtn')}` }),
-            el('div', { text: `✓ ${t('wizSumVec')}: ${vecOn ? (vecModel === 'gemma-300m' ? t('wizS3VecSmart') : t('wizS3VecFast')) : t('disable')}` }),
-            el('div', { text: `✓ ${t('wizSumKb')}: ${kbCount}` }),
-            el('div', { style: 'padding-top:6px;border-top:1px solid var(--cm-border);color:var(--cm-muted);font-size:11.6px;display:flex;flex-direction:column;gap:4px;' },
-              el('strong', { style: 'color:var(--cm-fg);font-size:12px;', text: t('wizSumHow') }),
-              el('span', { text: `• ${t('wizSumChatCmd')}` }),
-              el('span', { text: `• ${t('wizSumBrowser')}` }),
-            ),
-          ),
-          buildWizardPermissionsBox(),
-        );
-      }
-
-      const footRight = el('div', { class: 'cm-row' });
-      if (step < totalSteps) {
-        pushNodes(footRight,
-          el('button', { type: 'button', class: 'cm-btn', text: t('wizSkip'), onclick: () => { state.wizardStep = step + 1; render(); } }),
-          el('button', { type: 'button', class: 'cm-btn primary', text: `${t('wizNext')} →`, onclick: () => { state.wizardStep = step + 1; render(); } }),
-        );
-      } else {
-        pushNodes(footRight,
-          el('button', { type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'wiz-finish', text: `✓ ${t('wizFinish')}`, onclick: () => void finishWizard() }),
-        );
-      }
-      pushNodes(wrap,
-        el('div', { class: 'cm-panel-head', style: 'padding-top:10px;border-top:1px solid var(--cm-border);' },
-          step > 1
-            ? el('button', { type: 'button', class: 'cm-btn', text: `← ${t('wizBack')}`, onclick: () => { state.wizardStep = step - 1; render(); } })
-            : el('span', {}),
-          footRight,
-        ),
-      );
-      return wrap;
+    function isBetaIntegration(ide) {
+      const id = ide === 'claudeDesktop' ? 'claude' : ide === 'antigravity' ? 'agy' : ide;
+      // Hosts with an older bridge may not include the capabilities table.
+      return state.overview?.ideCapabilities?.[id]?.beta ?? (id === 'kiro');
     }
 
-    function renderChatSettingsView() {
-      const ov = state.overview;
-      if (!ov || !ov.ok) {
-        return el('div', { class: 'cm-card', 'data-view': 'chat-settings', style: 'max-width:640px;margin:0 auto;padding:18px;text-align:center;' },
-          el('div', { class: 'cm-muted', text: t('chatSetLoading') }),
-        );
-      }
-      const ch = state.chronicle || {};
-      const cfg = ov.config || {};
-      const recent = Array.isArray(ov.recentSessions) ? ov.recentSessions : [];
-      const curSid = String(state.sessionUid || ov.activeSession?.sessionUid || recent[0]?.session_uid || '').trim();
-      const curSessObj = recent.find((r) => r.session_uid === curSid) || null;
-      const curIdeKey = String(curSessObj?.source || ov.activeSession?.source || state.hostSource || 'agy').toLowerCase();
-      const curIdeLabel = curIdeKey === 'codex'
-        ? 'Codex'
-        : (curIdeKey === 'opencode' ? 'OpenCode' : (curIdeKey === 'claude' ? 'Claude Code' : (curIdeKey === 'kiro' ? 'Kiro' : 'AntiGravity')));
-      const curPk = String(state.projectKey || curSessObj?.project_key || ch.activeProjectKey || ov.activeSession?.projectKey || 'global-unassigned').trim();
-      const pol = ch.memoryPolicy || {};
-      const isIso = Boolean(pol.isChatIsolated);
-      const ideProfCh = (cfg.profiles && cfg.profiles[curIdeKey]?.chronicle) || {};
-      const injectMode = String(ideProfCh.injectMode || cfg?.chronicle?.injectMode || 'on_demand');
-      const allProjects = Array.isArray(ch.projects) && ch.projects.length ? ch.projects : (Array.isArray(ov.projects) ? ov.projects : []);
-      const curProjLabel = curPk === 'global-unassigned'
-        ? t('noWs')
-        : (allProjects.find((p) => p.projectKey === curPk)?.label || curSessObj?.project_label || curPk);
+    function integrationBadge(ide) {
+      return isBetaIntegration(ide) ? el('span', { class: 'cm-beta-pill', 'data-beta-ide': ide, text: t('prefBetaTag') }) : null;
+    }
 
-      const totalSteps = 4;
-      const step = Math.max(1, Math.min(totalSteps, Number(state.chatSetStep || 1)));
+    function wizardPreferences(ide) {
+      const ov = state.overview || {};
+      const prefs = ov.uiPrefs || ov.config?.ui || {};
+      // A global key or an old web wizard is not consent for a newly detected IDE.
+      if (ide && ov.config?.profiles) return ov.config.profiles[ide]?.ui || {};
+      return prefs;
+    }
 
-      const pushNodes = (parent, ...nodes) => {
-        for (const n of nodes) {
-          if (n !== null && n !== undefined && n !== false) parent.append(n);
-        }
-      };
-
-      const makeOptCard = ({ active, title, sub, badge, onclick }) => el('button', {
-        type: 'button',
-        class: 'cm-wiz-opt' + (active ? ' active' : ''),
-        'aria-pressed': String(Boolean(active)),
-        onclick,
-      },
-        el('span', { class: 'cm-wiz-radio', 'aria-hidden': 'true' }),
-        el('span', { class: 'cm-wiz-opt-body' },
-          el('span', { class: 'cm-wiz-opt-title' },
-            el('span', { text: title }),
-            badge ? el('span', { class: 'cm-mod-req ok', text: badge }) : null,
-          ),
-          sub ? el('span', { class: 'cm-wiz-opt-sub', text: sub }) : null,
-        ),
-      );
-
-      const wrap = el('div', { class: 'cm-card', 'data-view': 'chat-settings', 'data-chat-step': String(step), style: 'max-width:640px;margin:0 auto;padding:15px 17px;gap:12px;' });
-      const stripQ = (s) => String(s || '').replace(/[?:：]+$/, '').trim();
-      const modeHuman = injectMode === 'every_turn'
-        ? t('chatSetModeEveryTitle')
-        : (injectMode === 'session_start' ? t('chatSetModeStartTitle') : t('chatSetModeRecTitle'));
-      const chatTitleStr = (curSessObj?.title || ov.activeSession?.title || curSid || '—').slice(0, 64);
-
-      if (state.chatSetDone) {
-        pushNodes(wrap,
-          el('div', { style: 'display:flex;flex-direction:column;gap:6px;padding:6px 0;' },
-            el('strong', { style: 'font-size:17px;color:var(--cm-emerald);', text: `✓ ${t('chatSetDoneThankYou')}` }),
-            el('div', { class: 'cm-muted', style: 'font-size:12.4px;line-height:1.48;', text: t('chatSetStep4Sub') }),
-          ),
-          el('div', { style: 'display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:10px;background:var(--cm-surface);border:1px solid var(--cm-border);font-size:12.2px;line-height:1.45;color:var(--cm-fg);' },
-            el('div', { text: `✓ ${stripQ(t('chatSetPicker'))}: [${curIdeLabel}] ${chatTitleStr}` }),
-            el('div', { text: `✓ ${stripQ(t('chatSetScopeLbl'))}: ${isIso ? t('chatSetScopeIsoTitle') : `${t('chatSetScopeProjTitle')} (${curProjLabel})`}` }),
-            el('div', { text: `✓ ${stripQ(t('chatSetModeLbl'))}: ${modeHuman}` }),
-          ),
-          state.closeTabBlocked
-            ? el('div', { class: 'cm-info-callout', text: t('wizDoneCloseHint') })
-            : null,
-          el('div', { class: 'cm-panel-head', style: 'padding-top:10px;border-top:1px solid var(--cm-border);' },
-            el('div', { class: 'cm-row', style: 'gap:6px;' },
-              el('button', {
-                type: 'button', class: 'cm-btn sm', 'data-action': 'chatset-restart',
-                text: `↺ ${t('chatSetDoneEditAgain')}`,
-                onclick: () => { state.chatSetDone = false; state.chatSetStep = 1; state.closeTabBlocked = false; render(); },
-              }),
-              el('button', {
-                type: 'button', class: 'cm-btn sm',
-                text: `🚀 ${t('wizOpenBtn')}`,
-                onclick: () => { state.chatSetDone = false; state.wizardDone = false; state.wizardStep = 1; state.view = 'wizard'; render(); },
-              }),
-              el('button', {
-                type: 'button', class: 'cm-link-btn muted',
-                text: `${t('wizDoneOpenPanel')} →`,
-                onclick: () => { state.chatSetDone = false; state.view = 'chronicle'; render(); void loadChronicle(true); },
-              }),
-            ),
-            el('button', {
-              type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'chatset-close-tab',
-              text: t('wizDoneCloseTabBtn'),
-              onclick: () => {
-                try { window.close(); } catch {}
-                setTimeout(() => { state.closeTabBlocked = true; render(); }, 120);
-              },
-            }),
-          ),
-        );
-        return wrap;
-      }
-
-      pushNodes(wrap,
-        el('div', { class: 'cm-panel-head', style: 'align-items:flex-start;flex-wrap:nowrap;gap:10px;' },
-          el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
-            el('strong', { style: 'font-size:15.5px;color:var(--cm-fg);', text: `💬 ${t('chatSetTitle')}` }),
-            el('span', { class: 'cm-muted', text: t('wizStepOf', { cur: step, total: totalSteps }) }),
-          ),
-          el('button', {
-            type: 'button', class: 'cm-btn sm', style: 'flex-shrink:0;',
-            text: `✕ ${t('wizClose')}`,
-            onclick: () => {
-              if (opts.standaloneBrowser) { state.chatSetDone = true; state.closeTabBlocked = false; render(); }
-              else { state.view = 'chronicle'; render(); }
-            },
-          }),
-        ),
-        el('div', { style: 'display:flex;gap:6px;' },
-          ...[1, 2, 3, 4].map((n) => el('button', {
-            type: 'button',
-            style: `flex:1;height:5px;border:none;border-radius:999px;cursor:pointer;padding:0;background:${n <= step ? 'var(--cm-emerald, #10b981)' : 'var(--cm-border)'};opacity:${n === step ? '1' : (n < step ? '0.65' : '0.45')};`,
-            title: t('wizStepOf', { cur: n, total: totalSteps }),
-            onclick: () => { state.chatSetStep = n; render(); },
-          })),
-        ),
-        el('div', { class: 'cm-live-banner' },
-          el('span', { class: 'cm-dot-sm ok', style: 'margin-top:4px;' }),
-          el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
-            el('strong', { style: 'font-size:11.8px;color:var(--cm-emerald);', text: t('wizLiveBadge') }),
-            el('span', { style: 'font-size:11.2px;color:var(--cm-muted);', text: t('chatSetSub') }),
-          ),
-        ),
-      );
-
-      if (step === 1) {
-        const sessSelect = el('select', {
-          class: 'cm-select',
-          onchange: async (e) => {
-            state.sessionUid = String(e.target.value || '');
-            state.chatSetWantProject = false;
-            const match = recent.find((r) => r.session_uid === state.sessionUid);
-            state.projectKey = match?.project_key || 'global-unassigned';
-            render();
-            await loadChronicle(false);
-          },
-        });
-        if (recent.length) {
-          for (const s of recent.slice(0, 35)) {
-            sessSelect.append(el('option', {
-              value: s.session_uid,
-              selected: s.session_uid === curSid,
-              text: `[${String(s.source || '').toUpperCase()}] ${(s.title || s.session_uid).slice(0, 58)}${s.project_label ? ` · ${s.project_label}` : ''}`,
-            }));
-          }
-        } else {
-          sessSelect.append(el('option', { value: curSid, text: curSid || t('noWs') }));
-        }
-        const boundFromUrl = Boolean(opts.initialSessionUid && curSid === opts.initialSessionUid);
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('chatSetStep1Title') }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.45;', text: boundFromUrl ? t('chatSetBoundFromCmd', { ide: curIdeLabel }) : t('chatSetStep1Hint') }),
-          sessSelect,
-          el('div', { class: 'cm-drawer-box', style: 'font-size:12px;' },
-            el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
-              el('span', { class: 'cm-muted', text: t('chatSetMetaIde') }),
-              el('span', { class: 'cm-mod-req ok', text: curIdeLabel }),
-            ),
-            el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
-              el('span', { class: 'cm-muted', text: t('chatSetProjLbl') }),
-              el('strong', { text: curProjLabel }),
-            ),
-            el('div', { class: 'cm-row', style: 'justify-content:space-between;' },
-              el('span', { class: 'cm-muted', text: t('chatSetMetaTurns') }),
-              el('span', { text: String(curSessObj?.turn_count || ov.activeSession?.turnCount || 0) }),
-            ),
-          ),
-        );
-      } else if (step === 2) {
-        const isProjectless = !curPk || curPk === 'global-unassigned';
-        const showProjPicker = !isIso || state.chatSetWantProject;
-        const projSelect = el('select', {
-          class: 'cm-select',
-          'data-chatset-proj-select': '1',
-          onchange: async (e) => {
-            if (!curSid) return;
-            const targetProjectKey = String(e.target.value || 'global-unassigned');
-            await adapter.assignProject({ sessionUid: curSid, targetProjectKey });
-            state.projectKey = targetProjectKey;
-            if (targetProjectKey && targetProjectKey !== 'global-unassigned') {
-              await adapter.savePolicy({ projectKey: targetProjectKey, sessionUid: curSid, scope: 'project' });
-              state.chatSetWantProject = false;
-            }
-            showToast(t('saved'));
-            await loadOverview(true);
-            await loadChronicle(true);
-          },
-        });
-        projSelect.append(el('option', { value: 'global-unassigned', selected: curPk === 'global-unassigned', text: t('chatSetPickProjectPh') }));
-        for (const pr of allProjects) {
-          if (!pr?.projectKey || pr.projectKey === 'global-unassigned') continue;
-          projSelect.append(el('option', {
-            value: pr.projectKey,
-            selected: pr.projectKey === curPk,
-            text: pr.label || pr.projectKey,
-          }));
-        }
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('chatSetStep2Title') }),
-          makeOptCard({
-            active: !isIso || state.chatSetWantProject,
-            title: t('chatSetScopeProjTitle'),
-            sub: t('chatSetScopeProjSub'),
-            badge: t('chatSetBadgeRec'),
-            onclick: async () => {
-              if (isProjectless) {
-                state.chatSetWantProject = true;
-                render();
-                return;
-              }
-              state.chatSetWantProject = false;
-              await adapter.savePolicy({ projectKey: curPk, sessionUid: curSid, scope: 'project' });
-              showToast(t('saved'));
-              await loadChronicle(true);
-            },
-          }),
-          makeOptCard({
-            active: isIso && !state.chatSetWantProject,
-            title: t('chatSetScopeIsoTitle'),
-            sub: t('chatSetScopeIsoSub'),
-            onclick: async () => {
-              state.chatSetWantProject = false;
-              await adapter.savePolicy({ projectKey: curPk, sessionUid: curSid, scope: 'chat' });
-              showToast(t('saved'));
-              await loadChronicle(true);
-            },
-          }),
-          showProjPicker
-            ? el('div', { style: 'display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--cm-border);' },
-                isProjectless
-                  ? el('div', { class: 'cm-warn-callout', style: 'padding:8px 10px;font-size:11.4px;', text: `💡 ${t('chatSetNeedProjectHint')}` })
-                  : null,
-                el('label', { style: 'font-weight:600;font-size:12px;color:var(--cm-fg);', text: t('chatSetProjLbl') }),
-                projSelect,
-              )
-            : null,
-        );
-      } else if (step === 3) {
-        const setMode = async (mk) => {
-          await adapter.saveConfig({ targetIde: curIdeKey, injectMode: mk, recordEnabled: true });
-          showToast(t('saved'));
-          await loadOverview(true);
-        };
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:14px;color:var(--cm-fg);', text: t('chatSetStep3Title') }),
-          el('div', { class: 'cm-muted', style: 'font-size:11.4px;', text: t('chatSetModeIdeNote', { ide: curIdeLabel }) }),
-          makeOptCard({
-            active: injectMode === 'every_turn',
-            title: t('chatSetModeEveryTitle'),
-            sub: t('chatSetModeEverySub'),
-            badge: t('chatSetBadgeRec'),
-            onclick: () => void setMode('every_turn'),
-          }),
-          makeOptCard({
-            active: injectMode === 'session_start',
-            title: t('chatSetModeStartTitle'),
-            sub: t('chatSetModeStartSub'),
-            onclick: () => void setMode('session_start'),
-          }),
-          makeOptCard({
-            active: injectMode === 'on_demand',
-            title: t('chatSetModeRecTitle'),
-            sub: t('chatSetModeRecSub'),
-            onclick: () => void setMode('on_demand'),
-          }),
-        );
-      } else {
-        pushNodes(wrap,
-          el('div', { style: 'font-weight:700;font-size:15px;color:var(--cm-emerald);', text: `✓ ${t('chatSetStep4Title')}` }),
-          el('div', { class: 'cm-muted', style: 'line-height:1.48;', text: t('chatSetStep4Sub') }),
-          el('div', { style: 'display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:10px;background:var(--cm-surface);border:1px solid var(--cm-border);font-size:12.2px;line-height:1.45;color:var(--cm-fg);' },
-            el('div', { text: `✓ ${stripQ(t('chatSetPicker'))}: [${curIdeLabel}] ${chatTitleStr}` }),
-            el('div', { text: `✓ ${stripQ(t('chatSetScopeLbl'))}: ${isIso ? t('chatSetScopeIsoTitle') : `${t('chatSetScopeProjTitle')} (${curProjLabel})`}` }),
-            el('div', { text: `✓ ${stripQ(t('chatSetModeLbl'))}: ${modeHuman}` }),
-          ),
-          el('div', { class: 'cm-row', style: 'gap:8px;' },
-            el('button', {
-              type: 'button', class: 'cm-btn sm',
-              text: `✂ ${t('tabCompact')}`,
-              onclick: () => { state.compactSessionUid = curSid; state.view = 'compact'; render(); },
-            }),
-            el('button', {
-              type: 'button', class: 'cm-btn sm',
-              text: `🚀 ${t('wizOpenBtn')}`,
-              onclick: () => { state.wizardStep = 1; state.wizardDone = false; state.view = 'wizard'; render(); },
-            }),
-          ),
-        );
-      }
-
-      const footRight = el('div', { class: 'cm-row' });
-      if (step < totalSteps) {
-        pushNodes(footRight,
-          el('button', { type: 'button', class: 'cm-btn primary', 'data-action': 'chatset-next', text: `${t('wizNext')} →`, onclick: () => { state.chatSetStep = step + 1; render(); } }),
-        );
-      } else {
-        pushNodes(footRight,
-          el('button', {
-            type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'chatset-done',
-            text: `✓ ${t('chatSetDoneBtn')}`,
-            onclick: () => {
-              if (opts.standaloneBrowser) {
-                state.chatSetDone = true;
-                state.closeTabBlocked = false;
-                render();
-              } else {
-                state.view = 'chronicle';
-                render();
-                void loadChronicle(true);
-              }
-            },
-          }),
-        );
-      }
-      pushNodes(wrap,
-        el('div', { class: 'cm-panel-head', style: 'padding-top:10px;border-top:1px solid var(--cm-border);' },
-          step > 1
-            ? el('button', { type: 'button', class: 'cm-btn', 'data-action': 'chatset-back', text: `← ${t('wizBack')}`, onclick: () => { state.chatSetStep = step - 1; render(); } })
-            : el('span', {}),
-          footRight,
-        ),
-      );
-      return wrap;
+    function resumeWizard(ide) {
+      const prefs = wizardPreferences(ide);
+      const resume = prefs.wizardDeferred && prefs.wizardResume || 'start';
+      state.wizardTargetIde = ide;
+      state.wizardStep = resume.startsWith('verify_') ? 3 : resume.startsWith('connect_') ? 2 : 1;
+      state.wizardMode = resume.endsWith('_auto') ? 'every_turn' : resume.endsWith('_manual') ? 'on_demand' : '';
+      state.wizardAdvanced = state.wizardDone = state.closeTabBlocked = false;
+      state.wizardError = '';
+      state.view = 'wizard';
+      if (ide === 'codex' && state.wizardStep === 3 && state.wizardMode === 'every_turn') void verifyCodex(true);
     }
 
     function renderNewIdeBanner() {
@@ -7137,10 +2904,14 @@
       for (const [aid, lbl] of [['antigravity', 'AntiGravity'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['opencode', 'OpenCode'], ['kiro', 'Kiro']]) {
         if (dismissed.has(aid)) continue;
         const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
-        const isDetected = Boolean(info.detected || info.desktopDetected || info.codeHistoryAvailable || info.installed);
+        if (aid === 'antigravity' && (info.mcpDisabled || ['disabled', 'invalid'].includes(info.mcpState))) continue;
+        const isDetected = Boolean(info.detected || info.desktopDetected || info.installed);
         const isConfigured = Boolean(info.mcpConfigured || info.configured);
-        if (isDetected && !isConfigured) {
-          pending.push({ id: aid, label: lbl });
+        const ide = aid === 'antigravity' ? 'agy' : aid;
+        if (isBetaIntegration(ide)) continue;
+        const prefs = wizardPreferences(ide);
+        if (isDetected && (!isConfigured || (ov.config?.profiles && !prefs.wizardCompleted && !prefs.wizardDeferred))) {
+          pending.push({ id: aid, ide, label: aid === 'claude' && !info.codeDetected && info.desktopDetected ? 'Claude Desktop' : lbl });
         }
       }
       if (!pending.length) return null;
@@ -7157,24 +2928,11 @@
             class: 'cm-btn sm primary',
             'data-action': 'connect-new-ides',
             disabled: state.newIdeBusy,
-            text: state.newIdeBusy ? t('loading') : t('newIdeConnectBtn'),
-            onclick: async () => {
-              state.newIdeBusy = true;
+            text: t('prefWizard'),
+            onclick: () => {
+              state.wizardOrigin = 'connections';
+              resumeWizard(pending[0].ide);
               render();
-              try {
-                let anyOk = false;
-                for (const item of pending) {
-                  try {
-                    const r = await adapter.setupIde(item.id);
-                    if (r?.ok !== false) anyOk = true;
-                  } catch {}
-                }
-                showToast(anyOk ? t('newIdeConnectedToast', { ides: namesStr }) : t('errPrefix') + 'setup failed', !anyOk);
-                await loadOverview(true);
-              } finally {
-                state.newIdeBusy = false;
-                render();
-              }
             },
           }),
           el('button', {
@@ -7198,216 +2956,330 @@
       );
     }
 
-    function getActiveCodexTrustBannerInfo() {
-      const ov = state.overview || {};
-      const uiPrefs = ov.uiPrefs || ov.config?.ui || {};
-      if (state.codexTrustBannerDismissedLocal || uiPrefs.codexTrustBannerDismissed === true) return null;
-      const apps = ov.desktopApps || {};
-      const isCodexHost = state.hostSource === 'codex';
-      const codexDetected = Boolean(isCodexHost || apps.codex?.detected || apps.codex?.desktopDetected);
-      if (!codexDetected) return null;
-      const diagIde = Array.isArray(state.diagData?.checks)
-        ? state.diagData.checks.find((c) => c.id === 'ide_integration')
-        : null;
-      const ver = state.codexHookVerify || diagIde?.codexVerification || null;
-      const st = String(ver?.state || '');
-      if (st === 'active_verified' || st === 'trusted_unverified') return null;
-      if (st === 'awaiting_trust' || st === 'not_installed') {
-        return { state: st, ver };
+    // The adapter can navigate to the host's review UI. Only Codex can grant trust.
+    let codexRefreshTimer;
+    let verification;
+    async function verifyCodex(force) {
+      if (disposed || typeof adapter.verifyCodexHooks !== 'function') return null;
+      if (verification) {
+        if (!force) return verification;
+        await verification;
+        if (disposed || verification) return verification;
       }
-      // If Codex host hasn't completed probe yet, check static hook status so user sees immediate guidance if hooks missing
-      if (isCodexHost && apps.codex?.hooks && !apps.codex.hooks.installed) {
-        return { state: 'not_installed', ver: null };
-      }
-      return null;
+      state.codexHookVerifyLoading = true;
+      verification = Promise.resolve().then(() => adapter.verifyCodexHooks({ force }))
+        .catch(() => null)
+        .then((result) => {
+          state.codexHookVerify = result?.ok ? result : { state: 'unknown' };
+          if (result?.state !== 'awaiting_trust') state.memoryFallback = false;
+          return state.codexHookVerify;
+        }).finally(() => {
+          verification = null;
+          state.codexHookVerifyLoading = false;
+          if (state.view !== 'compact' && state.view !== 'search' && !root.querySelector('input:focus, textarea:focus, select:focus')) render();
+        });
+      return verification;
     }
 
-    function renderCodexTrustBanner() {
-      if (state.view === 'wizard' || state.view === 'chat-settings') return null;
-      const info = getActiveCodexTrustBannerInfo();
-      if (!info) return null;
-      const stKey = info.state;
-      const isAwaiting = stKey === 'awaiting_trust';
-      return el('div', {
-        class: 'cm-warn-callout',
-        'data-banner': 'codex-trust',
-        style: 'display:flex;flex-direction:column;gap:7px;padding:10px 12px;margin-bottom:8px;border-radius:10px;',
-      },
-        el('div', { class: 'cm-panel-head', style: 'gap:8px;' },
-          el('strong', { style: 'font-size:12.4px;color:var(--cm-amber);', text: `🔐 ${t('codexBannerTitle')}` }),
-          el('span', { class: 'cm-host-badge', text: t(`codexState_${stKey}`) }),
-        ),
-        el('div', { style: 'font-size:11.5px;color:var(--cm-fg);line-height:1.45;', text: t(`codexStateHint_${stKey}`) }),
-        el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap;' },
-          !isAwaiting
-            ? el('button', {
-                type: 'button',
-                class: 'cm-btn sm primary',
-                'data-action': 'codex-banner-enable',
-                disabled: state.codexTrustBannerBusy,
-                text: `⚡ ${t('wizAutoEnableBtn')}`,
-                onclick: async () => {
-                  state.codexTrustBannerBusy = true; render();
-                  try {
-                    await adapter.saveConfig({ targetIde: 'codex', injectMode: 'every_turn', recordEnabled: true });
-                    if (typeof adapter.verifyCodexHooks === 'function') {
-                      const r = await adapter.verifyCodexHooks({ force: true });
-                      if (r && r.ok) state.codexHookVerify = r;
-                    }
-                    await loadOverview(true);
-                  } finally {
-                    state.codexTrustBannerBusy = false; render();
-                  }
-                },
-              })
-            : el('button', {
-                type: 'button',
-                class: 'cm-btn sm primary',
-                'data-action': 'codex-banner-verify',
-                disabled: state.codexHookVerifyLoading || state.codexTrustBannerBusy,
-                text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : `↻ ${t('wizAutoVerifyBtn')}`,
-                onclick: async () => {
-                  if (typeof adapter.verifyCodexHooks !== 'function') return;
-                  state.codexHookVerifyLoading = true; render();
-                  try {
-                    const r = await adapter.verifyCodexHooks({ force: true });
-                    if (r && r.ok) {
-                      state.codexHookVerify = r;
-                      if (r.state === 'trusted_unverified' || r.state === 'active_verified') {
-                        showToast(`✓ ${t('codexBannerVerifiedToast')}`);
-                      }
-                    }
-                  } finally {
-                    state.codexHookVerifyLoading = false; render();
-                  }
-                },
-              }),
-          el('button', {
-            type: 'button',
-            class: 'cm-btn sm',
-            'data-action': 'codex-banner-dismiss',
-            disabled: state.codexTrustBannerBusy,
-            text: t('codexBannerDismissBtn'),
-            onclick: async () => {
-              state.codexTrustBannerDismissedLocal = true;
-              if (state.overview?.uiPrefs) state.overview.uiPrefs.codexTrustBannerDismissed = true;
-              if (state.overview?.config?.ui) state.overview.config.ui.codexTrustBannerDismissed = true;
-              render();
-              if (typeof adapter.saveUiPrefs === 'function') {
-                try { await adapter.saveUiPrefs({ codexTrustBannerDismissed: true }); } catch {}
-              }
-            },
-          }),
-        ),
+    function queueCodexRefresh(force = true) {
+      if (disposed) return;
+      clearTimeout(codexRefreshTimer);
+      codexRefreshTimer = setTimeout(() => {
+        if (disposed) return;
+        void verifyCodex(force);
+      }, 180);
+    }
+
+    function autoLabel(target, includesCodex = target === 'codex', enabled = false) {
+      if (!includesCodex) return t(enabled ? 'autoWorking' : 'autoEnable');
+      const v = state.codexHookVerify;
+      if (!v || v.wantAutoInject === false || v.state === 'not_installed') return t('autoEnable');
+      if (v.state === 'awaiting_trust') return t('autoConfirm');
+      if (v.state === 'active_verified') return t('autoWorking');
+      if (v.state === 'trusted_unverified') return t('codexState_trusted_unverified');
+      return t('autoEnable');
+    }
+
+    async function enableMemory(targetIde, patch = {}, includesCodex = targetIde === 'codex') {
+      if (state.memoryActionBusy || disposed) return;
+      const retrySettings = state.memoryFallback;
+      state.memoryActionBusy = true;
+      state.memoryFallback = false;
+      render();
+      try {
+        let v = state.codexHookVerify;
+        if (includesCodex && (!v || v.state === 'unknown')) v = await verifyCodex(true);
+        const configured = v?.wantAutoInject && v.installedComplete;
+        if (targetIde !== 'codex' || !configured || patch.injectMode) {
+          const r = await adapter.saveConfig({ targetIde, injectMode: 'every_turn', ...patch });
+          if (!r?.ok) throw new Error();
+          await loadOverview(true);
+          if (includesCodex) v = await verifyCodex(true);
+        }
+        if (!includesCodex || disposed) return;
+        if (v?.state === 'awaiting_trust' || !v || v.state === 'unknown') {
+          const opened = await adapter.openCodexHookReview?.({ onReturn: queueCodexRefresh, refreshHooks: retrySettings || !configured || Boolean(patch.injectMode) });
+          state.memoryFallback = !opened;
+        } else if (v.state === 'not_installed') {
+          state.memoryFallback = true;
+        }
+      } catch {
+        if (includesCodex) state.memoryFallback = true;
+        else showToast(t('autoUnavailable'), true);
+      } finally {
+        state.memoryActionBusy = false;
+        render();
+      }
+    }
+
+    function renderAutoMemory(target, includesCodex = target === 'codex', wizard = false,
+      enabled = ['every_turn', 'session_start'].includes(state.overview?.config?.chronicle?.injectMode)
+        && (!state.overview?.hookStatus || Boolean(state.overview.hookStatus.injectEnabled))) {
+      const v = includesCodex ? state.codexHookVerify : null;
+      const confirmed = includesCodex
+        ? v?.wantAutoInject && ['active_verified', 'trusted_unverified'].includes(v.state)
+        : enabled;
+      const busy = state.memoryActionBusy || (includesCodex && state.codexHookVerifyLoading && !v);
+      const manualReview = v?.wantAutoInject && v.installedComplete && v.state === 'awaiting_trust'
+        && typeof adapter.openCodexHookReview !== 'function';
+      const hint = includesCodex && (state.memoryFallback || manualReview)
+        ? t(v && v.state === 'not_installed' ? 'autoUnavailable' : 'autoFallback')
+        : v?.state === 'unknown' ? t('autoUnavailable')
+        : v?.wantAutoInject && v.state === 'awaiting_trust' ? (UI_STRINGS[state.lang]?.autoReviewHint || '') : '';
+      return el('div', { class: 'cm-auto-state', 'aria-live': 'polite',
+        'data-wiz-codex-perm': includesCodex && state.view === 'wizard' ? '1' : null },
+        manualReview ? el('span', {
+          role: 'status', 'data-memory-state': v.state, text: t('codexState_awaiting_trust'),
+        }) : el('button', {
+          type: 'button', class: 'cm-btn ' + (confirmed ? 'cm-ready' : 'primary'),
+          'data-action': wizard ? 'wiz-enable-auto-mem' : 'enable-auto-memory',
+          'data-memory-state': v?.state || (confirmed ? 'enabled' : 'idle'),
+          text: busy ? t('wizAutoVerifying') : autoLabel(target, includesCodex, enabled),
+          disabled: busy || confirmed,
+          onclick: () => void enableMemory(target, {}, includesCodex),
+        }),
+        includesCodex && confirmed && typeof adapter.verifyCodexHooks === 'function' ?
+          el('button', { type: 'button', class: 'cm-btn sm', 'data-action': 'verify-codex-hooks',
+            text: state.codexHookVerifyLoading ? t('wizAutoVerifying') : t('pmVerify'),
+            disabled: state.codexHookVerifyLoading, onclick: () => void verifyCodex(true) }) : null,
+        hint ? el('span', { class: 'cm-muted', text: hint }) : null,
       );
     }
-
+    function needsMemorySetup(ide = state.hostSource) {
+      const ov = state.overview, prefs = wizardPreferences(ide);
+      if (!ov || (prefs.overlayEnabled ?? ov.uiPrefs?.overlayEnabled) === false) return false;
+      if (prefs.wizardCompleted === true) {
+        // A previously working automatic profile may have lost its recorder or
+        // stop hook. Keep the reminder visible without reopening a modal.
+        const rec = ov.recordingProfiles?.[ide];
+        const mode = ov.config?.profiles?.[ide]?.chronicle?.injectMode ?? ov.config?.chronicle?.injectMode;
+        if (!rec || !mode || mode === 'on_demand') return false;
+        const claude = ov.desktopApps?.claude;
+        if (ide === 'claude' && (ov.claudeVariant === 'desktop' ||
+            (claude?.desktopDetected && !claude.codeDetected && !ov.cliTools?.claude?.installed))) return false;
+        const hooks = ov.allHookStatuses?.[ide] || (ov.hookStatus?.ide === ide ? ov.hookStatus : null);
+        return !rec.engine || rec.recordEnabled === false || rec.sourceEnabled === false ||
+          hooks?.injectEnabled === false || hooks?.hasStop === false || Boolean(hooks?.needsMigration);
+      }
+      if (prefs.wizardDeferred === true) return true;
+      if (ide && ov.config?.profiles && ['agy','codex','claude','kiro','opencode'].includes(ide)) return true;
+      const ch = ov.config?.chronicle;
+      if (prefs.wizardCompleted !== false || !ch || ch.injectModeExplicit) return false;
+      return (ch.provider || ov.provider?.mode || 'off') === 'off' && !ch.routing?.enabled && !ov.provider?.geminiKeyCount && !ov.provider?.hasOpenAiCompat;
+    }
     function render() {
-      if (!root) return;
+      if (!root || disposed) return;
+      // Preserve the click target across async focus/overview refreshes between pointerdown and click.
+      if (!state.memoryActionBusy && root.querySelector('.cm-auto-state button:active')) return;
+      if (state.view === 'context' && root.querySelector('.cm-context button:active')) return;
+      if (state.compactLoading && root.querySelector('.cm-sc-progress button:active')) return;
+      clearTimeout(compactTick);
+      const prevFeed = root.querySelector('.cm-sc-scroll');
+      const feedTop = prevFeed?.scrollTop;
+      const openedPreview = (state.compactShowRaw && !prevFeed?.querySelector('textarea.cm-textarea'))
+        || (state.compactShowMedia && !prevFeed?.querySelector('.cm-drawer-box'));
       root.innerHTML = '';
       const isStandaloneGuide = Boolean(opts.standaloneBrowser && (state.view === 'wizard' || state.view === 'chat-settings'));
       if (!opts.hideTopbar && !isStandaloneGuide) {
         root.append(renderStickyTopbar());
       }
       const body = el('div', { class: 'cm-body' });
-      const newIdeBanner = renderNewIdeBanner();
-      if (newIdeBanner) body.append(newIdeBanner);
-      const codexTrustBanner = renderCodexTrustBanner();
-      if (codexTrustBanner) body.append(codexTrustBanner);
-
+      if (needsMemorySetup() && state.view === 'chronicle') {
+        body.append(el('div', { class:'cm-setup-reminder', role:'status' },
+          el('span', { text:t('setupPending') }),
+          el('button', { type:'button', class:'cm-btn', 'data-action':'resume-setup', text:t('setupContinue'),
+            onclick: () => {
+              resumeWizard(state.hostSource || '');
+              render();
+            } })));
+      }
       if (state.view === 'wizard') body.append(renderWizardView());
       else if (state.view === 'chat-settings') body.append(renderChatSettingsView());
       else if (state.view === 'chronicle') body.append(renderChronicleView());
       else if (state.view === 'search') body.append(renderSearchView());
+      else if (state.view === 'context') body.append(renderContextView());
       else if (state.view === 'compact') body.append(renderCompactView());
       else body.append(renderSettingsView());
 
       root.append(body);
-      const wn = renderWhatsNewCard();
-      if (wn) root.append(wn);
+      if (state.view === 'compact' || state.view === 'context') refreshCompactAction();
+      if (prevFeed && !openedPreview && prevFeed.dataset.session === state.compactSessionUid) {
+        const feed = body.querySelector('.cm-sc-scroll');
+        if (feed) feed.scrollTop = feedTop;
+      }
       const tour = renderTourModal();
       if (tour) root.append(tour);
       const stToast = renderStarPromptToast();
       if (stToast) root.append(stToast);
       emitHeaderSnapshot();
     }
-
-    // Close floating language dropdown, Tour & Spotlight modal on Escape or outside click
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let disposed = false;
+    let unsubscribe;
+    let diagnosticsTimer;
+    // Unmounting an embedded host must also release document and window listeners.
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           if (state.showTour) { state.showTour = false; render(); }
-          else if (state.showWhatsNew) closeWhatsNew(true);
           else if (state.langMenuOpen) { state.langMenuOpen = false; render(); }
         }
-      });
+      }, { signal });
       document.addEventListener('click', (e) => {
         if (state.langMenuOpen && !e.target?.closest?.('.cm-lang-wrap')) {
           state.langMenuOpen = false;
           render();
         }
-      });
+      }, { signal });
     }
 
     // Reactive live sync (SSE push when available + debounced focus/visibility sync, 0 polling!)
     let liveRefreshTimer = null;
-    function scheduleSilentRefresh() {
-      const ae = typeof document !== 'undefined' ? document.activeElement : null;
-      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
+    let invalidatedOverview;
+    function scheduleSilentRefresh(event) {
+      if (disposed) return;
+      if (pendingOverview && ['db_change', 'chronicle_change', 'reconnected'].includes(event)) {
+        invalidatedOverview = overviewReqSeq;
+      }
       if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+      const isEditing = () => root.querySelector('input:focus, textarea:focus, select:focus, [contenteditable="true"]:focus');
+      if (isEditing()) { liveRefreshTimer = null; return; }
       liveRefreshTimer = setTimeout(async () => {
         liveRefreshTimer = null;
-        await loadOverview(true);
-        if (state.view === 'chronicle') await loadChronicle(true);
+        if (disposed || isEditing()) return;
+        const read = loadOverview(true, { join: true });
+        const seq = overviewReqSeq;
+        await read;
+        if (disposed || seq !== overviewReqSeq || liveRefreshTimer || isEditing()) return;
+        // A database event can arrive after the server has taken its snapshot.
+        // Read once more after that request finishes, never in parallel with it.
+        if (invalidatedOverview === seq) await loadOverview(true, { join: true });
+        if (!disposed && (state.view === 'chronicle' ||
+            (state.view === 'settings' && state.settingsTab === 'maintenance' && state.sessionUid
+              && typeof adapter.getChronicle === 'function' && ['db_change','chronicle_change','reconnected'].includes(event)))) {
+          await loadChronicle(true);
+          if (state.view === 'settings' && state.settingsTab === 'maintenance') void refreshTurnJobs();
+        }
       }, 250);
     }
     if (typeof adapter.subscribeEvents === 'function') {
       try {
-        adapter.subscribeEvents(() => { state.liveConnected = true; scheduleSilentRefresh(); });
+        unsubscribe = adapter.subscribeEvents(event => {
+          if (disposed) return;
+          state.liveConnected = true;
+          if (event === 'history_sync') { historyUpdated(); return; }
+          if (event === 'bridge_health') {
+            clearTimeout(diagnosticsTimer);
+            void loadDiagnostics(true);
+            return;
+          }
+          scheduleSilentRefresh(event);
+        });
         state.liveConnected = true;
       } catch {}
     }
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       const onRegainFocus = () => {
-        if (document.hidden) return;
+        if (document.hidden || disposed) return;
+        // Only a pending review needs a fresh CLI process on return. Other
+        // checks use the cached trust state and the live receipt on disk.
+        const trust = state.codexHookVerify?.state;
+        if (state.memoryFallback || trust === 'awaiting_trust') queueCodexRefresh(true);
+        else if (state.hostSource === 'codex' && trust !== 'active_verified') queueCodexRefresh(false);
         const now = Date.now();
         if (now - state.lastFocusSyncAt < 1500) return;
         state.lastFocusSyncAt = now;
         scheduleSilentRefresh();
       };
-      window.addEventListener('focus', onRegainFocus);
-      document.addEventListener('visibilitychange', onRegainFocus);
+      window.addEventListener('focus', onRegainFocus, { signal });
+      document.addEventListener('visibilitychange', syncContextSubscription, { signal });
+      document.addEventListener('visibilitychange', onRegainFocus, { signal });
     }
 
     const controller = {
       state,
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        pendingOverview = null;
+        foreground.clear();
+        compactSessions.clear();
+        listeners.abort();
+        clearTimeout(compactTick);
+        try { stopContextRefresh(); } catch {}
+        try { unsubscribe?.(); } catch {}
+        unsubscribe = undefined;
+        for (const timer of [diagnosticsTimer, liveRefreshTimer, codexRefreshTimer, state.toastTimer, state.vecPollTimer]) clearTimeout(timer);
+        root.replaceChildren();
+      },
       render,
-      loadOverview,
+      refreshCompactAction,
+      loadOverview(silent = false, { fresh = false } = {}) {
+        return loadOverview(silent, { join: silent && !fresh });
+      },
       loadChronicle,
       setLang,
       dismissStarPrompt,
       openWrappedPage,
       setView(nextView, viewOpts = {}) {
         const v = nextView === 'media' ? 'search' : String(nextView || 'chronicle');
+        if (v === 'compact' && blockBusyCompact()) return false;
+        compactBackground = false;
+        if (v === 'compact' && state.view !== 'compact') {
+          state.compactReturnView = state.view === 'context' || viewOpts.fromContext ? 'context' : 'chronicle';
+        }
+        if (v === 'context' && state.view !== 'compact') state.contextExpanded = false;
+        state.contextBranchesOpen = false;
         state.view = v;
         if (v === 'wizard') { state.wizardDone = false; state.closeTabBlocked = false; }
         if (v === 'chat-settings') { state.chatSetStep = 1; state.chatSetDone = false; state.chatSetWantProject = false; state.closeTabBlocked = false; }
         if (nextView === 'media') state.searchScope = 'media';
+        state.settingsFromSearch = Boolean(viewOpts.fromSearch);
         if (viewOpts.settingsTab) state.settingsTab = viewOpts.settingsTab;
+        if ((v === 'settings' || v === 'chronicle') && state.hostSource === 'codex' && !state.memoryActionBusy) {
+          void verifyCodex(false);
+        }
         if (viewOpts.chrDrawer !== undefined) state.chrDrawer = viewOpts.chrDrawer;
         state.langMenuOpen = false;
         render();
         if (v === 'chronicle' || v === 'chat-settings') void loadChronicle(false);
+        else if (v === 'context' && !adapter.getChatContext && !contextSubscription && !state.switchingChat) void loadOverview(true, { join: true });
         else if (v === 'search' && state.searchScope === 'media') void loadMedia();
         else if (v === 'compact') {
           const ov = state.overview || {};
-          if (!state.compactData && !ov.activeSession?.isNewEmptyChat && (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'))) {
+          if (!state.compactData && !state.compactLoading && !state.switchingChat && !ov.activeSession?.isNewEmptyChat && (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off'))) {
             void runCompactAnalyze();
           }
         }
       },
       async init(initialPayload = null) {
+        if (disposed) return;
+        const initialSwitch = chatSwitchSeq;
         if (initialPayload && initialPayload.ok) {
+          ++overviewReqSeq;
+          pendingOverview = null;
+          foreground.delete('overview');
           state.overview = initialPayload;
           applyUiPrefsFromOverview(initialPayload);
           if (initialPayload.hostSource) state.hostSource = initialPayload.hostSource;
@@ -7418,17 +3290,19 @@
           if (initialPayload.initialQuery) state.searchQuery = initialPayload.initialQuery;
           if (initialPayload.activeSession?.isNewEmptyChat) {
             state.sessionUid = '';
-            state.compactSessionUid = '';
+            resetCompactSession('');
           } else {
             if (initialPayload.activeSession?.sessionUid) state.sessionUid = initialPayload.activeSession.sessionUid;
-            state.compactSessionUid = state.sessionUid || (opts.allowSessionPicker !== false ? (initialPayload.recentSessions?.[0]?.session_uid || '') : '');
+            resetCompactSession(state.sessionUid || (opts.allowSessionPicker !== false ? (initialPayload.recentSessions?.[0]?.session_uid || '') : ''));
           }
           if (initialPayload.activeSession?.projectKey) state.projectKey = initialPayload.activeSession.projectKey;
           else if (initialPayload.initialWorkspace) state.projectKey = initialPayload.initialWorkspace;
+          syncContextSubscription();
           render();
         } else {
-          await loadOverview(false);
+          await loadOverview(false, { join: true });
         }
+        if (disposed || initialSwitch !== chatSwitchSeq) return;
         if (state.view === 'chronicle' || state.view === 'chat-settings') await loadChronicle(false);
         else if (state.view === 'search' && state.searchScope === 'media') await loadMedia();
         else if (state.view === 'search' && state.searchQuery) await runSearch();
@@ -7436,42 +3310,41 @@
           const ov = state.overview || {};
           if (ov.hasAiProvider || (ov.provider?.mode && ov.provider.mode !== 'off')) await runCompactAnalyze();
         }
+        if (disposed) return;
         // Silent background self-check 2.5s after mount so topbar ⚠ activates automatically if any subsystem failed
         if (typeof adapter.getDiagnostics === 'function') {
-          setTimeout(() => { if (!state.diagData && !state.diagLoading) void loadDiagnostics(true); }, 2500);
+          diagnosticsTimer = setTimeout(() => { if (!state.diagData && !state.diagLoading) void loadDiagnostics(true); }, 2500);
         }
-        // Fast Codex hook verification on mount (0-ms fast-path if already active; 60s cached if awaiting Trust)
-        if (typeof adapter.verifyCodexHooks === 'function') {
-          const ovNow = state.overview || {};
-          const uiNow = ovNow.uiPrefs || ovNow.config?.ui || {};
-          const codexHere = state.hostSource === 'codex' || Boolean(ovNow.desktopApps?.codex?.detected);
-          if (codexHere && uiNow.codexTrustBannerDismissed !== true && !state.codexHookVerify && !state.codexHookVerifyLoading) {
-            state.codexHookVerifyLoading = true;
-            Promise.resolve(adapter.verifyCodexHooks({ force: false }))
-              .then((r) => { if (r && r.ok) state.codexHookVerify = r; })
-              .catch(() => {})
-              .finally(() => { state.codexHookVerifyLoading = false; render(); });
-          }
+        if (state.hostSource === 'codex' || state.overview?.desktopApps?.codex?.detected) {
+          void verifyCodex(false);
         }
       },
-      setContext({ sessionUid, projectKey, hostSource, isNewEmptyChat } = {}) {
+      setContext({ sessionUid, projectKey, hostSource, isNewEmptyChat, liveChat } = {}) {
+        if (disposed) return;
         const mySwitch = ++chatSwitchSeq;
+        stopContextRefresh();
         if (hostSource) state.hostSource = hostSource;
         state.pinnedLiveRoute = true;
         state.liveIsNewEmptyChat = Boolean(isNewEmptyChat);
         state.switchingChat = true;
         if (sessionUid !== undefined || isNewEmptyChat !== undefined) {
           state.sessionUid = state.liveIsNewEmptyChat ? '' : String(sessionUid || '');
-          state.compactSessionUid = state.sessionUid;
-          state.compactData = null;
-          state.compactPlan = null;
-          state.compactStats = null;
-          state.chronicle = null;
+          state.liveChat = liveChat || null;
+          state.contextBranchesOpen = false;
+          if (state.overview) {
+            state.overview = { ...state.overview,
+              activeSession: { sessionUid: state.sessionUid, isNewEmptyChat: state.liveIsNewEmptyChat },
+              contextUsage: { available: false } };
+          }
+          resetCompactSession(state.sessionUid);
+          if (state.view === 'compact') state.view = 'context';
+          clearChronicleSession();
+          shownChronicleSession = state.sessionUid;
         }
         state.projectKey = projectKey !== undefined ? String(projectKey || '') : '';
         render();
-        void Promise.all([loadOverview(true), loadChronicle(true)]).finally(() => {
-          if (mySwitch === chatSwitchSeq) {
+        void Promise.all([loadOverview(true, { join: true }), loadChronicle(true)]).finally(() => {
+          if (!disposed && mySwitch === chatSwitchSeq) {
             state.switchingChat = false;
             render();
           }
@@ -7479,8 +3352,16 @@
       },
     };
 
-    render();
-    return controller;
+    // A failed first paint never returns its controller to the host. Release
+    // everything here, including focus listeners and the bridge subscription.
+    try {
+      installTooltipSupport(signal);
+      render();
+      return controller;
+    } catch (error) {
+      controller.dispose();
+      throw error;
+    }
   }
 
   globalScope.mountCrossmemUnifiedUi = mountCrossmemUnifiedUi;

@@ -90,10 +90,11 @@ test('channel markers cover direct/bundled OS, IDE & AGY-via-CrossMem cleanly wi
 
   const detected = collectDetectedIdeKeys({
     codex: { detected: true },
-    claude: { desktopDetected: false, codeHistoryAvailable: true },
+    claude: { desktopDetected: false, codeDetected: true },
     antigravity: { detected: true },
   });
   assert.deepEqual(detected, ['codex', 'claude', 'antigravity']);
+  assert.deepEqual(collectDetectedIdeKeys({ claude: { codeHistoryAvailable: true, mcpConfigured: true } }), []);
 
   // Respect opt-out env guard
   const prevNoPing = process.env.CROSSMEM_NO_CHANNEL_PING;

@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — 모든 AI 코딩 앱을 위한 하나의 로컬 브레인
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # stdio MCP 서버 시작
 node ~/.crossmem/app/bin/crossmem.js ui              # http://127.0.0.1:39229 에서 로컬 Web UI 열기
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # MCP 및 SKILL.md 변경 사항 미리보기
-node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity, Codex, Claude 자동 설정 (백업 포함)
+node ~/.crossmem/app/bin/crossmem.js setup           # AntiGravity, Codex, OpenCode 자동 설정 (백업 포함)
 node ~/.crossmem/app/bin/crossmem.js index           # 모든 IDE 로컬 증분 인덱싱
 node ~/.crossmem/app/bin/crossmem.js status          # DB 통계, 감지된 IDE, 공급자 요약 확인
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **내장 비밀정보 마스킹:** `AIza...`, `sk-...`, `ghp_...`, URL 자격 증명, 개인 키, 대용량 `base64` 페이로드를 자동 마스킹합니다.
 - **동적 코드 실행 프리미티브 없음:** `eval`, `new Function`, `node:vm`, `shell: true`를 사용하지 않습니다.
 - **CI 검증 완료:** **Linux, Windows, macOS** (Node 22 & 24)에서 `55+`개 자동 유닛 테스트 + Headless Chromium UI E2E + 리소스 누수 감사 통과.
+
+---
+
+## 🤝 기여자 및 커뮤니티
+
+**[@Vldmrkh](https://github.com/Vldmrkh)**([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1), [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)), **[@DiMaSta16](https://github.com/DiMaSta16)**([Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)), `@Soodoqie`, `Varim`, `Nilesh Sharma`, `@KvantMiloserdiya`, `ArkadiyShuvaev`, `Rub_paul`, `Kernell`, `Del137`, **Arseniy** 님의 기여와 아이디어에 감사드립니다.
 
 ---
 

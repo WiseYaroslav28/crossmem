@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -102,7 +103,7 @@ export async function kickOffOpenCodeDesktopWindow(opts = {}) {
 }
 
 /**
- * OpenCode Desktop Launcher (Beta — AntiGravity Features style):
+ * OpenCode Desktop Launcher (AntiGravity Features style):
  * Ensures OpenCode's local `resources/app.asar` carries CrossMem's tiny self-healing loader
  * (pulling the single-source unified CrossMem widget live from Core Daemon 127.0.0.1:39229)
  * and launches standard OpenCode Desktop cleanly.
@@ -302,7 +303,7 @@ export function createOpenCodeDesktopShortcut(opts = {}) {
   ].join('; ')).join('; ');
 
   try {
-    execFileSync('powershell.exe', ['-NoProfile', '-Command', psLines], { windowsHide: true, timeout: 10_000 });
+    execFileSync('powershell.exe', [...BACKGROUND_PS_ARGS, '-Command', psLines], { windowsHide: true, timeout: 10_000 });
   } catch (err) {
     return { ok: false, error: err?.message || String(err), vbsPath };
   }

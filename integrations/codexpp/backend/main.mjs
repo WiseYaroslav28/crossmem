@@ -42,7 +42,10 @@ export default async function initCrossmemCodexPlusBackend(ctx = {}) {
       const r = await fetch(`http://127.0.0.1:${daemonPort}/api/daemon/health`, { signal: ctrl.signal });
       clearTimeout(t);
       const data = r.ok ? await r.json().catch(() => null) : null;
-      daemonProbe = { checkedAt: now, alive: Boolean(data?.ok && data?.daemon === 'crossmem-core') };
+      daemonProbe = {
+        checkedAt: now, alive: Boolean(data?.ok && data?.daemon === 'crossmem-core'),
+        contextStream: Boolean(data?.codexContextStream),
+      };
     } catch {
       daemonProbe = { checkedAt: now, alive: false };
     }
@@ -51,7 +54,7 @@ export default async function initCrossmemCodexPlusBackend(ctx = {}) {
 
   async function callCoreDaemon(method, params, hostSource) {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 25_000);
+    const t = setTimeout(() => ctrl.abort(), params?.deadlineAt ? 3500 : 25_000);
     try {
       const r = await fetch(`http://127.0.0.1:${daemonPort}/api/bridge`, {
         method: 'POST',
@@ -99,10 +102,16 @@ export default async function initCrossmemCodexPlusBackend(ctx = {}) {
       try {
         const rpcMethod = String(method || '');
         const host = hostSource || 'codex';
+        if (rpcMethod === 'contextStreamPort') {
+          const supported = host === 'codex' && await probeDaemonFast() && daemonProbe.contextStream;
+          return { ok: true, port: supported ? daemonPort : 0 };
+        }
         // Prefer the unified CrossMem Core Daemon (127.0.0.1:39229) when running so all IDEs share 1 engine!
         if (await probeDaemonFast()) {
           const viaDaemon = await callCoreDaemon(rpcMethod, params, host);
           if (viaDaemon && typeof viaDaemon === 'object') return viaDaemon;
+          // Do not replay a write into a second connection after a lost reply.
+          if (params?.deadlineAt) return { ok: false, code: 'BOOKMARK_TIMEOUT' };
         }
         const b = await getLocalBridge(host);
         if (!b) {

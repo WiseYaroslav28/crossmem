@@ -1,3 +1,4 @@
+import uiBundle from '../src/ui_bundle.cjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -47,6 +48,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BIN_PATH = path.join(ROOT_DIR, 'bin', 'crossmem.js');
 
+function codexTrustFixture(hooksPath, trustStatus) {
+  const hooks = JSON.parse(fs.readFileSync(hooksPath, 'utf8')).hooks;
+  return {
+    ok: true,
+    hooks: Object.entries(hooks).map(([name, entries]) => ({
+      eventName: name[0].toLowerCase() + name.slice(1),
+      command: entries[0].hooks[0].command, enabled: true, trustStatus, source: 'user', sourcePath: hooksPath,
+    })),
+  };
+}
+
 test('IDE Parity Contract: every parser in src/parsers/ is registered across registry, config, settings, setup, and UI', () => {
   const parserFiles = fs.readdirSync(path.join(ROOT_DIR, 'src', 'parsers'))
     .filter((f) => f.endsWith('.js') && f !== 'index.js')
@@ -64,7 +76,7 @@ test('IDE Parity Contract: every parser in src/parsers/ is registered across reg
   const locs = discoverSourceLocations(DEFAULT_CONFIG);
   const apps = detectDesktopApps(DEFAULT_CONFIG);
   const allHooks = getAllIdeHookStatuses({ cfg: DEFAULT_CONFIG, locations: locs });
-  const unifiedUiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'unified_ui.js'), 'utf8');
+  const unifiedUiSrc = uiBundle.unifiedSource();
 
   for (const id of IDE_IDS) {
     const cap = getIdeCapability(id);
@@ -91,23 +103,27 @@ test('IDE Parity Contract: every parser in src/parsers/ is registered across reg
 
   assert.equal(IDE_APP_KEYS.length, IDE_IDS.length);
 
-  // All 12 UI languages must include Codex hook trust guidance, Kiro wizard hint, Wizard permissions checklist, Two-Tier Auto-Memory & 4-state Codex labels
+  // All 12 UI languages must include Codex hook trust guidance, Kiro wizard hint, Wizard permissions checklist, contextual Auto-Memory & 4-state Codex labels
   assert.ok(unifiedUiSrc.includes('data-wiz-permissions'), 'src/unified_ui.js must render Onboarding Wizard IDE permissions checklist');
   assert.ok(unifiedUiSrc.includes('data-wiz-codex-perm'), 'src/unified_ui.js must explain one-time Codex hook trust clearly without confusing copy buttons');
-  assert.ok(unifiedUiSrc.includes('data-wiz-auto-memory'), 'src/unified_ui.js must render Two-Tier Automatic Memory step');
+  assert.ok(unifiedUiSrc.includes('data-wiz-auto-memory'), 'src/unified_ui.js must render contextual Automatic Memory step');
   assert.ok(unifiedUiSrc.includes('wiz-enable-auto-mem'), 'src/unified_ui.js must include 1-click Enable automatic memory button');
-  assert.ok(unifiedUiSrc.includes('verify-codex-hooks'), 'src/unified_ui.js must include live Check status button for Codex hooks');
+  // Manual rechecks are available in connection details, never a second wizard step.
+  const wizard = fs.readFileSync(new URL('../src/ui/wizard.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(wizard, /verify-codex-hooks|wizAutoVerifyBtn/);
+  assert.doesNotMatch(unifiedUiSrc, /wizAutoVerifyBtn/);
+  assert.match(unifiedUiSrc, /adapter\.verifyCodexHooks\(/);
   for (const lang of UI_LANGS) {
     const dict = UI_STRINGS[lang.code];
     assert.ok(dict, `Missing UI_STRINGS for ${lang.code}`);
-    assert.ok(dict.codexHooksTrustTip && dict.codexHooksTrustTip.length > 20, `Missing codexHooksTrustTip for ${lang.code}`);
+    assert.ok(dict.autoFallback && dict.autoFallback.length > 20, `Missing autoFallback for ${lang.code}`);
     assert.ok(dict.wizDoneKiroHint && dict.wizDoneKiroHint.includes('Kiro'), `Missing wizDoneKiroHint for ${lang.code}`);
     assert.ok(dict.modelsScopeAllBanner && dict.modelsScopeAllBanner.includes('Kiro'), `modelsScopeAllBanner missing Kiro for ${lang.code}`);
     for (const k of [
-      'wizPermTitle', 'wizPermCodexTitle', 'wizPermCodexBody', 'wizPermMcpAllowOnce', 'wizPermAutoReady',
-      'wizAutoTitle', 'wizAutoSub', 'wizAutoTier1Title', 'wizAutoTier2Title', 'wizAutoEnableBtn', 'wizAutoLaterBtn', 'wizAutoVerifyBtn',
+      'wizPermTitle', 'autoConfirm', 'autoFallback', 'wizPermMcpAllowOnce', 'wizPermAutoReady',
+      'wizAutoTitle', 'wizAutoSub', 'autoEnable', 'autoWorking', 'wizAutoLaterBtn', 'wizAutoVerifying',
       'codexState_not_installed', 'codexState_awaiting_trust', 'codexState_trusted_unverified', 'codexState_active_verified',
-      'codexStateHint_not_installed', 'codexStateHint_awaiting_trust', 'codexStateHint_trusted_unverified', 'codexStateHint_active_verified',
+      'autoUnavailable', 'menuMaintenance', 'menuMemory', 'menuAbout',
     ]) {
       assert.ok(dict[k] && dict[k].trim().length >= 2, `Missing ${k} for ${lang.code}`);
     }
@@ -226,8 +242,8 @@ test('Claude Code SessionStart installs compact matcher and Kiro v1 hooks + sync
     assert.equal(kiroSt.hasStop, true);
     const kiroJson = JSON.parse(fs.readFileSync(kiroHookFile, 'utf8'));
     assert.equal(kiroJson.version, 'v1');
-    assert.ok(kiroJson.hooks.some((h) => h.trigger === 'PromptSubmit'));
-    assert.ok(kiroJson.hooks.some((h) => h.trigger === 'AgentStop'));
+    assert.ok(kiroJson.hooks.some((h) => h.trigger === 'UserPromptSubmit'));
+    assert.ok(kiroJson.hooks.some((h) => h.trigger === 'Stop'));
 
     // Kiro uninstall cleanly removes Kiro MCP + hooks + skill only
     const kiroMcp = path.join(kiroHome, 'settings', 'mcp.json');
@@ -379,15 +395,7 @@ test('Codex 4-state hook verification (not_installed -> awaiting_trust -> truste
     assert.equal(rSecond.changed, false, 'Identical hooks.json must NOT be rewritten');
     assert.equal(rSecond.backupPath, '', 'Idempotent call must NOT create duplicate backup files');
 
-    const mkRpc = (trustStatus) => async () => ({
-      ok: true,
-      hooks: [
-        { eventName: 'sessionStart', command: `"node" "${BIN_PATH}" hook --event SessionStart --source codex`, trustStatus, enabled: true },
-        { eventName: 'userPromptSubmit', command: `"node" "${BIN_PATH}" hook --event UserPromptSubmit --source codex`, trustStatus, enabled: true },
-        { eventName: 'postCompact', command: `"node" "${BIN_PATH}" hook --event PostCompact --source codex`, trustStatus, enabled: true },
-        { eventName: 'stop', command: `"node" "${BIN_PATH}" hook --event Stop --source codex`, trustStatus, enabled: true },
-      ],
-    });
+    const mkRpc = (trustStatus) => async () => codexTrustFixture(hooksPath, trustStatus);
 
     // State 2: awaiting_trust (untrusted or modified)
     const s2 = await probeCodexHooksVerification({ cfg: cfgAuto, codexHome, hooksPath, locksDir, force: true, mockProbe: mkRpc('untrusted') });
@@ -432,7 +440,7 @@ test('Codex 4-state hook verification (not_installed -> awaiting_trust -> truste
       const ideChk = diagUntrusted.checks.find((c) => c.id === 'ide_integration');
       assert.equal(ideChk.codexVerification?.state, 'awaiting_trust');
       assert.equal(ideChk.status, 'warn', 'Untrusted Codex hooks must report warn in diagnostics');
-      assert.match(ideChk.summary, /Trust approval/i);
+      assert.match(ideChk.summary, /Codex automatic memory awaiting confirmation/i);
     } finally {
       db.close();
     }
@@ -441,10 +449,11 @@ test('Codex 4-state hook verification (not_installed -> awaiting_trust -> truste
   }
 });
 
-test('v1.12.2: Codex client-new-thread route fix, 0-ms observed-execution fast-path, strict JSON-RPC & 12-lang Trust banner', async () => {
+test('v1.12.2: Codex client-new-thread route fix, 0-ms observed-execution fast-path, strict JSON-RPC & 12-lang memory action', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crossmem-v1122-'));
   try {
-    // 1. 0-ms zero-spawn fast-path when hook-radar-state.json execution is newer than hooks.json mtime
+    // 1. First confirm every required event with hooks/list, then reuse the result
+    //    after real delivery. Execution alone must never establish trust.
     const codexHome = path.join(tmp, 'CodexHome');
     const locksDir = path.join(tmp, 'locks');
     fs.mkdirSync(codexHome, { recursive: true });
@@ -455,19 +464,22 @@ test('v1.12.2: Codex client-new-thread route fix, 0-ms observed-execution fast-p
       chronicle: { ...DEFAULT_CONFIG.chronicle, injectMode: 'every_turn', recordEnabled: true },
     };
     configureCodexHooks('every_turn', { recordEnabled: true, hooksPath, binScript: BIN_PATH, backup: false });
-    const hooksMtime = Math.round(fs.statSync(hooksPath).mtimeMs);
+    let calls = 0;
+    const mockProbe = async () => { calls++; return codexTrustFixture(hooksPath, 'trusted'); };
+    const opts = { cfg: cfgAuto, codexHome, hooksPath, locksDir, mockProbe };
+    assert.equal((await probeCodexHooksVerification(opts)).state, 'trusted_unverified');
     fs.writeFileSync(path.join(locksDir, 'hook-radar-state.json'), JSON.stringify({
-      'codex:thread-fast': { ts: hooksMtime + 5000, event: 'UserPromptSubmit', sessionUid: 'codex:thread-fast', approxTokens: 210 },
+      'codex:thread-fast': { ts: Date.now(), event: 'UserPromptSubmit', sessionUid: 'codex:thread-fast', approxTokens: 210 },
     }), 'utf8');
-    // Note: pass NO mockProbe and force:false -> MUST NOT spawn codex binary, MUST hit observed_execution fast-path!
-    const fastRes = await probeCodexHooksVerification({ cfg: cfgAuto, codexHome, hooksPath, locksDir, force: false });
+    const fastRes = await probeCodexHooksVerification(opts);
+    assert.equal(calls, 1);
     assert.equal(fastRes.state, 'active_verified');
     assert.equal(fastRes.fastPath, 'observed_execution');
     assert.equal(fastRes.probedLive, false);
     assert.ok(fastRes.elapsedMs < 250, `Expected 0-ms fast-path (<250ms), got ${fastRes.elapsedMs}ms`);
 
     // 2. Source contracts: strict JSON-RPC handshake (wait for id===1 before hooks/list),
-    //    client-new-thread filter across codex_topbar_runtime + codex_launcher, and Trust banner in unified_ui + topbar
+    //    client-new-thread filter across codex_topbar_runtime + codex_launcher, and memory action in unified_ui + topbar
     const setupSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'setup.js'), 'utf8');
     assert.match(setupSrc, /msg\?\.id === 1 && !initializedSent/);
     assert.match(setupSrc, /fastPath:\s*'observed_execution'/);
@@ -476,22 +488,24 @@ test('v1.12.2: Codex client-new-thread route fix, 0-ms observed-execution fast-p
     const topbarSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'codex_topbar_runtime.js'), 'utf8');
     assert.match(topbarSrc, /function extractCodexFiberThread\(/);
     assert.match(topbarSrc, /\/client-new-thread\/i\.test\(rawId\)/);
-    assert.match(topbarSrc, /\.cm-info\.has-warn\b/);
-    assert.match(topbarSrc, /s\.codexTrustPending/);
+    assert.doesNotMatch(topbarSrc, /\.cm-info\.has-warn\b/);
+    assert.match(topbarSrc, /openCodexHookReview/);
 
     const launcherSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'codex_launcher.js'), 'utf8');
-    assert.match(launcherSrc, /isTempClientUid = \/client-new-thread\/i\.test\(rawUid\)/);
-    assert.match(launcherSrc, /host === 'opencode' \|\| host === 'codex'/);
+    assert.match(launcherSrc, /resolveActiveSession\(db,/);
+    const resolverSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'session_api.js'), 'utf8');
+    assert.match(resolverSrc, /isTempClientUid = \/client-new-thread\/i\.test\(rawUid\)/);
+    assert.match(resolverSrc, /host === 'opencode' \|\| host === 'codex'/);
 
-    const uiSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'unified_ui.js'), 'utf8');
-    assert.match(uiSrc, /data-banner':\s*'codex-trust'/);
-    assert.match(uiSrc, /codexTrustPending:/);
+    const uiSrc = uiBundle.unifiedSource();
+    assert.doesNotMatch(uiSrc, /data-banner':\s*'codex-trust'/);
+    assert.match(uiSrc, /onReturn: queueCodexRefresh/);
 
-    // 3. All 12 locales have all 4 new Codex Trust banner keys non-empty
+    // 3. All 12 locales have all 4 new Codex memory action keys non-empty
     for (const lang of UI_LANGS) {
       const dict = UI_STRINGS[lang.code];
       assert.ok(dict, `Missing locale ${lang.code}`);
-      for (const k of ['codexBannerTitle', 'codexBannerDismissBtn', 'codexBannerVerifiedToast', 'codexBannerTopbarTip']) {
+      for (const k of ['autoEnable', 'autoConfirm', 'autoWorking', 'autoFallback']) {
         assert.ok(typeof dict[k] === 'string' && dict[k].trim().length >= 2, `Missing ${lang.code}.${k}`);
       }
     }

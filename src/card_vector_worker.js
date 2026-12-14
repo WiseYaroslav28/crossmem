@@ -1,0 +1,123 @@
+// One supervised, offline encoder owned by Core. It never starts a client,
+// the CLI broker, another daemon or a model download.
+import { DatabaseSync } from 'node:sqlite';
+import { performance } from 'node:perf_hooks';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { acquireOnnxIndexLock, releaseOnnxIndexLock, VECTOR_PROFILES, loadTransformersModule } from './vectors.js';
+import { describeTopic, fingerprint, openCardIndex, storeVector, unitVector } from './card_vectors.js';
+import { systemMemoryPressure } from './config.js';
+
+export async function createOfflineEncoder(runtimeDir, model) {
+  const tf = await loadTransformersModule(runtimeDir);
+  const profile = VECTOR_PROFILES[model];
+  const models = path.join(runtimeDir, 'models');
+  tf.env.localModelPath = models + path.sep;
+  tf.env.cacheDir = models;
+  tf.env.allowLocalModels = true;
+  tf.env.allowRemoteModels = false;
+  const encoder = await tf.pipeline('feature-extraction', profile.repo, {
+    dtype:profile.dtype, local_files_only:true,
+    session_options: { intraOpNumThreads: 2, interOpNumThreads: 1, enableCpuMemArena:false },
+  });
+  return async text => {
+    const out = await encoder(text, { pooling:'mean', normalize:true, truncation:true });
+    return unitVector(out.data, profile.dim);
+  };
+}
+
+export async function indexCards({source, cache, model, encode, yieldQueries, report, stop}) {
+  const existing = new Map(cache.prepare('SELECT topic_id,fingerprint FROM card_vectors WHERE model=?')
+    .all(model).map(r => [r.topic_id, r.fingerprint]));
+  const rows = source.prepare('SELECT topic_id,title,module_tag,layer2_summary,layer3_json ' +
+    'FROM chronicle_topics ORDER BY pinned DESC, updated_at DESC').all();
+  const changes = [];
+  for (const row of rows) {
+    if (existing.get(row.topic_id) !== fingerprint(row)) changes.push(row);
+    existing.delete(row.topic_id);
+  }
+  if (existing.size) cache.prepare('DELETE FROM card_vectors WHERE model=? AND topic_id IN (SELECT value FROM json_each(?))')
+    .run(model, JSON.stringify([...existing.keys()]));
+  const total = rows.length;
+  let indexed = total - changes.length;
+  report({indexed,total});
+  for (const row of changes) {
+    if (stop()) return;
+    await yieldQueries();
+    const v = await encode(VECTOR_PROFILES[model].formatDoc(row.title, describeTopic(row)));
+    storeVector(cache, row, model, v);
+    indexed++;
+    if (!(indexed % 10) || indexed === total) report({indexed,total});
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+async function serve({runtimeDir,model,dbPath,vectorsDbPath}) {
+  const profile = VECTOR_PROFILES[model];
+  const source = new DatabaseSync(dbPath, {readOnly:true});
+  source.exec('PRAGMA busy_timeout=500');
+  const cache = openCardIndex(vectorsDbPath);
+  const encode = await createOfflineEncoder(runtimeDir, model);
+  let refreshing = false, requested = false, query = null, running = false;
+  const send = value => { if (process.connected) process.send(value); };
+  const drain = async () => {
+    if (running || !query) return;
+    running = true;
+    const request = query;
+    query = null;
+    try {
+      if (request.until < Date.now()) return send({id:request.id});
+      const vec = await encode(profile.formatQuery(request.text));
+      send({id:request.id,vector:Array.from(vec)});
+    } catch { send({id:request.id}); }
+    finally { running = false; }
+  };
+  const refresh = async () => {
+    requested = true;
+    if (refreshing || running) return;
+    refreshing = true;
+    try {
+      while (requested) {
+        requested = false;
+        const lock = await acquireOnnxIndexLock('crossmem-cards',{modelProfile:model,lockWaitMs:0});
+        if (!lock.acquired) { send({phase:'busy'}); break; }
+        try {
+          await indexCards({source,cache,model,encode,yieldQueries:drain,
+            stop:() => {
+              if (systemMemoryPressure().lowSystemMemory) throw Error('low_memory');
+              return requested;
+            },
+            report:state=>send({phase:state.indexed === state.total ? 'ready':'indexing',...state,
+              rssMB:Math.round(process.memoryUsage().rss/1048576)})});
+        } finally { releaseOnnxIndexLock(lock); }
+      }
+    } finally { refreshing = false; }
+  };
+  process.on('message', async m => {
+    try {
+      if (m.type === 'refresh') { await refresh(); await drain(); }
+      if (m.type === 'query') {
+        if (query || running) return send({id:m.id});
+        query = m;
+        if (!refreshing) {
+          await drain();
+          if (requested) await refresh();
+        }
+      }
+    } catch (e) { fail(e); }
+  });
+  send({phase:'loaded',ms:Math.round(performance.now())});
+  await refresh();
+  await drain();
+}
+
+function fail(e) {
+  if (process.connected) process.send({phase:'error',reason:e?.message === 'low_memory' ? 'low_memory':'card_encoder_failed'});
+  process.exitCode = 1;
+  process.disconnect?.();
+  setTimeout(() => process.exit(1),100).unref();
+}
+if (process.send && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.once('disconnect', () => process.exit());
+  process.once('message', opts => serve(opts).catch(fail));
+}

@@ -1,5 +1,8 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { Script } from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,17 +16,29 @@ import {
   reassignSessionProject,
   saveChronicleCard,
 } from './chronicle.js';
+import { processCompletedTurns } from './chronicle_turns.js';
+import { handleTurnJobs } from './turn_jobs_api.js';
+import { chronicleViewOptions } from './chronicle_view.js';
+import { historySyncAction } from './history_sync.js';
 import {
   CURATED_CLI_MODELS,
   DEFAULT_CLI_MODELS,
   detectInstalledClis,
+  refreshInstalledClis,
   getHotCliPoolStatus,
   startHotCliBroker,
   stopHotCliBroker,
 } from './cli_pool.js';
-import { compileCompactInstructions, extractSmartCompactPlan, prepareCompactDigest } from './compact.js';
+import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
+import { listRecentSessions, resolveActiveSession } from './session_api.js';
+import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
+import { findCodexRollout } from './context_breakdown.js';
+import { codexMeterSession, subscribeCodexContext } from './codex_context.js';
+import { createCdpContextStreams } from './codex_context_transport.js';
 import {
   applyProfileToAllIdes,
+  discoverSourceLocations,
   getPaths,
   loadConfig,
   loadProvidersSafe,
@@ -39,6 +54,7 @@ import {
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
   buildAnonymizedBugReport,
+  codexBridgeIssue,
   runSelfDiagnostics,
   runSelfRepair,
   submitBugReportToWorker,
@@ -48,11 +64,10 @@ import { importFromClaudeMem, importFromMarkdownDir } from './importer.js';
 import { collectConfiguredKnowledgeDirs, discoverSuggestedKnowledgeDirs, indexKnowledgeDirs, mirrorChronicleToMarkdown } from './knowledge.js';
 import { getMediaStats } from './media_indexer.js';
 import { searchMedia } from './media.js';
-import { indexAllSources } from './parsers/index.js';
+import { indexForCommand, requestIndexRefresh } from './index_jobs.js';
 import {
   linkProjectsManually,
   listCleanProjects,
-  syncNativeProjectsAndAutoLinks,
   unlinkProjectsManually,
 } from './projects.js';
 import {
@@ -60,9 +75,6 @@ import {
   getGeminiUsageReport,
   getProviderStatus,
   maskApiKey,
-  normalizeRoutingConfig,
-  resolveTaskEngineChain,
-  runAsyncCrystallizer,
   saveCustomProviderSettings,
   saveNamedConnection,
   testProviderConnection,
@@ -76,16 +88,15 @@ import {
   syncVectorIndex,
   uninstallVectorRuntime,
 } from './vectors.js';
-import { IDE_APP_KEYS, IDE_CAPABILITIES } from './ide_registry.js';
+import { IDE_CAPABILITIES, IDE_IDS } from './ide_registry.js';
 import {
-  configureDesktopApps,
   detectDesktopApps,
   getAllIdeHookStatuses,
   getIdeHookStatus,
   getLastHookInjectionState,
+  inspectSessionHookSnapshot,
   isAnyCrystallizerLockActive,
   probeCodexHooksVerification,
-  syncAllIdeHooks,
 } from './setup.js';
 import {
   applyCrossmemUpdate,
@@ -93,9 +104,10 @@ import {
   getCachedUpdateState,
   getCurrentCrossmemVersion,
   maybeAutoUpdateInBackground,
+  readCodexSessionUsage,
   readSessionContextUsage,
 } from './updater.js';
-import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
+import { desktopBookmarkRequest, listBookmarks } from './bookmarks.js';
 import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
@@ -149,219 +161,85 @@ function listMaskedGeminiKeysSafe() {
  * and never exposes raw API keys to the renderer DOM.
  */
 export function createCrossmemHostBridge(opts = {}) {
-  const defaultHost = (opts.hostSource === 'claude' || opts.hostSource === 'agy' || opts.hostSource === 'opencode')
-    ? opts.hostSource
-    : 'codex';
+  const defaultHost = normalizeIdeProfileKey(opts.hostSource) || 'codex';
   const dbPath = opts.dbPath || getPaths().dbPath;
   const ownsDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
-  let lastNativeSyncMs = 0;
-  let lastQuickIndexMs = 0;
+  let closed = false;
   let activeCrystallizerCount = 0;
-  let cachedCliTools = null;
-  let cachedCliToolsAt = 0;
+  let meterConfig;
+  const contextStreams = new Set();
 
-  const getCachedCliTools = (force = false) => {
-    const now = Date.now();
-    if (!force && cachedCliTools && (now - cachedCliToolsAt) < 60_000) return cachedCliTools;
-    cachedCliTools = detectInstalledClis({ fetchModels: false });
-    cachedCliToolsAt = now;
-    return cachedCliTools;
-  };
+  const getCfg = (hostIde = defaultHost) => resolveEffectiveConfig(opts.config || loadConfig(), hostIde);
 
-  const getCfg = (hostIde = defaultHost) => resolveEffectiveConfig(loadConfig(), hostIde);
-
-  const ensureNativeSynced = (cfg) => {
-    const now = Date.now();
-    if (now - lastNativeSyncMs < 45_000) return;
-    lastNativeSyncMs = now;
-    try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
-  };
-
-  const quickIndexHostIfNeeded = (cfg, host) => {
-    if (process.env.CROSSMEM_NO_AUTO_SYNC === '1') return;
-    const now = Date.now();
-    if (now - lastQuickIndexMs < 5000) return;
-    lastQuickIndexMs = now;
-    try { indexAllSources(db, cfg, { sources: [host], force: false, skipGit: true }); } catch {}
-  };
-
-  const pickSessionRow = (uid) => {
-    if (!uid) return null;
-    return db.prepare(`
-      SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-             p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-      FROM sessions s
-      LEFT JOIN projects p ON p.project_key = s.project_key
-      WHERE s.session_uid = ? LIMIT 1
-    `).get(uid) || null;
-  };
-
-  const resolveActive = (preferredUid = '', hostOverride = '', optsResolve = {}) => {
-    const host = (hostOverride === 'codex' || hostOverride === 'claude' || hostOverride === 'agy' || hostOverride === 'opencode')
-      ? hostOverride : defaultHost;
-    const cfg = getCfg();
-    if (optsResolve.isNewEmptyChat === true) {
-      const liveRoute = host === 'codex' ? readLiveCodexActiveRoute(cfg) : null;
-      const livePk = liveRoute?.projectId
-        ? `codex:${liveRoute.projectId}`
-        : (liveRoute?.projectKey || 'global-unassigned');
-      return {
-        sessionUid: '',
-        source: host,
-        isNewEmptyChat: true,
-        title: '',
-        cwd: liveRoute?.projectRoot || '',
-        projectKey: livePk,
-        projectLabel: liveRoute?.projectName || '',
-        turnCount: 0,
-        lastActivityAt: '',
-      };
-    }
-    const rawUid = String(preferredUid || '').trim();
-    // Strict cross-IDE firewall + reject temporary Codex `client-new-thread:*` client placeholders
-    const isTempClientUid = /client-new-thread/i.test(rawUid);
-    const safeUid = (isTempClientUid || (rawUid.includes(':') && !rawUid.startsWith(`${host}:`))) ? '' : rawUid;
-
-    if (safeUid) {
-      let hit = pickSessionRow(safeUid);
-      if (!hit && (host === 'opencode' || host === 'codex')) {
-        quickIndexHostIfNeeded(cfg, host);
-        hit = pickSessionRow(safeUid);
-      }
-      if (hit) return hit;
-      // If Codex Desktop sent a transient/unindexed UUID, check whether live route already resolved a real persisted thread!
-      if (host === 'codex') {
-        const liveRoute = readLiveCodexActiveRoute(cfg);
-        if (liveRoute?.threadId && !liveRoute.isNewEmptyChat && `codex:${liveRoute.threadId}` !== safeUid) {
-          let liveHit = pickSessionRow(`codex:${liveRoute.threadId}`);
-          if (!liveHit) {
-            quickIndexHostIfNeeded(cfg, 'codex');
-            liveHit = pickSessionRow(`codex:${liveRoute.threadId}`);
-          }
-          if (liveHit) return liveHit;
+  // Read a committed snapshot without waiting behind the index writer.
+  // If a new session was missing, invalidate only its originating window.
+  const resolveActive = async (sessionUid = '', host = defaultHost, options = {}) => {
+    const { snapshot, notify, ...route } = options;
+    const cfg = getCfg(host);
+    let missing = '';
+    const read = () => resolveActiveSession(db, {
+      ...route, sessionUid, hostSource: host,
+      quickIndex: source => { missing = source; },
+      readCodexRoute: () => readLiveCodexActiveRoute(cfg),
+      hasCodexRollout: id => Boolean(findCodexRollout(discoverSourceLocations(cfg).codex.home, id)?.rollout_path),
+    });
+    const active = read();
+    if (!snapshot && !missing) return active;
+    const refresh = requestIndexRefresh(db, cfg, missing);
+    if (!refresh) return active;
+    if (snapshot) {
+      void refresh.then(() => {
+        if (closed || !notify) return;
+        const current = read();
+        if (active.sessionUid !== current.sessionUid || active.projectKey !== current.projectKey
+            || active.isNewEmptyChat !== current.isNewEmptyChat || (!active.turnCount && current.turnCount)) {
+          notify(active.sessionUid);
         }
-        const livePk = liveRoute?.projectId
-          ? `codex:${liveRoute.projectId}`
-          : (liveRoute?.projectKey || 'global-unassigned');
-        return {
-          sessionUid: safeUid,
-          source: 'codex',
-          isNewEmptyChat: true,
-          title: '',
-          cwd: liveRoute?.projectRoot || '',
-          projectKey: livePk,
-          projectLabel: liveRoute?.projectName || '',
-          turnCount: 0,
-          lastActivityAt: '',
-        };
-      }
+      }).catch(() => {}); // Failed scans are counted by the index queue.
+      return active;
     }
-
-    if (host === 'codex') {
-      const liveRoute = readLiveCodexActiveRoute(cfg);
-      const livePk = liveRoute?.projectId
-        ? `codex:${liveRoute.projectId}`
-        : (liveRoute?.projectKey || 'global-unassigned');
-      if (liveRoute?.isNewEmptyChat) {
-        return {
-          sessionUid: '',
-          source: 'codex',
-          isNewEmptyChat: true,
-          title: '',
-          cwd: liveRoute.projectRoot || '',
-          projectKey: livePk,
-          projectLabel: liveRoute.projectName || '',
-          turnCount: 0,
-          lastActivityAt: '',
-        };
-      }
-      if (liveRoute?.threadId) {
-        let hit = pickSessionRow(`codex:${liveRoute.threadId}`);
-        if (!hit) {
-          quickIndexHostIfNeeded(cfg, 'codex');
-          hit = pickSessionRow(`codex:${liveRoute.threadId}`);
-        }
-        if (hit) return hit;
-        return {
-          sessionUid: `codex:${liveRoute.threadId}`,
-          source: 'codex',
-          isNewEmptyChat: true,
-          title: '',
-          cwd: liveRoute.projectRoot || '',
-          projectKey: livePk,
-          projectLabel: liveRoute.projectName || '',
-          turnCount: 0,
-          lastActivityAt: '',
-        };
-      }
-    }
-
-    if (host === 'opencode') {
-      quickIndexHostIfNeeded(cfg, 'opencode');
-    }
-
-    return db.prepare(`
-      SELECT s.session_uid AS sessionUid, s.source, s.title, s.cwd, s.project_key AS projectKey,
-             p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-      FROM sessions s
-      LEFT JOIN projects p ON p.project_key = s.project_key
-      WHERE s.source = ? AND coalesce(s.is_subagent, 0) = 0
-      ORDER BY s.last_activity_at DESC
-      LIMIT 1
-    `).get(host) || {
-      sessionUid: '',
-      source: host,
-      isNewEmptyChat: true,
-      title: '',
-      cwd: '',
-      projectKey: 'global-unassigned',
-      projectLabel: '',
-      turnCount: 0,
-      lastActivityAt: '',
-    };
+    // Operations such as merging or assigning a missing session need its real row.
+    try { await refresh; } catch { return active; }
+    return closed ? active : read();
   };
 
-  const hasAiProviderNow = (cfg) => {
-    const ps = getProviderStatus(cfg);
-    const cp = getCustomProviderSettings(cfg);
-    const chain = resolveTaskEngineChain(cfg, 'compact').chain;
-    if (chain.some((e) => e.startsWith('cli:'))) return true;
-    const m = String(ps?.mode || 'off');
-    if (m === 'off') return false;
-    if (m === 'byok-gemini') return Number(ps.geminiKeyCount || 0) > 0;
-    if (m === 'ollama') return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
-    if (m === 'anthropic') return Boolean(cp?.hasAnthropicKey || cp?.hasApiKey || process.env.ANTHROPIC_API_KEY);
-    if (m === 'openai-compat' || m === 'openrouter') {
-      return Boolean(ps.hasOpenAiCompat || cp?.openaiBaseUrl || cp?.hasOpenaiKey || cp?.hasApiKey);
-    }
-    return true;
-  };
-
-  async function handle(method, params = {}) {
+  async function handle(method, params = {}, notify) {
     const p = (params && typeof params === 'object') ? params : {};
-    const host = (p.hostSource === 'codex' || p.hostSource === 'claude' || p.hostSource === 'agy' || p.hostSource === 'opencode')
-      ? p.hostSource : defaultHost;
+    const host = normalizeIdeProfileKey(p.hostSource) || defaultHost;
+    if (method === 'getBookmarks' || method === 'saveBookmark' || method === 'deleteBookmark') {
+      return desktopBookmarkRequest(db, host, method, p);
+    }
+    if (method === 'getContextUsage') {
+      // No indexing, project discovery, provider probes or fallback to recent chats.
+      const sessionUid = String(p.sessionUid || '').trim();
+      if (host !== 'codex' || !codexMeterSession(sessionUid)) {
+        return { ok: false, error: 'codex-session-required' };
+      }
+      meterConfig ??= { customPaths: getCfg(host).customPaths };
+      const { contextUsage } = readCodexSessionUsage(db, meterConfig, sessionUid);
+      return { ok: true, sessionUid, contextUsage };
+    }
     const cfg = getCfg(host);
 
     switch (method) {
       case 'getOverview': {
-        ensureNativeSynced(cfg);
+        if (host === 'codex') meterConfig = { customPaths: cfg.customPaths };
         const ui = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
         if (!Number(ui.firstSeenAt)) {
           ui.firstSeenAt = Date.now();
           try { patchConfig({ ui: { firstSeenAt: ui.firstSeenAt } }); } catch {}
         }
-        maybeAutoUpdateInBackground(cfg);
-        const activeSession = resolveActive(p.sessionUid || '', host, { isNewEmptyChat: Boolean(p.isNewEmptyChat) });
+        if (!opts.disableAutoUpdate) maybeAutoUpdateInBackground(cfg);
+        const activeSession = await resolveActive(p.sessionUid || '', host, { snapshot: true, notify, isNewEmptyChat: Boolean(p.isNewEmptyChat) });
         let contextUsage = readSessionContextUsage(db, cfg, activeSession);
         let hostQuota = null;
         if (host === 'codex') {
-          hostQuota = readCodexLiveQuota(cfg);
+          hostQuota = readCodexLiveQuota(cfg, { sessionUid: activeSession?.sessionUid });
         } else if (host === 'opencode') {
           const ocSid = String(activeSession?.sessionUid || '').replace(/^opencode:/, '');
           hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
-          if (hostQuota?.contextStats && hostQuota.contextStats.contextWindow > 0) {
+          if (ocSid && hostQuota?.contextStats && hostQuota.contextStats.contextWindow > 0) {
             contextUsage = {
               ...(contextUsage || {}),
               available: true,
@@ -381,17 +259,13 @@ export function createCrossmemHostBridge(opts = {}) {
         const activeBookmarks = activeSession?.sessionUid
           ? listBookmarks(db, { sessionUid: activeSession.sessionUid })
           : { ok: true, count: 0, items: [] };
-        const recentSessions = db.prepare(`
-          SELECT s.session_uid, s.source, s.title, s.project_key, p.label AS project_label,
-                 s.turn_count, s.last_activity_at
-          FROM sessions s
-          LEFT JOIN projects p ON p.project_key = s.project_key
-          WHERE coalesce(s.is_subagent, 0) = 0 AND s.source != 'knowledge'
-          ORDER BY CASE WHEN s.source = ? THEN 0 ELSE 1 END ASC, s.last_activity_at DESC
-          LIMIT 40
-        `).all(host);
+        const recentSessions = listRecentSessions(db, host);
+        const cliTools = p.refreshCli ? await refreshInstalledClis({ force: true }) : detectInstalledClis({ fetchModels: false });
+        const provider = getProviderStatus(cfg);
+        const customProvider = getCustomProviderSettings(cfg);
         return {
           ok: true,
+          features: UI_FEATURES,
           version: getCurrentCrossmemVersion(),
           hostSource: host,
           contextUsage,
@@ -410,20 +284,21 @@ export function createCrossmemHostBridge(opts = {}) {
             ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
             geminiEmbedModel: cfg?.search?.geminiEmbedModel,
           }),
-          provider: getProviderStatus(cfg),
+          provider,
           usage: getGeminiUsageReport(cfg),
-          cliTools: getCachedCliTools(Boolean(p.refreshCli)),
+          cliTools,
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
           hookStatus: getIdeHookStatus(host, { cfg }),
           allHookStatuses: getAllIdeHookStatuses({ cfg }),
+          recordingProfiles: getRecordingProfiles(opts.config),
           ideCapabilities: IDE_CAPABILITIES,
-          lastHookInjection: getLastHookInjectionState(getPaths().locksDir, activeSession?.sessionUid || '', activeSession?.projectKey || ''),
+          lastHookInjection: activeSession?.sessionUid ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey) : null,
           chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
-          hasAiProvider: hasAiProviderNow(cfg),
-          customProvider: getCustomProviderSettings(cfg),
+          hasAiProvider: hasCompactProvider(cfg, provider, customProvider),
+          customProvider,
           keys: listMaskedGeminiKeysSafe(),
           desktopApps: detectDesktopApps(cfg),
           projects: listCleanProjects(db, { includeUnassigned: false, activeProjectKey: activeSession?.projectKey || '', limit: 80 }),
@@ -432,10 +307,9 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'getChronicle': {
-        ensureNativeSynced(cfg);
         const rawUid = String(p.sessionUid || '').trim();
         const crossBlocked = Boolean(rawUid.includes(':') && !rawUid.startsWith(`${host}:`));
-        const active = resolveActive(rawUid, host, { isNewEmptyChat: Boolean(p.isNewEmptyChat) });
+        const active = await resolveActive(rawUid, host, { snapshot: true, isNewEmptyChat: Boolean(p.isNewEmptyChat) });
         const sessUid = String(active?.sessionUid || '').trim();
         const activePk = String(active?.projectKey || '').trim();
         const reqPk = (!crossBlocked && p.projectKey) ? String(p.projectKey).trim() : '';
@@ -444,6 +318,7 @@ export function createCrossmemHostBridge(opts = {}) {
           ? reqPk
           : (activePk || 'global-unassigned');
         const data = listChronicleCardsByPlanes(db, {
+          ...chronicleViewOptions(p),
           projectKey: pk,
           sessionUid: sessUid,
           hostSource: host,
@@ -453,20 +328,22 @@ export function createCrossmemHostBridge(opts = {}) {
           ...data,
           hostSource: host,
           activeSession: active,
-          lastHookInjection: getLastHookInjectionState(getPaths().locksDir, sessUid, pk),
+          lastHookInjection: sessUid ? getLastHookInjectionState(getPaths().locksDir, sessUid, pk) : null,
           chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
           hookStatus: getIdeHookStatus(host, { cfg }),
         };
       }
 
       case 'getContextPreview': {
-        const active = resolveActive(p.sessionUid || '', host);
+        const rawUid = String(p.sessionUid || '').trim();
+        const active = await resolveActive(rawUid, host, { isNewEmptyChat: Boolean(p.isNewEmptyChat) });
         const sessUid = String(active?.sessionUid || '').trim();
         const pk = String(p.projectKey || active?.projectKey || 'global-unassigned').trim();
         const current = buildChronicleShowcase(db, cfg, {
           workspace: pk,
           sessionUid: sessUid,
           hostSource: host,
+          transportHost: host,
           preset: cfg.showcasePreset || 'compact',
         });
         return {
@@ -475,29 +352,31 @@ export function createCrossmemHostBridge(opts = {}) {
           sessionUid: sessUid,
           currentRendered: current?.ok ? current.rendered : '',
           currentTokens: Number(current?.approxTokens || 0),
-          lastInjected: null,
+          lastInjected: !active?.isNewEmptyChat && rawUid === sessUid && active?.projectKey === pk
+            ? await inspectSessionHookSnapshot(getPaths().locksDir, sessUid, pk, host, db, cfg) : null,
         };
       }
 
       case 'previewBranchMerge': {
-        const active = resolveActive(p.sessionUid || '', host);
+        const active = await resolveActive(p.sessionUid || '', host);
         const sessUid = String(active?.sessionUid || '').trim();
         const pk = String(p.projectKey || active?.projectKey || '').trim();
         return previewBranchMerge(db, cfg, { projectKey: pk, sessionUid: sessUid });
       }
 
       case 'mergeBranch': {
-        const active = resolveActive(p.sessionUid || '', host);
+        const active = await resolveActive(p.sessionUid || '', host);
         return mergeBranchToProject(db, cfg, {
           projectKey: p.projectKey || active?.projectKey || '',
           sessionUid: active?.sessionUid || '',
+          topicIds: p.topicIds,
           resolutions: p.resolutions || {},
           switchToProjectScope: p.switchToProjectScope !== false,
         });
       }
 
       case 'assignProject': {
-        const active = resolveActive(p.sessionUid || '', host);
+        const active = await resolveActive(p.sessionUid || '', host);
         return reassignSessionProject(db, cfg, {
           sessionUid: active?.sessionUid || '',
           targetProjectKey: p.targetProjectKey || '',
@@ -512,7 +391,7 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'migrateProject': {
-        const active = resolveActive(p.sessionUid || '', host);
+        const active = await resolveActive(p.sessionUid || '', host);
         const reassigned = reassignSessionProject(db, cfg, {
           sessionUid: active?.sessionUid || '',
           targetProjectKey: p.targetProjectKey || '',
@@ -546,18 +425,26 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'saveCard': {
-        return saveChronicleCard(db, cfg, p.card || p);
+        return saveChronicleCard(db, cfg, { ...(p.card || p), actor: 'user:' + host });
       }
 
+      case 'historySync': {
+        return historySyncAction(db, cfg, p, host, notify);
+      }
+
+      case 'getTurnJobs':
+      case 'retryTurnJob':
+        return handleTurnJobs(db, getCfg(defaultHost), defaultHost, p, method === 'retryTurnJob');
       case 'extractChronicle': {
-        const active = resolveActive(p.sessionUid || '', host);
+        const active = await resolveActive(p.sessionUid || '', host);
         if (!active?.sessionUid) return { ok: false, error: 'No active chat to analyze.' };
         activeCrystallizerCount += 1;
         try {
-          return await runAsyncCrystallizer(db, cfg, {
-            sessionUid: active.sessionUid,
+          const source = active.source || host;
+          await requestIndexRefresh(db, cfg, source);
+          return await processCompletedTurns(db, cfg, {
+            sessionUid: active.sessionUid, source,
             projectKey: p.projectKey || active.projectKey || 'global-unassigned',
-            force: true,
           });
         } finally {
           activeCrystallizerCount = Math.max(0, activeCrystallizerCount - 1);
@@ -567,12 +454,13 @@ export function createCrossmemHostBridge(opts = {}) {
       case 'search': {
         const q = String(p.query || '').trim();
         if (!q) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
-        const active = resolveActive(p.sessionUid || '', host);
+        const active = await resolveActive(p.sessionUid || '', host, { isNewEmptyChat: Boolean(p.isNewEmptyChat), allowRecent: false });
         const searchScopeMode = String(p.searchArea || p.scope || 'all').toLowerCase();
         const isCurrentChat = searchScopeMode === 'chat' || searchScopeMode === 'current';
         const isCurrentProject = searchScopeMode === 'project';
+        if (isCurrentChat && !active?.sessionUid) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
         const multiSources = Array.isArray(p.sources) && p.sources.length
-          ? p.sources.filter((s) => ['agy', 'codex', 'claude'].includes(String(s).toLowerCase()))
+          ? p.sources.filter((s) => IDE_IDS.includes(s) || s === 'knowledge')
           : (p.source && p.source !== 'all' ? [p.source] : undefined);
         const roleArg = ['user', 'assistant', 'checkpoint', 'error'].includes(String(p.role || '').toLowerCase())
           ? String(p.role).toLowerCase()
@@ -582,13 +470,13 @@ export function createCrossmemHostBridge(opts = {}) {
           sources: isCurrentChat ? [active?.source || host] : (multiSources && multiSources.length ? multiSources : undefined),
           scope: isCurrentProject ? 'project' : 'all',
           workspace: isCurrentProject ? (p.workspace || p.projectKey || active?.projectKey || '') : undefined,
-          sessionUid: isCurrentChat ? (p.sessionUid || active?.sessionUid || '') : undefined,
+          sessionUid: isCurrentChat ? active.sessionUid : undefined,
           role: roleArg,
           includeSubagents: Boolean(p.includeSubagents),
           limit: p.limit || 18,
           activeSessionUid: active?.sessionUid || '',
-          includeChronicle: p.includeChronicle !== false,
-          includeMedia: p.includeMedia !== false,
+          includeChronicle: !isCurrentChat && p.includeChronicle !== false,
+          includeMedia: !isCurrentChat && p.includeMedia !== false,
         });
       }
 
@@ -599,101 +487,23 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'compactAnalyze': {
-        const lang = p.lang === 'ru' ? 'ru' : 'en';
-        // Always incrementally sync the active host IDE's rollout logs right before Smart Compact
-        // so fresh messages sent seconds ago are included instead of a stale cached plan!
-        try { indexAllSources(db, cfg, { sources: [host], skipGit: true }); } catch {}
-        const resolved = resolveActive(p.sessionUid || '', host);
-        const sessUid = String(resolved?.sessionUid || '').trim();
-        if (!sessUid || resolved?.isNewEmptyChat) {
-          return {
-            ok: false,
-            isEmptyChat: true,
-            error: lang === 'ru' ? 'В текущем чате пока нет сообщений.' : 'No messages in active chat yet.',
-          };
+        if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
+          notify?.({ stage: 'index', done: 0, total: 0, elapsedMs: 0, cached: false });
+          try { await indexForCommand(db, cfg, { sources: [host], skipGit: true }); } catch {}
         }
-        if (p.useAi !== false) {
-          const plan = await extractSmartCompactPlan(db, cfg, {
-            sessionUid: sessUid,
-            lang,
-            forceRefresh: Boolean(p.forceRefresh || p.force),
-            autoDescribeMedia: false,
-            useDecisionTriage: false,
-          });
-          if (!plan.ok) {
-            return {
-              ok: false,
-              error: plan.error || plan.providerDetail || plan.providerError || 'Smart /compact failed',
-              providerError: plan.providerError || '',
-            };
-          }
-          const theses = (Array.isArray(plan.theses) ? plan.theses : []).map((x, idx) => ({
-            id: String(x.id || `t${idx + 1}`),
-            tag: String(x.tag || 'note'),
-            recommendedMode: String(x.recommendedMode || 'brief'),
-            title: String(x.title || x.briefLine || x.detail || '').slice(0, 140),
-            detail: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
-            briefLine: String(x.briefLine || x.title || '').slice(0, 200),
-            text: String(x.detail || x.briefLine || x.title || '').slice(0, 360),
-            origTokens: Number(x.origTokens || 0),
-            keepTokens: Number(x.keepTokens || 0),
-            briefTokens: Number(x.briefTokens || 0),
-          }));
-          const compiledObj = compileCompactInstructions(plan);
-          const stObj = compiledObj?.stats || {};
-          return {
-            ok: true,
-            mode: plan.usedLlm ? 'ai' : 'no_ai',
-            usedLlm: Boolean(plan.usedLlm),
-            providerMode: plan.providerMode || cfg?.chronicle?.provider || 'off',
-            providerError: plan.providerError || '',
-            modelUsed: plan.modelUsed || plan.engine || '',
-            modelLabel: plan.modelLabel || plan.modelUsed || plan.engine || '',
-            headline: String(plan.headline || ''),
-            summaryHeadline: String(plan.headline || ''),
-            mediaItems: Array.isArray(plan.mediaItems) ? plan.mediaItems : [],
-            window: plan.window || null,
-            stats: stObj,
-            beforeTokens: Number(stObj.totalOrigTokens || plan.window?.totalOrigTokens || 0),
-            afterTokens: Number(stObj.afterTokens || 0),
-            savedPct: Number(stObj.savedPct || 0),
-            theses,
-            plan,
-            compiled: String(compiledObj?.compactPrompt || compiledObj?.rendered || plan.compactPrompt || ''),
-            handoffMarkdown: String(compiledObj?.handoffMarkdown || plan.handoffMarkdown || ''),
-            mcpRelayPrompt: String(compiledObj?.mcpRelayPrompt || ''),
-            agyCompactPrompt: String(compiledObj?.agyCompactPrompt || ''),
-          };
-        }
-        const dig = prepareCompactDigest(db, cfg, { sessionUid: sessUid });
-        if (!dig.ok) return { ok: false, error: dig.error || 'Digest failed' };
-        return { ok: true, mode: 'offline', compiled: String(dig.compactPrompt || dig.rendered || ''), theses: [] };
+        const active = await resolveActive(p.sessionUid, host, { isNewEmptyChat: p.isNewEmptyChat });
+        return analyzeCompact(db, cfg, {
+          ...p, hostSource: host, sessionUid: active.sessionUid, isNewEmptyChat: active.isNewEmptyChat,
+        }, { fetchImpl: opts.fetchImpl, onProgress: notify });
       }
 
-      case 'compactCompile': {
-        if (!p.plan || typeof p.plan !== 'object') return { ok: false, error: 'plan object is required' };
-        return { ok: true, ...compileCompactInstructions(p.plan, p.overrides || {}) };
-      }
+      case 'compactCompile': return compileCompact(p);
 
       case 'saveConfig': {
-        const chPatch = {};
-        if (p.provider !== undefined) chPatch.provider = p.provider;
-        if (p.model !== undefined) chPatch.model = p.model;
-        if (p.activeConnectionId !== undefined) chPatch.activeConnectionId = p.activeConnectionId;
-        if (typeof p.decisionGate === 'boolean') chPatch.decisionGate = p.decisionGate;
-        if (Number.isFinite(Number(p.decisionCap)) && Number(p.decisionCap) >= 1000) chPatch.decisionCap = Math.trunc(Number(p.decisionCap));
-        if (p.keyRotation === 'failover' || p.keyRotation === 'round-robin') chPatch.keyRotation = p.keyRotation;
-        if (typeof p.recordEnabled === 'boolean') chPatch.recordEnabled = p.recordEnabled;
-        if (p.injectMode !== undefined) {
-          chPatch.injectMode = p.injectMode;
-          chPatch.injectModeExplicit = true;
-        }
-        if (typeof p.twoPhase === 'boolean') chPatch.twoPhase = p.twoPhase;
-        if (typeof p.realtimeStopHook === 'boolean') chPatch.realtimeStopHook = p.realtimeStopHook;
-        if (typeof p.waitForFreshMemory === 'boolean') chPatch.waitForFreshMemory = p.waitForFreshMemory;
-        if (p.routing && typeof p.routing === 'object') {
-          chPatch.routing = normalizeRoutingConfig({ ...(cfg.chronicle?.routing || {}), ...p.routing });
-        }
+        const targetIde = profileTarget(p.targetIde, host);
+        if (!targetIde) return { ok: false, error: 'Unknown target IDE' };
+        const prevEffCh = (targetIde === 'all' ? loadConfig() : getCfg(targetIde)).chronicle;
+        const chPatch = chronicleProfilePatch(p, prevEffCh);
         const searchPatch = {};
         if (typeof p.smartSearch === 'boolean') searchPatch.smartSearch = p.smartSearch;
         if (typeof p.graphEnabled === 'boolean') searchPatch.graphEnabled = p.graphEnabled;
@@ -712,20 +522,6 @@ export function createCrossmemHostBridge(opts = {}) {
             if (typeof p.modules[mk] === 'boolean') modPatch[mk] = p.modules[mk];
           }
         }
-        const targetIdeRaw = String(p.targetIde || '').trim().toLowerCase();
-        const targetIde = targetIdeRaw === 'all' ? 'all' : (normalizeIdeProfileKey(targetIdeRaw) || host);
-        const prevEffCh = cfg.chronicle || {};
-        const hadAiBefore = String(prevEffCh.provider || 'off') !== 'off' || Boolean(prevEffCh.routing?.enabled);
-        let autoEnabledEveryTurn = false;
-        if (chPatch.injectMode === undefined && !hadAiBefore && prevEffCh.injectModeExplicit !== true && String(prevEffCh.injectMode || 'on_demand') === 'on_demand') {
-          const nextProv = chPatch.provider !== undefined ? String(chPatch.provider || 'off') : String(prevEffCh.provider || 'off');
-          const nextRtOn = chPatch.routing !== undefined ? Boolean(chPatch.routing?.enabled) : Boolean(prevEffCh.routing?.enabled);
-          if (nextProv !== 'off' || nextRtOn) {
-            chPatch.injectMode = 'every_turn';
-            if (chPatch.recordEnabled === undefined) chPatch.recordEnabled = true;
-            autoEnabledEveryTurn = true;
-          }
-        }
         const scopedPatch = {
           ...(Array.isArray(p.enabledSources) ? { enabledSources: p.enabledSources } : {}),
           ...(typeof p.strictWorkspace === 'boolean' ? { strictWorkspace: p.strictWorkspace } : {}),
@@ -736,41 +532,25 @@ export function createCrossmemHostBridge(opts = {}) {
         const saved = targetIde === 'all'
           ? patchAllIdeProfiles(scopedPatch)
           : patchIdeProfile(targetIde, scopedPatch);
-        // Sync hooks for the target IDE (or all detected IDEs when targetIde === 'all') via the central hub
-        if (p.injectMode !== undefined || p.recordEnabled !== undefined || autoEnabledEveryTurn) {
-          try {
-            syncAllIdeHooks(saved.chronicle?.injectMode || 'on_demand', {
-              cfg: saved,
-              targets: targetIde === 'all' ? 'all' : targetIde,
-              recordEnabled: saved.chronicle?.recordEnabled !== false,
-              onlyDetected: targetIde === 'all',
-            });
-          } catch {}
-        }
+        const hookFailure = syncAllIdeHooksForProfile(saved, targetIde, chPatch);
+        if (hookFailure) return hookFailure;
         if (p.openaiBaseUrl !== undefined || p.openaiApiKey !== undefined || p.anthropicApiKey !== undefined || p.ollamaUrl !== undefined) {
-          saveCustomProviderSettings(p);
+          saveCustomProviderSettings({ ...p, hostIde: targetIde === 'all' ? '' : targetIde });
         }
-        return { ok: true, config: saved, provider: getProviderStatus(saved), activeProfile: host };
+        return { ok: true, config: saved, provider: getProviderStatus(saved), activeProfile: targetIde };
       }
 
       case 'applyProfileToAll': {
         const sections = Array.isArray(p.sections) ? p.sections : (p.section ? [p.section] : ['chronicle', 'ui', 'modules']);
         const res = applyProfileToAllIdes(host, sections);
         if (res?.ok && res.appliedSections?.includes('chronicle')) {
-          try {
-            syncAllIdeHooks(res.config?.chronicle?.injectMode || 'on_demand', {
-              cfg: res.config,
-              targets: 'all',
-              recordEnabled: res.config?.chronicle?.recordEnabled !== false,
-              onlyDetected: true,
-            });
-          } catch {}
+          const failure = syncAllIdeHooksForProfile(res.config, 'all', res.config.chronicle);
+          if (failure) Object.assign(res, failure);
         }
         return res;
       }
 
       case 'saveConnection': {
-        const hadAiBefore = String(cfg.chronicle?.provider || 'off') !== 'off' || Boolean(cfg.chronicle?.routing?.enabled);
         const resConn = saveNamedConnection({
           protocol: p.protocol,
           label: p.label,
@@ -780,17 +560,13 @@ export function createCrossmemHostBridge(opts = {}) {
           backgroundModel: p.model,
           activate: true,
         });
-        if (resConn?.ok && !hadAiBefore && cfg.chronicle?.injectModeExplicit !== true && String(cfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
-          const nextCfg = patchConfig({ chronicle: { injectMode: 'every_turn', recordEnabled: true } });
-          try { syncAllIdeHooks('every_turn', { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
-        }
         return resConn;
       }
 
       case 'refreshCliStatus': {
         return {
           ok: true,
-          cliTools: detectInstalledClis({ fetchModels: true }),
+          cliTools: await refreshInstalledClis({ force: true }),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
@@ -798,7 +574,9 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'testProvider': {
-        return testProviderConnection(cfg, p);
+        const target = profileTarget(p.targetIde, host);
+        if (p.targetIde && !target) return { ok: false, error: 'Unknown target IDE' };
+        return testProviderConnection(getCfg(target), p);
       }
 
       case 'manageKey': {
@@ -820,14 +598,7 @@ export function createCrossmemHostBridge(opts = {}) {
           });
           saveProviders(prov);
           if (!cfg.chronicle?.provider || cfg.chronicle.provider === 'off') {
-            const chUp = { provider: 'byok-gemini', recordEnabled: true };
-            if (cfg.chronicle?.injectModeExplicit !== true && String(cfg.chronicle?.injectMode || 'on_demand') === 'on_demand') {
-              chUp.injectMode = 'every_turn';
-            }
-            const nextCfg = patchConfig({ chronicle: chUp });
-            if (chUp.injectMode) {
-              try { syncAllIdeHooks(chUp.injectMode, { cfg: nextCfg, targets: 'all', recordEnabled: true, onlyDetected: true }); } catch {}
-            }
+            patchConfig({ chronicle: { provider: 'byok-gemini' } });
           }
           return { ok: true, keyId, keys: listMaskedGeminiKeysSafe() };
         }
@@ -851,7 +622,7 @@ export function createCrossmemHostBridge(opts = {}) {
           ? p.targets.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
           : [String(p.setupTarget || p.target || 'codex').trim().toLowerCase()];
         const binScript = path.join(REPO_ROOT, 'bin', 'crossmem.js');
-        const res = configureDesktopApps({
+        const res = setupProfileApps({
           targets,
           binScript,
         });
@@ -859,46 +630,15 @@ export function createCrossmemHostBridge(opts = {}) {
         if (!targets.length || targets.includes('codex')) {
           codexShortcut = maybeCreateCodexShortcutIfDetected({ binScript });
         }
-        return { ok: true, result: res, ...(codexShortcut ? { codexShortcut } : {}), desktopApps: detectDesktopApps(getCfg()) };
+        return { ok: res.ok, ...(res.error && { error: res.error }), result: res, ...(codexShortcut ? { codexShortcut } : {}), desktopApps: detectDesktopApps(getCfg()) };
       }
 
       case 'reindex': {
-        const rep = indexAllSources(db, cfg, { force: false });
+        const rep = await indexForCommand(db, cfg, { force: false });
         return { ok: true, elapsedMs: rep.elapsedMs, totals: rep.totals };
       }
 
-      case 'saveUiPrefs': {
-        const uiPatch = {};
-        if (typeof p.lang === 'string' && p.lang.trim()) uiPatch.lang = p.lang.trim().slice(0, 12);
-        if (typeof p.starPromptDone === 'boolean') uiPatch.starPromptDone = p.starPromptDone;
-        if (typeof p.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = p.lastSeenWhatsNewVersion.trim().slice(0, 24);
-        if (typeof p.autoUpdate === 'boolean') uiPatch.autoUpdate = p.autoUpdate;
-        if (p.updateChannel === 'stable' || p.updateChannel === 'beta') uiPatch.updateChannel = p.updateChannel;
-        if (typeof p.ctxEnabled === 'boolean') uiPatch.ctxEnabled = p.ctxEnabled;
-        if (typeof p.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = p.ctxTopbarIndicator;
-        if (typeof p.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = p.ctxAutoAlert;
-        if (Number.isFinite(Number(p.ctxAlertThreshold))) {
-          uiPatch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(p.ctxAlertThreshold) / 5) * 5));
-        }
-        if (['default', 'wide', 'wider', 'full'].includes(p.chatWidth)) uiPatch.chatWidth = p.chatWidth;
-        if (typeof p.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = p.bookmarksEnabled;
-        if (typeof p.quotaEnabled === 'boolean') uiPatch.quotaEnabled = p.quotaEnabled;
-        if (typeof p.showLangPill === 'boolean') uiPatch.showLangPill = p.showLangPill;
-        if (typeof p.overlayEnabled === 'boolean') uiPatch.overlayEnabled = p.overlayEnabled;
-        if (typeof p.wizardCompleted === 'boolean') uiPatch.wizardCompleted = p.wizardCompleted;
-        if (typeof p.codexTrustBannerDismissed === 'boolean') uiPatch.codexTrustBannerDismissed = p.codexTrustBannerDismissed;
-        if (Array.isArray(p.dismissedIdePrompts)) {
-          uiPatch.dismissedIdePrompts = [...new Set(
-            p.dismissedIdePrompts.map((s) => String(s || '').trim().toLowerCase()).filter((s) => IDE_APP_KEYS.includes(s))
-          )];
-        }
-        const targetIdeRaw = String(p.targetIde || '').trim().toLowerCase();
-        const targetIde = targetIdeRaw === 'all' ? 'all' : (normalizeIdeProfileKey(targetIdeRaw) || host);
-        const saved = targetIde === 'all'
-          ? patchAllIdeProfiles({ ui: uiPatch })
-          : patchIdeProfile(targetIde, { ui: uiPatch });
-        return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved), activeProfile: targetIde };
-      }
+      case 'saveUiPrefs': return saveUiProfile(p, host);
 
       case 'getVectorStatus': {
         return getVectorStatus({
@@ -935,9 +675,9 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'exportChatMarkdown': {
-        try { indexAllSources(db, cfg, { sources: [host], skipGit: true }); } catch {}
-        const active = resolveActive(p.sessionUid || '', host);
-        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
+        try { await indexForCommand(db, cfg, { sources: [host], skipGit: true }); } catch {}
+        const active = await resolveActive(p.sessionUid || '', host);
+        const sessUid = String(active?.sessionUid || '').trim();
         if (!sessUid) return { ok: false, error: 'No active chat to export.' };
         const data = readSessionTurns(db, cfg, { sessionUid: sessUid, turnFrom: 0, turnTo: 500, maxChars: 240000 });
         if (!data?.ok) return data;
@@ -962,9 +702,9 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'getChatReceiptData': {
-        try { indexAllSources(db, cfg, { sources: [host], skipGit: true }); } catch {}
-        const active = resolveActive(p.sessionUid || '', host);
-        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
+        try { await indexForCommand(db, cfg, { sources: [host], skipGit: true }); } catch {}
+        const active = await resolveActive(p.sessionUid || '', host);
+        const sessUid = String(active?.sessionUid || '').trim();
         const usage = readSessionContextUsage(db, cfg, active);
         const rows = sessUid
           ? db.prepare('SELECT role, LENGTH(text) AS len FROM messages WHERE session_uid = ?').all(sessUid)
@@ -998,35 +738,12 @@ export function createCrossmemHostBridge(opts = {}) {
         return checkCrossmemUpdate(cfg, { channel: p.channel });
       }
 
-      case 'getBookmarks': {
-        const active = resolveActive(p.sessionUid || '', host);
-        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
-        if (!sessUid) return { ok: true, sessionUid: '', count: 0, items: [] };
-        return listBookmarks(db, { sessionUid: sessUid, limit: p.limit || 100 });
-      }
-
-      case 'saveBookmark': {
-        const active = resolveActive(p.sessionUid || '', host);
-        const sessUid = String(p.sessionUid || active?.sessionUid || '').trim();
-        if (!sessUid) return { ok: false, error: 'No active chat to bookmark.' };
-        return saveBookmark(db, {
-          ...p,
-          sessionUid: sessUid,
-          source: p.source || host,
-          projectKey: p.projectKey || active?.projectKey || '',
-        });
-      }
-
-      case 'deleteBookmark': {
-        return deleteBookmark(db, p.id || '');
-      }
-
       case 'getQuota': {
         const src = String(p.source || host || 'codex').toLowerCase();
-        if (src === 'codex') return readCodexLiveQuota(cfg, { force: Boolean(p.force) });
+        if (src === 'codex') return readCodexLiveQuota(cfg, { force: Boolean(p.force), sessionUid: p.sessionUid });
         if (src === 'opencode') {
-          const active = resolveActive(p.sessionUid || '', 'opencode');
-          const ocSid = String(p.sessionUid || active?.sessionUid || '').replace(/^opencode:/, '');
+          const active = await resolveActive(p.sessionUid || '', 'opencode');
+          const ocSid = String(active?.sessionUid || '').replace(/^opencode:/, '');
           return readOpenCodeLiveQuota(cfg, { force: Boolean(p.force), sessionId: ocSid });
         }
         return { ok: true, available: false, source: src, windows: [] };
@@ -1075,8 +792,10 @@ export function createCrossmemHostBridge(opts = {}) {
             }
           } catch {}
         }
-        const qs = String(p.query || '').replace(/^\?/, '').trim()
-          || new URLSearchParams({ lang: String(p.lang || 'en'), year: String(p.year || new Date().getFullYear()) }).toString();
+        const qs = new URLSearchParams(String(p.query || '').trim());
+        if (!qs.has('lang')) qs.set('lang', String(p.lang || 'en'));
+        if (!qs.has('year')) qs.set('year', String(p.year || new Date().getFullYear()));
+        if (!qs.has('sources')) qs.set('sources', String(p.sources || host || 'all'));
         const targetUrl = `http://127.0.0.1:${webPort}/wrapped?${qs}`;
         openUrlInOsBrowser(targetUrl);
         return { ok: true, url: targetUrl, daemonAlive: alive };
@@ -1251,7 +970,19 @@ export function createCrossmemHostBridge(opts = {}) {
 
   return {
     handle,
+    subscribeContextUsage({ sessionUid, hostSource = defaultHost } = {}, notify) {
+      if (defaultHost !== 'codex' || hostSource !== 'codex' || !codexMeterSession(sessionUid)) {
+        throw new Error('codex-session-required');
+      }
+      meterConfig ??= { customPaths: getCfg(defaultHost).customPaths };
+      const stop = subscribeCodexContext(db, meterConfig, sessionUid, notify);
+      const dispose = () => { if (contextStreams.delete(dispose)) stop(); };
+      contextStreams.add(dispose);
+      return dispose;
+    },
     close() {
+      closed = true;
+      for (const dispose of contextStreams) dispose();
       if (ownsDb) {
         try { db.close(); } catch {}
       }
@@ -1296,7 +1027,7 @@ export function discoverCodexDesktopApp(opts = {}) {
   if (process.platform === 'win32') {
     try {
       const out = execFileSync('powershell.exe', [
-        '-NoProfile', '-Command',
+        ...BACKGROUND_PS_ARGS, '-Command',
         '$p = Get-AppxPackage OpenAI.Codex | Select-Object -First 1; if ($p) { $m = Get-AppxPackageManifest $p; $app = $m.Package.Applications.Application | Select-Object -First 1; @{ name=$p.Name; version=$p.Version; family=$p.PackageFamilyName; install=$p.InstallLocation; appId=$app.Id; exe=$app.Executable } | ConvertTo-Json -Compress }',
       ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }).trim();
       if (out && out.startsWith('{')) {
@@ -1419,7 +1150,7 @@ function isCodexGuiRunningWindows() {
   } catch {}
   try {
     const out = execFileSync('powershell.exe', [
-      '-NoProfile', '-Command',
+      ...BACKGROUND_PS_ARGS, '-Command',
       '(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" }).Count',
     ], { encoding: 'utf8', windowsHide: true, timeout: 4000 }).trim();
     return Number(out) > 0;
@@ -1578,7 +1309,7 @@ export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, u
   ].join('; ');
   // IMPORTANT: Do NOT set `detached: true` on Windows PowerShell 5.1 — it causes powershell.exe
   // to abort in ~280 ms without running `-Command`! Using `windowsHide: true` + piped stdio + `.unref()` works cleanly.
-  const psHelper = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+  const psHelper = spawn('powershell.exe', [...BACKGROUND_PS_ARGS, '-Command', psCmd], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -1629,7 +1360,7 @@ export async function kickOffCodexDesktopWindow(opts = {}) {
     if (!opts.restart) return { ok: false, needsRestart: true };
     try {
       execFileSync('powershell.exe', [
-        '-NoProfile', '-Command',
+        ...BACKGROUND_PS_ARGS, '-Command',
         'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }',
       ], { windowsHide: true, timeout: 5000 });
       const killDeadline = Date.now() + 1800;
@@ -1664,42 +1395,187 @@ export async function kickOffCodexDesktopWindow(opts = {}) {
   return { ok: false, reason: 'unsupported_platform' };
 }
 
-export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', customI18nSrc = '') {
-  const i18nSrc = customI18nSrc || renderBrowserI18nScript();
-  const uiSrc = fs.readFileSync(path.join(__dirname, 'unified_ui.js'), 'utf8');
+// A Core process can outlive an upgrade. Reload the assembler and its file
+// list together so a new UI template never runs through the old assembler.
+const widgetRequire = createRequire(import.meta.url);
+const builderPath = widgetRequire.resolve('./ui_bundle.cjs');
+let activeBuilder;
+function widgetFileStamp(name) {
+  const st = fs.statSync(path.join(__dirname, name));
+  return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+}
+
+function widgetBuilder() {
+  const stamp = widgetFileStamp('ui_bundle.cjs');
+  if (activeBuilder?.stamp === stamp) return activeBuilder;
+  delete widgetRequire.cache[builderPath];
+  const { desktopFiles, desktopSource } = widgetRequire(builderPath);
+  if (!Array.isArray(desktopFiles) || !desktopFiles.includes('unified_ui.js') ||
+      typeof desktopSource !== 'function' || stamp !== widgetFileStamp('ui_bundle.cjs')) {
+    throw Error('Incomplete CrossMem widget builder');
+  }
+  const files = ['ui_bundle.cjs', 'ui_i18n.js', ...desktopFiles, 'codex_topbar_runtime.js'];
+  activeBuilder = { stamp, files, desktopSource };
+  return activeBuilder;
+}
+
+function widgetStamp(builder = widgetBuilder()) {
+  return builder.files.map(file => file + ':' + widgetFileStamp(file)).join('|');
+}
+
+function widgetPayload(customI18nSrc, stamp = widgetStamp()) {
+  if (!customI18nSrc && hostI18nStamp !== widgetFileStamp('ui_i18n.js')) {
+    throw Error('CrossMem widget dictionary is still changing');
+  }
+  const i18nSrc = customI18nSrc || hostI18n();
+  const uiSrc = widgetBuilder().desktopSource(__dirname);
   const runtimeSrc = fs.readFileSync(path.join(__dirname, 'codex_topbar_runtime.js'), 'utf8');
-  const corePayload = `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}`;
+  if (uiSrc.includes('/* @crossmem-styles */') || uiSrc.includes('// @crossmem-view ') ||
+      !uiSrc.includes('function mountCrossmemUnifiedUi(') || !runtimeSrc.includes('function mountCrossmemCodexTopbar(') ||
+      stamp !== widgetStamp()) throw Error('Incomplete CrossMem widget sources');
+  const payload = `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}`;
+  new Script(payload, { filename: 'crossmem-host-widget.js' });
+  return payload;
+}
+
+// ESM keeps the original exports for the lifetime of the daemon. Refresh once
+// per changed dictionary for both transports, including a newly attached window.
+let hostI18n = renderBrowserI18nScript;
+let hostI18nStamp = widgetFileStamp('ui_i18n.js');
+export async function refreshHostWidgetI18n() {
+  const stamp = widgetFileStamp('ui_i18n.js');
+  if (stamp === hostI18nStamp) return;
+  const fresh = await import(`./ui_i18n.js?hot=${stamp}`);
+  if (stamp !== widgetFileStamp('ui_i18n.js')) return;
+  hostI18n = fresh.renderBrowserI18nScript;
+  hostI18nStamp = stamp;
+  // Its file stamp already invalidates the HTTP cache. Retain the last
+  // good payload if another file in the same update is not ready yet.
+}
+
+export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', customI18nSrc = '') {
+  return composeCdpBundle(hostSource, bundleSig, widgetPayload(customI18nSrc));
+}
+
+function composeCdpBundle(hostSource, bundleSig, corePayload) {
   const effectiveSig = String(bundleSig || '') || crypto.createHash('sha1').update(corePayload).digest('hex').slice(0, 16);
   const adapterSrc = `
 (function bootstrapCrossmemCdpTopbar() {
   'use strict';
-  const PENDING = new Map();
-  let SEQ = 1;
-  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
+  // A hot reload can occur between a click and its reply. Reuse the map
+  // and never hand an old request ID to a new operation in this page.
+  const channel = window.__crossmemCdpChannel ||= { seq: 0, pending: new Map() };
+  const generation = channel.generation = (channel.generation || 0) + 1;
+  window.__crossmemCodexTopbarAlive = false;
+  const PENDING = channel.pending;
+  const streams = channel.streams ||= new Map();
+  for (const entry of streams.values()) entry.dispose();
+  window.__crossmemCdpContext = (id, data) => {
+    const entry = streams.get(id);
+    if (!entry || !data?.ok || entry.sessionUid !== data.sessionUid) return false;
+    const signature = JSON.stringify(data.contextUsage);
+    if (signature !== entry.last) {
+      entry.last = signature;
+      try { entry.notify(data); } catch {}
+    }
+    return true;
+  };
+  let onIndexReady;
+  window.__crossmemCdpHealthChanged = () => onIndexReady?.('bridge_health');
+  window.__crossmemCdpHistoryChanged = () => onIndexReady?.('history_sync');
+  window.__crossmemCdpChronicleChanged = () => onIndexReady?.('chronicle_change');
+  window.__crossmemCdpIndexed = uid => {
+    const state = window.__crossmemCodexInstance?.controller?.state;
+    if (state && uid === state.sessionUid) onIndexReady?.('db_change');
+  };
+  window.__crossmemCdpResume = () => {
+    for (const entry of streams.values()) entry.listen();
+    onIndexReady?.('reconnected');
+  };
+  function subscribeContextUsage({ sessionUid }, notify) {
+    const subscriptionId = 'cm_ctx_' + (++channel.seq);
+    const send = method => window.__crossmemCdpCall(JSON.stringify({ method, params: { subscriptionId, sessionUid } }));
+    function dispose() {
+      if (!streams.delete(subscriptionId)) return;
+      window.removeEventListener?.('pagehide', dispose);
+      try { send('unsubscribeContextUsage'); } catch {}
+    }
+    const listen = () => { try { send('subscribeContextUsage'); } catch {} };
+    streams.set(subscriptionId, { sessionUid, notify, listen, dispose });
+    window.addEventListener?.('pagehide', dispose, { once: true });
+    listen();
+    return dispose;
+  }
+  const LONG_METHODS = new Set(['extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
+  window.__crossmemCdpProgress = (id, progress) => {
+    const request = PENDING.get(id);
+    if (!request?.watch) return false;
+    request.watch.progress(progress);
+    return true;
+  };
   window.__crossmemCdpResolve = function(id, ok, payload) {
     const h = PENDING.get(id);
-    if (!h) return;
+    if (!h) return false;
     PENDING.delete(id);
     if (ok) h.resolve(payload);
     else h.reject(new Error(typeof payload === 'string' ? payload : (payload?.error || 'Bridge error')));
+    const ui = window.__crossmemCodexInstance;
+    const layout = ui?.composerQuotaHost?.isConnected ? ui.getQuotaLayout?.() || 'mounted' : 'unmounted';
+    if (!['getDiagnostics','getOverview'].includes(h.method) || !ui?.getCompactGuard) return layout;
+    // Piggyback on the existing mount/diagnostics exchange. No extra requests.
+    try { return { layout, compactGuard: ui.getCompactGuard(), compactAction: ui.getCompactCapability?.() }; }
+    catch { return layout; }
   };
-  function callBridge(method, params) {
+  function callBridge(method, params, onProgress) {
+    if (generation !== channel.generation) return Promise.resolve({ ok: false, superseded: true });
     return new Promise((resolve, reject) => {
-      const id = 'cm_' + (SEQ++);
-      const timeoutMs = LONG_METHODS.has(method) ? 180000 : 30000;
-      const timer = setTimeout(() => {
+      const id = 'cm_v2_' + (++channel.seq);
+      const timeoutMs = params?.deadlineAt ? 3800 : LONG_METHODS.has(method) ? 180000 : 30000;
+      const expire = () => {
         if (PENDING.has(id)) { PENDING.delete(id); reject(new Error('CrossMem bridge timeout: ' + method)); }
-      }, timeoutMs);
+      };
+      const watch = method === 'compactAnalyze' ? watchCompactProgress(onProgress, expire) : null;
+      const timer = watch ? null : setTimeout(expire, timeoutMs);
+      const cleanup = () => watch ? watch.close() : clearTimeout(timer);
       PENDING.set(id, {
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
+        method, watch,
+        resolve: (v) => { cleanup(); resolve(v); },
+        reject: (e) => { cleanup(); reject(e); },
       });
-      window.__crossmemCdpCall(JSON.stringify({ id, method, params: params || {} }));
+      try { window.__crossmemCdpCall(JSON.stringify({ id, method, params: params || {} })); }
+      catch (err) { PENDING.delete(id); cleanup(); reject(err); }
+    });
+  }
+  // During fast A/B/A route transitions, the view discards all stale
+  // snapshots. Keep a single trailing read per method. Never queue writes here.
+  const snapshotReads = new Map();
+  function latestSnapshot(method, params) {
+    return new Promise((resolve, reject) => {
+      function start() {
+        if (generation !== channel.generation) return resolve({ ok: false, superseded: true });
+        snapshotReads.set(method, {});
+        callBridge(method, params).then(resolve, reject).finally(() => {
+          const slot = snapshotReads.get(method);
+          snapshotReads.delete(method);
+          slot.next?.();
+        });
+      }
+      const active = snapshotReads.get(method);
+      if (!active) return start();
+      active.skip?.();
+      active.next = start;
+      active.skip = () => resolve({ ok: false, superseded: true });
     });
   }
   const adapter = {
-    getOverview: (d) => callBridge('getOverview', d),
-    getChronicle: (d) => callBridge('getChronicle', d),
+    getOverview: (d) => latestSnapshot('getOverview', d),
+    subscribeEvents(notify) {
+      onIndexReady = notify;
+      return () => { if (onIndexReady === notify) onIndexReady = undefined; };
+    },
+    getContextUsage: (d) => callBridge('getContextUsage', d),
+    subscribeContextUsage: ${JSON.stringify(hostSource)} === 'codex' ? subscribeContextUsage : undefined,
+    getChronicle: (d) => d?.cardId ? callBridge('getChronicle', d) : latestSnapshot('getChronicle', d),
     getContextPreview: (d) => callBridge('getContextPreview', d),
     previewBranchMerge: (d) => callBridge('previewBranchMerge', d),
     mergeBranch: (d) => callBridge('mergeBranch', d),
@@ -1708,10 +1584,13 @@ export function buildInjectedTopbarBundle(hostSource = 'codex', bundleSig = '', 
     migrateProject: (d) => callBridge('migrateProject', d),
     savePolicy: (d) => callBridge('savePolicy', d),
     saveCard: (d) => callBridge('saveCard', d),
+    historySync: (d) => callBridge('historySync', d),
     extractChronicle: (d) => callBridge('extractChronicle', d),
+    getTurnJobs: (d) => callBridge('getTurnJobs', d),
+    retryTurnJob: (d) => callBridge('retryTurnJob', d),
     search: (d) => callBridge('search', d),
     getMedia: (d) => callBridge('getMedia', d),
-    compactAnalyze: (d) => callBridge('compactAnalyze', d),
+    compactAnalyze: (d, onProgress) => callBridge('compactAnalyze', d, onProgress),
     compactCompile: (d) => callBridge('compactCompile', d),
     saveConfig: (d) => callBridge('saveConfig', d),
     saveConnection: (d) => callBridge('saveConnection', d),
@@ -1761,24 +1640,9 @@ const HOST_WIDGET_CACHE = new Map();
  * (`ui_i18n.js` + `unified_ui.js` + `codex_topbar_runtime.js`), allowing live zero-restart hot-reload
  * across OpenCode, Codex, Claude Desktop, and AntiGravity without re-patching any IDE binary.
  */
-export function getHostWidgetBundleMeta(hostSource = 'opencode') {
-  const host = (hostSource === 'codex' || hostSource === 'claude' || hostSource === 'agy' || hostSource === 'opencode')
-    ? hostSource
-    : 'opencode';
-  const files = [
-    path.join(__dirname, 'ui_i18n.js'),
-    path.join(__dirname, 'unified_ui.js'),
-    path.join(__dirname, 'codex_topbar_runtime.js'),
-  ];
-  const mtimeSig = files.map((f) => {
-    try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
-  }).join('|');
-  const cached = HOST_WIDGET_CACHE.get(host);
-  if (cached && cached.mtimeSig === mtimeSig) {
-    return { host, version: getCurrentCrossmemVersion(), sig: cached.sig };
-  }
-  const built = buildHttpHostTopbarBundle(host);
-  return { host, version: getCurrentCrossmemVersion(), sig: built.sig };
+export function getHostWidgetBundleMeta(hostSource = 'opencode', opts = {}) {
+  const { host, sig } = buildHttpHostTopbarBundle(hostSource, opts);
+  return { host, version: getCurrentCrossmemVersion(), sig };
 }
 
 /**
@@ -1788,27 +1652,20 @@ export function getHostWidgetBundleMeta(hostSource = 'opencode') {
  * talking over local `POST /api/bridge` + `/api/daemon/lease` so all environments stay 100% in sync!
  */
 export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
-  const host = (hostSource === 'codex' || hostSource === 'claude' || hostSource === 'agy' || hostSource === 'opencode')
-    ? hostSource
-    : 'opencode';
+  const host = normalizeIdeProfileKey(hostSource) || 'opencode';
   const daemonPort = Number(opts.port) || 39229;
-  const files = [
-    path.join(__dirname, 'ui_i18n.js'),
-    path.join(__dirname, 'unified_ui.js'),
-    path.join(__dirname, 'codex_topbar_runtime.js'),
-  ];
-  const mtimeSig = `${daemonPort}|` + files.map((f) => {
-    try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
-  }).join('|');
-  const cached = HOST_WIDGET_CACHE.get(host);
-  if (cached && cached.mtimeSig === mtimeSig && !opts.customI18nSrc) {
-    return cached;
+  const cached = opts.customI18nSrc ? undefined : HOST_WIDGET_CACHE.get(host);
+  let mtimeSig, corePayload;
+  try {
+    const stamp = widgetStamp();
+    mtimeSig = `${daemonPort}|${stamp}`;
+    if (cached?.mtimeSig === mtimeSig) return cached;
+    corePayload = widgetPayload(opts.customI18nSrc, stamp);
+  } catch (error) {
+    // Keep serving the last working version only to the same host and port.
+    if (cached?.mtimeSig.startsWith(daemonPort + '|')) return cached;
+    throw error;
   }
-
-  const i18nSrc = opts.customI18nSrc || renderBrowserI18nScript();
-  const uiSrc = fs.readFileSync(path.join(__dirname, 'unified_ui.js'), 'utf8');
-  const runtimeSrc = fs.readFileSync(path.join(__dirname, 'codex_topbar_runtime.js'), 'utf8');
-  const corePayload = `${i18nSrc}\n;\n${uiSrc}\n;\n${runtimeSrc}`;
   const sig = crypto.createHash('sha1').update(corePayload).digest('hex').slice(0, 16);
   const daemonBase = `http://127.0.0.1:${daemonPort}`;
 
@@ -1819,11 +1676,16 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
   const HOST_SOURCE = ${JSON.stringify(host)};
   const BUNDLE_SIG = ${JSON.stringify(sig)};
   const CLIENT_ID = HOST_SOURCE + '-ui-' + Math.random().toString(36).slice(2, 10);
-  const LONG_METHODS = new Set(['compactAnalyze', 'extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
+  const LONG_METHODS = new Set(['extractChronicle', 'reindex', 'applyUpdate', 'mergeBranch', 'testProvider', 'vectorInstall', 'vectorSync', 'exportChatMarkdown', 'kbManageDir', 'kbMirror', 'importMemory']);
 
-  async function callBridge(method, params) {
+  async function callBridge(method, params, onProgress) {
+    if (method === 'compactAnalyze') {
+      return postCompactAnalysis(DAEMON_BASE + '/api/bridge', {
+        method, hostSource: HOST_SOURCE, params: Object.assign({ hostSource: HOST_SOURCE }, params || {}),
+      }, onProgress);
+    }
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timeoutMs = LONG_METHODS.has(method) ? 180000 : 30000;
+    const timeoutMs = params?.deadlineAt ? 3800 : LONG_METHODS.has(method) ? 180000 : 30000;
     const timer = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
     try {
       const resp = await fetch(DAEMON_BASE + '/api/bridge', {
@@ -1841,13 +1703,34 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
       if (!resp.ok || !data) {
         throw new Error((data && data.error) || ('CrossMem bridge HTTP ' + resp.status));
       }
-      if (data.ok === false && data.error) {
+      if (data.ok === false && data.error && !params?.deadlineAt) {
         throw new Error(data.error);
       }
       return data;
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  function subscribeContextUsage({ sessionUid }, notify) {
+    let source, last;
+    let stopped = false;
+    function deliver(data) {
+      if (stopped || !data?.ok || data.sessionUid !== sessionUid) return;
+      const signature = JSON.stringify(data.contextUsage);
+      if (signature !== last) { last = signature; notify(data); }
+    }
+    function dispose() {
+      stopped = true;
+      source?.close();
+      window.removeEventListener?.('pagehide', dispose);
+    }
+    window.addEventListener?.('pagehide', dispose, { once: true });
+    try {
+      source = new window.EventSource(DAEMON_BASE + '/api/bridge/context-usage?sessionUid=' + encodeURIComponent(sessionUid));
+      source.onmessage = event => { try { deliver(JSON.parse(event.data)); } catch {} };
+    } catch { callBridge('getContextUsage', { sessionUid }).then(deliver).catch(() => {}); }
+    return dispose;
   }
 
   function sendLeaseHeartbeat() {
@@ -1876,6 +1759,15 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
 
   const adapter = {
     getOverview: (d) => callBridge('getOverview', d),
+    getContextUsage: (d) => callBridge('getContextUsage', d),
+    subscribeContextUsage: HOST_SOURCE === 'codex' ? subscribeContextUsage : undefined,
+    subscribeEvents(notify) {
+      if (typeof EventSource !== 'function') return () => {};
+      const source = new EventSource(DAEMON_BASE + '/api/events');
+      source.addEventListener('history_sync', () => notify('history_sync'));
+      source.addEventListener('chronicle_change', () => notify('chronicle_change'));
+      return () => source.close();
+    },
     getChronicle: (d) => callBridge('getChronicle', d),
     getContextPreview: (d) => callBridge('getContextPreview', d),
     previewBranchMerge: (d) => callBridge('previewBranchMerge', d),
@@ -1885,10 +1777,13 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     migrateProject: (d) => callBridge('migrateProject', d),
     savePolicy: (d) => callBridge('savePolicy', d),
     saveCard: (d) => callBridge('saveCard', d),
+    historySync: (d) => callBridge('historySync', d),
     extractChronicle: (d) => callBridge('extractChronicle', d),
+    getTurnJobs: (d) => callBridge('getTurnJobs', d),
+    retryTurnJob: (d) => callBridge('retryTurnJob', d),
     search: (d) => callBridge('search', d),
     getMedia: (d) => callBridge('getMedia', d),
-    compactAnalyze: (d) => callBridge('compactAnalyze', d),
+    compactAnalyze: (d, onProgress) => callBridge('compactAnalyze', d, onProgress),
     compactCompile: (d) => callBridge('compactCompile', d),
     saveConfig: (d) => callBridge('saveConfig', d),
     saveConnection: (d) => callBridge('saveConnection', d),
@@ -1951,24 +1846,57 @@ export async function attachCodexCdpTopbar(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const hostSource = opts.hostSource || 'codex';
   const log = typeof opts.log === 'function' ? opts.log : () => {};
-  const watchedBundleFiles = [
-    path.join(__dirname, 'ui_i18n.js'),
-    path.join(__dirname, 'unified_ui.js'),
-    path.join(__dirname, 'codex_topbar_runtime.js'),
-  ];
-  const readFileSig = () => watchedBundleFiles.map((f) => {
-    try { const st = fs.statSync(f); return `${st.size}:${Math.trunc(st.mtimeMs)}`; } catch { return '0'; }
-  }).join('|');
-
-  let lastFileSig = readFileSig();
-  let bundleCode = buildInjectedTopbarBundle(hostSource);
-  let lastBundleHash = crypto.createHash('sha1').update(bundleCode).digest('hex').slice(0, 16);
-  bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleHash);
+  await refreshHostWidgetI18n();
+  let lastFileSig = widgetStamp();
+  // Local health only. Count exact replies to the mounted client, never IDs or usage values.
+  let contextReplies = 0;
+  let cdpDelivered = 0;
+  // No titles, chat IDs or request bodies in health telemetry.
+  const overviewStats = { received: 0, delivered: 0, errors: 0, lost: 0, inFlight: 0,
+    duplicates: 0, obsolete: 0, stale: 0, rejected: 0, timeouts: 0, mounts: 0,
+    lastMs: 0, maxMs: 0, lastComputeMs: 0, quotaHost: 'unknown', quotaMode: 'unknown', quotaGapPx: null,
+    compactGuardAtCheck: 'unknown' };
+  let contextStreams = null;
+  let bridgeSeverity = 'ok', healthTimer;
+  function observeBridgeHealth() {
+    if (hostSource !== 'codex' || stopped || healthTimer) return;
+    const severity = codexBridgeIssue(overviewStats)?.status || 'ok';
+    if (severity === bridgeSeverity) return;
+    // Coalesce bursts into a single notification. The panel already runs
+    // diagnostics at mount and only needs a refresh on a level change.
+    healthTimer = setTimeout(() => {
+      healthTimer = null;
+      if (stopped || ws?.readyState !== WebSocket.OPEN) return;
+      const next = codexBridgeIssue(overviewStats)?.status || 'ok';
+      if (next === bridgeSeverity) return;
+      const socket = ws;
+      void sendCdp('Runtime.evaluate', { expression: 'window.__crossmemCdpHealthChanged?.()' }).then(reply => {
+        if (ws === socket && !reply?.error && !reply?.result?.exceptionDetails) bridgeSeverity = next;
+      }).catch(() => {});
+    }, 350);
+    healthTimer.unref?.();
+  }
+  function prepareCdpBundle(stamp) {
+    const payload = widgetPayload('', stamp);
+    const code = composeCdpBundle(hostSource, '', payload);
+    const hash = crypto.createHash('sha1').update(code).digest('hex').slice(0, 16);
+    return { hash, code: composeCdpBundle(hostSource, hash, payload) };
+  }
+  let { code: bundleCode, hash: lastBundleHash } = prepareCdpBundle(lastFileSig);
   let ws = null;
   let stopped = false;
   let reqId = 1;
   let pending = new Map();
-  let watchdogTimer = null;
+  let reconnectTimer = null;
+  let reconnecting = false;
+  let attached = false;
+  let missedReconnects = 0;
+  const maxMissedReconnects = Math.max(1, Number(opts.maxMissedReconnects || 3));
+  let bundleTimer = null;
+  let refreshTask = null;
+  let refreshQueued = false;
+  let boundSocket = null;
+  const bundleWatches = new Map();
   let updateTimer = null;
   let initialUpdateTimer = null;
 
@@ -1980,51 +1908,147 @@ export async function attachCodexCdpTopbar(opts = {}) {
     ws.send(JSON.stringify({ id, method, params }));
   });
 
-  async function injectIntoCurrentPage({ force = false } = {}) {
-    await sendCdp('Runtime.enable');
-    await sendCdp('Runtime.addBinding', { name: '__crossmemCdpCall' });
+  // Navigation and a saved file can request a mount in the same tick. Check
+  // the installed version only after the previous injection has completed.
+  let mounting = Promise.resolve();
+  function injectIntoCurrentPage(options) {
+    const socket = ws;
+    const task = mounting.then(() => {
+      if (socket === ws && !stopped) return mountCurrentPage(options);
+    });
+    mounting = task.catch(() => {});
+    return task;
+  }
+  async function mountCurrentPage({ force = false, resume = false } = {}) {
+    const socket = ws;
+    // Runtime.addBinding applies to future execution contexts as well.
+    // Re-rendering the panel must not register another bridge.
+    if (boundSocket !== socket) {
+      await sendCdp('Runtime.enable');
+      if (stopped || socket !== ws) return;
+      const registered = await sendCdp('Runtime.addBinding', { name: '__crossmemCdpCall' });
+      if (stopped || socket !== ws) return;
+      if (registered?.error) throw Error('Desktop bridge registration failed');
+      boundSocket = socket;
+    }
     if (!force) {
       const check = await sendCdp('Runtime.evaluate', {
         returnByValue: true,
-        expression: `Boolean(window.__crossmemCodexTopbarAlive && window.__crossmemCodexBundleSig === ${JSON.stringify(lastBundleHash)} && document.getElementById("crossmem-codex-topbar-host"))`,
+        expression: `Boolean(window.__crossmemCodexTopbarAlive && window.__crossmemCodexBundleSig === ${JSON.stringify(lastBundleHash)} && typeof window.__crossmemCodexTopbarCleanup === "function")`,
       });
-      if (check?.result?.result?.value === true) return { alreadyMounted: true };
+      if (stopped || socket !== ws) return;
+      if (check?.result?.result?.value === true) {
+        // After a socket/daemon reconnect the page can still be mounted.
+        // Re-bind the current subscriptions without remounting its UI.
+        if (resume) await sendCdp('Runtime.evaluate', { expression: 'window.__crossmemCdpResume?.()' });
+        return { alreadyMounted: true };
+      }
     }
     const evalRes = await sendCdp('Runtime.evaluate', {
       returnByValue: true,
       expression: `${bundleCode}\nBoolean(document.getElementById("crossmem-codex-topbar-host"))`,
     });
     if (evalRes?.result?.exceptionDetails) {
-      throw new Error(evalRes.result.exceptionDetails.text || 'Injection runtime exception');
+      throw Object.assign(new Error(evalRes.result.exceptionDetails.text || 'Injection runtime exception'),
+        { mountFailed: true });
     }
+    overviewStats.mounts++;
     log(force ? '[CrossMem Codex Topbar] Hot-reinjected updated Topbar live without restarting Codex.' : '[CrossMem Codex Topbar] Injected cleanly into Codex titlebar.');
     return { alreadyMounted: false, mounted: Boolean(evalRes?.result?.result?.value) };
   }
 
+  // Observe the two directories rather than stat'ing every UI source on an
+  // interval. Directory watches survive atomic replacements by an editor.
+  let watchedNames = new Map();
+  function watchBundleFiles(builder = activeBuilder) {
+    const directories = new Map();
+    for (const file of builder.files) {
+      const dir = path.dirname(path.join(__dirname, file));
+      if (!directories.has(dir)) directories.set(dir, new Set());
+      directories.get(dir).add(path.basename(file));
+    }
+    watchedNames = directories;
+    for (const [dir, watcher] of bundleWatches) {
+      if (directories.has(dir)) continue;
+      watcher.close();
+      bundleWatches.delete(dir);
+    }
+    for (const dir of directories.keys()) {
+      if (bundleWatches.has(dir)) continue;
+      try {
+        const watcher = fs.watch(dir, { persistent: false }, (event, name) => {
+          if (stopped) return;
+          if (dir === __dirname && event === 'rename' && name === 'ui') {
+            const subdir = path.join(dir, name);
+            bundleWatches.get(subdir)?.close();
+            bundleWatches.delete(subdir);
+          } else if (name && !watchedNames.get(dir)?.has(name)) return;
+          clearTimeout(bundleTimer);
+          bundleTimer = setTimeout(() => { void hotReloadIfBundleChanged(); }, 220);
+          bundleTimer.unref?.();
+        });
+        bundleWatches.set(dir, watcher);
+        watcher.once('error', () => {
+          watcher.close();
+          if (bundleWatches.get(dir) === watcher) bundleWatches.delete(dir);
+          log('[CrossMem] Could not watch UI sources. Will retry on the next attachment.');
+        });
+      } catch {
+        log('[CrossMem] UI source directory unavailable. Will retry on the next attachment.');
+      }
+    }
+  }
+
   async function hotReloadIfBundleChanged(forceReload = false) {
     if (stopped || !ws || ws.readyState !== WebSocket.OPEN) return;
-    const curSig = readFileSig();
-    if (!forceReload && curSig === lastFileSig) return;
-    lastFileSig = curSig;
-    let freshI18nSrc = '';
-    try {
-      const freshMod = await import(`./ui_i18n.js?hot=${Date.now()}`);
-      if (typeof freshMod.renderBrowserI18nScript === 'function') {
-        freshI18nSrc = freshMod.renderBrowserI18nScript();
-      }
-    } catch {}
-    const tmpBundle = buildInjectedTopbarBundle(hostSource, '', freshI18nSrc);
-    lastBundleHash = crypto.createHash('sha1').update(tmpBundle).digest('hex').slice(0, 16);
-    bundleCode = buildInjectedTopbarBundle(hostSource, lastBundleHash, freshI18nSrc);
-    try {
-      await injectIntoCurrentPage({ force: true });
-    } catch {}
+    if (refreshTask) {
+      refreshQueued = true;
+      return refreshTask;
+    }
+    refreshTask = (async () => {
+      do {
+        refreshQueued = false;
+        const socket = ws;
+        try {
+          const builder = widgetBuilder();
+          // Subscribe before reading the files. A staged upgrade may still
+          // be writing a newly declared view or stylesheet.
+          watchBundleFiles(builder);
+          const curSig = widgetStamp(builder);
+          if (curSig === lastFileSig && !forceReload) break;
+          await refreshHostWidgetI18n();
+          if (stopped || socket !== ws) return;
+          const { hash, code } = prepareCdpBundle(curSig);
+          if (forceReload || hash !== lastBundleHash) {
+            const previous = bundleCode;
+            bundleCode = code;
+            try {
+              await injectIntoCurrentPage({ force: true });
+              if (stopped || socket !== ws) { bundleCode = previous; return; }
+              lastBundleHash = hash;
+            } catch (err) {
+              bundleCode = previous;
+              // Restore once after a confirmed renderer exception, never on
+              // a timeout or disconnect where the outcome is ambiguous.
+              if (err?.mountFailed && previous && previous !== code && !stopped && socket === ws) {
+                await injectIntoCurrentPage({ force: true });
+              }
+              throw err;
+            }
+          }
+          lastFileSig = curSig;
+        } catch { log('[CrossMem] Could not apply UI update. Waiting for the next change.'); }
+        forceReload = false;
+      } while (refreshQueued && !stopped);
+    })();
+    try { await refreshTask; } finally { refreshTask = null; }
   }
 
   const bridge = createCrossmemHostBridge({
     hostSource,
     db: opts.db,
     dbPath: opts.dbPath,
+    disableAutoUpdate: true, // The attachment or its Core already owns this check.
     onUpdated: () => {
       setTimeout(() => { void hotReloadIfBundleChanged(true); }, 300);
     },
@@ -2032,16 +2056,40 @@ export async function attachCodexCdpTopbar(opts = {}) {
 
   async function connectOnce() {
     const found = await probeCodexCdp(port);
-    if (!found?.page?.webSocketDebuggerUrl) return false;
+    if (stopped || !found?.page?.webSocketDebuggerUrl) return false;
+    if (ws && ws.readyState <= WebSocket.OPEN) return true;
 
-    ws = new WebSocket(found.page.webSocketDebuggerUrl);
-    pending = new Map();
-    await new Promise((resolve, reject) => {
-      ws.addEventListener('open', resolve, { once: true });
-      ws.addEventListener('error', (e) => reject(new Error(e?.message || 'WS connect failed')), { once: true });
+    contextStreams?.clear();
+    const socket = ws = new WebSocket(found.page.webSocketDebuggerUrl);
+    const socketPending = pending = new Map();
+    const seenRequests = new Map();
+    let pageChangeTimer;
+    const streams = contextStreams = createCdpContextStreams(
+      bridge,
+      params => sendCdp('Runtime.evaluate', params),
+      data => {
+        cdpDelivered++;
+        if (data.contextUsage?.hasExactTokens) contextReplies++;
+      },
+    );
+    socket.addEventListener('close', () => {
+      streams.clear();
+      clearTimeout(pageChangeTimer);
+      seenRequests.clear();
+      for (const finish of socketPending.values()) finish({ error: { message: 'CDP socket closed' } });
+      socketPending.clear();
+      if (ws === socket) {
+        ws = null;
+        scheduleReconnect();
+      }
     });
-
-    ws.addEventListener('message', async (ev) => {
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true });
+      socket.addEventListener('error', (e) => reject(new Error(e?.message || 'WS connect failed')), { once: true });
+    });
+    if (socket !== ws || stopped) return false;
+    socket.addEventListener('message', async (ev) => {
+      if (socket !== ws || stopped) return;
       let msg;
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.id && pending.has(msg.id)) {
@@ -2053,75 +2101,171 @@ export async function attachCodexCdpTopbar(opts = {}) {
       if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__crossmemCdpCall') {
         let req;
         try { req = JSON.parse(String(msg.params.payload || '{}')); } catch { return; }
+        const contextId = msg.params.executionContextId;
+        // Handle stream controls in socket order, before a possible page
+        // teardown. They have no pending RPC or asynchronous acknowledgement.
+        if (!req || streams.handle(contextId, req)) return;
+        const isOverview = req.method === 'getOverview';
+        // Old panels left focus listeners behind when hot-reloaded. Their
+        // private cm_N callback maps no longer exist in the current resolver.
+        // Reject those calls before any DB work or large CDP reply.
+        if (typeof req.id !== 'string' || !/^cm_v2_[1-9]\d*$/.test(req.id)) {
+          if (isOverview) { overviewStats.obsolete++; observeBridgeHealth(); }
+          return;
+        }
+        // IDs increase for the lifetime of this document, even on hot reload.
+        // CDP binding events arrive in socket order.
+        const seq = Number(req.id.slice(6));
+        if (!Number.isSafeInteger(seq) || seq <= (seenRequests.get(contextId) || 0)) {
+          if (isOverview) { overviewStats.duplicates++; observeBridgeHealth(); }
+          return;
+        }
+        seenRequests.set(contextId, seq);
+        const receivedAt = Date.now();
+        if (isOverview) { overviewStats.received++; overviewStats.inFlight++; observeBridgeHealth(); }
         setImmediate(async () => {
           let ok = true;
           let result;
           try {
-            result = await bridge.handle(req.method, req.params || {});
+            const historySync = req.method === 'historySync';
+            const compactProgress = req.method === 'compactAnalyze' ? progress => {
+              if (socket !== ws || stopped) return;
+              void sendCdp('Runtime.evaluate', {
+                contextId, expression: `window.__crossmemCdpProgress?.(${JSON.stringify(req.id)}, ${JSON.stringify(progress)})`,
+              }).catch(() => {});
+            } : undefined;
+            result = await bridge.handle(req.method, req.params || {}, isOverview || historySync ? uid => {
+              if (socket !== ws || stopped) return;
+              void sendCdp('Runtime.evaluate', {
+                contextId, expression: historySync ? 'window.__crossmemCdpHistoryChanged?.()'
+                  : `window.__crossmemCdpIndexed?.(${JSON.stringify(uid)})`,
+              }).catch(() => {});
+            } : compactProgress);
           } catch (err) {
             ok = false;
             result = { ok: false, error: String(err?.message || err) };
           }
+          if (isOverview) {
+            overviewStats.lastComputeMs = Date.now() - receivedAt;
+            if (!ok) overviewStats.errors++;
+          }
+          let delivered = false;
           try {
-            await sendCdp('Runtime.evaluate', {
+            if (socket !== ws || stopped) return;
+            const reply = await sendCdp('Runtime.evaluate', {
+              contextId, returnByValue: true,
               expression: `window.__crossmemCdpResolve && window.__crossmemCdpResolve(${JSON.stringify(req.id)}, ${ok ? 'true' : 'false'}, ${JSON.stringify(result)})`,
             });
-          } catch {}
+            if (reply?.error || reply?.result?.exceptionDetails) {
+              if (isOverview) overviewStats.rejected++;
+              log('[CrossMem] Desktop reply rejected by the originating view.');
+            }
+            else {
+              const value = reply?.result?.result?.value;
+              if ((isOverview || req.method === 'getDiagnostics') && ['responding','busy-control','idle','unknown'].includes(value?.compactGuard)) {
+                if (['unknown','disabled','registered','registered-busy','no-surface','different-thread','no-group',
+                    'no-action','ambiguous','unverified'].includes(value.compactAction)) {
+                  overviewStats.compactAction = value.compactAction;
+                }
+                overviewStats.compactGuardAtCheck = value.compactGuard;
+              }
+              const ack = value?.layout ?? value;
+              delivered = ack !== false && ack != null;
+              if (isOverview && !delivered) overviewStats.stale++;
+              // The initial overview ack precedes the first render. Later
+              // completions reflect the last committed mount, with no polling.
+              if (['full', 'compact', 'hidden'].includes(ack?.mode)) {
+                overviewStats.quotaHost = ack.mode === 'hidden' ? 'unmounted' : 'mounted';
+                overviewStats.quotaMode = ack.mode;
+                overviewStats.quotaGapPx = Number.isFinite(ack.gap) ? ack.gap : null;
+              } else if (ack === 'mounted' || ack === 'unmounted') {
+                overviewStats.quotaHost = ack;
+                overviewStats.quotaMode = 'unknown';
+                overviewStats.quotaGapPx = null;
+              }
+              if (req.method === 'getContextUsage' && result?.contextUsage?.hasExactTokens) contextReplies++;
+            }
+          } catch (error) {
+            if (isOverview && /CDP timeout/.test(String(error?.message))) overviewStats.timeouts++;
+            log('[CrossMem] Desktop reply could not be delivered.');
+          }
+          finally {
+            if (isOverview) {
+              overviewStats.inFlight--;
+              overviewStats[delivered ? 'delivered' : 'lost']++;
+              overviewStats.lastMs = Date.now() - receivedAt;
+              overviewStats.maxMs = Math.max(overviewStats.maxMs, overviewStats.lastMs);
+              observeBridgeHealth();
+            }
+          }
         });
-      } else if (msg.method === 'Runtime.executionContextCreated' && msg.params?.context?.auxData?.isDefault) {
-        setTimeout(() => { if (!stopped) injectIntoCurrentPage().catch(() => {}); }, 600);
+      } else if (msg.method === 'Runtime.executionContextDestroyed') {
+        seenRequests.delete(msg.params?.executionContextId);
+        streams.clear(msg.params?.executionContextId);
+      } else if (msg.method === 'Runtime.executionContextsCleared') {
+        seenRequests.clear();
+        streams.clear();
+      } else if (msg.method === 'Runtime.executionContextCreated' && boundSocket === socket && msg.params?.context?.auxData?.isDefault) {
+        clearTimeout(pageChangeTimer);
+        pageChangeTimer = setTimeout(() => { if (!stopped && socket === ws) injectIntoCurrentPage().catch(() => {}); }, 600);
       }
     });
 
-    ws.addEventListener('close', () => { ws = null; });
-    await injectIntoCurrentPage();
+    try { await injectIntoCurrentPage({ resume: true }); }
+    catch (error) {
+      streams.clear();
+      try { socket.close(); } catch {}
+      throw error;
+    }
     return true;
   }
 
-  const connected = await connectOnce();
+  const connected = await connectOnce().catch(error => {
+    contextStreams?.clear();
+    bridge.close();
+    throw error;
+  });
   if (!connected) {
     bridge.close();
     return { ok: false, error: `Codex CDP endpoint not reachable on 127.0.0.1:${port}` };
   }
 
-  // Lightweight self-healing watchdog (re-attaches on reload/window change + hot-reinjects if CrossMem updated on disk!)
-  let missedReconnects = 0;
-  const maxMissedReconnects = Math.max(1, Number(opts.maxMissedReconnects || 3));
-  watchdogTimer = setInterval(async () => {
-    if (stopped) return;
-    try {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        const ok = await connectOnce();
-        if (ok) {
-          missedReconnects = 0;
-        } else {
-          missedReconnects += 1;
-          if (opts.exitWhenClosed) {
-            stop();
-            if (typeof opts.onExit === 'function') opts.onExit();
-          } else if (typeof opts.onDisconnected === 'function' && missedReconnects >= maxMissedReconnects) {
-            stop();
-            opts.onDisconnected();
-          }
-        }
-      } else {
+  attached = true;
+  watchBundleFiles();
+  void hotReloadIfBundleChanged();
+  if (!ws) scheduleReconnect();
+
+  // The renderer repairs its own header via MutationObserver. CDP announces
+  // page replacement via executionContextCreated. Only a lost transport needs
+  // a delayed reconnect, and at most one connect attempt can be outstanding.
+  function scheduleReconnect() {
+    if (stopped || !attached || reconnectTimer || reconnecting || ws) return;
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      if (stopped || ws) return;
+      reconnecting = true;
+      let ok = false;
+      try { ok = await connectOnce(); }
+      catch { try { ws?.close(); } catch {} }
+      finally { reconnecting = false; }
+      if (stopped) return;
+      if (ok && ws?.readyState === WebSocket.OPEN) {
         missedReconnects = 0;
-        const curSig = readFileSig();
-        if (curSig !== lastFileSig) {
-          await hotReloadIfBundleChanged(true);
-          return;
-        }
-        const alive = await sendCdp('Runtime.evaluate', {
-          returnByValue: true,
-          expression: 'Boolean(document.getElementById("crossmem-codex-topbar-host"))',
-        });
-        if (alive?.result?.result?.value !== true) {
-          await injectIntoCurrentPage();
-        }
+        watchBundleFiles();
+        void hotReloadIfBundleChanged();
+        return;
       }
-    } catch {}
-  }, 4000);
-  watchdogTimer.unref?.();
+      missedReconnects++;
+      if (opts.exitWhenClosed) {
+        stop();
+        opts.onExit?.();
+      } else if (typeof opts.onDisconnected === 'function' && missedReconnects >= maxMissedReconnects) {
+        stop();
+        opts.onDisconnected();
+      } else scheduleReconnect();
+    }, 4000);
+    reconnectTimer.unref?.();
+  }
 
   // Background GitHub auto-updater inside the launcher: if CrossMem updates (e.g. selector fix after a Codex update),
   // automatically hot-reinjects the fresh Topbar live without restarting Codex!
@@ -2150,9 +2294,14 @@ export async function attachCodexCdpTopbar(opts = {}) {
   function stop() {
     if (stopped) return;
     stopped = true;
-    if (watchdogTimer) clearInterval(watchdogTimer);
+    clearTimeout(healthTimer);
+    clearTimeout(reconnectTimer);
+    clearTimeout(bundleTimer);
+    for (const watcher of bundleWatches.values()) watcher.close();
+    bundleWatches.clear();
     if (initialUpdateTimer) clearTimeout(initialUpdateTimer);
     if (updateTimer) clearInterval(updateTimer);
+    contextStreams?.clear();
     try { ws?.close(); } catch {}
     bridge.close();
   }
@@ -2162,6 +2311,14 @@ export async function attachCodexCdpTopbar(opts = {}) {
     port,
     stop,
     isConnected: () => Boolean(!stopped && ws && ws.readyState === WebSocket.OPEN),
+    getContextReplies: () => contextReplies,
+    getOverviewStats: () => ({ ...overviewStats }),
+    getContextStreamStats: () => ({ cdpClients: contextStreams?.size ?? 0, cdpDelivered }),
+    notifyChronicle: () => {
+      if (!stopped && ws?.readyState === WebSocket.OPEN) {
+        void sendCdp('Runtime.evaluate', { expression: 'window.__crossmemCdpChronicleChanged?.()' }).catch(() => {});
+      }
+    },
     hotReload: () => hotReloadIfBundleChanged(true),
   };
 }
@@ -2197,7 +2354,7 @@ export async function launchCodexWithTopbar(opts = {}) {
       log('[CrossMem] Closing existing non-CDP Codex window so it can relaunch with CrossMem Topbar...');
       try {
         execFileSync('powershell.exe', [
-          '-NoProfile', '-Command',
+          ...BACKGROUND_PS_ARGS, '-Command',
           'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*OpenAI.Codex*\\app\\ChatGPT.exe" } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }',
         ], { windowsHide: true, timeout: 5000 });
         const killDeadline = Date.now() + 1800;
@@ -2474,7 +2631,7 @@ export function createCodexDesktopShortcut(opts = {}) {
     ];
     try {
       const encoded = Buffer.from(psLines.join('\n'), 'utf16le').toString('base64');
-      const rawOut = execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded], {
+      const rawOut = execFileSync('powershell.exe', [...BACKGROUND_PS_ARGS, '-EncodedCommand', encoded], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 8000,

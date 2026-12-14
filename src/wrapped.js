@@ -1,27 +1,28 @@
 // ---------------------------------------------------------------------------
 // CrossMem Wrapped — Unified, 100% Local Multi-IDE Analytics Engine
-// Scans AntiGravity (agy), Codex Desktop/CLI (codex), and Claude Code (claude)
-// transcripts locally with incremental per-file caching in ~/.crossmem/wrapped-cache-v2.json.
+// Uses local transcript files for AntiGravity, Codex and Claude, and the
+// incremental CrossMem message index for OpenCode and Kiro.
 // Zero network requests. Zero private data leaves the user's machine.
 // ---------------------------------------------------------------------------
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { discoverSourceLocations, getPaths, loadConfig } from './config.js';
+import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as yieldToIo } from 'node:timers/promises';
+import { DEFAULT_CONFIG, discoverSourceLocations, getPaths, isPathExcluded, loadConfig } from './config.js';
+import { IDE_CAPABILITIES, IDE_IDS as ALL_SOURCES, normalizeIdeId } from './ide_registry.js';
 import { openDatabase } from './db.js';
 
-const CACHE_SCHEMA_VERSION = 4;
+const CACHE_SCHEMA_VERSION = 5;
 const SESSION_GAP_MS = 12 * 60 * 1000;
 const MAX_LINE_PARSE_CHARS = 350_000;
 const WAR_AND_PEACE_WORDS = 587_287;
-const ALL_SOURCES = ['agy', 'codex', 'claude'];
-
-export const IDE_META = Object.freeze({
-  agy: { id: 'agy', label: 'AntiGravity', short: 'AGY', color: '#38bdf8' },
-  codex: { id: 'codex', label: 'Codex', short: 'Codex', color: '#34d399' },
-  claude: { id: 'claude', label: 'Claude', short: 'Claude', color: '#fbbf24' },
-});
+const IDE_COLORS = { agy: '#38bdf8', codex: '#34d399', claude: '#fbbf24', opencode: '#a78bfa', kiro: '#fb7185' };
+export const IDE_META = Object.freeze(Object.fromEntries(ALL_SOURCES.map((id) => {
+  const { label, shortLabel: short } = IDE_CAPABILITIES[id];
+  return [id, { id, label, short, color: IDE_COLORS[id] }];
+})));
 
 const SECRET_RE = /(?:AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z_-]{16,}|gh[pousr]_[0-9A-Za-z]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|Bearer\s+[0-9A-Za-z._-]{20,}|-----BEGIN\s+[A-Z ]+KEY-----)/gi;
 
@@ -153,7 +154,7 @@ const TWIN_CITIES = {
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PURE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SESSION_ID_RE = /^(?:(?:agy|codex|claude):)?[a-z0-9._-]{6,96}$/i;
+const SESSION_ID_RE = /^(?:[a-z]+:)?[a-z0-9._-]{1,160}$/i;
 const VALID_PERIOD_MODES = new Set(['year', '7d', '30d', '90d', 'all', 'custom']);
 const GENERIC_WS_RE = /^(sessions|tmp|temp|\.vitc|global-unassigned|global \/ no workspace|no workspace|default|codex|worktrees|github|new-chat)$/i;
 const FILE_PATH_RE = /(?:[A-Za-z0-9_.\-\/\\]+\/)?([A-Za-z0-9_.\-]{2,64}\.(py|js|mjs|cjs|jsx|ts|tsx|rs|go|html|htm|css|scss|json|jsonc|md|sql|sh|bash|ps1|bat|java|kt|cpp|cc|c|h|cs|swift|dart|rb|php|vue|svelte|yml|yaml|toml|proto))\b/gi;
@@ -1083,12 +1084,33 @@ function walkJsonlFiles(dir, out = [], maxDepth = 5, depth = 0) {
   return out;
 }
 
-function discoverAllTranscriptFiles(cfg) {
-  const loc = discoverSourceLocations(cfg);
+// A caller with an independent DB (tests, imports) must not pick up transcripts
+// from the account running CrossMem. Only use explicitly supplied directories.
+function isExternalIndex(db) {
+  if (!db) return false;
+  try {
+    const main = db.prepare('PRAGMA database_list').all().find((row) => row.name === 'main');
+    return !main?.file || path.relative(getPaths().dbPath, main.file) !== '';
+  } catch { return true; }
+}
+
+function wrappedLocations(cfg, external) {
+  const cp = cfg.customPaths || {};
+  const loc = external ? {
+    agy: { brainDir: cp.agyBrainDir },
+    codex: { sessionsDir: cp.codexHome && path.join(cp.codexHome, 'sessions') },
+    claude: { projectsDir: cp.claudeConfigDir && path.join(cp.claudeConfigDir, 'projects') },
+    opencode: {},
+  } : discoverSourceLocations(cfg);
+  if (cp.opencodeDataDir) loc.opencode.dbPath = path.join(cp.opencodeDataDir, 'opencode.db');
+  return loc;
+}
+
+function discoverAllTranscriptFiles(loc, enabled) {
   const items = [];
 
   // 1. AntiGravity
-  if (loc.agy?.brainDir && fs.existsSync(loc.agy.brainDir)) {
+  if (enabled.has('agy') && loc.agy?.brainDir && fs.existsSync(loc.agy.brainDir)) {
     try {
       const dirs = fs.readdirSync(loc.agy.brainDir, { withFileTypes: true }).filter((d) => d.isDirectory());
       for (const d of dirs) {
@@ -1112,7 +1134,7 @@ function discoverAllTranscriptFiles(cfg) {
   }
 
   // 2. Codex Desktop / CLI
-  if (loc.codex?.sessionsDir && fs.existsSync(loc.codex.sessionsDir)) {
+  if (enabled.has('codex') && loc.codex?.sessionsDir && fs.existsSync(loc.codex.sessionsDir)) {
     const codexFiles = walkJsonlFiles(loc.codex.sessionsDir, [], 5);
     // Keep the newest/largest file per native thread UUID so resumed rollouts don't clash
     const bestByUid = new Map();
@@ -1139,7 +1161,7 @@ function discoverAllTranscriptFiles(cfg) {
   }
 
   // 3. Claude Code / Claude Desktop Code tab
-  if (loc.claude?.projectsDir && fs.existsSync(loc.claude.projectsDir)) {
+  if (enabled.has('claude') && loc.claude?.projectsDir && fs.existsSync(loc.claude.projectsDir)) {
     const claudeFiles = walkJsonlFiles(loc.claude.projectsDir, [], 4);
     for (const fp of claudeFiles) {
       try {
@@ -1161,56 +1183,70 @@ function discoverAllTranscriptFiles(cfg) {
   return items;
 }
 
-function readCrossmemDbMetadata(db, includedUids = null) {
+function readCrossmemDbMetadata(db, cfg) {
   const chatMeta = new Map();
-  const fileCounts = {};
-  const extCounts = {};
-  let totalLinks = 0;
-  if (!db) return { chatMeta, fileCounts, extCounts, totalLinks };
-
+  if (!db) return chatMeta;
   try {
     const rows = db.prepare(`
       SELECT s.session_uid, s.source, s.native_id, s.title, s.cwd, s.is_subagent,
+             s.file_path, s.file_size, s.mtime_ms, s.model_hint, s.turn_count, s.last_activity_at,
              s.project_key, COALESCE(p.label, '') AS project_label
       FROM sessions s
       LEFT JOIN projects p ON p.project_key = s.project_key
-    `).all();
+      WHERE s.source IN (${ALL_SOURCES.map(() => '?').join(',')})
+    `).all(...ALL_SOURCES);
     for (const r of rows) {
-      const uid = String(r.session_uid || '').toLowerCase();
+      const indexed = r.source === 'opencode' || r.source === 'kiro';
+      const uid = indexed ? r.session_uid : r.session_uid.toLowerCase();
+      if (!uid.startsWith(r.source + ':')) continue;
       const ws = String(r.project_label || '').trim() || (r.cwd ? path.basename(String(r.cwd)) : '');
       const cleanWs = GENERIC_WS_RE.test(ws) ? '' : ws;
       const meta = {
         sessionUid: uid,
         source: String(r.source || ''),
-        nativeId: String(r.native_id || '').toLowerCase(),
+        nativeId: r.native_id,
         title: String(r.title || '').trim(),
         workspace: cleanWs,
         isSubagent: Boolean(r.is_subagent),
+        excluded: isPathExcluded(r.cwd, cfg) || isPathExcluded(r.file_path, cfg),
+        ...(indexed && {
+          indexed, filePath: r.file_path, size: r.turn_count, mtimeMs: r.mtime_ms,
+          stamp: JSON.stringify([r.file_size, r.last_activity_at, r.model_hint]),
+          model: r.model_hint,
+        }),
       };
       chatMeta.set(uid, meta);
-      if (meta.nativeId && !chatMeta.has(meta.nativeId)) chatMeta.set(meta.nativeId, meta);
-    }
-
-    const sigRows = db.prepare(`
-      SELECT session_uid, signal_type, signal_key, weight
-      FROM session_signals
-      WHERE signal_type = 'file'
-    `).all();
-    for (const sr of sigRows) {
-      const uid = String(sr.session_uid || '').toLowerCase();
-      if (includedUids && !includedUids.has(uid)) continue;
-      totalLinks++;
-      const base = path.basename(String(sr.signal_key || ''));
-      if (!base || base.length > 64) continue;
-      const dot = base.lastIndexOf('.');
-      const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
-      if (EXT_TO_LANG[ext]) {
-        extCounts[ext] = (extCounts[ext] || 0) + 1;
-        fileCounts[base] = (fileCounts[base] || 0) + 1;
-      }
     }
   } catch {}
-  return { chatMeta, fileCounts, extCounts, totalLinks };
+  return chatMeta;
+}
+
+async function readCrossmemSignals(db, includedUids) {
+  const fileCounts = {};
+  const extCounts = {};
+  let totalLinks = 0;
+  if (db) try {
+    for (let pos = 0; pos < includedUids.length; pos += 250) {
+      const ids = includedUids.slice(pos, pos + 250);
+      const sigRows = db.prepare(`
+        SELECT signal_key FROM session_signals
+        WHERE signal_type = 'file' AND session_uid IN (${ids.map(() => '?').join(',')})
+      `).all(...ids);
+      for (const sr of sigRows) {
+        totalLinks++;
+        const base = path.win32.basename(String(sr.signal_key || ''));
+        if (!base || base.length > 64) continue;
+        const dot = base.lastIndexOf('.');
+        const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+        if (EXT_TO_LANG[ext]) {
+          extCounts[ext] = (extCounts[ext] || 0) + 1;
+          fileCounts[base] = (fileCounts[base] || 0) + 1;
+        }
+      }
+      if (pos + 250 < includedUids.length) await yieldToIo();
+    }
+  } catch {}
+  return { fileCounts, extCounts, totalLinks };
 }
 
 function isGenericWorkspaceName(name) {
@@ -1220,7 +1256,7 @@ function isGenericWorkspaceName(name) {
 }
 
 function resolveWorkspaceName(uid, entry, chatMeta) {
-  const m = chatMeta.get(uid) || chatMeta.get(uid.includes(':') ? uid.slice(uid.indexOf(':') + 1) : uid);
+  const m = chatMeta.get(uid);
   if (m && m.workspace && !isGenericWorkspaceName(m.workspace)) return m.workspace;
   if (entry?.cwd) {
     const base = path.basename(String(entry.cwd).replace(/[\\/]+$/, ''));
@@ -1234,11 +1270,94 @@ function normalizeRequestedSources(rawSources) {
   const arr = Array.isArray(rawSources)
     ? rawSources
     : String(rawSources).split(',');
-  const cleaned = arr
-    .map((x) => String(x || '').trim().toLowerCase())
-    .filter((x) => x === 'all' || ALL_SOURCES.includes(x));
-  if (!cleaned.length || cleaned.includes('all')) return [...ALL_SOURCES];
-  return Array.from(new Set(cleaned));
+  if (arr.some((x) => String(x).trim().toLowerCase() === 'all')) return [...ALL_SOURCES];
+  return [...new Set(arr.map(normalizeIdeId).filter(Boolean))];
+}
+
+// The index already contains redacted turns for both formats. Cache complete
+// daily buckets for multi-day chats so period changes never re-read their text.
+async function scanIndexedChat(readPage, item, tzMin) {
+  const byDay = {};
+  const hint = item.model?.split('/').at(-1)?.trim();
+  const model = hint && !/^(auto|default|unknown)$/i.test(hint) ? formatModelFamily(hint) : '';
+  let after = -1;
+  for (;;) {
+    const rows = readPage.all(item.sessionUid, after);
+    for (const row of rows) {
+      after = row.turn_index;
+      const ms = Date.parse(row.created_at);
+      if (!Number.isFinite(ms) || !['user', 'assistant'].includes(row.role)) continue;
+      const { yr, dayKey, hr } = shiftDateToTz(ms, tzMin);
+      if (yr < 2020 || yr > 2035) continue;
+      const user = row.role === 'user';
+      const text = user ? extractCleanUserRequest(row.text) : row.text;
+      if (user && !text) continue;
+      const y = byDay[dayKey] ??= createEmptyBucket();
+      const d = y.days[dayKey] ??= { p: 0, r: 0, tok: 0, ms: 0 };
+      const gap = ms - y.lastTs;
+      y.activeMs += gap > SESSION_GAP_MS ? (user ? 90_000 : 0) : Math.max(0, gap);
+      d.ms = y.activeMs;
+      if (!y.firstTs || ms < y.firstTs) y.firstTs = ms;
+      y.lastTs = Math.max(ms, y.lastTs);
+      recordFileMentions(text, y);
+      if (user) {
+        recordUserPromptStats(y, d, hr, ms, new Date(ms).toISOString(), text);
+      } else {
+        for (const tool of row.tool_summary.split(',').map((s) => s.trim()).filter(Boolean)) {
+          if (Object.hasOwn(Object.prototype, tool)) continue;
+          y.tools[tool] = (y.tools[tool] || 0) + 1;
+          y.toolCallsTotal++;
+        }
+        // Both parsers synthesize these records for tool-only turns.
+        if (row.tool_summary && /^\[tools: .*\]$/.test(text)) continue;
+        y.responses++;
+        d.r++;
+        y.hours[hr]++;
+        if (model) y.models[model] = (y.models[model] || 0) + 1;
+      }
+    }
+    if (rows.length < 128) break;
+    await yieldToIo();
+  }
+  const years = {};
+  for (const [key, y] of Object.entries(byDay)) (years[key.slice(0, 4)] ??= []).push(y);
+  const byYear = Object.fromEntries(Object.entries(years).map(([yr, list]) => [yr, mergeBuckets(list)]));
+  return {
+    byYear: pruneYearBuckets(byYear),
+    ...(Object.keys(byDay).length > 1 && { byDay: pruneYearBuckets(byDay) }),
+  };
+}
+
+// OpenCode's v2 totals are per session, not per indexed turn. Never attribute
+// them to a partial period or to a newer version of the conversation.
+function openCodeTotalsReader(dbPath) {
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const stmt = db.prepare(`SELECT tokens_input, tokens_cache_read, tokens_output, tokens_reasoning,
+      time_created, time_updated FROM session_v2 WHERE id = ?`);
+    return {
+      close: () => db.close(),
+      read(item) {
+        const row = stmt.get(item.nativeId);
+        if (!row || Math.max(row.time_created, row.time_updated) !== item.mtimeMs) return;
+        const numbers = [row.tokens_input, row.tokens_cache_read, row.tokens_output, row.tokens_reasoning];
+        if (!numbers.every((n) => Number.isSafeInteger(n) && n >= 0) || !numbers.some(Boolean)) return;
+        return [row.tokens_input, row.tokens_cache_read, row.tokens_output + row.tokens_reasoning];
+      },
+    };
+  } catch {
+    try { db?.close(); } catch {}
+    return null;
+  }
+}
+
+function wholeChatBucket(entry, bucket) {
+  if (!entry.sessionTokens) return bucket;
+  const [inTok, cacheTok, outTok] = entry.sessionTokens;
+  const [model] = Object.keys(bucket.models);
+  return { ...bucket, inTok, cacheTok, outTok,
+    modelTokens: model ? { [model]: entry.sessionTokens } : {} };
 }
 
 // ---------------- Analytics Helpers (Streaks, Clock, Archetype) ----------------
@@ -1470,6 +1589,37 @@ const progressState = {
 };
 
 let currentJob = null;
+const memoryCaches = new WeakMap();
+let recentCache;
+
+async function loadCache(cacheFile, db) {
+  if (!cacheFile) return memoryCaches.get(db);
+  try {
+    const stat = await fs.promises.stat(cacheFile);
+    const key = [cacheFile, stat.size, stat.mtimeMs, stat.ino].join('|');
+    const hit = recentCache?.key === key && recentCache.ref.deref();
+    if (hit) return hit;
+    const cache = JSON.parse(await fs.promises.readFile(cacheFile, 'utf8'));
+    // v4 transcript buckets are unchanged. Reuse them when adding indexed
+    // sources instead of parsing an existing multi-gigabyte archive again.
+    if (![4, CACHE_SCHEMA_VERSION].includes(cache?.version) || !cache.files || typeof cache.files !== 'object') return;
+    recentCache = { key, ref: new WeakRef(cache) };
+    return cache;
+  } catch {}
+}
+
+async function saveCache(cacheFile, db, cache) {
+  if (!cacheFile) return memoryCaches.set(db, cache);
+  const tmp = `${cacheFile}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    await fs.promises.mkdir(path.dirname(cacheFile), { recursive: true });
+    await fs.promises.writeFile(tmp, JSON.stringify(cache), { mode: 0o600 });
+    await fs.promises.rename(tmp, cacheFile);
+    recentCache = null;
+  } catch {
+    await fs.promises.unlink(tmp).catch(() => {});
+  }
+}
 
 export function getWrappedProgress() {
   return { ...progressState };
@@ -1478,22 +1628,17 @@ export function getWrappedProgress() {
 async function scanBySource(source, filePath, tzMin, rangeFilter = null) {
   if (source === 'codex') return scanCodexTranscriptFile(filePath, tzMin, rangeFilter);
   if (source === 'claude') return scanClaudeTranscriptFile(filePath, tzMin, rangeFilter);
-  return scanAgyTranscriptFile(filePath, tzMin, rangeFilter);
+  if (source === 'agy') return scanAgyTranscriptFile(filePath, tzMin, rangeFilter);
+  throw new Error('Unsupported transcript format');
 }
 
-async function ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh = false) {
-  if (currentJob && !forceRefresh) {
-    await currentJob;
-  }
-
-  let cache = { version: CACHE_SCHEMA_VERSION, tzOffsetMin: tzMin, files: {} };
-  if (!forceRefresh && fs.existsSync(cacheFile)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-      if (parsed && parsed.version === CACHE_SCHEMA_VERSION && parsed.tzOffsetMin === tzMin && parsed.files && typeof parsed.files === 'object') {
-        cache = parsed;
-      }
-    } catch {}
+async function ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh, db, chatMeta, external) {
+  const key = JSON.stringify([cacheFile, tzMin, cfg.customPaths, cfg.enabledSources, cfg.excludePaths]);
+  while (currentJob) {
+    if (currentJob.key === key && currentJob.db === db && (!forceRefresh || currentJob.forceRefresh)) {
+      return currentJob.promise;
+    }
+    await currentJob.promise.catch(() => {});
   }
 
   const runScan = async () => {
@@ -1505,10 +1650,21 @@ async function ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh = false) 
     progressState.startedAt = t0;
     progressState.error = null;
 
-    const activeFiles = discoverAllTranscriptFiles(cfg);
+    const previous = !forceRefresh && await loadCache(cacheFile, db);
+    const reusable = previous && previous.tzOffsetMin === tzMin;
+    const cache = { version: CACHE_SCHEMA_VERSION, tzOffsetMin: tzMin, files: reusable ? { ...previous.files } : {} };
+    const enabled = new Set(normalizeRequestedSources(cfg.enabledSources));
+    const loc = wrappedLocations(cfg, external);
+    const activeFiles = discoverAllTranscriptFiles(loc, enabled).filter((item) =>
+      !isPathExcluded(item.filePath, cfg) && !chatMeta.get(item.sessionUid)?.excluded);
+    for (const item of chatMeta.values()) {
+      if (item.indexed && enabled.has(item.source) && !item.excluded) activeFiles.push(item);
+    }
     progressState.total = activeFiles.length;
     const seen = new Set();
-    let cacheDirty = false;
+    let cacheDirty = !reusable || previous.version !== CACHE_SCHEMA_VERSION;
+    let readPage;
+    let totals;
 
     const CONCURRENCY = 6;
     let cursor = 0;
@@ -1517,29 +1673,54 @@ async function ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh = false) 
         const item = activeFiles[cursor++];
         seen.add(item.sessionUid);
         const cached = cache.files[item.sessionUid];
-        if (cached && cached.mtimeMs === item.mtimeMs && cached.size === item.size && cached.byYear) {
+        if (cached && cached.source === item.source && cached.filePath === item.filePath
+            && cached.mtimeMs === item.mtimeMs && cached.size === item.size
+            && cached.stamp === item.stamp && cached.byYear && !isPathExcluded(cached.cwd, cfg)) {
           progressState.cachedHits++;
           progressState.scanned++;
           continue;
         }
         try {
-          const res = await scanBySource(item.source, item.filePath, tzMin);
+          let res;
+          if (item.indexed) {
+            readPage ??= db.prepare(`SELECT turn_index, role, text, created_at, tool_summary
+              FROM messages WHERE session_uid = ? AND turn_index > ? ORDER BY turn_index LIMIT 128`);
+            res = await scanIndexedChat(readPage, item, tzMin);
+            if (item.source === 'opencode' && loc.opencode?.dbPath &&
+                item.filePath === `${loc.opencode.dbPath}#${item.nativeId}`) {
+              if (totals === undefined) totals = openCodeTotalsReader(loc.opencode.dbPath);
+              try { res.sessionTokens = totals?.read(item); } catch {}
+            }
+            if (cursor % 32 === 0) await yieldToIo();
+          } else {
+            res = await scanBySource(item.source, item.filePath, tzMin);
+          }
+          if (isPathExcluded(res.cwd, cfg)) {
+            seen.delete(item.sessionUid);
+            continue;
+          }
           cache.files[item.sessionUid] = {
             source: item.source,
             nativeId: item.nativeId,
             filePath: item.filePath,
             mtimeMs: item.mtimeMs,
             size: item.size,
+            stamp: item.stamp,
             cwd: res.cwd || '',
             byYear: res.byYear,
+            byDay: res.byDay,
+            sessionTokens: res.sessionTokens,
           };
           cacheDirty = true;
-        } catch {}
-        progressState.scanned++;
+        } catch {
+          seen.delete(item.sessionUid);
+        } finally { progressState.scanned++; }
       }
     };
 
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, activeFiles.length)) }, worker));
+    try {
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, activeFiles.length)) }, worker));
+    } finally { totals?.close(); }
 
     for (const key of Object.keys(cache.files)) {
       if (!seen.has(key)) {
@@ -1548,29 +1729,25 @@ async function ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh = false) 
       }
     }
 
-    if (cacheDirty) {
-      try {
-        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-        const tmp = `${cacheFile}.tmp-${process.pid}-${Date.now()}`;
-        fs.writeFileSync(tmp, JSON.stringify(cache), 'utf8');
-        fs.renameSync(tmp, cacheFile);
-      } catch {}
-    }
-
-    progressState.running = false;
-    progressState.finishedAt = Date.now();
-    progressState.lastDurationMs = progressState.finishedAt - t0;
+    if (cacheDirty) await saveCache(cacheFile, db, cache);
+    return cache;
   };
 
-  currentJob = runScan().finally(() => { currentJob = null; });
-  await currentJob;
-  return cache;
+  const promise = runScan().finally(() => {
+    progressState.running = false;
+    progressState.finishedAt = Date.now();
+    progressState.lastDurationMs = progressState.finishedAt - progressState.startedAt;
+    currentJob = null;
+  });
+  currentJob = { key, db, promise, forceRefresh };
+  return promise;
 }
 
 // ---------------- Public API: buildWrappedStats ----------------
 export async function buildWrappedStats(options = {}) {
   const paths = getPaths();
-  const cfg = options.cfg || loadConfig();
+  const external = isExternalIndex(options.db);
+  const cfg = options.cfg || (external ? DEFAULT_CONFIG : loadConfig());
   const ownDb = !options.db;
   let db = options.db || null;
   if (!db) {
@@ -1580,7 +1757,7 @@ export async function buildWrappedStats(options = {}) {
   }
 
   try {
-    const cacheFile = options.cacheFile || path.join(paths.home, 'wrapped-cache-v2.json');
+    const cacheFile = options.cacheFile || (external ? null : path.join(paths.home, 'wrapped-cache-v2.json'));
     const yearNum = Math.max(2020, Math.min(2035, parseInt(options.year, 10) || new Date().getFullYear()));
     const tzMin = Number.isFinite(Number(options.tzOffsetMin))
       ? Math.max(-840, Math.min(840, Math.round(Number(options.tzOffsetMin))))
@@ -1599,38 +1776,38 @@ export async function buildWrappedStats(options = {}) {
     const rawConvArr = Array.isArray(options.convIds)
       ? options.convIds
       : String(options.convIds || '').split(',');
-    const scopeConvIds = Array.from(new Set(
-      rawConvArr.map((x) => String(x || '').trim().toLowerCase()).filter((x) => SESSION_ID_RE.test(x))
-    )).slice(0, 100);
-    const scopeMode = rawScope === 'project' && scopeProject
-      ? 'project'
-      : (rawScope === 'chats' && scopeConvIds.length > 0 ? 'chats' : 'all');
-    const scopeConvSet = scopeMode === 'chats' ? new Set(scopeConvIds) : null;
+    const scopeMode = ['project', 'chats'].includes(rawScope) ? rawScope : 'all';
+    const requestedIds = new Set(rawConvArr.map((x) => String(x || '').trim())
+      .filter((x) => SESSION_ID_RE.test(x)).slice(0, 100));
+    const chatMeta = readCrossmemDbMetadata(db, cfg);
+    const cache = await ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh, db, chatMeta, external);
+    const inScope = (uid, entry) => {
+      if (scopeMode === 'chats') return requestedIds.has(uid) || requestedIds.has(entry.nativeId);
+      if (scopeMode === 'project') return scopeProject && resolveWorkspaceName(uid, entry, chatMeta) === scopeProject;
+      return true;
+    };
 
-    const cache = await ensureCacheUpToDate(cfg, cacheFile, tzMin, forceRefresh);
-
-    // 1. Discover available years, global min/max dates, and available IDE counts across ALL cached files
+    // 1. The source picker always describes all available IDEs. Dates and
+    // activity, including an explicit chat selection, use the intersection.
     const availableYearsSet = new Set();
     let minDate = null;
     let maxDate = null;
-    const allIdeOverview = {
-      agy: { ...IDE_META.agy, chats: 0, prompts: 0, tokens: 0 },
-      codex: { ...IDE_META.codex, chats: 0, prompts: 0, tokens: 0 },
-      claude: { ...IDE_META.claude, chats: 0, prompts: 0, tokens: 0 },
-    };
-
-    for (const entry of Object.values(cache.files)) {
-      if (!entry || !entry.byYear) continue;
-      const src = ALL_SOURCES.includes(entry.source) ? entry.source : 'agy';
+    const allIdeOverview = Object.fromEntries(ALL_SOURCES.map((src) =>
+      [src, { ...IDE_META[src], chats: 0, matchingChats: 0, prompts: 0, tokens: 0 }]));
+    const scoped = [];
+    for (const [uid, entry] of Object.entries(cache.files)) {
+      if (!entry?.byYear || !ALL_SOURCES.includes(entry.source)) continue;
+      const src = entry.source;
+      const selected = selectedSourceSet.has(src) && inScope(uid, entry);
       let entryHasAny = false;
       let entryPrompts = 0;
-      let entryTok = 0;
+      let entryTok = entry.sessionTokens?.reduce((a, b) => a + b, 0) || 0;
       for (const [yk, yv] of Object.entries(entry.byYear)) {
         if ((yv.prompts || 0) + (yv.responses || 0) <= 0) continue;
         entryHasAny = true;
         entryPrompts += yv.prompts || 0;
         entryTok += (yv.inTok || 0) + (yv.cacheTok || 0) + (yv.outTok || 0);
-        if (selectedSourceSet.has(src)) {
+        if (selected) {
           availableYearsSet.add(Number(yk));
           for (const [dk, dv] of Object.entries(yv.days || {})) {
             if (((dv.p || 0) + (dv.r || 0)) <= 0) continue;
@@ -1640,6 +1817,7 @@ export async function buildWrappedStats(options = {}) {
         }
       }
       if (entryHasAny) {
+        if (selected) scoped.push({ uid, source: src, entry });
         allIdeOverview[src].chats++;
         allIdeOverview[src].prompts += entryPrompts;
         allIdeOverview[src].tokens += entryTok;
@@ -1647,7 +1825,7 @@ export async function buildWrappedStats(options = {}) {
     }
 
     const availableYears = Array.from(availableYearsSet).sort((a, b) => b - a);
-    const targetYear = availableYearsSet.has(yearNum) ? yearNum : (availableYears[0] || yearNum);
+    const targetYear = (options.year || availableYearsSet.has(yearNum)) ? yearNum : (availableYears[0] || yearNum);
     const yearStr = String(targetYear);
     const todayKey = shiftDateToTz(Date.now(), tzMin).dayKey;
 
@@ -1678,25 +1856,30 @@ export async function buildWrappedStats(options = {}) {
     }
     const spanDays = diffDaysInclusive(fromDate, toDate);
 
-    // 2. Read CrossMem SQLite metadata (unified projects, titles, file signals)
-    const { chatMeta: preChatMeta } = readCrossmemDbMetadata(db, null);
-
-    // Build availableProjects list filtered by selectedSources
+    // 2. Show how many chats each IDE would contribute with the current
+    // date + project/chat filters, including IDEs outside the active selection.
+    // The project picker is scoped to the chosen IDEs, before project filtering.
     const availProjMap = new Map();
     for (const [uid, entry] of Object.entries(cache.files)) {
       if (!entry || !entry.byYear) continue;
-      const src = ALL_SOURCES.includes(entry.source) ? entry.source : 'agy';
-      if (!selectedSourceSet.has(src)) continue;
-      const ws = resolveWorkspaceName(uid, entry, preChatMeta);
-      if (!ws) continue;
+      const src = entry.source;
+      if (!ALL_SOURCES.includes(src)) continue;
       let pCnt = 0;
       let hasAct = false;
       for (const yv of Object.values(entry.byYear)) {
         if (!yv || ((yv.prompts || 0) + (yv.responses || 0)) === 0) continue;
-        hasAct = true;
-        pCnt += yv.prompts || 0;
+        for (const [key, day] of Object.entries(yv.days)) {
+          if (periodMode !== 'all' && (key < fromDate || key > toDate)) continue;
+          if (!(day.p || day.r)) continue;
+          hasAct = true;
+          pCnt += day.p || 0;
+        }
       }
       if (!hasAct) continue;
+      if (inScope(uid, entry)) allIdeOverview[src].matchingChats++;
+      if (!selectedSourceSet.has(src)) continue;
+      const ws = resolveWorkspaceName(uid, entry, chatMeta);
+      if (!ws) continue;
       const prev = availProjMap.get(ws) || { name: ws, chats: 0, prompts: 0, sources: new Set() };
       prev.chats++;
       prev.prompts += pCnt;
@@ -1709,56 +1892,36 @@ export async function buildWrappedStats(options = {}) {
       .slice(0, 60);
 
     // 3. Filter conversations by source, scope, and period (hybrid zero-cache-bust boundary scan)
-    const matchesConvSelection = (uid, nativeId) => {
-      if (!scopeConvSet) return true;
-      return scopeConvSet.has(uid) || (nativeId && scopeConvSet.has(nativeId));
-    };
-
     const convBuckets = [];
     const boundaryJobs = [];
-    for (const [uid, entry] of Object.entries(cache.files)) {
-      if (!entry || !entry.byYear) continue;
-      const src = ALL_SOURCES.includes(entry.source) ? entry.source : 'agy';
-      // When user explicitly selected specific chats, allow them regardless of IDE toggle; otherwise obey IDE filter
-      if (scopeMode !== 'chats' && !selectedSourceSet.has(src)) continue;
-      if (scopeMode === 'chats' && !matchesConvSelection(uid, entry.nativeId)) continue;
-      if (scopeMode === 'project') {
-        const ws = resolveWorkspaceName(uid, entry, preChatMeta);
-        if (ws !== scopeProject) continue;
-      }
-
+    const wholeUids = [];
+    for (const item of scoped) {
+      const { uid, entry } = item;
+      const years = Object.values(entry.byYear);
       if (periodMode === 'year') {
         const y = entry.byYear[yearStr];
-        if (y && ((y.prompts || 0) + (y.responses || 0)) > 0) convBuckets.push({ uid, source: src, entry, y });
+        if (!y || !(y.prompts || y.responses)) continue;
+        if (years.length === 1) wholeUids.push(uid);
+        convBuckets.push({ ...item, y: years.length === 1 ? wholeChatBucket(entry, y) : y });
         continue;
       }
       if (periodMode === 'all') {
-        const vals = Object.values(entry.byYear).filter((v) => v && ((v.prompts || 0) + (v.responses || 0)) > 0);
-        if (vals.length > 0) convBuckets.push({ uid, source: src, entry, y: mergeBuckets(vals) });
+        wholeUids.push(uid);
+        convBuckets.push({ ...item, y: wholeChatBucket(entry, mergeBuckets(years)) });
         continue;
       }
 
-      let hasInside = false;
-      let hasOutside = false;
-      const overlapping = [];
-      for (const yv of Object.values(entry.byYear)) {
-        if (!yv || ((yv.prompts || 0) + (yv.responses || 0)) === 0) continue;
-        let yHasIn = false;
-        for (const dk of Object.keys(yv.days || {})) {
-          if (dk >= fromDate && dk <= toDate) {
-            hasInside = true;
-            yHasIn = true;
-          } else {
-            hasOutside = true;
-          }
-        }
-        if (yHasIn) overlapping.push(yv);
-      }
-      if (!hasInside) continue;
-      if (!hasOutside) {
-        convBuckets.push({ uid, source: src, entry, y: mergeBuckets(overlapping) });
+      const dateKeys = years.flatMap((y) => Object.keys(y.days));
+      const inside = dateKeys.filter((dk) => dk >= fromDate && dk <= toDate);
+      if (!inside.length) continue;
+      if (inside.length === dateKeys.length) {
+        wholeUids.push(uid);
+        convBuckets.push({ ...item, y: wholeChatBucket(entry, mergeBuckets(years)) });
+      } else if (entry.byDay) {
+        const y = mergeBuckets(inside.map((key) => entry.byDay[key]));
+        if (y?.prompts || y?.responses) convBuckets.push({ ...item, y });
       } else {
-        boundaryJobs.push({ uid, source: src, entry });
+        boundaryJobs.push(item);
       }
     }
 
@@ -1782,8 +1945,9 @@ export async function buildWrappedStats(options = {}) {
       await Promise.all(Array.from({ length: Math.min(6, boundaryJobs.length) }, bWorker));
     }
 
-    const includedUids = new Set(convBuckets.map((item) => item.uid));
-    const { chatMeta, fileCounts, extCounts, totalLinks } = readCrossmemDbMetadata(db, includedUids);
+    const scopeConvIds = scopeMode === 'chats' ? convBuckets.map(({ uid }) => uid) : [];
+    // Signals have no timestamp. Partial periods rely on dated file mentions only.
+    const { fileCounts, extCounts, totalLinks } = await readCrossmemSignals(db, wholeUids);
 
     // 4. Aggregate totals + per-IDE split
     let totalChats = 0;
@@ -1824,6 +1988,7 @@ export async function buildWrappedStats(options = {}) {
       ideBuckets[src] = {
         ...IDE_META[src],
         chats: 0,
+        meteredChats: 0,
         humanChats: 0,
         prompts: 0,
         responses: 0,
@@ -1867,8 +2032,9 @@ export async function buildWrappedStats(options = {}) {
       promptWords += y.promptWords || 0;
 
       // Per-IDE accumulation
-      const ib = ideBuckets[source] || ideBuckets.agy;
+      const ib = ideBuckets[source];
       ib.chats++;
+      if (y.inTok || y.cacheTok || y.outTok) ib.meteredChats++;
       if (isHuman) {
         ib.humanChats++;
         ib.activeMs += y.activeMs || 0;
@@ -1978,6 +2144,8 @@ export async function buildWrappedStats(options = {}) {
           cacheReadTokens: ib.cacheTok,
           outputTokens: ib.outTok,
           tokens: ib.inTok + ib.cacheTok + ib.outTok,
+          tokensAvailable: ib.meteredChats > 0,
+          tokensPartial: ib.meteredChats > 0 && ib.meteredChats < ib.chats,
           totalUsd: Math.round(cost.totalUsd * 100) / 100,
           sharePct: Math.max(1, Math.round((w / totalIdeWeight) * 100)),
           peakHour: pkH,
@@ -2024,6 +2192,7 @@ export async function buildWrappedStats(options = {}) {
 
     const cost = estimateBucketCost(modelTokens, inTok, cacheTok, outTok);
     const totalTokens = inTok + cacheTok + outTok;
+    const meteredChats = rawIdeActive.reduce((n, ib) => n + ib.meteredChats, 0);
     const cacheHitPct = (inTok + cacheTok) > 0 ? Math.round((cacheTok / (inTok + cacheTok)) * 1000) / 10 : 0;
     const approxBooks = Math.round(((totalTokens * 0.75) / WAR_AND_PEACE_WORDS) * 10) / 10;
 
@@ -2067,15 +2236,15 @@ export async function buildWrappedStats(options = {}) {
         isProRated = Math.abs(billingMonths - Math.round(billingMonths)) > 0.01;
       }
     }
-    const activeIdeCount = Math.max(1, ideSplit.length);
+    const activeIdeCount = ideSplit.length;
     const estSubCost = Math.round(billingMonths * 20 * activeIdeCount * 100) / 100;
     const estMultiplier = estSubCost > 0 ? Math.round((cost.totalUsd / estSubCost) * 10) / 10 : 0;
 
     let selectedTitle = '';
-    if (scopeMode === 'project') {
+    if (scopeMode === 'project' && totalChats) {
       selectedTitle = scopeProject;
     } else if (scopeMode === 'chats' && scopeConvIds.length === 1) {
-      const mSingle = chatMeta.get(scopeConvIds[0]) || preChatMeta.get(scopeConvIds[0]);
+      const mSingle = chatMeta.get(scopeConvIds[0]);
       selectedTitle = (mSingle && mSingle.title) || (firstPrompt?.text ? firstPrompt.text.slice(0, 64) : '');
     }
 
@@ -2227,6 +2396,8 @@ export async function buildWrappedStats(options = {}) {
         top: topModels,
       },
       tokens: {
+        available: meteredChats > 0,
+        partial: meteredChats > 0 && meteredChats < totalChats,
         input: inTok,
         cacheRead: cacheTok,
         output: outTok,
@@ -2285,6 +2456,8 @@ export async function buildWrappedStats(options = {}) {
 // ---------------- Public API: listWrappedChats ----------------
 export async function listWrappedChats(options = {}) {
   const paths = getPaths();
+  const external = isExternalIndex(options.db);
+  const cfg = options.cfg || (external ? DEFAULT_CONFIG : loadConfig());
   const ownDb = !options.db;
   let db = options.db || null;
   if (!db) {
@@ -2298,27 +2471,27 @@ export async function listWrappedChats(options = {}) {
     const qLower = String(options.query || '').trim().toLowerCase();
     const projFilter = String(options.project || '').trim();
     const sourceSet = new Set(normalizeRequestedSources(options.sources));
-    const cacheFile = options.cacheFile || path.join(paths.home, 'wrapped-cache-v2.json');
-
-    const { chatMeta } = readCrossmemDbMetadata(db, null);
-    let filesMap = {};
-    if (fs.existsSync(cacheFile)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-        if (parsed && parsed.files && typeof parsed.files === 'object') filesMap = parsed.files;
-      } catch {}
+    const enabled = new Set(normalizeRequestedSources(cfg.enabledSources));
+    const cacheFile = options.cacheFile || (external ? null : path.join(paths.home, 'wrapped-cache-v2.json'));
+    const chatMeta = readCrossmemDbMetadata(db, cfg);
+    let cache = await loadCache(cacheFile, db);
+    if (cache?.version !== CACHE_SCHEMA_VERSION || options.forceRefresh) {
+      const tz = Number.isFinite(options.tzOffsetMin) ? options.tzOffsetMin : new Date().getTimezoneOffset();
+      cache = await ensureCacheUpToDate(cfg, cacheFile, tz, Boolean(options.forceRefresh), db, chatMeta, external);
     }
 
     const rows = [];
-    for (const [uid, entry] of Object.entries(filesMap)) {
+    for (const [uid, entry] of Object.entries(cache.files)) {
       if (!entry || !entry.byYear) continue;
-      const src = ALL_SOURCES.includes(entry.source) ? entry.source : 'agy';
-      if (!sourceSet.has(src)) continue;
+      const src = entry.source;
+      if (!sourceSet.has(src) || !enabled.has(src)) continue;
+      if (chatMeta.get(uid)?.excluded || isPathExcluded(entry.filePath, cfg) || isPathExcluded(entry.cwd, cfg)) continue;
+      if ((src === 'opencode' || src === 'kiro') && !chatMeta.has(uid)) continue;
 
       let prompts = 0;
       let responses = 0;
       let activeMs = 0;
-      let tokens = 0;
+      let tokens = entry.sessionTokens?.reduce((a, b) => a + b, 0) || 0;
       let lastTs = 0;
       let firstDate = '';
       let lastDate = '';
@@ -2356,6 +2529,7 @@ export async function listWrappedChats(options = {}) {
         responses,
         minutes: Math.max(1, Math.round(activeMs / 60_000)),
         tokens,
+        tokensAvailable: tokens > 0,
         firstDate,
         lastDate,
         lastTs: lastTs || entry.mtimeMs || 0,

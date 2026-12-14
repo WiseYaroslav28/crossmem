@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — 專為所有 AI 開發工具打造的統一本機大腦
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # 啟動 stdio MCP 伺服器
 node ~/.crossmem/app/bin/crossmem.js ui              # 在 http://127.0.0.1:39229 開啟本機 Web UI
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # 預覽 MCP 與 SKILL.md 變更
-node ~/.crossmem/app/bin/crossmem.js setup           # 自動設定 AntiGravity、Codex 與 Claude（含備份）
+node ~/.crossmem/app/bin/crossmem.js setup           # 自動設定 AntiGravity、Codex 與 OpenCode（含備份）
 node ~/.crossmem/app/bin/crossmem.js index           # 對所有 IDE 執行本機增量索引
 node ~/.crossmem/app/bin/crossmem.js status          # 檢視資料庫統計、已偵測 IDE 與提供者摘要
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **內建機密遮罩器：** 自動遮蔽 `AIza...`、`sk-...`、`ghp_...`、URL 認證資訊、私密金鑰與超大 `base64` 內容。
 - **零動態程式碼執行原語：** 不使用 `eval`、`new Function`、`node:vm` 或 `shell: true`。
 - **CI 持續驗證：** `55+` 項自動化單元測試 + Headless Chromium UI E2E + 資源洩漏稽核，涵蓋 **Linux、Windows 與 macOS**（Node 22 & 24）。
+
+---
+
+## 🤝 貢獻者與社群
+
+特別感謝 **[@Vldmrkh](https://github.com/Vldmrkh)**（[PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)、[PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)）、**[@DiMaSta16](https://github.com/DiMaSta16)**（[Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)）、`@Soodoqie`、`Varim`、`Nilesh Sharma`、`@KvantMiloserdiya`、`ArkadiyShuvaev`、`Rub_paul`、`Kernell`、`Del137` 與 **Arseniy** 的程式碼貢獻與實戰回饋。
 
 ---
 

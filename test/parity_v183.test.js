@@ -1,3 +1,4 @@
+import uiBundle from '../src/ui_bundle.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -37,14 +38,14 @@ test('v1.8.3 parity i18n keys exist across all 12 languages with zero empty stri
 });
 
 test('Codex topbar runtime & unified_ui maintain 1-in-1 AntiGravity UI parity', () => {
-  const rtSrc = fs.readFileSync(path.join(ROOT, 'src', 'codex_topbar_runtime.js'), 'utf8');
+  const rtSrc = uiBundle.desktopSource() + fs.readFileSync(path.join(ROOT, 'src', 'codex_topbar_runtime.js'), 'utf8');
   assert.ok(rtSrc.includes('cm-ctx-alert-toast'), 'Codex topbar should include Context Auto-Alert toast');
   assert.ok(rtSrc.includes('up.ctxAlertThreshold'), 'Codex topbar should honor user ctxAlertThreshold');
   assert.ok(rtSrc.includes('cm-chr-busy-spin'), 'Codex topbar should include Project Memory busy hourglass badge');
   assert.ok(rtSrc.includes("createSvg('sliders')"), 'Codex topbar should use 2-line sliders settings icon');
   assert.ok(rtSrc.includes('rec-pulse'), 'Codex topbar should support hook injection halo pulse');
 
-  const uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'unified_ui.js'), 'utf8');
+  const uiSrc = uiBundle.unifiedSource();
   assert.ok(uiSrc.includes('info-guide'), 'Info tab should include Full Guide row');
   assert.ok(uiSrc.includes('info-tour'), 'Info tab should include Quick Interface Tour row');
   assert.ok(uiSrc.includes('renderTourModal'), 'Unified UI should render 6-step Tour modal');

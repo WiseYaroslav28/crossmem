@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Єдиний локальний мозок для всіх ваших ШІ-середовищ розробки
 
-[![Version](https://img.shields.io/badge/version-v1.8.2-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.3-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -191,7 +191,7 @@ flowchart LR
 node ~/.crossmem/app/bin/crossmem.js                 # Запуск stdio MCP-сервера
 node ~/.crossmem/app/bin/crossmem.js ui              # Відкрити локальний Web UI на http://127.0.0.1:39229
 node ~/.crossmem/app/bin/crossmem.js setup --dry-run # Попередній перегляд змін MCP і SKILL.md
-node ~/.crossmem/app/bin/crossmem.js setup           # Автоналаштування AntiGravity, Codex і Claude (з резервною копією)
+node ~/.crossmem/app/bin/crossmem.js setup           # Автоналаштування AntiGravity, Codex і OpenCode (з резервною копією)
 node ~/.crossmem/app/bin/crossmem.js index           # Інкрементальна локальна індексація всіх IDE
 node ~/.crossmem/app/bin/crossmem.js status          # Статистика БД, виявлені IDE, зведення провайдерів
 node ~/.crossmem/app/bin/crossmem.js search "query" --scope all
@@ -222,6 +222,12 @@ node ~/.crossmem/app/bin/crossmem.js media stats
 - **Вбудований редактор секретів:** маскує `AIza...`, `sk-...`, `ghp_...`, облікові дані в URL, приватні ключі та великі `base64`-дані.
 - **Нуль примітивів виконання коду:** без `eval`, `new Function`, `node:vm` чи `shell: true`.
 - **Перевірено CI:** `55+` автоматизованих юніт-тестів + headless Chromium UI E2E + аудит витоків ресурсів на **Linux, Windows і macOS** (Node 22 і 24).
+
+---
+
+## 🤝 Контриб’ютори та спільнота
+
+Подяка **[@Vldmrkh](https://github.com/Vldmrkh)** ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1), [PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)), **[@DiMaSta16](https://github.com/DiMaSta16)** ([Features #20](https://github.com/WiseYaroslav28/antigravity-features-v2/issues/20)), `@Soodoqie`, `Varim`, `Nilesh Sharma`, `@KvantMiloserdiya`, `ArkadiyShuvaev`, `Rub_paul`, `Kernell`, `Del137` та **Арсенію**.
 
 ---
 

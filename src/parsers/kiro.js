@@ -70,8 +70,8 @@ export function indexKiroSessions(db, location, cfg, opts = {}) {
       last_activity_at = excluded.last_activity_at
   `);
   const insertMsg = db.prepare(`
-    INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at, phase)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const sessDir of listKiroSessionDirs(location.sessionsDir)) {
@@ -118,6 +118,7 @@ export function indexKiroSessions(db, location, cfg, opts = {}) {
           turnIndex: turnIdx++,
           nativeStep: lineNo,
           role: 'assistant',
+          phase: 'commentary',
           text: `[tools: ${tools.join(', ')}]`,
           toolSummary: tools.join(', '),
           extraFiles: pendingFiles,
@@ -162,7 +163,8 @@ export function indexKiroSessions(db, location, cfg, opts = {}) {
           turnIndex: turnIdx++,
           nativeStep: lineNo,
           role,
-          text: redactText(text, { maxLen: 16000 }),
+          phase: role === 'assistant' && (p.isFinal === true || p.phase === 'final_answer') ? 'final_answer' : '',
+          text: redactText(text),
           toolSummary: role === 'assistant' ? tools.join(', ') : '',
           extraFiles: role === 'assistant' ? pendingFiles : [],
           createdAt: ts || lastActivityAt,
@@ -201,7 +203,7 @@ export function indexKiroSessions(db, location, cfg, opts = {}) {
       const aggEntities = new Set();
       const aggCitations = new Set();
       for (const m of newMessages) {
-        insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt);
+        insertMsg.run(sessionUid, m.turnIndex, m.nativeStep, m.role, m.text, title, m.toolSummary, m.createdAt, m.phase || '');
         const sig = extractSignalsFromText(m.text, m.extraFiles);
         for (const f of sig.files) aggFiles.add(f);
         for (const e of sig.entities) aggEntities.add(e);

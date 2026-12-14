@@ -15,6 +15,8 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    env:
+      TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -28,6 +30,19 @@ jobs:
           node-version: '24'
           cache: npm
 
+      - name: Match release tag to package and checkout
+        shell: bash
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [[ "$TAG_NAME" != "$expected" ]]; then
+            echo "::error::Release tag does not match package.json ($expected)"
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$TAG_NAME" && [[ "$(git rev-parse "refs/tags/$TAG_NAME^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::The tag points at another commit. Check out that tag or assign a new version."
+            exit 1
+          fi
+
       - name: Install dependencies & verify test suite
         run: |
           node -e '
@@ -40,12 +55,15 @@ jobs:
             }
           '
           npm ci
+          npm ci --prefix dev/ui-tools
+          npm run build:ui
+          CHROME_PATH="$(command -v google-chrome)" npm run test:ui
+          npm run test:quality
           npm test
 
       - name: Package dual channel tarballs & anonymous OS/IDE channel markers
         shell: bash
         run: |
-          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
           STAGE="dist_stage"
           rm -rf "$STAGE" dist_assets
           mkdir -p "$STAGE" dist_assets
@@ -75,7 +93,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
           PRERELEASE_FLAG=""
           if [[ "$TAG_NAME" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"

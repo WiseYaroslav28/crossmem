@@ -1,10 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { codexContextHealth } from './codex_context.js';
+import { registerCodexHealthProvider } from './diagnostics.js';
+import { indexJobHealth } from './index_jobs.js';
+import { createCardVectorService } from './card_vector_service.js';
+import { createContextSse } from './codex_context_transport.js';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
+import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import { fileURLToPath } from 'node:url';
-import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
+import { deleteBookmark, listBookmarks, saveBookmark, runBookmarkWrite } from './bookmarks.js';
+import { createChronicleWatcher } from './chronicle_watcher.js';
+import { normalizeIdeId } from './ide_registry.js';
 import {
   attachCodexCdpTopbar,
   buildHttpHostTopbarBundle,
@@ -14,7 +22,10 @@ import {
   getHostWidgetBundleMeta,
   launchCodexWithTopbar,
   probeCodexCdp,
+  refreshHostWidgetI18n,
 } from './codex_launcher.js';
+import { streamCompactAnalysis } from './compact_bridge.js';
+import { compactJobHealth, hasActiveCompactJobs } from './compact_jobs.js';
 import {
   getOpenCodeAsarPatchStatus,
   patchOpenCodeDesktopAsar,
@@ -25,8 +36,9 @@ import {
   discoverOpenCodeDesktopApp,
   launchOpenCodeWithTopbar,
 } from './opencode_launcher.js';
-import { startHotCliBroker, stopHotCliBroker } from './cli_pool.js';
-import { getPaths, loadConfig, resolveEffectiveConfig } from './config.js';
+import { getHotCliPoolStatus, startHotCliBroker, stopHotCliBroker, relieveIdleCliWorkers, hasPendingCliWork, prewarmCliRunner } from './cli_pool.js';
+import { warmRunners } from './memory_policy.js';
+import { getPaths, loadConfig, resolveEffectiveConfig, systemMemoryPressure } from './config.js';
 import { startKnowledgeFolderWatcher } from './knowledge.js';
 import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import { detectAntigravityFeaturesInstalled, syncBundledCrossmemSkills } from './setup.js';
@@ -48,7 +60,7 @@ const DEFAULT_LEASE_TTL_MS = 90_000;
 const DEFAULT_IDLE_GRACE_MS = 50_000;
 const DEFAULT_WATCHDOG_INTERVAL_MS = 10_000;
 const DEFAULT_RESOURCE_WATCHDOG_MS = 60_000;
-const RSS_PRESSURE_THRESHOLD_MB = 380;
+const RSS_PRESSURE_THRESHOLD_MB = 480;
 const MAX_ALERT_LOG_BYTES = 64 * 1024;
 const STALE_TEMP_DIR_MS = 10 * 60_000;
 const BOOT_LOCK_STALE_MS = 12_000;
@@ -104,7 +116,7 @@ function reapDeadParentCrossmemHelpers() {
         'foreach ($p in $procs) { $out += [PSCustomObject]@{ pid = [int]$p.ProcessId; ppid = [int]$p.ParentProcessId } }',
         '$out | ConvertTo-Json -Compress',
       ].join('; ');
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+      execFile('powershell.exe', [...BACKGROUND_PS_ARGS, '-Command', psScript], { windowsHide: true, timeout: 6000 }, (err, stdout) => {
         if (err || !stdout || !stdout.trim()) return resolve(0);
         try {
           const parsed = JSON.parse(stdout.trim());
@@ -173,7 +185,7 @@ export function detectMcpClientKind(env = process.env) {
   if (env.CODEX_THREAD_ID || env.CODEX_HOME || env.OPENAI_CODEX || env.CODEX_SANDBOX) return 'mcp-codex';
   if (env.CLAUDE_CODE || env.CLAUDE_DESKTOP || env.ANTHROPIC_CLAUDE || env.CLAUDECODE) return 'mcp-claude';
   if (env.OPENCODE || env.OPENCODE_CLIENT || env.OPENCODE_CONFIG || env.OPENCODE_SERVER) return 'mcp-opencode';
-  if (env.KIRO_SESSION_ID || env.KIRO_IDE || env.KIRO_CLI || env.KIRO_CONFIG_DIR) return 'mcp-kiro';
+  if (env.KIRO_SESSION_ID || env.KIRO_IDE || env.KIRO_CLI || env.KIRO_CONFIG_DIR || env.KIRO_HOME) return 'mcp-kiro';
   if (env.ANTIGRAVITY_VERSION || env.AGY_SESSION_ID || env.GEMINI_CLI || env.ANTIGRAVITY_IDE) return 'mcp-agy';
   return 'mcp-stdio';
 }
@@ -584,12 +596,44 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   const requestedPort = (opts.port === 0 || opts.port === '0') ? 0 : (Number(opts.port) || DEFAULT_CORE_DAEMON_PORT);
   let actualPort = requestedPort;
   const startedAt = Date.now();
+  const bootVersion = getCurrentCrossmemVersion();
   const token = crypto.randomBytes(12).toString('hex');
   const log = typeof opts.log === 'function' ? opts.log : () => {};
 
   const bridgesByHost = new Map();
   const leases = new Map(); // clientId -> { clientId, pid, kind, host, registeredAt, lastHeartbeatAt, ttlMs }
   const autoShutdown = opts.autoShutdown !== false && process.env.CROSSMEM_DAEMON_AUTO_SHUTDOWN !== '0';
+  let resident = false;
+  let warmSignature = '';
+  let brokerReady = false;
+  let brokerOwned = false;
+  function refreshModelService() {
+    if (!brokerReady || closing || opts.disableCliBroker === true) return;
+    if (!brokerOwned && !getHotCliPoolStatus()?.brokerRunning) {
+      void startHotCliBroker().then((r) => {
+        if (r?.ok) {
+          brokerOwned = !r.external;
+          if (brokerOwned) { warmSignature = ''; refreshModelService(); }
+        }
+      }).catch(() => {});
+      return;
+    }
+    const raw = loadConfig();
+    const profiles = ['agy', 'codex', 'opencode', 'claude', 'kiro'].map(host => resolveEffectiveConfig(raw, host));
+    resident = profiles.some(c => c.chronicle?.routing?.resident === true);
+    const runners = warmRunners(profiles);
+    const signature = runners.join(',');
+    if (signature === warmSignature) return;
+    warmSignature = signature;
+    // Start only explicitly configured runners. Never send a warm-up prompt.
+    void (async () => {
+      for (const runner of runners) {
+        if (closing || signature !== warmSignature) return;
+        const state = await prewarmCliRunner(runner);
+        if (!state.ok) log('[CrossMem Core] ' + runner + ' prewarm: ' + state.reason);
+      }
+    })().catch(() => log('[CrossMem Core] CLI prewarm unavailable'));
+  }
   const idleGraceMs = Math.max(200, Number(opts.idleGraceMs ?? process.env.CROSSMEM_DAEMON_IDLE_MS ?? DEFAULT_IDLE_GRACE_MS));
   const watchdogIntervalMs = Math.max(50, Number(opts.watchdogIntervalMs ?? process.env.CROSSMEM_DAEMON_WATCHDOG_MS ?? DEFAULT_WATCHDOG_INTERVAL_MS));
 
@@ -602,11 +646,14 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   let resourceWatchdogTimer = null;
   let codexAutoProbeTimer = null;
   let kbWatcher = null;
+  let chronicleWatcher = null;
+  let cardVectors = null;
   let lastActiveAt = startedAt;
   let closing = false;
   let webuiHandle = null;
   let resourceTickCount = 0;
   let pressureReliefCount = 0;
+  let lowMemoryLogged = false;
   let staleTempCleanedTotal = 0;
   let orphansReapedTotal = 0;
   let lastHealthSnapshot = null;
@@ -628,7 +675,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     const dbPath = webuiHandle?.dbPath || paths.dbPath;
     const onnxLock = getOnnxIndexLockStatus();
     const sseClients = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
-    const status = statusOverride || (rssMB > RSS_PRESSURE_THRESHOLD_MB ? 'elevated' : 'healthy');
+    const { systemFreeMB, systemTotalMB, lowSystemMemory } = systemMemoryPressure();
+    const status = lowSystemMemory ? 'elevated' :
+      statusOverride || (rssMB > RSS_PRESSURE_THRESHOLD_MB ? 'elevated' : 'healthy');
     return {
       ts: Date.now(),
       pid: process.pid,
@@ -637,6 +686,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       rssMB,
       heapUsedMB,
       rssThresholdMB: RSS_PRESSURE_THRESHOLD_MB,
+      systemFreeMB, systemTotalMB, lowSystemMemory,
       dbMB: fileSizeMB(dbPath),
       walMB: fileSizeMB(`${dbPath}-wal`),
       vectorsDbMB: fileSizeMB(paths.vectorsDbPath),
@@ -681,7 +731,38 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         pressureReliefCount++;
         const rssAfterMB = Math.round(process.memoryUsage().rss / 1048576);
         status = 'relieved';
-        appendResourceAlert(`RSS pressure relief triggered: ${rssBeforeMB} MB -> ${rssAfterMB} MB (threshold ${RSS_PRESSURE_THRESHOLD_MB} MB)`);
+        if ((rssBeforeMB - rssAfterMB) >= 20 || pressureReliefCount === 1) {
+          appendResourceAlert(`RSS pressure relief triggered: ${rssBeforeMB} MB -> ${rssAfterMB} MB (threshold ${RSS_PRESSURE_THRESHOLD_MB} MB)`);
+        }
+      }
+    }
+
+    // Reclaim Hot CLI Broker ownership if an external owner (e.g. closing IDE window) released cli-broker.json
+    if (!closing && opts.disableCliBroker !== true && !brokerOwned && !getHotCliPoolStatus()?.brokerRunning) {
+      startHotCliBroker().then((r) => {
+        if (r?.ok) {
+          brokerReady = true;
+          brokerOwned = !r.external;
+          if (brokerOwned) { warmSignature = ''; refreshModelService(); }
+        }
+      }).catch(() => {});
+    }
+
+    // Auto-handoff daemon process on package version update once idle so RAM code never drifts from disk
+    if (!closing && !opts.dbPath && !process.env.CROSSMEM_HOME && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
+      const diskVersion = getCurrentCrossmemVersion();
+      if (diskVersion && bootVersion && diskVersion !== bootVersion && !hasPendingCliWork() && !hasActiveCompactJobs()) {
+        const shouldRespawn = listActiveLeases().length > 0 || resident;
+        appendResourceAlert(`Version drift detected (${bootVersion} -> ${diskVersion}); restarting Core Daemon cleanly.`);
+        await shutdown();
+        if (shouldRespawn && actualPort === DEFAULT_CORE_DAEMON_PORT) {
+          try {
+            spawn(process.execPath, ['--no-warnings', path.join(REPO_ROOT, 'bin', 'crossmem.js'), 'daemon', 'run', '--port', String(actualPort)], {
+              detached: true, stdio: 'ignore', windowsHide: true, shell: false,
+            }).unref();
+          } catch {}
+        }
+        return;
       }
     }
 
@@ -695,7 +776,15 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       if (reaped > 0) orphansReapedTotal += reaped;
     }
 
+    relieveIdleCliWorkers();
+    cardVectors?.relieve();
     lastHealthSnapshot = buildHealthSnapshot(status);
+    if (lastHealthSnapshot.lowSystemMemory !== lowMemoryLogged) {
+      lowMemoryLogged = lastHealthSnapshot.lowSystemMemory;
+      const { systemFreeMB, systemTotalMB, rssMB } = lastHealthSnapshot;
+      appendResourceAlert('System memory ' + (lowMemoryLogged ? 'low' : 'recovered') +
+        ': free ' + systemFreeMB + '/' + systemTotalMB + ' MB, Core RSS ' + rssMB + ' MB');
+    }
     try {
       const { locksDir } = getPaths();
       fs.mkdirSync(locksDir, { recursive: true });
@@ -736,6 +825,13 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   function isCodexSessionConnected() {
     if (!codexSession) return false;
     return typeof codexSession.isConnected === 'function' ? Boolean(codexSession.isConnected()) : true;
+  }
+
+  function readCodexHealth() {
+    return {
+      codexConnected: isCodexSessionConnected(),
+      codexOverview: codexSession?.getOverviewStats?.() ?? null,
+    };
   }
 
   function isOpenCodeSessionConnected() {
@@ -803,7 +899,28 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     return { ...resAttach, target: 'opencode', daemonPort: actualPort };
   }
 
-  async function attachOrLaunchCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '', launchedByClient = false } = {}) {
+  const codexLauncher = opts.codexLauncher ?? { attach: attachCodexCdpTopbar, launch: launchCodexWithTopbar };
+  const closingResult = { ok: false, error: 'CrossMem Core is shutting down' };
+  let codexAttachJob = null;
+  function attachOrLaunchCodexSession(db, dbPath, cdpPort, options = {}) {
+    if (closing) return Promise.resolve(closingResult);
+    // The startup probe and HTTP handlers share a single CDP owner. Join
+    // identical requests, but let a launch follow a failed attach-only probe.
+    const key = JSON.stringify([cdpPort, !!options.attachOnly, !!options.restart,
+      !!options.launchedByClient, options.userDataDir || '']);
+    const previous = codexAttachJob;
+    if (previous?.key === key) return previous.promise;
+    const run = () => openCodexSession(db, dbPath, cdpPort, options);
+    const result = previous ? previous.promise.then(run, run) : Promise.resolve().then(run);
+    const job = { key, promise: result.finally(() => {
+      if (codexAttachJob === job) codexAttachJob = null;
+    }) };
+    codexAttachJob = job;
+    return job.promise;
+  }
+
+  async function openCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '', launchedByClient = false } = {}) {
+    if (closing) return closingResult;
     if (codexSession && codexSession.port === cdpPort && !restart && isCodexSessionConnected()) {
       return {
         ok: true,
@@ -824,7 +941,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       }
     };
     const resAttach = attachOnly
-      ? await attachCodexCdpTopbar({
+      ? await codexLauncher.attach({
           port: cdpPort,
           hostSource: 'codex',
           db,
@@ -834,7 +951,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
           onDisconnected,
           disableAutoUpdate: true,
         })
-      : await launchCodexWithTopbar({
+      : await codexLauncher.launch({
           port: cdpPort,
           restart: Boolean(restart),
           launchedByClient: Boolean(launchedByClient),
@@ -847,6 +964,12 @@ export async function startCrossmemCoreDaemon(opts = {}) {
           disableCliBroker: true,
           disableAutoUpdate: true,
         });
+    // Shutdown may have completed while Codex was launching. Do not
+    // publish a late socket, and release any watchers it already owns.
+    if (closing) {
+      try { resAttach?.stop?.(); } catch {}
+      return closingResult;
+    }
     if (resAttach?.ok) {
       lastActiveAt = Date.now();
       codexSession = {
@@ -854,7 +977,11 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         port: cdpPort,
         stop: resAttach.stop,
         isConnected: resAttach.isConnected,
+        getContextReplies: resAttach.getContextReplies,
+        getOverviewStats: resAttach.getOverviewStats,
+        getContextStreamStats: resAttach.getContextStreamStats,
         hotReload: resAttach.hotReload,
+        notifyChronicle: resAttach.notifyChronicle,
         appInfo: resAttach.appInfo || discoverCodexDesktopApp(),
         attachedAt: Date.now(),
       };
@@ -862,10 +989,11 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     return { ...resAttach, daemonPort: actualPort };
   }
 
+  const contextSse = createContextSse();
   const getHostBridge = (db, dbPath, hostSource = 'codex') => {
-    const k = (hostSource === 'agy' || hostSource === 'claude' || hostSource === 'opencode' || hostSource === 'kiro') ? hostSource : 'codex';
+    const k = normalizeIdeId(hostSource) || 'codex';
     if (!bridgesByHost.has(k)) {
-      bridgesByHost.set(k, createCrossmemHostBridge({ hostSource: k, db, dbPath, webPort: actualPort }));
+      bridgesByHost.set(k, createCrossmemHostBridge({ hostSource: k, db, dbPath, webPort: actualPort, disableAutoUpdate: true }));
     }
     return bridgesByHost.get(k);
   };
@@ -894,23 +1022,43 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   }
 
   async function extraRouteHandler({ req, res, method, pathname, urlObj, db, dbPath, readJsonBody, sendJson, broadcastEvent }) {
+    if (method === 'POST' && pathname === '/api/daemon/card-query') {
+      if (!cardVectors || req.headers.authorization !== 'Bearer ' + token) {
+        sendJson(res, 403, {ok:false});
+        return true;
+      }
+      const input = await readJsonBody(req);
+      const result = await cardVectors.query(input || {}).catch(() => null);
+      sendJson(res, 200, result || {ok:false});
+      return true;
+    }
     if (method === 'GET' && pathname === '/api/daemon/health') {
       const cfg = loadConfig();
       const activeList = listActiveLeases();
       const sseClients = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
-      const codexConnected = isCodexSessionConnected();
       sendJson(res, 200, {
         ok: true,
         daemon: 'crossmem-core',
         pid: process.pid,
         port: actualPort,
-        version: getCurrentCrossmemVersion(),
+        version: bootVersion,
+        diskVersion: getCurrentCrossmemVersion(),
+        versionDrift: Boolean(bootVersion && bootVersion !== getCurrentCrossmemVersion()),
         uptimeSec: Math.round((Date.now() - startedAt) / 1000),
         codexAttached: Boolean(codexSession),
-        codexConnected,
+        ...readCodexHealth(),
         codexPort: codexSession?.port || 0,
+        codexContextReplies: codexSession?.getContextReplies?.() ?? 0,
+        indexJobs: indexJobHealth(),
+        compactJobs: compactJobHealth(),
+        cardVectors: cardVectors?.health() || { phase:'off' },
+        codexContextStream: {
+          ...codexContextHealth(), sseClients: contextSse.size,
+          cdpClients: 0, cdpDelivered: 0, ...codexSession?.getContextStreamStats?.(),
+        },
         activeLeases: activeList.length,
         leases: activeList,
+        chronicleWatcher: chronicleWatcher?.getState() || null,
         sseClients,
         autoShutdown,
         idleGraceMs,
@@ -997,13 +1145,24 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       return true;
     }
 
+    if (method === 'GET' && pathname === '/api/bridge/context-usage') {
+      if (closing) sendJson(res, 503, { ok: false, error: 'closing' });
+      else contextSse.open({ res, urlObj, sendJson }, getHostBridge(db, dbPath, 'codex'));
+      return true;
+    }
+
     if (method === 'POST' && pathname === '/api/bridge') {
       const body = await readJsonBody(req);
       const rpcMethod = String(body?.method || '').trim();
       if (!rpcMethod) { sendJson(res, 400, { ok: false, error: 'method is required' }); return true; }
       const host = String(body?.hostSource || body?.params?.hostSource || 'codex').trim().toLowerCase();
       const b = getHostBridge(db, dbPath, host);
-      const result = await b.handle(rpcMethod, body?.params || {});
+      if (rpcMethod === 'compactAnalyze' && req.headers.accept === 'application/x-ndjson') {
+        await streamCompactAnalysis(res, notify => b.handle(rpcMethod, body.params || {}, notify));
+        return true;
+      }
+      const result = await b.handle(rpcMethod, body?.params || {},
+        rpcMethod === 'historySync' ? () => broadcastEvent('history_sync') : undefined);
       if (['saveBookmark', 'deleteBookmark', 'saveCard', 'saveConfig', 'saveUiPrefs', 'mergeBranch', 'assignProject', 'kbManageDir', 'kbMirror', 'importMemory'].includes(rpcMethod)) {
         if (rpcMethod === 'kbManageDir' || rpcMethod === 'importMemory') {
           try { kbWatcher?.refresh(); } catch {}
@@ -1024,14 +1183,14 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       }
       if (method === 'POST') {
         const body = await readJsonBody(req);
-        const saved = saveBookmark(db, body || {});
+        const saved = await runBookmarkWrite(db, () => saveBookmark(db, body || {}), body?.deadlineAt);
         if (saved.ok) broadcastEvent('bookmark_change', { sessionUid: saved.item?.sessionUid || '' });
         sendJson(res, saved.ok ? 200 : 400, saved);
         return true;
       }
       if (method === 'DELETE') {
         const id = urlObj.searchParams.get('id') || '';
-        const del = deleteBookmark(db, id);
+        const del = await runBookmarkWrite(db, () => deleteBookmark(db, id));
         if (del.ok) broadcastEvent('bookmark_change', { id });
         sendJson(res, del.ok ? 200 : 400, del);
         return true;
@@ -1039,7 +1198,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     }
     if (method === 'DELETE' && pathname.startsWith('/api/bookmarks/')) {
       const id = decodeURIComponent(pathname.slice('/api/bookmarks/'.length));
-      const del = deleteBookmark(db, id);
+      const del = await runBookmarkWrite(db, () => deleteBookmark(db, id));
       if (del.ok) broadcastEvent('bookmark_change', { id });
       sendJson(res, del.ok ? 200 : 400, del);
       return true;
@@ -1093,7 +1252,8 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         sendJson(res, 200, { ok: true, host, version: getCurrentCrossmemVersion(), sig: 'overlay-disabled', overlayEnabled: false });
         return true;
       }
-      const meta = getHostWidgetBundleMeta(host);
+      await refreshHostWidgetI18n();
+      const meta = getHostWidgetBundleMeta(host, { port: actualPort || requestedPort || DEFAULT_CORE_DAEMON_PORT });
       sendJson(res, 200, { ok: true, overlayEnabled: true, ...meta });
       return true;
     }
@@ -1118,6 +1278,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         res.end(stub);
         return true;
       }
+      await refreshHostWidgetI18n();
       const built = buildHttpHostTopbarBundle(host, { port: actualPort || requestedPort || DEFAULT_CORE_DAEMON_PORT });
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
@@ -1200,7 +1361,10 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   webuiHandle = createWebUiServer({
     port: requestedPort,
     dbPath: opts.dbPath,
+    disableAutoUpdate: true,
     extraRouteHandler,
+    onChronicleChanged: () => { cardVectors?.schedule(); codexSession?.notifyChronicle?.(); },
+    onProfileChanged: () => { cardVectors?.schedule(); refreshModelService(); },
     onKbDirsChanged: () => { try { kbWatcher?.refresh(); } catch {} },
     getKbWatcherStatus: () => (kbWatcher ? kbWatcher.getStatus() : null),
   });
@@ -1220,7 +1384,20 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     webuiHandle.server.once('error', reject);
     webuiHandle.server.listen(requestedPort, '127.0.0.1', resolve);
   });
+  const unregisterCodexHealth = registerCodexHealthProvider(webuiHandle.db, readCodexHealth);
+  if (opts.disableChronicleWatcher !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
+    chronicleWatcher = createChronicleWatcher({
+      onChange: () => webuiHandle?.broadcastEvent?.('chronicle_change'),
+      isActive: () => !closing && listActiveLeases().length > 0,
+      recoveryActive: () => !closing,
+      log,
+    });
+  }
 
+  if (opts.disableCardVectors !== true && !opts.dbPath && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
+    cardVectors = createCardVectorService({dbPath:webuiHandle.dbPath || getPaths().dbPath});
+    cardVectors.schedule();
+  }
   actualPort = webuiHandle.server.address()?.port || requestedPort;
   if (requestedPort !== 0 || opts.writeLock === true) {
     writeDaemonLock({
@@ -1228,12 +1405,35 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       port: actualPort,
       version: getCurrentCrossmemVersion(),
       startedAt,
+      cardVectors: Boolean(cardVectors),
       token,
     });
   }
 
   if (opts.disableCliBroker !== true) {
-    startHotCliBroker().catch(() => {});
+    startHotCliBroker().then((r) => { brokerReady = true; brokerOwned = Boolean(r?.ok && !r.external); refreshModelService(); })
+      .catch(() => log('[CrossMem Core] CLI broker unavailable'));
+  }
+
+  // Recover interrupted Stop notifications on startup. Work stays in the
+  // ordinary, profile-scoped worker. No provider calls on the daemon thread.
+  if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && !opts.dbPath) {
+    const pending = webuiHandle.db.prepare(
+      'SELECT session_uid,source FROM chronicle_stop_queue GROUP BY session_uid,source ORDER BY min(requested_at)'
+    ).all().filter(r => normalizeIdeId(r.source) === r.source && r.session_uid.startsWith(r.source + ':'));
+    const resume = () => {
+      if (closing || !pending.length) return;
+      const request = pending.shift();
+      const child = spawn(process.execPath, [
+        '--no-warnings', path.join(REPO_ROOT, 'bin', 'crossmem.js'), 'crystallize-turn',
+        '--session', request.session_uid, '--drain', '--source', request.source,
+      ], { detached: true, windowsHide: true, stdio: 'ignore', shell: false,
+        env: { ...process.env, CROSSMEM_INTERNAL_CALL: '1', VITC_INTERNAL_CLI_CALL: '1' } });
+      child.on('error', () => {});
+      child.once('close', resume);
+      child.unref();
+    };
+    if (pending.length) setImmediate(resume);
   }
   if (!process.env.CROSSMEM_HOME && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && opts.skipSkillSync !== true) {
     try { syncBundledCrossmemSkills(); } catch {}
@@ -1243,10 +1443,10 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   // automatically re-attach the CrossMem Topbar without requiring the user to re-click the shortcut.
   if (opts.disableCodexAutoAttach !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && !process.env.CROSSMEM_HOME) {
     codexAutoProbeTimer = setTimeout(async () => {
-      if (closing || codexSession) return;
+      if (closing || codexSession || codexAttachJob) return;
       try {
         const found = await probeCodexCdp(DEFAULT_CODEX_CDP_PORT);
-        if (found && !closing && !codexSession) {
+        if (found && !closing && !codexSession && !codexAttachJob) {
           const attached = await attachOrLaunchCodexSession(webuiHandle.db, webuiHandle.dbPath, DEFAULT_CODEX_CDP_PORT, { attachOnly: true });
           if (attached?.ok) {
             log(`[CrossMem Core] Auto-attached Topbar to running Codex CDP on 127.0.0.1:${DEFAULT_CODEX_CDP_PORT}.`);
@@ -1268,7 +1468,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const codexAlive = isCodexSessionConnected();
       const opencodeAlive = isOpenCodeSessionConnected();
       const sseCount = typeof webuiHandle?.getSseClientCount === 'function' ? webuiHandle.getSseClientCount() : 0;
-      if (leases.size > 0 || codexAlive || opencodeAlive || sseCount > 0) {
+      // Let submitted work finish even if a view detaches or the last client closes.
+      if (resident || leases.size > 0 || codexAttachJob || codexAlive || opencodeAlive || sseCount > 0 || contextSse.size > 0 ||
+          hasActiveCompactJobs() || hasPendingCliWork()) {
         lastActiveAt = now;
         return;
       }
@@ -1309,12 +1511,17 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   async function shutdown() {
     if (closing) return;
     closing = true;
+    unregisterCodexHealth();
+    contextSse.close();
     if (initialUpdateTimer) clearTimeout(initialUpdateTimer);
     if (bgUpdateTimer) clearInterval(bgUpdateTimer);
     if (idleWatchdogTimer) clearInterval(idleWatchdogTimer);
     if (resourceWatchdogTimer) clearInterval(resourceWatchdogTimer);
     if (codexAutoProbeTimer) clearTimeout(codexAutoProbeTimer);
     try { kbWatcher?.close?.(); } catch {}
+    cardVectors?.stop();
+    await chronicleWatcher?.stop();
+    chronicleWatcher = null;
     kbWatcher = null;
     leases.clear();
     try { codexSession?.stop?.(); } catch {}

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getPaths, KNOWN_CHRONICLE_SOURCES, loadConfig, loadProvidersSafe, resolveChronicleMemoryPolicy } from './config.js';
+import { getPaths, isSourceDisabledForProject, KNOWN_CHRONICLE_SOURCES, loadConfig, loadProvidersSafe, resolveChronicleMemoryPolicy } from './config.js';
 import {
   filterRowsByChroniclePolicy,
   normalizeLinkedFiles,
@@ -16,6 +16,7 @@ import {
   describeMediaBatchWithProvider,
   estimateModelChunkBudget,
   GEMINI_MODEL_CATALOG,
+  resolveTaskEngineChain,
 } from './providers.js';
 import { redactText } from './redactor.js';
 
@@ -47,9 +48,10 @@ function saveHistorySyncState(projectKey, state) {
     fs.mkdirSync(locksDir, { recursive: true });
     const sp = getSyncStatePath(projectKey);
     const tmp = `${sp}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, sp);
-  } catch {}
+    return true;
+  } catch { return false; }
 }
 
 function extractCompactCheckpointText(raw) {
@@ -96,14 +98,18 @@ export function sanitizeTurnForHistorySync(rawText, role = 'user') {
 
 function resolveConnectionAndModel(cfg, providers, opts = {}) {
   const ch = cfg?.chronicle || {};
-  const connId = String(opts.connectionId ?? ch.activeConnectionId ?? '').trim();
+  const { chain, routing } = resolveTaskEngineChain(cfg, 'history-sync');
+  const preferred = opts.provider || chain[0] || ch.provider || 'off';
+  const connId = String(opts.connectionId ?? (preferred !== 'off' && preferred === ch.provider ? ch.activeConnectionId : '') ?? '').trim();
   const conns = Array.isArray(providers?.connections) ? providers.connections : [];
   const conn = connId ? conns.find((c) => c.id === connId) || null : null;
-  const protocol = conn ? conn.protocol : String(opts.provider || ch.provider || 'off');
+  const protocol = conn ? conn.protocol : String(preferred);
   let model = String(opts.model || '').trim();
   if (!model || model === 'auto') {
     if (conn) {
       model = String(conn.backgroundModel || conn.liveModel || '').trim();
+    } else if (protocol.startsWith('cli:')) {
+      model = String(routing.cliModels?.[protocol.slice(4)] || '');
     } else if (protocol === 'byok-gemini') {
       model = String(ch.backgroundModel || ch.liveModel || ch.model || 'gemma-4-31b-it').trim();
       if (model === 'auto') model = 'gemma-4-31b-it';
@@ -119,8 +125,14 @@ function resolveConnectionAndModel(cfg, providers, opts = {}) {
     (Array.isArray(providers?.geminiKeys) && providers.geminiKeys.some((k) => k?.key && !k.disabled))
     || (process.env.GEMINI_API_KEY || '').trim()
   );
+  const providerReady = Boolean((!connId || conn)
+    && (protocol.startsWith('cli:') || protocol === 'ollama'
+      || (protocol === 'byok-gemini' && hasGeminiKey)
+      || (protocol === 'openrouter' && (providers.openrouterApiKey || process.env.OPENROUTER_API_KEY))
+      || (protocol === 'anthropic' && (conn?.apiKey || providers.anthropicApiKey || process.env.ANTHROPIC_API_KEY))
+      || (protocol === 'openai-compat' && (conn?.baseUrl || providers.openaiBaseUrl || process.env.CROSSMEM_OPENAI_BASE_URL))));
   return {
-    protocol,
+    protocol, providerReady,
     connectionId: conn?.id || '',
     conn,
     model,
@@ -217,30 +229,23 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     includeExternal: opts.includeExternal,
     externalSources: opts.externalSources,
   });
-  const rawSessions = cutoff
-    ? db.prepare(`
-        SELECT session_uid, source, title, git_branch, turn_count, started_at, last_activity_at
-        FROM sessions
-        WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND source != 'knowledge' AND last_activity_at >= ?
-        ORDER BY coalesce(nullif(started_at, ''), last_activity_at) ASC
-        LIMIT 400
-      `).all(projectKey, cutoff)
-    : db.prepare(`
-        SELECT session_uid, source, title, git_branch, turn_count, started_at, last_activity_at
-        FROM sessions
-        WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND source != 'knowledge'
-        ORDER BY coalesce(nullif(started_at, ''), last_activity_at) ASC
-        LIMIT 400
-      `).all(projectKey);
-  const allowSrcSet = new Set(policy.allowedSources);
-  const sessions = policy.isChatIsolated
-    ? rawSessions.filter((s) => s.session_uid === policy.sessionUid)
-    : (policy.allSourcesEnabled
-        ? rawSessions
-        : rawSessions.filter((s) => {
-            const src = String(s.source || '').toLowerCase();
-            return !KNOWN_CHRONICLE_SOURCES.includes(src) || allowSrcSet.has(src);
-          }));
+  // Filter before reading a single message or resolving attachments. A public
+  // project can also contain individually isolated conversations.
+  const sessions = db.prepare(`
+    SELECT session_uid, source, title, git_branch, turn_count, started_at, last_activity_at
+    FROM sessions
+    WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND source != 'knowledge'
+      AND (? = '' OR last_activity_at >= ?)
+    ORDER BY coalesce(nullif(started_at, ''), last_activity_at), session_uid
+  `).all(projectKey, cutoff || '', cutoff || '').filter(s => {
+    if (isSourceDisabledForProject(cfg, projectKey, s.source)
+        || (Array.isArray(cfg.enabledSources) && !cfg.enabledSources.includes(s.source))) return false;
+    if (policy.isChatIsolated) return s.session_uid === policy.sessionUid;
+    if (!policy.allowedSources.includes(s.source)) return false;
+    return !resolveChronicleMemoryPolicy(cfg, {
+      projectKey, sessionUid: s.session_uid, hostSource: s.source,
+    }).isChatIsolated;
+  });
 
   const bySource = {};
   const mediaRows = db.prepare(`
@@ -252,7 +257,7 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
   `).all(projectKey);
 
   const allowedSessionUidSet = new Set(sessions.map((s) => s.session_uid));
-  const restrictMediaToSessions = policy.isChatIsolated || !policy.allSourcesEnabled;
+  let mediaTotal = 0;
   const mediaBySession = new Map();
   const unindexedVision = [];
   for (const mr of mediaRows) {
@@ -260,8 +265,9 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     const anchorArr = Array.isArray(anchors) ? anchors : [];
     const matchedSessions = anchorArr
       .map((a) => String(a?.sessionUid || '').trim())
-      .filter((su) => su && (!restrictMediaToSessions || allowedSessionUidSet.has(su)));
-    if (restrictMediaToSessions && matchedSessions.length === 0) continue;
+      .filter((su) => allowedSessionUidSet.has(su));
+    if (matchedSessions.length === 0) continue;
+    mediaTotal++;
     const hasSum = Boolean(String(mr.l0_summary || '').trim());
     const ref = {
       sha256: mr.sha256,
@@ -292,7 +298,6 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     FROM messages
     WHERE session_uid = ? AND role IN ('user', 'assistant', 'checkpoint')
     ORDER BY turn_index ASC
-    LIMIT 600
   `);
 
   for (const s of sessions) {
@@ -323,7 +328,7 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
       if (picked[picked.length - 1] !== msgs[lastCpIdx]) picked.push(msgs[lastCpIdx]);
       for (let i = lastCpIdx + 1; i < msgs.length; i++) picked.push(msgs[i]);
     } else {
-      picked.push(...msgs);
+      for (const m of msgs) picked.push(m);
     }
 
     let attachedHeader = false;
@@ -374,10 +379,12 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
   });
 
   const chunks = splitUnitsIntoChunks(units, budget.chunkChars);
-  const existingCards = db.prepare('SELECT COUNT(*) AS c FROM chronicle_topics WHERE project_key = ?').get(projectKey)?.c || 0;
-  const savedState = loadHistorySyncState(projectKey);
+  const existingCards = filterRowsByChroniclePolicy(db.prepare(
+    'SELECT scope_session_uid, last_source FROM chronicle_topics WHERE project_key = ?'
+  ).all(projectKey), policy, { forWrite: true }).length;
+  const savedState = loadHistorySyncState(opts.stateKey || projectKey);
   const estimatedRequests = chunks.length > 0
-    ? chunks.length + (chunks.length > 1 ? 1 : 0) + (resolved.hasGeminiKey ? 1 : 0)
+    ? chunks.length + (chunks.length > 1 ? 1 : 0) + (resolved.hasGeminiKey && opts.useDecisionHybrid !== false ? 1 : 0)
     : 0;
   const estimatedSeconds = Math.round(chunks.length * budget.estSecPerChunk + (chunks.length > 1 ? 6 : 0) + (resolved.hasGeminiKey ? 2 : 0));
 
@@ -392,7 +399,9 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     chunkCount: chunks.length,
     estimatedRequests,
     estimatedSeconds,
-    mediaTotal: mediaRows.length,
+    mediaTotal,
+    scope: policy.scope,
+    providerReady: resolved.providerReady,
     unindexedMediaCount: unindexedVision.length,
     existingCardsCount: Number(existingCards),
     model: resolved.model,
@@ -401,7 +410,7 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     connectionId: resolved.connectionId,
     hasDecisionHybrid: resolved.hasGeminiKey,
     budget,
-    resumableState: savedState ? summarizeStateForUi(savedState) : null,
+    resumableState: matchesHistoryScope(savedState, policy) ? summarizeStateForUi(savedState) : null,
     ...(opts.includeChunks ? { chunks, unindexedVision } : {}),
   };
 }
@@ -411,6 +420,7 @@ function summarizeStateForUi(st) {
   return {
     jobId: st.jobId,
     projectKey: st.projectKey,
+    scope: st.scope,
     status: st.status, // idle | enriching_media | running | rate_limit_wait | reducing | verifying | paused | review_ready | applied | error | cancelled
     period: st.period,
     mode: st.mode,
@@ -500,27 +510,35 @@ Return ONLY strict JSON:
   ]
 }`;
 
-function mergeDraftTopic(drafts, raw, sourceChats, chunkIdx) {
+const draftSignature = text => String(text).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+function mergeDraftTopic(drafts, raw, sourceChats, chunkIdx, sourceUids = []) {
   if (!raw || typeof raw !== 'object') return;
-  const title = redactText(String(raw.title || '').replace(/\s+/g, ' ').trim(), { maxLen: 110 });
+  const title = redactText(String(raw.title || '').replace(/\s+/g, ' ').trim());
   if (!title || title.length < 3) return;
   const reqId = String(raw.draft_id || '').trim();
-  const titleSig = title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 48);
-  let target = (reqId && drafts.find((d) => d.id === reqId))
-    || drafts.find((d) => d.title.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').slice(0, 48) === titleSig);
+  const titleSig = draftSignature(title);
+  const target = (reqId && drafts.find((d) => d.id === reqId))
+    || drafts.find((d) => draftSignature(d.title) === titleSig);
 
-  const facts = (Array.isArray(raw.canon_facts) ? raw.canon_facts : [])
-    .map((f) => redactText(String(typeof f === 'string' ? f : (f?.text || '')).trim(), { maxLen: 320 }))
-    .filter((f) => f.length >= 6);
+  const facts = [...(target?.canonFacts || [])];
+  const seen = new Set(facts.map(draftSignature));
+  for (const f of Array.isArray(raw.canon_facts) ? raw.canon_facts : []) {
+    const text = redactText(String(typeof f === 'string' ? f : (f?.text || '')).trim());
+    const key = draftSignature(text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    facts.push(text);
+  }
   const openDefects = (Array.isArray(raw.open_defects) ? raw.open_defects : [])
-    .map((d) => redactText(String(typeof d === 'string' ? d : (d?.title || '')).trim(), { maxLen: 180 }))
+    .map((d) => redactText(String(typeof d === 'string' ? d : (d?.title || '')).trim()))
     .filter(Boolean);
   const rejected = (Array.isArray(raw.rejected_alternatives) ? raw.rejected_alternatives : [])
     .map((r) => (typeof r === 'string' ? { title: r.trim(), reason: '' } : { title: String(r?.title || '').trim(), reason: String(r?.reason || '').trim() }))
     .filter((r) => r.title);
-  const files = normalizeLinkedFiles([], Array.isArray(raw.linked_files) ? raw.linked_files : [], 16);
-  const media = [...new Set((Array.isArray(raw.linked_media) ? raw.linked_media : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 12);
-  const related = [...new Set((Array.isArray(raw.related_titles) ? raw.related_titles : []).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 4);
+  const files = normalizeLinkedFiles([], Array.isArray(raw.linked_files) ? raw.linked_files : [], Infinity);
+  const media = [...new Set((Array.isArray(raw.linked_media) ? raw.linked_media : []).map((x) => String(x || '').trim()).filter(Boolean))];
+  const related = [...new Set((Array.isArray(raw.related_titles) ? raw.related_titles : []).map((x) => String(x || '').trim()).filter(Boolean))];
   const validKind = ['topic', 'decision', 'fact', 'exploration'].includes(raw.kind) ? raw.kind : 'topic';
   let validState = ['foreground_active', 'parked_needs_return', 'deferred_backlog', 'active_defect_subtask', 'completed_archived', 'superseded_archived'].includes(raw.state)
     ? raw.state
@@ -535,20 +553,17 @@ function mergeDraftTopic(drafts, raw, sourceChats, chunkIdx) {
     target.kind = validKind;
     target.state = validState;
     if (raw.existing_topic_id) target.existingTopicId = String(raw.existing_topic_id).trim();
-    if (raw.layer2_summary) target.layer2Summary = redactText(String(raw.layer2_summary).trim(), { maxLen: 600 });
-    if (raw.goal) target.goal = redactText(String(raw.goal).trim(), { maxLen: 260 });
-    const fSet = new Set(target.canonFacts.map((x) => x.toLowerCase().slice(0, 60)));
-    for (const f of facts) {
-      if (!fSet.has(f.toLowerCase().slice(0, 60))) { fSet.add(f.toLowerCase().slice(0, 60)); target.canonFacts.push(f); }
-    }
-    target.canonFacts = target.canonFacts.slice(0, 12);
-    target.openDefects = [...new Set([...target.openDefects, ...openDefects])].slice(0, 8);
-    if (rejected.length) target.rejectedAlternatives = [...target.rejectedAlternatives, ...rejected].slice(0, 8);
-    target.linkedFiles = normalizeLinkedFiles(target.linkedFiles, files, 16);
-    target.linkedMedia = [...new Set([...target.linkedMedia, ...media])].slice(0, 12);
-    if (raw.parent_title) target.parentTitle = String(raw.parent_title).trim().slice(0, 110);
-    target.relatedTitles = [...new Set([...target.relatedTitles, ...related])].slice(0, 4);
-    target.sourceChats = [...new Set([...target.sourceChats, ...sourceChats])].slice(0, 8);
+    if (raw.layer2_summary) target.layer2Summary = redactText(String(raw.layer2_summary).trim());
+    if (raw.goal) target.goal = redactText(String(raw.goal).trim());
+    target.canonFacts = facts;
+    target.openDefects = [...new Set([...target.openDefects, ...openDefects])];
+    if (rejected.length) target.rejectedAlternatives = [...target.rejectedAlternatives, ...rejected];
+    target.linkedFiles = normalizeLinkedFiles(target.linkedFiles, files, Infinity);
+    target.linkedMedia = [...new Set([...target.linkedMedia, ...media])];
+    if (raw.parent_title) target.parentTitle = String(raw.parent_title).trim();
+    target.relatedTitles = [...new Set([...target.relatedTitles, ...related])];
+    target.sourceChats = [...new Set([...target.sourceChats, ...sourceChats])];
+    target.sourceUids = [...new Set([...(target.sourceUids || []), ...sourceUids])];
     target.lastChunkIdx = chunkIdx;
     target.group = target.state.endsWith('_archived') ? 'archive' : (target.existingTopicId ? 'update' : 'new');
     return;
@@ -563,16 +578,17 @@ function mergeDraftTopic(drafts, raw, sourceChats, chunkIdx) {
     kind: validKind,
     state: validState,
     group: validState.endsWith('_archived') ? 'archive' : (existingTopicId ? 'update' : 'new'),
-    layer2Summary: redactText(String(raw.layer2_summary || '').trim(), { maxLen: 600 }),
-    goal: redactText(String(raw.goal || '').trim(), { maxLen: 260 }),
-    canonFacts: facts.slice(0, 12),
-    rejectedAlternatives: rejected.slice(0, 8),
-    openDefects: openDefects.slice(0, 8),
+    layer2Summary: redactText(String(raw.layer2_summary || '').trim()),
+    goal: redactText(String(raw.goal || '').trim()),
+    canonFacts: facts,
+    rejectedAlternatives: rejected,
+    openDefects,
     linkedFiles: files,
     linkedMedia: media,
-    parentTitle: String(raw.parent_title || '').trim().slice(0, 110),
+    parentTitle: String(raw.parent_title || '').trim(),
     relatedTitles: related,
-    sourceChats: [...new Set(sourceChats)].slice(0, 8),
+    sourceChats: [...new Set(sourceChats)],
+    sourceUids: [...new Set(sourceUids)],
     lastChunkIdx: chunkIdx,
     recommendedAction: validState.endsWith('_archived') ? 'archive' : 'keep',
     decisionProbClosed: null,
@@ -640,6 +656,97 @@ async function runDecisionHybridVerification(drafts, tailExcerpt, cfg, opts = {}
   }
 }
 
+function matchesHistoryScope(st, policy) {
+  if (!st || st.projectKey !== policy.projectKey || st.scope !== policy.scope) return false;
+  if (policy.isChatIsolated) return st.sessionUid === policy.sessionUid;
+  return Array.isArray(st.allowedSources) && st.allowedSources.every(src => policy.allowedSources.includes(src));
+}
+
+// Common UI boundary. Never accept provider secrets, raw policies, storage
+// keys, forcePinned or a destructive rebuild from a bridge payload.
+export async function historySyncAction(db, cfg, data = {}, hostSource, onChange) {
+  const projectKey = String(data.projectKey || '').trim();
+  const sessionUid = String(data.sessionUid || '').trim();
+  const op = data.op;
+  const fail = error => ({ ok: false, error });
+  if (!projectKey || projectKey === 'all' || !db.prepare('SELECT 1 FROM projects WHERE project_key=?').get(projectKey)) {
+    return fail('Choose one indexed project.');
+  }
+  if (!KNOWN_CHRONICLE_SOURCES.includes(hostSource)) return fail('Unknown history source.');
+  if (sessionUid && !db.prepare(`SELECT 1 FROM sessions WHERE session_uid=? AND project_key=?
+    AND source=? AND coalesce(is_subagent,0)=0`).get(sessionUid, projectKey, hostSource)) {
+    return fail('The selected chat does not belong to this project.');
+  }
+  const policy = resolveChronicleMemoryPolicy(cfg, { projectKey, sessionUid, hostSource });
+  if (policy.requestedScope === 'chat' && !policy.hasSession) return fail('Select a chat first.');
+  policy.allowedSources = policy.allowedSources.filter(src => !isSourceDisabledForProject(cfg, projectKey, src)
+    && (!Array.isArray(cfg.enabledSources) || cfg.enabledSources.includes(src)));
+  policy.allSourcesEnabled = policy.allowedSources.length === KNOWN_CHRONICLE_SOURCES.length;
+  if (!policy.allowedSources.includes(hostSource)) return fail('This source is disabled.');
+  // One isolated queue per private chat. Changing the source policy or making
+  // a conversation private must never expose a previously collected draft.
+  const assignments = cfg.chronicle?.sessionScopes || {};
+  const stateKey = JSON.stringify(['history-ui', projectKey, policy.scope, policy.isChatIsolated
+    ? sessionUid : [[...policy.allowedSources].sort(), db.prepare(
+      'SELECT session_uid FROM sessions WHERE project_key=? ORDER BY session_uid'
+    ).all(projectKey).filter(r => Object.hasOwn(assignments, r.session_uid))
+      .map(r => [r.session_uid, assignments[r.session_uid]]),
+      cfg.chronicle?.defaultScope, cfg.chronicle?.projectPolicies?.[projectKey]?.defaultScope]]);
+  const st = loadHistorySyncState(stateKey);
+  if (st && !matchesHistoryScope(st, policy)) return fail('The history scope has changed.');
+  const opts = {
+    projectKey, sessionUid, hostSource, policy, stateKey, mode: 'merge',
+    period: data.resume ? st?.period : data.period, lang: data.lang,
+    onChange, useDecisionHybrid: data.useDecisionHybrid === true,
+    enrichMedia: data.enrichMedia === true,
+  };
+  if (op === 'scan') return scanProjectHistoryForSync(db, cfg, opts);
+  if (op === 'status') return { ok: true, state: summarizeStateForUi(st) };
+  if (op !== 'start' || data.resume) {
+    if (!st || !st.jobId || st.jobId !== data.jobId) return fail('Refresh the history draft first.');
+  }
+  if (op === 'cancel' || op === 'pause') {
+    const result = op === 'cancel'
+      ? { ...cancelProjectHistorySyncJob(stateKey), state: null } : pauseProjectHistorySyncJob(stateKey);
+    try { onChange?.(); } catch {}
+    return result;
+  }
+  if (data.mode && data.mode !== 'merge') return fail('Only a reviewed merge is available.');
+  if (op === 'start') {
+    if (data.resume && st.status !== 'paused') return fail('Only a paused job can be resumed.');
+    if (!data.resume && st && st.status !== 'applied') return fail('Review or cancel the existing draft first.');
+    const previous = activeRunControllers.get(stateKey);
+    if (previous && !previous.paused && !previous.cancelled) return fail('The previous request is still finishing.');
+    if (previous) activeRunControllers.delete(stateKey);
+    const resolved = resolveConnectionAndModel(cfg, loadProvidersSafe(), opts);
+    if (!resolved.providerReady) return fail('Configure a model first.');
+    if ((data.model && data.model !== resolved.model) || (data.connectionId != null && data.connectionId !== resolved.connectionId)
+        || (data.resume && (resolved.protocol !== st.protocol || resolved.model !== st.model || resolved.connectionId !== st.connectionId))) {
+      return fail('The model has changed. Review the scan before starting a new job.');
+    }
+    return startProjectHistorySyncJob({ ...opts, cfg, db, resume: Boolean(data.resume) });
+  }
+  if (op !== 'apply' || st.status !== 'review_ready' || st.mode !== 'merge') return fail('No reviewed draft to apply.');
+  const decisions = Object.create(null);
+  for (const item of st.draftItems) {
+    const d = data.decisions?.[item.id];
+    if (!d || !['keep', 'archive', 'drop'].includes(d.action)) return fail('Review each topic before applying.');
+    decisions[item.id] = { action: d.action, title: d.title, layer2Summary: d.layer2Summary, kind: d.kind };
+  }
+  db.exec('SAVEPOINT cm_history_review');
+  try {
+    const result = applyProjectHistorySyncDraft(db, cfg, { ...opts, jobId: st.jobId, decisions });
+    if (!result.ok) db.exec('ROLLBACK TO cm_history_review');
+    else try { onChange?.(); } catch {}
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK TO cm_history_review');
+    throw error;
+  } finally {
+    db.exec('RELEASE cm_history_review');
+  }
+}
+
 export function getProjectHistorySyncStatus(projectKey) {
   const pk = String(projectKey || 'global-unassigned').trim() || 'global-unassigned';
   const st = loadHistorySyncState(pk);
@@ -651,7 +758,7 @@ export function pauseProjectHistorySyncJob(projectKey) {
   const ctrl = activeRunControllers.get(pk);
   if (ctrl) ctrl.paused = true;
   const st = loadHistorySyncState(pk);
-  if (st && ['running', 'rate_limit_wait', 'enriching_media'].includes(st.status)) {
+  if (st && ['running', 'rate_limit_wait', 'enriching_media', 'reducing', 'verifying'].includes(st.status)) {
     st.status = 'paused';
     st.updatedAt = Date.now();
     saveHistorySyncState(pk, st);
@@ -666,7 +773,7 @@ export function cancelProjectHistorySyncJob(projectKey) {
   try {
     const sp = getSyncStatePath(pk);
     if (fs.existsSync(sp)) fs.unlinkSync(sp);
-  } catch {}
+  } catch { return { ok: false, error: 'Could not remove the history draft.' }; }
   return { ok: true, cancelled: true };
 }
 
@@ -677,8 +784,9 @@ export function cancelProjectHistorySyncJob(projectKey) {
  */
 export async function startProjectHistorySyncJob(opts = {}) {
   const projectKey = String(opts.projectKey || 'global-unassigned').trim() || 'global-unassigned';
-  if (activeRunControllers.has(projectKey)) {
-    return { ok: true, alreadyRunning: true, state: summarizeStateForUi(loadHistorySyncState(projectKey)) };
+  const stateKey = opts.stateKey || projectKey;
+  if (activeRunControllers.has(stateKey)) {
+    return { ok: true, alreadyRunning: true, state: summarizeStateForUi(loadHistorySyncState(stateKey)) };
   }
 
   const cfg = opts.cfg || loadConfig();
@@ -704,7 +812,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
   try {
     scan = scanProjectHistoryForSync(dbForScan, cfg, { ...opts, projectKey, policy: syncPolicy, includeChunks: true, providersOverride: providers });
     const rawExisting = dbForScan.prepare(
-      'SELECT topic_id, title, kind, state, pinned, last_source, last_session_uid, scope_session_uid, source_anchors_json FROM chronicle_topics WHERE project_key = ? LIMIT 300'
+      'SELECT topic_id, version, title, kind, state, pinned, last_source, last_session_uid, scope_session_uid, source_anchors_json FROM chronicle_topics WHERE project_key = ? LIMIT 300'
     ).all(projectKey);
     existingCards = filterRowsByChroniclePolicy(rawExisting, syncPolicy, { forWrite: true }).slice(0, 120);
   } finally {
@@ -717,14 +825,15 @@ export async function startProjectHistorySyncJob(opts = {}) {
   }
 
   const resumeExisting = Boolean(opts.resume);
-  const prev = resumeExisting ? loadHistorySyncState(projectKey) : null;
+  const prev = resumeExisting ? loadHistorySyncState(stateKey) : null;
   const canResume = Boolean(
     prev
     && prev.status === 'paused'
     && Array.isArray(prev.pendingQueue)
-    && prev.pendingQueue.length > 0
+    && matchesHistoryScope(prev, syncPolicy)
   );
 
+  if (resumeExisting && !canResume) return { ok: false, error: 'No paused queue to resume.' };
   const state = canResume
     ? {
         ...prev,
@@ -735,6 +844,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
       }
     : {
         jobId: `sync_${crypto.randomBytes(4).toString('hex')}`,
+        topicVersions: Object.fromEntries(existingCards.slice(0, 60).map(c => [c.topic_id, c.version])),
         projectKey,
         sessionUid: syncPolicy.isChatIsolated ? syncPolicy.sessionUid : (String(opts.sessionUid || '').trim()),
         hostSource: syncPolicy.hostSource,
@@ -771,13 +881,38 @@ export async function startProjectHistorySyncJob(opts = {}) {
           primaryTitle: c.primaryTitle,
           primarySource: c.primarySource,
           sessionTitles: c.sessionTitles,
+          sessionUids: c.sessionUids,
           dateLabel: c.dateLabel,
         })),
         tailExcerpt: scan.chunks.slice(-2).map((c) => c.text).join('\n\n').slice(-14_000),
       };
 
-  saveHistorySyncState(projectKey, state);
   const ctrl = { paused: false, cancelled: false, promise: null };
+  // An MCP client and the desktop can be different processes. State files
+  // are atomically replaced. Check ownership when an async request returns,
+  // so an older response cannot restore a cancelled or resumed queue.
+  const revision = () => {
+    try {
+      const stat = fs.statSync(getSyncStatePath(stateKey), { bigint: true });
+      return stat.ino + '/' + stat.mtimeNs;
+    } catch { return ''; }
+  };
+  let owner = '';
+  const stale = () => ctrl.paused || ctrl.cancelled || owner !== revision();
+  let lastSignal = '';
+  const persist = () => {
+    if (ctrl.cancelled) return;
+    if (ctrl.paused) state.status = 'paused';
+    if (!saveHistorySyncState(stateKey, state)) return false;
+    owner = revision();
+    const signal = [state.status, state.completedChunks, state.totalChunks, state.mediaEnriched].join(':');
+    if (signal !== lastSignal) {
+      lastSignal = signal;
+      try { opts.onChange?.(); } catch {}
+    }
+    return true;
+  };
+  if (!persist()) return { ok: false, error: 'Could not save the history draft.' };
   const runCfg = structuredClone(cfg);
   runCfg.chronicle = {
     ...(runCfg.chronicle || {}),
@@ -798,7 +933,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
         const todo = scan.unindexedVision.slice(0, 18);
         state.status = 'enriching_media';
         state.mediaTotalToEnrich = todo.length;
-        saveHistorySyncState(projectKey, state);
+        persist();
         const mDb = externalDb || openDatabase(getPaths().dbPath);
         try {
           for (let i = 0; i < todo.length; i += 6) {
@@ -810,6 +945,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
               fetchImpl: opts.fetchImpl,
               providersOverride: opts.providersOverride,
             });
+            if (stale()) return;
             if (bRes && bRes.ok && Array.isArray(bRes.results)) {
               for (const r of bRes.results) {
                 registerMedia(mDb, {
@@ -822,7 +958,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
               }
             }
             state.updatedAt = Date.now();
-            saveHistorySyncState(projectKey, state);
+            persist();
           }
         } finally {
           if (!externalDb) try { mDb.close(); } catch {}
@@ -830,11 +966,11 @@ export async function startProjectHistorySyncJob(opts = {}) {
         if (ctrl.cancelled) return;
         if (ctrl.paused) {
           state.status = 'paused';
-          saveHistorySyncState(projectKey, state);
+          persist();
           return;
         }
         state.status = 'running';
-        saveHistorySyncState(projectKey, state);
+        persist();
       }
 
       // Chronological chunk processing with AIMD split-in-half + Retry-After countdown
@@ -843,7 +979,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
         if (ctrl.paused) {
           state.status = 'paused';
           state.updatedAt = Date.now();
-          saveHistorySyncState(projectKey, state);
+          persist();
           return;
         }
 
@@ -853,7 +989,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
         state.rateLimitWaitSec = 0;
         state.status = 'running';
         state.updatedAt = Date.now();
-        saveHistorySyncState(projectKey, state);
+        persist();
 
         const draftToc = state.draftItems.length
           ? state.draftItems.slice(-45).map((d) => `- [${d.id}${d.existingTopicId ? ` / ${d.existingTopicId}` : ''}] ${d.title} (${d.state})`).join('\n')
@@ -872,12 +1008,13 @@ export async function startProjectHistorySyncJob(opts = {}) {
           if (ctrl.cancelled) return;
           if (ctrl.paused) {
             state.status = 'paused';
-            saveHistorySyncState(projectKey, state);
+            persist();
             return;
           }
 
           const res = await callJsonLlm(runCfg, SYNC_CHUNK_SYSTEM, prompt, 45_000, {
             task: 'history-sync:chunk',
+            allowFallback: !opts.stateKey,
             cascadeKind: 'background',
             model: resolved.model || undefined,
             connectionId: resolved.connectionId || undefined,
@@ -885,10 +1022,12 @@ export async function startProjectHistorySyncJob(opts = {}) {
             providersOverride: opts.providersOverride,
           });
 
+          if (stale()) return;
           if (res && res.ok && res.json) {
             const topics = Array.isArray(res.json.topics) ? res.json.topics : [];
             for (const t of topics) {
-              mergeDraftTopic(state.draftItems, t, chunk.sessionTitles || [chunk.primaryTitle], state.completedChunks);
+              mergeDraftTopic(state.draftItems, t, chunk.sessionTitles || [chunk.primaryTitle],
+                state.completedChunks, chunk.sessionUids);
             }
             state.pendingQueue.shift();
             state.completedChunks++;
@@ -898,7 +1037,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
             const avgMs = state.recentDurationsMs.reduce((a, b) => a + b, 0) / state.recentDurationsMs.length;
             state.etaSec = Math.max(0, Math.round((state.pendingQueue.length * Math.max(avgMs, state.minDelayMs)) / 1000));
             state.updatedAt = Date.now();
-            saveHistorySyncState(projectKey, state);
+            persist();
             succeeded = true;
             break;
           }
@@ -914,7 +1053,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
             state.pendingQueue.splice(0, 1, partA, partB);
             state.totalChunks++;
             state.chunkCharsBudget = Math.max(3600, Math.round(state.chunkCharsBudget * 0.6));
-            saveHistorySyncState(projectKey, state);
+            persist();
             succeeded = true; // outer loop immediately processes partA
             break;
           }
@@ -928,15 +1067,9 @@ export async function startProjectHistorySyncJob(opts = {}) {
             state.rateLimitWaitSec = waitSec;
             state.minDelayMs = Math.min(30_000, Math.round((state.minDelayMs || 3000) * 1.35));
             state.chunkCharsBudget = Math.max(4500, Math.round(state.chunkCharsBudget * 0.8));
-            saveHistorySyncState(projectKey, state);
-            const stepMs = typeof opts.sleepImpl === 'function' ? 10 : 1000;
-            const ticks = typeof opts.sleepImpl === 'function' ? 1 : waitSec;
-            for (let s = ticks; s > 0; s--) {
-              if (ctrl.cancelled || ctrl.paused) break;
-              state.rateLimitWaitSec = s;
-              saveHistorySyncState(projectKey, state);
-              await sleep(stepMs);
-            }
+            persist();
+            await sleep(typeof opts.sleepImpl === 'function' ? 10 : waitSec * 1000);
+            if (stale()) return;
             continue;
           }
 
@@ -944,23 +1077,24 @@ export async function startProjectHistorySyncJob(opts = {}) {
           state.status = 'paused';
           state.error = String(res?.detail || res?.reason || 'Ошибка ответа модели — прогресс сохранён, можно продолжить.');
           state.updatedAt = Date.now();
-          saveHistorySyncState(projectKey, state);
+          persist();
           return;
         }
 
         if (state.pendingQueue.length > 0 && state.minDelayMs > 500 && !ctrl.paused && !ctrl.cancelled) {
           await sleep(typeof opts.sleepImpl === 'function' ? 5 : Math.min(state.minDelayMs, 18_000));
+          if (stale()) return;
         }
       }
 
-      if (ctrl.cancelled) return;
+      if (ctrl.cancelled || ctrl.paused) return;
 
       // Reduce pass (consolidate cross-IDE duplicates & strengthen graph links when >= 2 chunks)
       if (state.totalChunks > 1 && state.draftItems.length >= 2) {
         state.status = 'reducing';
         state.etaSec = 6;
         state.updatedAt = Date.now();
-        saveHistorySyncState(projectKey, state);
+        persist();
         const reduceInput = JSON.stringify({ topics: state.draftItems.slice(0, 40).map((d) => ({
           draft_id: d.id,
           existing_topic_id: d.existingTopicId,
@@ -979,20 +1113,26 @@ export async function startProjectHistorySyncJob(opts = {}) {
         })) });
         const rRes = await callJsonLlm(runCfg, SYNC_REDUCE_SYSTEM, reduceInput, 45_000, {
           task: 'history-sync:reduce',
+          allowFallback: !opts.stateKey,
           cascadeKind: 'text',
           model: resolved.model || undefined,
           connectionId: resolved.connectionId || undefined,
           fetchImpl: opts.fetchImpl,
           providersOverride: opts.providersOverride,
         });
+        if (stale()) return;
         if (rRes && rRes.ok && Array.isArray(rRes.json?.topics) && rRes.json.topics.length > 0) {
           const prevById = new Map(state.draftItems.map((d) => [d.id, d]));
-          const nextDrafts = [];
+          // The reduce prompt is a limited projection. A partial response
+          // must never replace the complete queue or shorten stored text.
           for (const rt of rRes.json.topics) {
-            const old = prevById.get(String(rt.draft_id || ''));
-            mergeDraftTopic(nextDrafts, { ...rt, draft_id: '' }, old?.sourceChats || [], state.completedChunks);
+            const old = prevById.get(String(rt.draft_id || ''))
+              || state.draftItems.find(d => draftSignature(d.title) === draftSignature(rt.title));
+            mergeDraftTopic(state.draftItems, old ? {
+              ...rt, draft_id: old.id, title: old.title,
+              layer2_summary: old.layer2Summary, goal: old.goal, existing_topic_id: old.existingTopicId,
+            } : rt, old?.sourceChats || [], state.completedChunks);
           }
-          if (nextDrafts.length > 0) state.draftItems = nextDrafts;
         }
       }
 
@@ -1001,31 +1141,34 @@ export async function startProjectHistorySyncJob(opts = {}) {
         state.status = 'verifying';
         state.etaSec = 2;
         state.updatedAt = Date.now();
-        saveHistorySyncState(projectKey, state);
+        persist();
         state.decisionVerified = await runDecisionHybridVerification(state.draftItems, state.tailExcerpt, runCfg, opts);
       }
 
+      if (stale()) return;
       state.status = 'review_ready';
+      state.tailExcerpt = '';
       state.etaSec = 0;
       state.rateLimitWaitSec = 0;
       state.updatedAt = Date.now();
-      saveHistorySyncState(projectKey, state);
+      persist();
     } catch (err) {
+      if (stale()) return;
       state.status = 'paused';
       state.error = String(err?.message || err).slice(0, 220);
       state.updatedAt = Date.now();
-      saveHistorySyncState(projectKey, state);
+      persist();
     } finally {
-      activeRunControllers.delete(projectKey);
+      if (activeRunControllers.get(stateKey) === ctrl) activeRunControllers.delete(stateKey);
     }
   };
 
+  activeRunControllers.set(stateKey, ctrl);
   ctrl.promise = worker();
-  activeRunControllers.set(projectKey, ctrl);
   if (opts.awaitCompletion) {
     await ctrl.promise;
   }
-  return { ok: true, state: summarizeStateForUi(loadHistorySyncState(projectKey) || state) };
+  return { ok: true, state: summarizeStateForUi(loadHistorySyncState(stateKey) || state) };
 }
 
 /**
@@ -1035,11 +1178,13 @@ export async function startProjectHistorySyncJob(opts = {}) {
  */
 export function applyProjectHistorySyncDraft(db, cfg, opts = {}) {
   const projectKey = String(opts.projectKey || 'global-unassigned').trim() || 'global-unassigned';
-  const st = loadHistorySyncState(projectKey);
-  if (!st || !Array.isArray(st.draftItems)) {
+  const stateKey = opts.stateKey || projectKey;
+  const st = loadHistorySyncState(stateKey);
+  if (!st || st.projectKey !== projectKey || st.status !== 'review_ready' || !Array.isArray(st.draftItems)
+      || (opts.jobId && opts.jobId !== st.jobId) || (opts.policy && !matchesHistoryScope(st, opts.policy))) {
     return { ok: false, error: 'Черновик сборки не найден — сначала запустите анализ истории.' };
   }
-  const mode = opts.mode === 'rebuild' ? 'rebuild' : (st.mode === 'rebuild' ? 'rebuild' : 'merge');
+  const mode = (opts.mode || st.mode) === 'rebuild' ? 'rebuild' : 'merge';
   const decisions = (opts.decisions && typeof opts.decisions === 'object') ? opts.decisions : {};
 
   let created = 0;
@@ -1073,19 +1218,25 @@ export function applyProjectHistorySyncDraft(db, cfg, opts = {}) {
     // Protect pinned cards AND enforce scope boundary in BOTH isolated and project modes!
     let targetTopicId = item.existingTopicId || undefined;
     if (targetTopicId) {
-      const ex = db.prepare('SELECT topic_id, pinned, scope_session_uid, last_source FROM chronicle_topics WHERE topic_id = ?').get(targetTopicId);
-      if (!ex) targetTopicId = undefined;
-      else if (applyPolicy.isChatIsolated && String(ex.scope_session_uid || '') !== applyPolicy.sessionUid) {
+      const ex = db.prepare('SELECT topic_id, version, pinned, scope_session_uid, last_source FROM chronicle_topics WHERE project_key=? AND topic_id=?').get(projectKey, targetTopicId);
+      if (!ex || !filterRowsByChroniclePolicy([ex], applyPolicy, { forWrite: true }).length
+          || (opts.jobId && !Object.hasOwn(st.topicVersions || {}, targetTopicId))) {
         targetTopicId = undefined;
-      } else if (!applyPolicy.isChatIsolated && String(ex.scope_session_uid || '') !== '') {
-        targetTopicId = undefined;
-      } else if (ex.pinned === 1 && !dec.forcePinned) {
+      } else if (opts.jobId && (ex.pinned === 1 || st.topicVersions[targetTopicId] !== ex.version)) {
+        return { ok: false, error: 'A target topic changed or is pinned. Exclude that topic and review again.' };
+      } else if (ex.pinned === 1) {
         touchedIds.add(ex.topic_id);
         savedByTitle.set(title.toLowerCase(), ex.topic_id);
         continue;
       }
     }
 
+    // A combined prompt is not evidence that each resulting topic came from
+    // the open chat. Attach a conversation only when its origin is unambiguous.
+    const onlyUid = item.sourceUids?.length === 1 ? item.sourceUids[0] : '';
+    const origin = onlyUid && db.prepare(
+      'SELECT source FROM sessions WHERE project_key=? AND session_uid=? AND coalesce(is_subagent,0)=0'
+    ).get(projectKey, onlyUid);
     const res = saveChronicleCard(db, cfg, {
       action: 'upsert',
       topicId: targetTopicId,
@@ -1097,6 +1248,7 @@ export function applyProjectHistorySyncDraft(db, cfg, opts = {}) {
       epistemicStatus: 'verified',
       title,
       goal: item.goal || '',
+      ...(!targetTopicId ? { fullText: summary } : {}),
       layer2Summary: summary,
       canonFacts: item.canonFacts || [],
       rejectedAlternatives: item.rejectedAlternatives || [],
@@ -1104,9 +1256,12 @@ export function applyProjectHistorySyncDraft(db, cfg, opts = {}) {
       linkedFiles: item.linkedFiles || [],
       linkedMedia: item.linkedMedia || [],
       changeReason: 'Первичная сборка памяти по истории проекта',
-      source: 'sync',
+      ...(origin && applyPolicy.allowedSources.includes(origin.source)
+        ? { source: origin.source, sessionUid: onlyUid, sourceAnchors: [{ sessionUid: onlyUid, source: origin.source }] }
+        : { source: targetTopicId ? 'user' : 'sync' }),
       actor: 'user:history-sync',
     });
+    if (opts.jobId && !res?.ok) return { ok: false, error: res?.error || 'The history draft could not be saved.' };
     if (res && res.ok && res.card) {
       touchedIds.add(res.card.topicId);
       savedByTitle.set(title.toLowerCase(), res.card.topicId);
@@ -1172,7 +1327,7 @@ export function applyProjectHistorySyncDraft(db, cfg, opts = {}) {
   st.appliedAt = Date.now();
   st.appliedSummary = { created, updated, archived, dropped, linked, mode };
   st.pendingQueue = [];
-  saveHistorySyncState(projectKey, st);
+  if (!saveHistorySyncState(stateKey, st)) return { ok: false, error: 'Could not save the history review.' };
 
   return { ok: true, created, updated, archived, dropped, linked, mode, state: summarizeStateForUi(st) };
 }

@@ -10,6 +10,10 @@ import {
   reassignSessionProject,
   saveChronicleCard,
 } from './chronicle.js';
+import { processCompletedTurns } from './chronicle_turns.js';
+import { handleTurnJobs } from './turn_jobs_api.js';
+import { chronicleViewOptions } from './chronicle_view.js';
+import { historySyncAction } from './history_sync.js';
 import {
   linkProjectsManually,
   syncNativeProjectsAndAutoLinks,
@@ -19,20 +23,23 @@ import {
   CURATED_CLI_MODELS,
   DEFAULT_CLI_MODELS,
   detectInstalledClis,
+  refreshInstalledClis,
   getHotCliPoolStatus,
   startHotCliBroker,
   stopHotCliBroker,
 } from './cli_pool.js';
-import { compileCompactInstructions, extractSmartCompactPlan } from './compact.js';
+import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
+import { getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
+import { resolveActiveSession } from './session_api.js';
 import {
   applyProfileToAllIdes,
   getPaths,
   loadConfig,
   loadProvidersSafe,
   patchConfig,
-  patchIdeProfile,
   resolveEffectiveConfig,
-  saveConfig,
+  patchIdeProfile,
   saveProviders,
   setChronicleMemoryPolicy,
 } from './config.js';
@@ -53,20 +60,18 @@ import {
   getPacificDateKey,
   getProviderStatus,
   maskApiKey,
-  resolveTaskEngineChain,
-  runAsyncCrystallizer,
   saveCustomProviderSettings,
   saveNamedConnection,
   testProviderConnection,
 } from './providers.js';
 import { readSessionTurns, searchMemory } from './search.js';
 import {
-  configureAntigravityRadarHook,
-  configureDesktopApps,
+  getAllIdeHookStatuses,
+  getIdeHookStatus,
   detectAntigravityFeaturesInstalled,
   detectDesktopApps,
   getAntigravityRadarHookStatus,
-  getLastHookContextSnapshot,
+  getSessionHookSnapshot,
   getLastHookInjectionState,
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
@@ -83,7 +88,7 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const UI_HTML_PATH = path.join(__dirname, 'agy_sidecar_ui.html');
-const UNIFIED_UI_JS_PATH = path.join(__dirname, 'unified_ui.js');
+import uiBundle from './ui_bundle.cjs';
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
 function listMaskedKeys() {
@@ -101,7 +106,7 @@ function listMaskedKeys() {
 
 function normalizeSessionUid(raw) {
   const s = String(raw || '').trim();
-  if (!s) return '';
+  if (!s || (s.includes(':') && !s.startsWith('agy:'))) return '';
   return s.includes(':') ? s : `agy:${s}`;
 }
 
@@ -115,28 +120,19 @@ export function createSidecarHandlers(opts = {}) {
   const withDb = (fn) => {
     const dbPath = opts.dbPath || getPaths().dbPath;
     const db = opts.db || openDatabase(dbPath);
-    try {
-      return fn(db, dbPath);
-    } finally {
-      if (!opts.db) {
-        try { db.close(); } catch {}
-      }
-    }
+    const close = () => { if (!opts.db) { try { db.close(); } catch {} } };
+    let result;
+    try { result = fn(db, dbPath); } catch (err) { close(); throw err; }
+    // Async compact may still read/write its cache after a provider response.
+    if (result?.then) return Promise.resolve(result).finally(close);
+    close();
+    return result;
   };
   const getLocksDir = () => opts.locksDir || getPaths().locksDir;
 
   const resolveConv = (db, rawConvId, overrideProjectKey = '') => {
     const sessionUid = normalizeSessionUid(rawConvId);
-    let session = null;
-    if (sessionUid) {
-      session = db.prepare(`
-        SELECT s.session_uid AS sessionUid, s.source, s.title, s.project_key AS projectKey,
-               p.label AS projectLabel, s.turn_count AS turnCount, s.last_activity_at AS lastActivityAt
-        FROM sessions s
-        LEFT JOIN projects p ON p.project_key = s.project_key
-        WHERE s.session_uid = ? LIMIT 1
-      `).get(sessionUid) || null;
-    }
+    const session = sessionUid ? resolveActiveSession(db, { hostSource: 'agy', sessionUid }) : null;
     const noActiveChat = !sessionUid;
     const activeProjectKey = session?.projectKey || 'global-unassigned';
     const wantProj = String(overrideProjectKey || '').trim();
@@ -156,31 +152,20 @@ export function createSidecarHandlers(opts = {}) {
     },
 
     getUnifiedUiScript() {
-      return fs.readFileSync(UNIFIED_UI_JS_PATH, 'utf8');
+      return uiBundle.unifiedSource();
     },
 
     saveUiPrefs(data = {}) {
-      const uiPatch = {};
-      if (typeof data.lang === 'string' && data.lang.trim()) uiPatch.lang = data.lang.trim().slice(0, 12);
-      if (typeof data.starPromptDone === 'boolean') uiPatch.starPromptDone = data.starPromptDone;
-      if (typeof data.lastSeenWhatsNewVersion === 'string') uiPatch.lastSeenWhatsNewVersion = data.lastSeenWhatsNewVersion.trim().slice(0, 24);
-      if (typeof data.autoUpdate === 'boolean') uiPatch.autoUpdate = data.autoUpdate;
-      if (data.updateChannel === 'stable' || data.updateChannel === 'beta') uiPatch.updateChannel = data.updateChannel;
-      if (typeof data.ctxEnabled === 'boolean') uiPatch.ctxEnabled = data.ctxEnabled;
-      if (typeof data.ctxTopbarIndicator === 'boolean') uiPatch.ctxTopbarIndicator = data.ctxTopbarIndicator;
-      if (typeof data.ctxAutoAlert === 'boolean') uiPatch.ctxAutoAlert = data.ctxAutoAlert;
-      if (Number.isFinite(Number(data.ctxAlertThreshold))) uiPatch.ctxAlertThreshold = Number(data.ctxAlertThreshold);
-      if (['default', 'wide', 'wider', 'full'].includes(data.chatWidth)) uiPatch.chatWidth = data.chatWidth;
-      if (typeof data.bookmarksEnabled === 'boolean') uiPatch.bookmarksEnabled = data.bookmarksEnabled;
-      if (typeof data.quotaEnabled === 'boolean') uiPatch.quotaEnabled = data.quotaEnabled;
-      if (typeof data.showLangPill === 'boolean') uiPatch.showLangPill = data.showLangPill;
-      const saved = resolveEffectiveConfig(patchIdeProfile('agy', { ui: uiPatch }), 'agy');
-      return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved) };
+      return saveUiProfile(data, 'agy');
     },
 
     applyProfileToAll(data = {}) {
       const sections = Array.isArray(data.sections) && data.sections.length ? data.sections : ['chronicle', 'ui', 'modules'];
       const r = applyProfileToAllIdes('agy', sections);
+      if (r?.ok && r.appliedSections?.includes('chronicle')) {
+        const failure = syncAllIdeHooksForProfile(r.config, 'all', r.config.chronicle);
+        if (failure) Object.assign(r, failure);
+      }
       return r;
     },
 
@@ -193,7 +178,10 @@ export function createSidecarHandlers(opts = {}) {
       return { ...r, updateState: getCachedUpdateState(getCfg()) };
     },
 
-    getState(data = {}) {
+    getState: function getState(data = {}) {
+      // Keep the ordinary sidecar snapshot synchronous for older hosts.
+      if (data.refreshCli) return refreshInstalledClis({ force: true })
+        .then(() => getState({ ...data, refreshCli: false }));
       const cfg = getCfg();
       const uiPrefs = (cfg?.ui && typeof cfg.ui === 'object') ? { ...cfg.ui } : { lang: '', firstSeenAt: 0, starPromptDone: false, lastSeenWhatsNewVersion: '' };
       if (!Number(uiPrefs.firstSeenAt)) {
@@ -204,6 +192,7 @@ export function createSidecarHandlers(opts = {}) {
         try { syncNativeProjectsAndAutoLinks(db, cfg, { skipGit: true }); } catch {}
         const ctx = resolveConv(db, data.conversationId || data.sessionUid || '', data.projectKey || '');
         const chronicle = listChronicleCardsByPlanes(db, {
+          ...chronicleViewOptions(data),
           projectKey: ctx.filterKey,
           sessionUid: ctx.sessionUid,
           hostSource: 'agy',
@@ -219,21 +208,16 @@ export function createSidecarHandlers(opts = {}) {
           : null;
         const ps = getProviderStatus(cfg);
         const cp = getCustomProviderSettings(cfg);
-        const compactChain = resolveTaskEngineChain(cfg, 'compact').chain;
-        const hasAi = Boolean(
-          compactChain.some((e) => e.startsWith('cli:'))
-          || (ps.mode === 'byok-gemini' && Number(ps.geminiKeyCount || 0) > 0)
-          || (ps.mode === 'ollama' && Boolean(ps.ollamaUrl || cp.ollamaUrl))
-          || (ps.mode === 'anthropic' && Boolean(cp.hasAnthropicKey || cp.hasApiKey || process.env.ANTHROPIC_API_KEY))
-          || ((ps.mode === 'openai-compat' || ps.mode === 'openrouter') && Boolean(ps.hasOpenAiCompat || cp.openaiBaseUrl || cp.hasOpenaiKey || cp.hasApiKey))
-          || (ps.mode !== 'off' && ps.mode !== 'byok-gemini')
-        );
+        const hasAi = hasCompactProvider(cfg, ps, cp);
         maybeAutoUpdateInBackground(cfg);
         return {
           ok: true,
           version: getCurrentCrossmemVersion() || CROSSMEM_VERSION,
+          features: UI_FEATURES,
+          hostSource: 'agy',
+          wrappedPort: Number(process.env.CROSSMEM_DAEMON_PORT || 39229),
           noActiveChat: ctx.noActiveChat,
-          contextUsage: readSessionContextUsage(db, cfg, ctx.session ? { sessionUid: ctx.sessionUid, source: 'agy' } : null),
+          contextUsage: readSessionContextUsage(db, cfg, ctx.session),
           updateState: getCachedUpdateState(cfg),
           conversationId: String(data.conversationId || '').trim(),
           sessionUid: ctx.sessionUid,
@@ -243,6 +227,8 @@ export function createSidecarHandlers(opts = {}) {
           chronicle,
           lastHookInjection,
           hookStatus: getAntigravityRadarHookStatus(),
+          allHookStatuses: getAllIdeHookStatuses({ cfg }),
+          recordingProfiles: getRecordingProfiles(opts.config),
           database: getDatabaseStats(db, dbPath),
           mediaStats: getMediaStats(db),
           provider: ps,
@@ -250,13 +236,15 @@ export function createSidecarHandlers(opts = {}) {
           hasAiProvider: hasAi,
           usage: getGeminiUsageReport(cfg),
           keys: listMaskedKeys(),
-          cliTools: detectInstalledClis({ fetchModels: Boolean(data.refreshCli), force: Boolean(data.refreshCli) }),
+          cliTools: detectInstalledClis({ fetchModels: false }),
           hotPool: getHotCliPoolStatus(),
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
           desktopApps: detectDesktopApps(cfg),
           antigravityFeatures: detectAntigravityFeaturesInstalled(cfg),
           config: { ...cfg, ui: uiPrefs },
+          modules: cfg.modules || {},
+          searchPrefs: cfg.search || {},
           uiPrefs,
         };
       });
@@ -274,7 +262,8 @@ export function createSidecarHandlers(opts = {}) {
           hostSource: 'agy',
           preset: cfg.showcasePreset || 'compact',
         });
-        const lastInjected = getLastHookContextSnapshot(getLocksDir(), ctx.sessionUid, pk);
+        const lastInjected = pk === ctx.activeProjectKey && !ctx.session?.isNewEmptyChat
+          ? getSessionHookSnapshot(getLocksDir(), ctx.sessionUid, pk, 'agy') : null;
         return {
           ok: true,
           projectKey: pk,
@@ -308,32 +297,28 @@ export function createSidecarHandlers(opts = {}) {
       );
     },
 
+    historySync(data = {}) {
+      return withDb(db => historySyncAction(db, getCfg(), {
+        ...data, sessionUid: normalizeSessionUid(data.sessionUid || data.conversationId || ''),
+      }, 'agy'));
+    },
+
     saveCard(data = {}) {
       const cfg = getCfg();
       return withDb((db) => saveChronicleCard(db, cfg, { ...data, actor: 'user:agy-sidecar' }));
     },
 
+    turnJobs(data, retry) {
+      return withDb(db => handleTurnJobs(db, getCfg(), 'agy', data, retry));
+    },
     async extractChronicle(data = {}) {
       const cfg = getCfg();
       return withDb(async (db) => {
         const ctx = resolveConv(db, data.conversationId || data.sessionUid || '');
         if (!ctx.sessionUid) return { ok: false, error: 'Откройте чат для обновления памяти.' };
         try { indexAllSources(db, cfg, { sources: ['agy'], skipGit: true }); } catch {}
-        const tail = db.prepare(`
-          SELECT turn_index, role, text FROM messages
-          WHERE session_uid = ? AND role IN ('user', 'assistant')
-          ORDER BY turn_index DESC LIMIT 12
-        `).all(ctx.sessionUid).reverse();
-        const userText = tail.filter((m) => m.role === 'user').slice(-4).map((m) => m.text).join('\n\n');
-        const assistantText = tail.filter((m) => m.role === 'assistant').slice(-4).map((m) => m.text).join('\n\n');
-        const res = await runAsyncCrystallizer(db, cfg, {
-          projectKey: ctx.activeProjectKey,
-          sessionUid: ctx.sessionUid,
-          source: 'agy',
-          userText,
-          assistantText,
-          turnIndex: Number(tail[tail.length - 1]?.turn_index || 0),
-          skipGate: true,
+        const res = await processCompletedTurns(db, cfg, {
+          projectKey: ctx.activeProjectKey, sessionUid: ctx.sessionUid, source: 'agy',
         });
         return { ...res, appliedCount: Array.isArray(res?.applied) ? res.applied.length : 0 };
       });
@@ -343,37 +328,34 @@ export function createSidecarHandlers(opts = {}) {
       const cfg = getCfg();
       const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
       if (!sessionUid) return { ok: false, error: 'Откройте чат для запуска /compact.' };
-      return withDb(async (db) => {
-        const plan = await extractSmartCompactPlan(db, cfg, {
-          sessionUid,
-          lang: data.lang === 'en' ? 'en' : 'ru',
-          forceRefresh: Boolean(data.forceRefresh),
-          autoDescribeMedia: false,
-          useDecisionTriage: true,
-        });
-        if (!plan.ok) return plan;
-        const compiled = compileCompactInstructions(plan);
-        return { ...plan, compiled };
-      });
+      return withDb(db => analyzeCompact(db, cfg, {
+        ...data, sessionUid, hostSource: 'agy', lang: data.lang || 'ru',
+      }, { fetchImpl: opts.fetchImpl }));
     },
 
-    compactCompile(data = {}) {
-      if (!data.plan || typeof data.plan !== 'object') return { ok: false, error: 'plan is required' };
-      return { ok: true, ...compileCompactInstructions(data.plan, data.overrides || {}) };
-    },
+    compactCompile: compileCompact,
 
     search(data = {}) {
       const cfg = getCfg();
       const q = String(data.q || data.query || '').trim();
       if (!q) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
-      const src = String(data.source || '').trim();
+      const area = String(data.searchArea || data.scope || 'all').toLowerCase();
+      const current = area === 'current' || area === 'chat';
+      const activeSessionUid = ['1', 'true'].includes(String(data.isNewEmptyChat)) ? '' : normalizeSessionUid(data.sessionUid || data.conversationId);
+      if (current && !activeSessionUid) return { ok: true, hits: [], chronicleHits: [], mediaHits: [], elapsedMs: 0 };
+      const sources = String(data.sources || data.source || '').split(',').map(s => s.trim()).filter(s => s && s !== 'all');
       return withDb((db) => searchMemory(db, cfg, {
         query: q,
-        sources: src && src !== 'all' ? [src] : undefined,
-        scope: 'all',
+        sources: current ? ['agy'] : sources.length ? sources : undefined,
+        scope: area === 'project' ? 'project' : 'all',
+        workspace: area === 'project' ? data.workspace || data.projectKey : undefined,
+        sessionUid: current ? activeSessionUid : undefined,
+        activeSessionUid,
+        role: data.role === 'agent' ? 'assistant' : data.role,
+        includeSubagents: data.includeSubagents === true || data.subagents === '1',
         limit: Math.max(1, Math.min(30, Number(data.limit || 16))),
-        includeChronicle: true,
-        includeMedia: true,
+        includeChronicle: !current,
+        includeMedia: !current,
       }));
     },
 
@@ -401,30 +383,33 @@ export function createSidecarHandlers(opts = {}) {
     },
 
     saveProviders(data = {}) {
-      const saved = saveCustomProviderSettings({ ...(data || {}), hostIde: 'agy' });
-      if (String(data?.targetIde || '').trim().toLowerCase() === 'all') {
-        try { applyProfileToAllIdes('agy', ['chronicle']); } catch {}
+      const target = profileTarget(data.targetIde, 'agy');
+      if (!target) return { ok: false, error: 'Unknown target IDE' };
+      const hostIde = target === 'all' ? 'agy' : target;
+      const saved = saveCustomProviderSettings({ ...data, hostIde });
+      if (saved.ok === false) return saved;
+      if (['on_demand', 'session_start', 'every_turn'].includes(data.injectMode)) {
+        patchIdeProfile(hostIde, { chronicle: { injectModeExplicit: true } });
       }
-      const cfg = getCfg();
-      let hookStatus = null;
-      if (data && (typeof data.injectMode === 'string' || typeof data.recordEnabled === 'boolean')) {
-        try {
-          hookStatus = configureAntigravityRadarHook(
-            String(cfg?.chronicle?.injectMode || data.injectMode || 'on_demand'),
-            { recordEnabled: cfg?.chronicle?.recordEnabled !== false }
-          );
-        } catch {}
-      }
+      const cfg = target === 'all' ? applyProfileToAllIdes(hostIde, ['chronicle']).config
+        : resolveEffectiveConfig(loadConfig(), hostIde);
+      const hookFailure = syncAllIdeHooksForProfile(cfg, target, data);
+      if (hookFailure) return hookFailure;
       return {
         ...saved,
+        ok: true,
+        activeProfile: target,
         providerStatus: getProviderStatus(cfg),
-        hookStatus: hookStatus || getAntigravityRadarHookStatus(),
+        hookStatus: getIdeHookStatus(hostIde),
       };
     },
 
     async testProvider(data = {}) {
-      const cfg = getCfg();
+      const target = profileTarget(data.targetIde, 'agy');
+      if (!target) return { ok: false, error: 'Unknown target IDE' };
+      const cfg = resolveEffectiveConfig(opts.config || loadConfig(), target);
       const res = await testProviderConnection(cfg, {
+        keyId: data.keyId || undefined,
         provider: data.provider || (data.runner ? `cli:${data.runner}` : cfg?.chronicle?.provider),
         connectionId: data.connectionId || undefined,
         model: data.model || undefined,
@@ -479,7 +464,8 @@ export function createSidecarHandlers(opts = {}) {
 
     setupIde(data = {}) {
       const targets = Array.isArray(data.targets) ? data.targets : (data.target ? [data.target] : []);
-      return configureDesktopApps({ targets, binScript: BIN_PATH });
+      const result = setupProfileApps({ targets, binScript: BIN_PATH });
+      return { ...result, desktopApps: detectDesktopApps(getCfg()) };
     },
 
     assignProject(data = {}) {
@@ -604,10 +590,13 @@ async function runAsSidecar() {
   app.api('/api/chronicle/project-link', (d) => h.linkProject(d), 'POST');
   app.api('/api/chronicle/migrate-project', (d) => h.migrateProject({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/chronicle/save', (d) => h.saveCard(d), 'POST');
+  app.api('/api/chronicle/history-sync', (d) => h.historySync(d), 'POST');
   app.api('/api/chronicle/extract', (d) => h.extractChronicle({ ...d, conversationId: convFrom(d) }), 'POST');
+  app.api('/api/chronicle/jobs', (d) => h.turnJobs(d, false), 'GET');
+  app.api('/api/chronicle/jobs', (d) => h.turnJobs(d, true), 'POST');
   app.api('/api/compact/plan', (d) => h.compactPlan({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/compact/compile', (d) => h.compactCompile(d), 'POST');
-  app.api('/api/search', (d) => h.search(d), 'GET');
+  app.api('/api/search', (d) => h.search({ ...d, conversationId: convFrom(d) }), 'GET');
   app.api('/api/turns', (d) => h.turns(d), 'GET');
   app.api('/api/media', (d) => h.media(d), 'GET');
   app.api('/api/providers', (d) => h.saveProviders(d), 'POST');

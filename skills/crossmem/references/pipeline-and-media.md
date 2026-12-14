@@ -1,60 +1,30 @@
-# `memory_pipeline` & Lazy Media L0/L1 Recipes
+# Declarative `memory_pipeline` & Multimodal `memory_media`
 
-Read this reference when chaining multi-step cross-IDE searches or working with indexed screenshots, PDFs, audio, or docs.
+Read this reference when chaining multi-step memory lookups in a single tool call (`memory_pipeline`), reading large turns with `maxChars`, or working with screenshots, PDFs, audio recordings, and local docs (`memory_media`).
 
-## 1. Declarative `memory_pipeline` (1 Tool Call, Zero Context Bloat)
-Instead of calling `memory_search` -> `memory_related` -> `memory_read_turns` separately and dumping raw transcripts into context, chain operations server-side in a single `memory_pipeline` call.
+## 1. `memory_pipeline` (Server-Side JSON Batch — Zero `eval`)
+Run up to **10 sequential steps** inside SQLite in one MCP call so intermediate search dumps stay out of model context.
 
-Supported ops: `search`, `related`, `read_turns`, `filter`, `showcase`, `media_search`, `project_fields`.
+### Supported Step `op` Types
+- `search`: `{ "op": "search", "query": "auth token refresh", "workspace": "my-app", "scope": "project", "sources": ["agy", "codex", "claude", "opencode", "knowledge"], "limit": 6 }`
+- `related`: `{ "op": "related", "fromPrev": true, "files": ["src/auth.ts"], "limit": 5 }`
+- `filter`:
+  - Structural filters (`0` API calls): `minScore`, `sources`, `role`, `limit`.
+  - Semantic rubric filter (`0` output tokens via `gemini-decision-1` when `byok-gemini` is active):
+    `{ "op": "filter", "question": "Does this hit explain why refresh tokens failed with 401?", "minDecisionScore": 0.55 }`
+- `read_turns`: `{ "op": "read_turns", "topHits": 2, "window": 2, "maxChars": 4000 }` (or explicit `sessionUid`, `turnFrom`, `turnTo`)
+- `showcase`: `{ "op": "showcase", "workspace": "my-app", "preset": "compact" }`
+- `media_search`: `{ "op": "media_search", "query": "architecture diagram", "kind": "image", "limit": 5 }`
+- `project_fields`: `{ "op": "project_fields", "fields": ["sessionUid", "source", "title", "score", "snippet"] }`
 
-### Example A — Find a past fix across Codex + AntiGravity and read only key turns
-```json
-{
-  "steps": [
-    {
-      "op": "search",
-      "query": "sqlite busy_timeout WAL lock",
-      "sources": ["agy", "codex"],
-      "scope": "project",
-      "limit": 8
-    },
-    {
-      "op": "filter",
-      "question": "Does this snippet explain the root cause or exact fix for SQLite locking?",
-      "minScore": 0.65,
-      "limit": 3
-    },
-    {
-      "op": "read_turns",
-      "window": 2,
-      "maxChars": 4500
-    },
-    {
-      "op": "project_fields",
-      "fields": ["sessionUid", "source", "title", "turnIndex", "text"]
-    }
-  ]
-}
-```
-> Note: `filter.question` uses the user's zero-output-token `gemini-decision-1` BYOK key automatically when configured (and safely falls back to lexical score if offline).
+### Direct `memory_read_turns` Budget Tip
+- `memory_read_turns` accepts `maxChars` (`500..48000`, default `12000`). Raise `maxChars` to `24000..48000` when reading long architectural plans or stack traces; lower to `4000..6000` when scanning quick snippets.
 
-### Example B — Pull active Chronicle + recent related screenshots in one call
-```json
-{
-  "steps": [
-    { "op": "showcase", "preset": "compact" },
-    { "op": "media_search", "query": "topbar error screenshot", "kind": "image", "limit": 5 }
-  ]
-}
-```
-
-## 2. Lazy Media Index (`memory_media`) — L0 -> L1 -> File
-1. **Search `L0` first (tiny summary, <200 chars):**
-   `memory_media({ action: "search", query: "billing diagram", kind: "image", limit: 6 })`
-2. **Drill into `L1` structure only for the winning `sha256`:**
-   `memory_media({ action: "get_l1", sha256: "<hash>" })` — returns headings/timestamps/OCR outline plus the exact local `file://` path.
-3. **Open the original binary/image only if `L1` isn't enough.**
-4. **Scanning & Enriching:**
-   - `memory_media({ action: "scan" })` indexes newly uploaded IDE images/PDFs/audio locally with **0 API calls**.
-   - `memory_media({ action: "enrich", limit: 6 })` runs batch Vision/doc summarization (1 batched API call for up to 6 images on Gemini) — invoke only when the user explicitly asks to enrich pending media.
-   - `memory_media({ action: "register", filePath: "/abs/path/spec.md" })` registers an arbitrary local doc/image/PDF and deduplicates by SHA-256.
+## 2. `memory_media` (Lazy L0/L1 Index for Images, PDFs, Audio & Docs)
+SHA-256 deduplicated multimodal memory across IDE folders and user attachments:
+1. **`action: "search"`** — Fast offline FTS search over compact L0 summaries (`query`, `kind: "all" | "image" | "pdf" | "audio" | "video" | "doc"`, `workspace`, `limit`).
+2. **`action: "get_l1"`** — Lazy drill-down by `sha256` (full hash or 12-char prefix): returns full L1 structure (PDF TOC/page map, audio timestamps, UI OCR layout notes) + local `file_path` so you can open or view the exact file.
+3. **`action: "register"`** — Index a local file (`filePath`, `workspace`, `l0Summary`, optional `l1Structure`) and link its SHA-256 into `memory_save({ linkedMedia: [...] })`.
+4. **`action: "scan"`** — Offline discovery (`0` API calls) of media anchors across IDE folders (`sources: ["agy", "codex", "claude", "opencode", "kiro"]`).
+5. **`action: "enrich"`** — Opt-in batched Vision/PDF/Audio L0/L1 generation (`dryRun: true` first to preview pending files, `onlySince: "7d"`, `kinds: ["image", "pdf", "audio"]`, `limit: 10`).
+6. **`action: "stats"`** — Counts of indexed vs pending media items by kind.

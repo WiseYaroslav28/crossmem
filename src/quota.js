@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { discoverSourceLocations, loadConfig } from './config.js';
+import { DatabaseSync } from 'node:sqlite';
+import { discoverSourceLocations, loadConfig, resolveCodexHome } from './config.js';
 import { readOpencodeContextUsage } from './parsers/opencode.js';
 
 function formatCountdown(resetsAtSec, nowMs = Date.now()) {
@@ -55,9 +56,83 @@ function normalizeRateWindow(win, nowMs = Date.now()) {
   };
 }
 
-let _codexQuotaCache = { home: '', sig: '', ts: 0, val: null };
+let _codexQuotaCache = { home: '', ts: 0, val: null };
+const quotaFileLimit = 40;
 
-function collectRecentRollouts(sessionsDir, maxFiles = 18) {
+// Use the native time index as a candidate list, never as the actual quota.
+// The active thread can still carry yesterday's updated_at while it streams.
+function nativeRolloutPaths(home, sessionUid) {
+  let db;
+  try {
+    const state = fs.readdirSync(home).filter(name => /^state_\d+\.sqlite$/.test(name))
+      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0];
+    if (!state) return [];
+    db = new DatabaseSync(path.join(home, state), { readOnly: true });
+    const fields = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name));
+    const order = ['updated_at_ms', 'updated_at', 'recency_at_ms'].filter(key => fields.has(key)).join(' DESC, ');
+    if (!order || !fields.has('rollout_path')) return [];
+    const rows = db.prepare("SELECT rollout_path FROM threads WHERE rollout_path <> '' ORDER BY " + order + ' DESC LIMIT ?').all(quotaFileLimit);
+    if (fields.has('id') && /^codex:[\w-]+$/.test(sessionUid)) {
+      const active = db.prepare('SELECT rollout_path FROM threads WHERE id = ?').get(sessionUid.slice(6));
+      if (active) rows.unshift(active);
+    }
+    return rows.map(row => row.rollout_path);
+  } catch { return []; }
+  finally { db?.close(); }
+}
+
+function indexedRollouts(home, sessionsDir, sessionUid, nowMs) {
+  const paths = nativeRolloutPaths(home, sessionUid);
+  if (!paths.length) return [];
+  const files = new Map();
+  const dirs = new Map();
+  const inside = (base, candidate) => {
+    const rel = path.relative(base, candidate);
+    return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+  };
+  // Copied profiles may still refer to another machine, account or archive.
+  // Reject foreign paths before stat, including a link escaping sessions/.
+  let root;
+  try { root = fs.realpathSync.native(sessionsDir); } catch { return []; }
+  function validDirectory(dir) {
+    if (!inside(sessionsDir, dir)) return false;
+    if (!dirs.has(dir)) {
+      try { dirs.set(dir, inside(root, fs.realpathSync.native(dir))); }
+      catch { dirs.set(dir, false); }
+    }
+    return dirs.get(dir);
+  }
+  function add(raw) {
+    if (typeof raw !== 'string' || !raw.endsWith('.jsonl') || !path.isAbsolute(raw)) return;
+    const fp = path.resolve(process.platform === 'win32' ? raw.replace(/^\\\\\?\\(?=[A-Z]:\\)/i, '') : raw);
+    if (files.has(fp) || !validDirectory(path.dirname(fp))) return;
+    try {
+      const st = fs.lstatSync(fp);
+      if (st.isFile() && st.size > 0) files.set(fp, { fp, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size });
+    } catch {}
+  }
+  for (const file of paths) add(file);
+  if (!files.size) return [];
+  // Keep a fresher file discovered by a manual scan even if the thread
+  // index has not caught up yet. It is revalidated like all other paths.
+  if (_codexQuotaCache.home === home) add(_codexQuotaCache.winner);
+
+  // A rollout or a continuation can be created before its SQLite row.
+  // Include today's folder and direct siblings of the active/recent rollout.
+  const today = new Date(nowMs);
+  const pad = n => String(n).padStart(2, '0');
+  const day = path.join(sessionsDir, String(today.getFullYear()), pad(today.getMonth() + 1), pad(today.getDate()));
+  const recent = [...files.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const dir of new Set([day, path.dirname(files.keys().next().value), path.dirname(recent[0].fp)])) {
+    if (!validDirectory(dir)) continue;
+    try {
+      for (const name of fs.readdirSync(dir)) if (name.endsWith('.jsonl')) add(path.join(dir, name));
+    } catch {}
+  }
+  return [...files.values()].sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, quotaFileLimit);
+}
+
+function collectRecentRollouts(sessionsDir) {
   const out = [];
   const walk = (dir, depth = 0) => {
     if (depth > 4 || !fs.existsSync(dir)) return;
@@ -70,14 +145,14 @@ function collectRecentRollouts(sessionsDir, maxFiles = 18) {
       } else if (ent.isFile() && ent.name.endsWith('.jsonl')) {
         try {
           const st = fs.statSync(fp);
-          if (st.size > 0) out.push({ fp, mtimeMs: st.mtimeMs, size: st.size });
+          if (st.size > 0) out.push({ fp, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size });
         } catch {}
       }
     }
   };
   walk(sessionsDir, 0);
   out.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return out.slice(0, maxFiles);
+  return out.slice(0, quotaFileLimit);
 }
 
 function readTailRateLimitsFromRollout(filePath, fileSize) {
@@ -86,7 +161,7 @@ function readTailRateLimitsFromRollout(filePath, fileSize) {
     const chunk = Math.min(fileSize, 262_144);
     fd = fs.openSync(filePath, 'r');
     const buf = Buffer.allocUnsafe(chunk);
-    fs.readSync(fd, buf, 0, chunk, Math.max(0, fileSize - chunk));
+    if (fs.readSync(fd, buf, 0, chunk, Math.max(0, fileSize - chunk)) !== chunk) return undefined;
     const lines = buf.toString('utf8').split(/\r?\n/);
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -105,7 +180,7 @@ function readTailRateLimitsFromRollout(filePath, fileSize) {
         }
       } catch {}
     }
-  } catch {} finally {
+  } catch { return undefined; } finally {
     if (fd !== null) {
       try { fs.closeSync(fd); } catch {}
     }
@@ -118,12 +193,7 @@ function readTailRateLimitsFromRollout(filePath, fileSize) {
  * strictly from local rollout JSONL telemetry (0 network/API calls to OpenAI!).
  */
 export function readCodexLiveQuota(cfg = null, opts = {}) {
-  const effectiveCfg = cfg || loadConfig();
-  const loc = discoverSourceLocations(effectiveCfg);
-  const codexHome = opts.codexHome
-    || loc?.codex?.home
-    || (process.env.CODEX_HOME || '').trim()
-    || path.join(os.homedir(), '.codex');
+  const codexHome = path.resolve(opts.codexHome || resolveCodexHome(cfg || loadConfig()));
   const sessionsDir = path.join(codexHome, 'sessions');
 
   const empty = {
@@ -142,62 +212,49 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
 
   if (!fs.existsSync(sessionsDir)) return empty;
   const nowMs = Date.now();
-  if (!opts.force && _codexQuotaCache.home === codexHome && (nowMs - _codexQuotaCache.ts) < 4000 && _codexQuotaCache.val) {
+  if (!opts.force && _codexQuotaCache.home === codexHome && _codexQuotaCache.sessionUid === opts.sessionUid
+      && (nowMs - _codexQuotaCache.ts) < 4000 && _codexQuotaCache.val) {
     return _codexQuotaCache.val;
   }
 
-  const recent = collectRecentRollouts(sessionsDir, 40);
-  const sig = recent.slice(0, 12).map((r) => `${path.basename(r.fp)}:${r.size}:${Math.trunc(r.mtimeMs)}`).join('|');
-  if (!opts.force && _codexQuotaCache.home === codexHome && _codexQuotaCache.sig === sig && _codexQuotaCache.val) {
-    _codexQuotaCache.ts = nowMs;
-    // Refresh countdown strings against current clock without re-reading disk
-    const prev = _codexQuotaCache.val;
-    const refreshWin = (w) => {
-      if (!w) return null;
-      const wMs = Number(w.windowMinutes || 0) * 60_000;
-      let trp = 100;
-      if (w.resetsAtMs > nowMs && wMs > 0) {
-        trp = Math.max(2, Math.min(100, Math.round(((w.resetsAtMs - nowMs) / wMs) * 100)));
-      } else if (w.resetsAtMs > 0 && w.resetsAtMs <= nowMs) {
-        trp = 0;
+  // Retain only extracted rate-limit records for the current candidate set.
+  // Re-evaluate expiry and countdowns even when the underlying files match.
+  const previous = !opts.force && _codexQuotaCache.home === codexHome ? _codexQuotaCache.tails : null;
+  const tails = new Map();
+  let best = null;
+  function inspect(recent) {
+    for (const r of recent) {
+      if (tails.has(r.fp)) continue;
+      const old = previous?.get(r.fp);
+      const found = old?.found !== undefined && old.size === r.size && old.mtimeMs === r.mtimeMs && old.ctimeMs === r.ctimeMs
+        ? old.found : readTailRateLimitsFromRollout(r.fp, r.size);
+      tails.set(r.fp, { ...r, found });
+      if (!found?.rl) continue;
+      const rl = found.rl;
+      const primary = normalizeRateWindow(rl.primary, nowMs);
+      const secondary = normalizeRateWindow(rl.secondary, nowMs);
+      const windows = [primary, secondary].filter(Boolean);
+      if (!windows.length) continue;
+      const maxResetsAtMs = Math.max(...windows.map((w) => Number(w.resetsAtMs || 0)), 0);
+      const hasLiveWindow = maxResetsAtMs > nowMs;
+      const evTsMs = found.evTsMs || r.mtimeMs;
+      const maxUsed = Math.max(...windows.map((w) => Number(w.usedPercent || 0)), 0);
+
+      const isBetter = !best
+        || (hasLiveWindow !== best.hasLiveWindow ? hasLiveWindow : false)
+        || (hasLiveWindow === best.hasLiveWindow && evTsMs > best.evTsMs)
+        || (hasLiveWindow === best.hasLiveWindow && evTsMs === best.evTsMs && maxUsed > best.maxUsed);
+      if (isBetter) {
+        best = { fp: r.fp, rl, primary, secondary, windows, hasLiveWindow, evTsMs, maxUsed, updatedIso: found.evTsIso || new Date(r.mtimeMs).toISOString() };
       }
-      return { ...w, timeRemainingPercent: trp, resetsIn: formatCountdown(w.resetsAtMs, nowMs) };
-    };
-    const refreshed = {
-      ...prev,
-      windows: prev.windows.map(refreshWin),
-      primary: refreshWin(prev.primary),
-      secondary: refreshWin(prev.secondary),
-      fiveHour: refreshWin(prev.fiveHour),
-      weekly: refreshWin(prev.weekly),
-    };
-    _codexQuotaCache.val = refreshed;
-    return refreshed;
+    }
   }
 
-  // Pick the TRUE freshest rate_limits event across recent rollouts by its OWN event timestamp
-  // (preferring active non-expired windows over stale historical rollouts that were merely reopened in the UI!).
-  let best = null;
-  for (const r of recent) {
-    const found = readTailRateLimitsFromRollout(r.fp, r.size);
-    if (!found?.rl) continue;
-    const rl = found.rl;
-    const primary = normalizeRateWindow(rl.primary, nowMs);
-    const secondary = normalizeRateWindow(rl.secondary, nowMs);
-    const windows = [primary, secondary].filter(Boolean);
-    if (!windows.length) continue;
-    const maxResetsAtMs = Math.max(...windows.map((w) => Number(w.resetsAtMs || 0)), 0);
-    const hasLiveWindow = maxResetsAtMs > nowMs;
-    const evTsMs = found.evTsMs || r.mtimeMs;
-    const maxUsed = Math.max(...windows.map((w) => Number(w.usedPercent || 0)), 0);
-
-    const isBetter = !best
-      || (hasLiveWindow !== best.hasLiveWindow ? hasLiveWindow : false)
-      || (hasLiveWindow === best.hasLiveWindow && evTsMs > best.evTsMs)
-      || (hasLiveWindow === best.hasLiveWindow && evTsMs === best.evTsMs && maxUsed > best.maxUsed);
-    if (isBetter) {
-      best = { rl, primary, secondary, windows, hasLiveWindow, maxResetsAtMs, evTsMs, maxUsed, updatedIso: found.evTsIso || new Date(r.mtimeMs).toISOString() };
-    }
+  if (!opts.force) inspect(indexedRollouts(codexHome, sessionsDir, opts.sessionUid, nowMs));
+  // Manual refresh, older Codex installations and unusable/stale indexes
+  // retain the original archive lookup and the same event-time tie breakers.
+  if (!best?.hasLiveWindow || best.evTsMs < nowMs - 86_400_000) {
+    inspect(collectRecentRollouts(sessionsDir));
   }
 
   if (best) {
@@ -223,11 +280,11 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
         : null,
       updatedAt: best.updatedIso,
     };
-    _codexQuotaCache = { home: codexHome, sig, ts: nowMs, val };
+    _codexQuotaCache = { home: codexHome, sessionUid: opts.sessionUid, winner: best.fp, tails, ts: nowMs, val };
     return val;
   }
 
-  _codexQuotaCache = { home: codexHome, sig, ts: nowMs, val: empty };
+  _codexQuotaCache = { home: codexHome, sessionUid: opts.sessionUid, tails, ts: nowMs, val: empty };
   return empty;
 }
 

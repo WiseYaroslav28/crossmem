@@ -169,7 +169,7 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '') {
         FROM session_v2 WHERE id = ? LIMIT 1
       `).get(sessionNativeId);
     }
-    if (!row) {
+    if (!row && !sessionNativeId) {
       row = ocdb.prepare(`
         SELECT id, title, directory, model, tokens_input, tokens_output, tokens_reasoning,
                tokens_cache_read, tokens_cache_write, cost, time_updated, time_created
@@ -320,8 +320,8 @@ export function indexOpencodeSessions(db, location, cfg, opts = {}) {
         parent_session_uid = CASE WHEN excluded.parent_session_uid != '' THEN excluded.parent_session_uid ELSE sessions.parent_session_uid END
     `);
     const insertMsg = db.prepare(`
-      INSERT INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO messages(session_uid, turn_index, native_step, role, text, session_title, tool_summary, created_at, phase)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const hasPartV2 = hasV2 && tableNames.has('session_part');
@@ -406,6 +406,8 @@ export function indexOpencodeSessions(db, location, cfg, opts = {}) {
           turns.push({
             nativeStep: Number.isFinite(Number(m.seq)) ? Number(m.seq) : idx,
             role,
+            phase: role !== 'assistant' ? '' : !cleanText || msgDataObj?.finish === 'tool-calls'
+              ? 'commentary' : msgDataObj?.finish === 'stop' ? 'final_answer' : '',
             text: cleanText || `[tools: ${uniqTools.join(', ')}]`,
             toolSummary: uniqTools.join(', '),
             createdAt: toIsoTimestamp(m.time_created),
@@ -458,7 +460,7 @@ export function indexOpencodeSessions(db, location, cfg, opts = {}) {
         const combinedForSignals = [];
         for (let i = 0; i < turns.length; i++) {
           const t = turns[i];
-          insertMsg.run(sessionUid, i, t.nativeStep, t.role, t.text, title, t.toolSummary, t.createdAt);
+          insertMsg.run(sessionUid, i, t.nativeStep, t.role, t.text, title, t.toolSummary, t.createdAt, t.phase || '');
           if (i < 6 || i >= turns.length - 4) combinedForSignals.push(t.text.slice(0, 800));
         }
 
