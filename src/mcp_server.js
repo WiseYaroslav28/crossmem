@@ -778,8 +778,8 @@ export function createCrossmemServer(opts = {}) {
   server.registerPrompt(
     'crossmem',
     {
-      title: 'Open CrossMem Dashboard',
-      description: 'Open the interactive CrossMem panel (Search, Chronicle Memory, Smart /compact, Media, Settings & API Keys).',
+      title: 'CrossMem Dashboard',
+      description: 'Interactive CrossMem dashboard (Search, Project Memory, Smart /compact, Media, Settings & API Keys).',
       argsSchema: {
         tab: z.enum(['chronicle', 'search', 'compact', 'media', 'settings']).optional().describe('Initial tab (default: chronicle)'),
       },
@@ -801,7 +801,7 @@ export function createCrossmemServer(opts = {}) {
     'crossmem-compact',
     {
       title: 'CrossMem Smart /compact',
-      description: 'Open the Smart /compact thesis builder to compress this conversation cleanly without losing key rules or file paths.',
+      description: 'Smart /compact thesis builder: compress this chat cleanly while keeping decisions, pinned rules, and file paths.',
     },
     async () => ({
       messages: [
@@ -844,7 +844,7 @@ export function createCrossmemServer(opts = {}) {
     'crossmem-setup',
     {
       title: 'CrossMem Setup Wizard',
-      description: 'Open the interactive step-by-step CrossMem Setup Wizard (language, free Google Gemini API key + multi-project quota tip, CLI/Ollama engines, local .md/Obsidian folders).',
+      description: 'Interactive step-by-step CrossMem Setup Wizard (language, free Google Gemini API key + multi-project quota tip, CLI/Ollama engines, local .md/Obsidian folders).',
     },
     async () => ({
       messages: [

@@ -35,11 +35,45 @@ export function resolveStableCrossmemBinPath(explicitBin = '') {
   return localBin;
 }
 
-function syncSlashPrompts(destDir, dryRun = false) {
+const MANAGED_SMARTCOMPACT_MARKER_RE = /CrossMem|memory_app_open/i;
+
+function removeBundledManagedFile(filePath, dryRun = false) {
+  if (!fs.existsSync(filePath)) return { removed: false, changed: false, path: filePath };
+  try {
+    const text = fs.readFileSync(filePath, 'utf8');
+    if (!MANAGED_SMARTCOMPACT_MARKER_RE.test(text)) {
+      return { removed: false, changed: false, reason: 'unmanaged_custom_file', path: filePath };
+    }
+    if (dryRun) return { removed: true, changed: true, dryRun: true, path: filePath };
+    fs.rmSync(filePath, { force: true });
+    return { removed: true, changed: true, path: filePath };
+  } catch {
+    return { removed: false, changed: false, path: filePath };
+  }
+}
+
+function removeBundledManagedSkillDir(skillDir, dryRun = false) {
+  const res = removeBundledManagedFile(path.join(skillDir, 'SKILL.md'), dryRun);
+  if (!dryRun && res.removed) {
+    try {
+      if (fs.existsSync(skillDir) && fs.readdirSync(skillDir).length === 0) {
+        fs.rmdirSync(skillDir);
+      }
+    } catch {}
+  }
+  return res;
+}
+
+function syncSlashPrompts(destDir, dryRun = false, { includeSmartCompact = true } = {}) {
   const main = syncExactFile(BUNDLED_PROMPT_PATH, path.join(destDir, 'crossmem.md'), dryRun);
   let changed = Boolean(main.changed);
   const extras = [];
   for (const name of BUNDLED_EXTRA_PROMPTS) {
+    if (!includeSmartCompact && name === 'smartcompact.md') {
+      const rm = removeBundledManagedFile(path.join(destDir, name), dryRun);
+      if (rm.changed) changed = true;
+      continue;
+    }
     const src = path.join(BUNDLED_SKILL_DIR, 'prompts', name);
     if (!fs.existsSync(src)) continue;
     const r = syncExactFile(src, path.join(destDir, name), dryRun);
@@ -104,7 +138,7 @@ function syncCodexSkillBundle(codexHome, dryRun = false) {
     path.join(destDir, 'assets', 'crossmem.svg'),
     dryRun
   );
-  const slashPrompt = syncSlashPrompts(path.join(codexHome, 'prompts'), dryRun);
+  const slashPrompt = syncSlashPrompts(path.join(codexHome, 'prompts'), dryRun, { includeSmartCompact: false });
   return {
     ...main,
     changed: Boolean(main.changed || refs.changed || agentYaml.changed || iconSm.changed || iconLg.changed || slashPrompt.changed),
@@ -128,13 +162,15 @@ export function syncBundledCrossmemSkills(opts = {}) {
   const agySkillsRoot = path.join(home, '.gemini', 'config', 'skills');
   if (opts.forceAll || loc.agy.exists || fs.existsSync(path.join(home, '.gemini', 'config'))) {
     const sk = syncSkillFile(path.join(agySkillsRoot, 'crossmem', 'SKILL.md'), dryRun);
-    const sc = syncExactFile(BUNDLED_SMARTCOMPACT_SKILL_PATH, path.join(agySkillsRoot, 'smartcompact', 'SKILL.md'), dryRun);
+    // AntiGravity uses our native 0-token /smartcompact overlay; remove legacy duplicate skill if present.
+    const sc = removeBundledManagedSkillDir(path.join(agySkillsRoot, 'smartcompact'), dryRun);
     out.synced.antigravity = { ...sk, changed: Boolean(sk.changed || sc.changed), smartCompactSkill: sc };
   }
   const codexHome = opts.codexHome || loc.codex.home;
   if (codexHome && (opts.forceAll || loc.codex.exists || fs.existsSync(codexHome))) {
     const cx = syncCodexSkillBundle(codexHome, dryRun);
-    const sc = syncExactFile(BUNDLED_SMARTCOMPACT_SKILL_PATH, path.join(codexHome, 'skills', 'smartcompact', 'SKILL.md'), dryRun);
+    // Codex Desktop uses our native 0-token /smartcompact overlay; remove legacy duplicate skill if present.
+    const sc = removeBundledManagedSkillDir(path.join(codexHome, 'skills', 'smartcompact'), dryRun);
     out.synced.codex = { ...cx, changed: Boolean(cx.changed || sc.changed), smartCompactSkill: sc };
   }
   const claudeDir = opts.claudeConfigDir || loc.claude.configDir;
@@ -2371,6 +2407,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
       : { ok: true, skipped: true };
     rmTargets.push(
       path.join(home, '.gemini', 'config', 'skills', 'crossmem'),
+      path.join(home, '.gemini', 'config', 'skills', 'smartcompact'),
       path.join(home, '.gemini', 'config', 'plugins', 'crossmem-sidecar'),
     );
   }
@@ -2382,6 +2419,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
     if (loc.codex?.home) {
       rmTargets.push(
         path.join(loc.codex.home, 'skills', 'crossmem'),
+        path.join(loc.codex.home, 'skills', 'smartcompact'),
         path.join(loc.codex.home, 'prompts', 'crossmem.md'),
         ...BUNDLED_EXTRA_PROMPTS.map((n) => path.join(loc.codex.home, 'prompts', n)),
       );
@@ -2403,6 +2441,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
     if (loc.claude?.configDir) {
       rmTargets.push(
         path.join(loc.claude.configDir, 'skills', 'crossmem'),
+        path.join(loc.claude.configDir, 'skills', 'smartcompact'),
         path.join(loc.claude.configDir, 'commands', 'crossmem.md'),
         ...BUNDLED_EXTRA_PROMPTS.map((n) => path.join(loc.claude.configDir, 'commands', n)),
       );
@@ -2424,6 +2463,7 @@ export function uninstallCrossmemIntegrations(opts = {}) {
     if (loc.opencode?.configDir) {
       rmTargets.push(
         path.join(loc.opencode.configDir, 'skills', 'crossmem'),
+        path.join(loc.opencode.configDir, 'skills', 'smartcompact'),
         path.join(loc.opencode.configDir, 'command', 'crossmem.md'),
         ...BUNDLED_EXTRA_PROMPTS.map((n) => path.join(loc.opencode.configDir, 'command', n)),
       );

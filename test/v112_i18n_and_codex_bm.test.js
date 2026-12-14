@@ -17,7 +17,7 @@ test('All 12 CrossMem locales translate previously English-fallback v1.8-v1.12 U
     'searchOpenBtn', 'searchSecMem', 'searchBm25Lbl', 'searchGraphLbl', 'searchVecLbl',
     'searchVecInstallBtn', 'searchRerankLbl', 'advSettingsSum', 'advKeyRotLbl', 'advTwoPhaseLbl',
     'modSecTitle', 'modSmartSearchName', 'modSmartSearchDesc', 'modProjMemName', 'modSmartCmpName',
-    'modQuotaName', 'modStarCrossmem', 'modNeedAiFirst', 'scCodexNote',
+    'modQuotaName', 'modStarCrossmem', 'modNeedAiFirst', 'scCodexNote', 'scEnvCodex', 'scRecommended',
   ];
   const cognates = new Set(['fr:modSecTitle']);
   assert.equal(UI_LANGS.length, 12);
@@ -49,6 +49,6 @@ test('Codex bookmark runtime anchors into native .turn-action-controls and avoid
   assert.ok(rtSrc.includes('return null;'), 'Should skip rendering rather than overlapping message text');
   assert.ok(rtSrc.includes('triggerNativeCodexCompact'), 'Should trigger native Codex /compact slash command on empty composer');
   const uiSrc = uiBundle.unifiedSource();
-  assert.ok(uiSrc.includes("t('scCodexNote')"), 'Unified UI should explain Codex /compact behavior honestly');
+  assert.ok(uiSrc.includes("'scEnvCodex'"), 'Unified UI should explain Codex /compact behavior honestly');
   assert.ok(uiSrc.includes("kind: 'handoff'"), 'Unified UI should save curated checkpoint to Project Memory before Codex native /compact');
 });

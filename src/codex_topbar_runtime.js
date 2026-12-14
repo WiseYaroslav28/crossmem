@@ -2846,11 +2846,70 @@
       const cmd = readSlashCommandFromEditor(ed);
       if (cmd) triggerInterceptedSmartCompact(e, ed, cmd);
     };
+    const NATIVE_SMART_COMPACT_OPT_RE = /^(?:smartcompact|mcp:crossmem:crossmem-compact|crossmem-compact|prompts:smartcompact)(?:\s|$)/i;
+    let lastNativeSmartCompactInterceptAt = 0;
+    let lastNativeSmartCompactTarget = null;
+    const findNativeSmartCompactOption = (target, ed) => {
+      if (!target || typeof target.closest !== 'function' || !ed) return null;
+      if (ed.contains(target)) return null;
+      const directOpt = target.closest('[role="option"], [role="menuitem"], button, li');
+      if (directOpt && !directOpt.contains(ed)) {
+        const txt = String(directOpt.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt && txt.length <= 320 && NATIVE_SMART_COMPACT_OPT_RE.test(txt)) return directOpt;
+      }
+      let el = target.nodeType === 1 ? target : target.parentElement;
+      for (let depth = 0; el && el !== document.body && depth < 6; depth++, el = el.parentElement) {
+        if (el.contains(ed)) break;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 320 || !NATIVE_SMART_COMPACT_OPT_RE.test(txt)) continue;
+        const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        if (!r || (r.height > 14 && r.height < 96 && r.width > 80) || (r.width === 0 && r.height === 0)) return el;
+      }
+      return null;
+    };
+    const onNativeSmartCompactOptionPointer = (e) => {
+      if (bmDisposed || !e || !e.target?.closest) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      if (path.includes(slashMenuEl) || path.includes(barHost) || path.includes(popHost) || path.includes(composerQuotaHost) || path.includes(bmStageHost)) return;
+      const now = Date.now();
+      if (now - lastNativeSmartCompactInterceptAt < 450 && e.type !== 'pointerdown') {
+        const sameTarget = lastNativeSmartCompactTarget && (e.target === lastNativeSmartCompactTarget || lastNativeSmartCompactTarget.contains?.(e.target));
+        if (sameTarget) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation?.();
+          return;
+        }
+      }
+      const ed = slashTargetEd || (hostSource === 'codex'
+        ? compactEditor(currentRoute().isSideChat ? selectedSidePane : null)
+        : [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"]')].find(isVisibleElement));
+      if (!ed) return;
+      const raw = String(readRawEditorText(ed) || '').replace(/\u200B/g, '').trim();
+      if (!raw.startsWith('/')) return;
+      const nativeOpt = findNativeSmartCompactOption(e.target, ed);
+      if (!nativeOpt) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      lastNativeSmartCompactTarget = nativeOpt;
+      if (now - lastNativeSmartCompactInterceptAt >= 450) {
+        lastNativeSmartCompactInterceptAt = now;
+        runSlashSmartCompact(ed, false);
+      }
+    };
     const onComposerSendClick = (e) => {
       if (bmDisposed || !e || !e.target?.closest) return;
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
       if (path.includes(slashMenuEl)) return;
       if (path.includes(barHost) || path.includes(popHost) || path.includes(composerQuotaHost) || path.includes(bmStageHost)) return;
+      if (Date.now() - lastNativeSmartCompactInterceptAt < 450 && lastNativeSmartCompactTarget
+        && (e.target === lastNativeSmartCompactTarget || lastNativeSmartCompactTarget.contains?.(e.target))) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        return;
+      }
       const btn = e.target.closest('button, [role="button"]');
       if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
         if (slashMenuVisible && slashTargetEd && !slashTargetEd.contains(e.target)) hideSlashMenu();
@@ -2870,6 +2929,9 @@
     window.addEventListener('input', onComposerSlashInput, true);
     window.addEventListener('keyup', onComposerSlashInput, true);
     window.addEventListener('keydown', onComposerSlashKeyDown, true);
+    window.addEventListener('pointerdown', onNativeSmartCompactOptionPointer, true);
+    window.addEventListener('mousedown', onNativeSmartCompactOptionPointer, true);
+    window.addEventListener('click', onNativeSmartCompactOptionPointer, true);
     window.addEventListener('click', onComposerSendClick, true);
 
     const onKeyDown = (e) => {
@@ -3264,6 +3326,9 @@
       window.removeEventListener('input', onComposerSlashInput, true);
       window.removeEventListener('keyup', onComposerSlashInput, true);
       window.removeEventListener('keydown', onComposerSlashKeyDown, true);
+      window.removeEventListener('pointerdown', onNativeSmartCompactOptionPointer, true);
+      window.removeEventListener('mousedown', onNativeSmartCompactOptionPointer, true);
+      window.removeEventListener('click', onNativeSmartCompactOptionPointer, true);
       window.removeEventListener('click', onComposerSendClick, true);
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);

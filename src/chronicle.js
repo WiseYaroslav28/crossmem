@@ -950,6 +950,10 @@ function rowToCard(row) {
       checkpoint: l3.checkpoint === true,
       ...(l3.checkpoint === true && typeof l3.compactText === 'string' && l3.compactText.trim()
         ? { compactText: l3.compactText } : {}),
+      ...(l3.checkpoint === true && typeof l3.compactPrompt === 'string' && l3.compactPrompt.trim()
+        ? { compactPrompt: l3.compactPrompt } : {}),
+      ...(l3.checkpoint === true && Array.isArray(l3.omittedTopics) && l3.omittedTopics.length
+        ? { omittedTopics: l3.omittedTopics.map(String).filter(Boolean) } : {}),
       historicCheckpoint: !!row.historicCheckpoint,
       goal: l3.goal || '',
       rationale: l3.rationale || '',
@@ -1477,9 +1481,15 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
   const { layer2, fullText, autoSummary, goal, rationale, nextSteps } = content;
   // Only an approved compact operation can define a distinct restoration
   // payload. Never replay stale prose after editing the underlying material.
+  const keepPrevCompact = Boolean(isAutomated && !checkpoint && prevL3.checkpoint && prevL3.fullText === fullText &&
+    !factChanged && !branchChanged && !defectChanged);
   const compactText = checkpoint && typeof params.compactText === 'string' ? cleanText(params.compactText)
-    : isAutomated && !checkpoint && prevL3.checkpoint && prevL3.fullText === fullText &&
-      !factChanged && !branchChanged && !defectChanged ? prevL3.compactText : '';
+    : keepPrevCompact ? prevL3.compactText : '';
+  const compactPrompt = checkpoint && typeof params.compactPrompt === 'string' ? cleanText(params.compactPrompt)
+    : keepPrevCompact ? (prevL3.compactPrompt || '') : '';
+  const omittedTopics = checkpoint && Array.isArray(params.omittedTopics)
+    ? params.omittedTopics.map((s) => cleanText(String(s || '').trim())).filter(Boolean)
+    : keepPrevCompact && Array.isArray(prevL3.omittedTopics) ? prevL3.omittedTopics : [];
 
   const disputedPositions = Array.isArray(params.disputedPositions) && params.disputedPositions.length
     ? params.disputedPositions.map((dp) => ({
@@ -1530,6 +1540,8 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
     ...(content.derivedBody ? { derivedBody: true } : {}),
     ...(checkpoint || prevL3.checkpoint ? { checkpoint: true } : {}),
     ...(compactText ? { compactText } : {}),
+    ...(compactPrompt ? { compactPrompt } : {}),
+    ...(omittedTopics.length ? { omittedTopics } : {}),
     ...(prevL3.manualPlacement === state ? { manualPlacement: state } : {}),
     goal,
     rationale,
@@ -2673,7 +2685,10 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
   // Handoffs restore the exact approved keep/brief choices. A deliberate
   // MCP drill-down (no handoff banner) can still read the entire source.
   if (c.layer3.checkpoint && c.layer3.compactText && /^(?:CHAT_)?HANDOFF(?: |$)/.test(revivedTag)) {
-    return lines[0] + '\n' + c.layer3.compactText;
+    const omit = Array.isArray(c.layer3.omittedTopics) && c.layer3.omittedTopics.length && revivedTag.startsWith('CHAT_HANDOFF')
+      ? `\n\n## Отброшенные темы (игнорировать из прошлого сжатия)\n${c.layer3.omittedTopics.map((t) => `- ${t}`).join('\n')}`
+      : '';
+    return lines[0] + '\n' + c.layer3.compactText + omit;
   }
   lines.push(`State: ${c.state} | Trust: ${c.epistemicStatus} | Kind: ${c.kind}${c.moduleTag ? ` | Module: ${c.moduleTag}` : ''}${c.parentTopicId ? ` | Parent: ${c.parentTopicId}` : ''}${c.pinned ? ' | PINNED' : ''}${c.lastSource ? ` | Source: ${c.lastSource}` : ''}`);
   if (c.layer3.goal) lines.push(`Goal: ${c.layer3.goal}`);
@@ -3271,16 +3286,24 @@ function hookRank({ card, label = '' }) {
   return 4;
 }
 
-function checkpointEvidence(item, left, cost) {
+function checkpointEvidence(item, left, cost, overflowFile = '') {
   const facts = item.card.layer3.canonFacts.map(f => '- ' + f.text);
-  if (!facts.length) return '';
+  const omitList = Array.isArray(item.card.layer3.omittedTopics) && item.card.layer3.omittedTopics.length
+    ? '\nOmitted/ignored topics (do not pull back from prior summary): ' + item.card.layer3.omittedTopics.join('; ') + '.'
+    : '';
+  const fileNote = overflowFile
+    ? `\nFull approved Smart Compact context exceeds the hook size limit and is saved verbatim at "${overflowFile}". Read that file first before answering.`
+    : '';
   const header = item.titleLine + ' [CHAT_HANDOFF]\n';
-  const all = header + facts.join('\n');
+  if (!facts.length) return fileNote ? (header.trimEnd() + omitList + fileNote) : '';
+  const all = header + facts.join('\n') + omitList + fileNote;
   if (cost(all) <= left) return all;
   // Never cut a statement in half. Count what did not fit and provide the
   // exact recovery route even when a single large fact exhausts the pipe.
-  const note = count => '\nMissing facts: ' + count + '. See memory_showcase(focusItemId="' + item.card.topicId + '").';
-  let remaining = left - cost(header + note(facts.length));
+  const note = count => '\nMissing facts: ' + count + '. See memory_showcase(focusItemId="' + item.card.topicId + '").' + fileNote;
+  let remaining = left - cost(header + omitList + note(facts.length));
+  const useOmit = remaining >= 0 ? omitList : '';
+  if (!useOmit) remaining = left - cost(header + note(facts.length));
   const included = [];
   for (const fact of facts) {
     const size = cost(fact);
@@ -3288,10 +3311,11 @@ function checkpointEvidence(item, left, cost) {
     remaining -= size;
     included.push(fact);
   }
-  return included.length ? header + included.join('\n') + note(facts.length - included.length) : '';
+  if (included.length) return header + included.join('\n') + useOmit + note(facts.length - included.length);
+  return fileNote && cost(header.trimEnd() + useOmit + fileNote) <= left ? (header.trimEnd() + useOmit + fileNote) : '';
 }
 
-function packHookCards({limit,measure}, items, titleMap, { delta = false, note = '', extras = [], exact = null } = {}) {
+function packHookCards({limit,measure}, items, titleMap, { delta = false, note = '', extras = [], exact = null, checkpointOverflowFile = '' } = {}) {
   const header = '# CrossMem ' + (delta ? 'Memory Delta' : 'Project Memory') +
     '\n> Latest user instructions take precedence. Verify unverified facts. Use memory_showcase(focusItemId="ID") for full cards. If important details are missing, load them together with memory_showcase(focusItemIds=["ID", ...]) before relying on a reference.' + note;
   const blocks = [header];
@@ -3325,7 +3349,7 @@ function packHookCards({limit,measure}, items, titleMap, { delta = false, note =
       item.idLine = prefix + '- [' + item.card.topicId + ']';
       item.titleLine = item.idLine + ' ' + item.card.title;
       const { card, label, level } = item;
-      if (label === 'CHAT_HANDOFF') item.brief = checkpointEvidence(item, left, cost);
+      if (label === 'CHAT_HANDOFF') item.brief = checkpointEvidence(item, left, cost, checkpointOverflowFile);
       if (mandatoryCard(card)) {
         const rule = card.layer2Summary || card.layer3.canonFacts.map(f => f.text).join(' ');
         if (rule) item.brief = item.idLine + ' Rule: ' + rule;
@@ -3867,12 +3891,13 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
       ...orderedP3All.map(({ card, revived }) => ({ card, label: revived || '', level: 1 })),
     ];
     const extras = sections.filter(s => /^## (Local Knowledge|Recently Closed|Parallel Active Chats|Deep Archive)/.test(s));
-    let packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact });
+    const checkpointOverflowFile = String(params.checkpointOverflowFile || '').trim();
+    let packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact, checkpointOverflowFile });
     if (restoreRefs.size && !packed.full.has(approvedCheckpoint.topicId)) {
       // Short pipes may carry only selected checkpoint facts. In that case
       // its presence cannot justify reducing other cards to references.
       for (const item of cards) if (restoreRefs.has(item.card.topicId)) item.level = 3;
-      packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact });
+      packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact, checkpointOverflowFile });
     }
     rendered = packed.rendered;
     coverage = packed.coverage;

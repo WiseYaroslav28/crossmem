@@ -245,6 +245,10 @@ test('Codex CLI → actual context, skipped turn, edited card on repeated prompt
     assert.doesNotMatch(subset, /Fact header|fact footer/);
     assert.match(subset, /A short final fact/);
     assert.match(subset, /Missing facts: 1/);
+    const overflowFile = path.join(tmp, '.crossmem', 'compact-handoff.md');
+    assert.ok(fs.existsSync(overflowFile), 'oversized Codex PostCompact checkpoint writes full overflow handoff file');
+    assert.match(fs.readFileSync(overflowFile, 'utf8'), /Long\. Long\./);
+    assert.ok(subset.includes('compact-handoff.md'), 'PostCompact hook directs Codex to read full overflow handoff file');
   } finally {
     bridge.close();
     db.close();
@@ -305,6 +309,24 @@ test('AntiGravity 2.0 nested protobuf HookArgs injects mandatory release rules o
     assert.match(turn1.injectSteps?.[0]?.systemMessage?.systemMessage || '', /Пропускать цифру 4, 13, 17 и 666/);
     const midTurn = callAgy(2);
     assert.deepEqual(midTurn, {});
+    const onCompactCmd = JSON.parse(execFileSync(
+      process.execPath,
+      ['--no-warnings', bin, 'hook', '--event', 'PreInvocation', '--source', 'agy'],
+      {
+        input: JSON.stringify({
+          common: {
+            conversationId: 'nested-1',
+            workspacePaths: [tmp],
+            lastUserInput: '<USER_REQUEST>/compact PRIORITY & FILTER MAP: Keep exact details...</USER_REQUEST>',
+          },
+          preInvocationHookArgs: { invocationNum: 1, initialNumSteps: 1 },
+        }),
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, HOME: tmp, USERPROFILE: tmp, CROSSMEM_NO_AUTO_SYNC: '1', CROSSMEM_INTERNAL_CALL: '', CROSSMEM_SKIP_SEMANTIC_RADAR: '1' },
+      }
+    ).trim());
+    assert.deepEqual(onCompactCmd, {}, 'PreInvocation must skip Radar injection on native /compact command itself');
   } finally {
     db.close();
   }

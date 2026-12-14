@@ -1586,7 +1586,8 @@ async function runChecks() {
         state.compactDraft = { projectKey:'test', sessionUid:state.sessionUid, fullText:'Approved plus detail', compactText:'Approved' };
       });
       const save = page.locator('[data-action="compact-this-chat"]');
-      assert.equal(await save.innerText(), UI_STRINGS.ru.scOpenCodeSave);
+      assert.equal(await save.locator('.cm-sc-btn-lbl').innerText(), UI_STRINGS.ru.scOpenCodeSave);
+      assert.equal(await save.locator('.cm-sc-rec-tag').innerText(), UI_STRINGS.ru.scRecommended);
       await save.click();
       await page.locator('[data-compact-status]').filter({hasText:UI_STRINGS.ru.scOpenCodeNext}).waitFor({timeout:2500});
       const result = await page.evaluate(() => [window.testState.checkpoint?.compactText, !!window.testState.sent]);

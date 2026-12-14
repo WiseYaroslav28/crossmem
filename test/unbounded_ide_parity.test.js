@@ -330,8 +330,12 @@ test('OpenCode CompactCheckpoint returns only the approved full text for the exa
   assert.ok(original.rendered.includes(fullText));
   assert.doesNotMatch(revised.layer3.compactText, /<crossmem_context>/);
   assert.equal(read(), revised.layer3.compactText);
+  const withOmit = save({ fullText, compactText, compactPrompt: 'KEEP IN FULL: Rule\nSILENTLY OMIT: Dead branch', checkpoint: true });
+  assert.match(read(), /SILENTLY OMIT: Dead branch/);
+  assert.ok(withOmit.layer3.compactPrompt.includes('SILENTLY OMIT'));
   const edited = save({ topicId, fullText: 'Manually revised.' });
   assert.ok(!edited.layer3.compactText);
+  assert.ok(!edited.layer3.compactPrompt);
   assert.equal(read(), 'Manually revised.');
   assert.equal(read({ source: 'codex' }), '');
   assert.equal(read({ cwd: path.dirname(tmp), workspace: path.dirname(tmp) }), '');

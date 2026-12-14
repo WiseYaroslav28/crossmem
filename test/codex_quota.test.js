@@ -57,19 +57,20 @@ test('quota uses the matching profile index, prefers fresh live events, and neve
 });
 
 test('active thread may lag in SQL, and a continuation can precede its row', t => {
-  const { sessions, append, insert, read, now } = fixture(t, 'updated_at');
+  const { sessions, append, insert, read } = fixture(t, 'updated_at');
   const active = append(path.join(sessions, '2020', '04', '01', 'active.jsonl'), 52, 9000);
   insert.run('active', active, 1);
   const other = append(path.join(sessions, '2021', '05', '02', 'other.jsonl'), 33, 16000);
   for (let id = 0; id < 50; id++) insert.run('other-' + id, other, 2000 + id);
   const opts = { sessionUid: 'codex:active' };
   assert.equal(read(opts).fiveHour.usedPercent, 52);
-  const clock = t.mock.method(Date, 'now', () => now + 5000);
+  const afterFirstRead = Date.now();
+  const clock = t.mock.method(Date, 'now', () => afterFirstRead + 5000);
   const next = append(path.join(path.dirname(active), 'active_continuation.jsonl'), 66, 1000);
   const open = t.mock.method(fs, 'openSync');
   assert.equal(read(opts).fiveHour.usedPercent, 66);
   assert.deepEqual(open.mock.calls.map(call => call.arguments[0]), [next], 'reuse unchanged tails');
-  clock.mock.mockImplementation(() => now + 10_000);
+  clock.mock.mockImplementation(() => afterFirstRead + 10_000);
   append(active, 69);
   open.mock.resetCalls();
   assert.equal(read(opts).fiveHour.usedPercent, 69);
@@ -86,7 +87,8 @@ test('a new daily rollout is visible before SQLite catches up, and forced discov
   assert.equal(read().fiveHour.usedPercent, 57);
   append(path.join(sessions, '2008', 'other.jsonl'), 64);
   assert.equal(read({ force: true }).fiveHour.usedPercent, 64);
-  t.mock.method(Date, 'now', () => now + 6000);
+  const afterForceRead = Date.now();
+  t.mock.method(Date, 'now', () => afterForceRead + 6000);
   assert.equal(read().fiveHour.usedPercent, 64);
 });
 

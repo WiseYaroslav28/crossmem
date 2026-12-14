@@ -376,3 +376,17 @@ test('/smartcompact auto runs fresh analysis when missing/stale and auto-submits
   assert.equal(fAgy.calls.sends[0].autoSend, true);
   assert.equal(fAgy.calls.sends[0].text, '/compact fixture');
 });
+
+test('Smart Compact action buttons keep identical order & style across all 5 IDEs with host-specific Recommended badge', async t => {
+  const expectedRec = { agy: 'compact-this-chat', claude: 'compact-this-chat', opencode: 'compact-this-chat', codex: 'move-new-chat', kiro: 'move-new-chat' };
+  for (const [host, recAction] of Object.entries(expectedRec)) {
+    const f = await mount(t, { host });
+    const moveBtn = f.root.querySelector('[data-action="move-new-chat"]');
+    const compactBtn = f.root.querySelector('[data-action="compact-this-chat"]');
+    assert.ok(moveBtn && compactBtn, host);
+    assert.equal(moveBtn.className, 'cm-btn sm cm-sc-action-btn', `${host}: move button uses uniform action style`);
+    assert.equal(compactBtn.className, 'cm-btn sm cm-sc-action-btn', `${host}: compact button uses identical action style`);
+    assert.equal(moveBtn['data-recommended'], recAction === 'move-new-chat' ? 'true' : 'false', `${host}: move recommended`);
+    assert.equal(compactBtn['data-recommended'], recAction === 'compact-this-chat' ? 'true' : 'false', `${host}: compact recommended`);
+  }
+});

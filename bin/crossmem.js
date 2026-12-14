@@ -780,7 +780,9 @@ Usage:
         let draft;
         try { draft = JSON.parse(saved?.layer3_json || '{}'); } catch { return none(); }
         if (draft?.checkpoint !== true || typeof draft.fullText !== 'string' || !draft.fullText.trim()) return none();
-        const approved = typeof draft.compactText === 'string' && draft.compactText.trim() ? draft.compactText : draft.fullText;
+        const approved = typeof draft.compactPrompt === 'string' && draft.compactPrompt.trim()
+          ? draft.compactPrompt
+          : (typeof draft.compactText === 'string' && draft.compactText.trim() ? draft.compactText : draft.fullText);
         const additionalContext = sanitizePromptTags(approved);
         console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext } }));
         return;
@@ -1225,8 +1227,49 @@ Usage:
             }
           } catch {}
         }
+        const writeCodexOverflowHandoff = (scObj, sessUid) => {
+          if (hookHost !== 'codex' || !scObj?.ok) return '';
+          const handoffs = scObj._deltaSource?.handoffs || [];
+          const chatCp = handoffs.find((h) => h.layer3?.checkpoint && h.lastSessionUid === sessUid);
+          if (!chatCp || scObj.coverage?.full?.includes(chatCp.topicId)) return '';
+          const body = String(chatCp.layer3?.compactText || chatCp.layer3?.fullText || '').trim();
+          if (!body) return '';
+          const omit = Array.isArray(chatCp.layer3?.omittedTopics) && chatCp.layer3.omittedTopics.length
+            ? `\n\n## Отброшенные темы (игнорировать из прошлого сжатия)\n${chatCp.layer3.omittedTopics.map((t) => `- ${t}`).join('\n')}\n`
+            : '\n';
+          let targetPath = '';
+          const candidateDir = (wsPath && path.isAbsolute(wsPath) && fs.existsSync(wsPath) && fs.statSync(wsPath).isDirectory())
+            ? wsPath
+            : '';
+          try {
+            if (candidateDir) {
+              const cmDir = path.join(candidateDir, '.crossmem');
+              fs.mkdirSync(cmDir, { recursive: true });
+              targetPath = path.join(cmDir, 'compact-handoff.md');
+              fs.writeFileSync(targetPath, body + omit, 'utf8');
+              const gitDir = path.join(candidateDir, '.git');
+              if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory()) {
+                const excludePath = path.join(gitDir, 'info', 'exclude');
+                fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+                const prevEx = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf8') : '';
+                if (!/^\s*\.crossmem\/?\s*$/m.test(prevEx)) {
+                  fs.writeFileSync(excludePath, `${prevEx}${prevEx && !prevEx.endsWith('\n') ? '\n' : ''}.crossmem/\n`, 'utf8');
+                }
+              }
+            } else {
+              const fallbackDir = path.join(getPaths().home, 'handoffs');
+              fs.mkdirSync(fallbackDir, { recursive: true });
+              targetPath = path.join(fallbackDir, `${chatCp.topicId}.md`);
+              fs.writeFileSync(targetPath, body + omit, 'utf8');
+            }
+          } catch {
+            return '';
+          }
+          return targetPath;
+        };
+
         const effectiveSessionUid = sessionUid || `${hookHost}:hook-${projectKey}`;
-        const sc = buildChronicleShowcase(db, cfg, {
+        const scOpts = {
           workspace: projectKey,
           sessionUid: effectiveSessionUid,
           hostSource: hookHost,
@@ -1237,7 +1280,12 @@ Usage:
           // An earlier prompt's transient exclusions and archive matches
           // must not replace the current chat checkpoint during recovery.
           radarOverride: isCompactTrigger ? {} : null,
-        });
+        };
+        let sc = buildChronicleShowcase(db, cfg, scOpts);
+        if (isCompactTrigger && hookHost === 'codex') {
+          const overflowFile = writeCodexOverflowHandoff(sc, effectiveSessionUid);
+          if (overflowFile) sc = buildChronicleShowcase(db, cfg, { ...scOpts, checkpointOverflowFile: overflowFile });
+        }
         const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
         if (sc.ok && totalOpen > 0) {
           const digest = crypto.createHash('sha256').update(sc.rendered).digest('hex').slice(0, 16);
@@ -1280,6 +1328,12 @@ Usage:
           ) {
             rawHookQuery = '';
           }
+        }
+        // Never run Radar retrieval against a native `/compact` command itself:
+        // Smart Compact already passes the exact AI-compiled KEEP/BRIEF/OMIT instructions directly.
+        if (/^\s*(?:\[\/compact\]\(slashCommand;compact\)|\/compact(?:\s|$))/i.test(rawHookQuery)) {
+          emitHookEmpty(hookHost, 'compact_command');
+          return;
         }
         const queryText = userMessageContent(rawHookQuery, { forRanking: true });
         const queryHash = queryText
@@ -1516,7 +1570,7 @@ Usage:
           } catch {}
         }
 
-        const sc = buildChronicleShowcase(db, cfg, {
+        const upsScOpts = {
           workspace: projectKey,
           sessionUid: effectiveSessionUid,
           hostSource: hookHost,
@@ -1529,7 +1583,45 @@ Usage:
           [HOOK_PLAN]: planOutline,
           priorityIds: radarInfo?.activated || [],
           checkpointDiff,
-        });
+        };
+        let sc = buildChronicleShowcase(db, cfg, upsScOpts);
+        if (rawIsPostCompact && hookHost === 'codex') {
+          const handoffs = sc._deltaSource?.handoffs || [];
+          const chatCp = handoffs.find((h) => h.layer3?.checkpoint && h.lastSessionUid === effectiveSessionUid);
+          if (chatCp && !sc.coverage?.full?.includes(chatCp.topicId)) {
+            const body = String(chatCp.layer3?.compactText || chatCp.layer3?.fullText || '').trim();
+            if (body) {
+              const omit = Array.isArray(chatCp.layer3?.omittedTopics) && chatCp.layer3.omittedTopics.length
+                ? `\n\n## Отброшенные темы (игнорировать из прошлого сжатия)\n${chatCp.layer3.omittedTopics.map((t) => `- ${t}`).join('\n')}\n`
+                : '\n';
+              let overflowFile = '';
+              try {
+                const candidateDir = (wsPath && path.isAbsolute(wsPath) && fs.existsSync(wsPath) && fs.statSync(wsPath).isDirectory()) ? wsPath : '';
+                if (candidateDir) {
+                  const cmDir = path.join(candidateDir, '.crossmem');
+                  fs.mkdirSync(cmDir, { recursive: true });
+                  overflowFile = path.join(cmDir, 'compact-handoff.md');
+                  fs.writeFileSync(overflowFile, body + omit, 'utf8');
+                  const gitDir = path.join(candidateDir, '.git');
+                  if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory()) {
+                    const excludePath = path.join(gitDir, 'info', 'exclude');
+                    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+                    const prevEx = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf8') : '';
+                    if (!/^\s*\.crossmem\/?\s*$/m.test(prevEx)) {
+                      fs.writeFileSync(excludePath, `${prevEx}${prevEx && !prevEx.endsWith('\n') ? '\n' : ''}.crossmem/\n`, 'utf8');
+                    }
+                  }
+                } else {
+                  const fallbackDir = path.join(getPaths().home, 'handoffs');
+                  fs.mkdirSync(fallbackDir, { recursive: true });
+                  overflowFile = path.join(fallbackDir, `${chatCp.topicId}.md`);
+                  fs.writeFileSync(overflowFile, body + omit, 'utf8');
+                }
+              } catch { overflowFile = ''; }
+              if (overflowFile) sc = buildChronicleShowcase(db, cfg, { ...upsScOpts, checkpointOverflowFile: overflowFile });
+            }
+          }
+        }
         const totalOpen = (sc.counts?.plane1 || 0) + (sc.counts?.plane2 || 0) + (sc.counts?.plane3 || 0) + (sc.counts?.handoffs || 0);
         const curPolicySig = String(sc.policySig || '');
         const prevPolicySig = String(prev?.policySig || '');

@@ -101,8 +101,28 @@ function isLowSignalTurn(row) {
 }
 
 function previewLine(text, maxLen = 140) {
-  const clean = redactText(String(text || '').replace(/\s+/g, ' ').trim(), { maxLen });
-  return clean.length >= maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+  const flat = redactText(String(text || '').replace(/\s+/g, ' ').trim());
+  if (flat.length <= maxLen) return flat;
+  const sub = flat.slice(0, maxLen + 1);
+  const lastSpace = sub.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.55) ? sub.slice(0, lastSpace) : flat.slice(0, maxLen);
+  return `${cut.replace(/[,;:.!?-]+$/u, '').trimEnd()}…`;
+}
+
+function trimAtLineBoundary(text, cap) {
+  const s = String(text || '').trim();
+  if (s.length <= cap) return s;
+  const lines = s.split('\n');
+  const kept = [];
+  let len = 0;
+  for (const line of lines) {
+    const add = kept.length ? line.length + 1 : line.length;
+    if (len + add > cap - 2) break;
+    kept.push(line);
+    len += add;
+  }
+  if (kept.length >= 2) return `${kept.join('\n').trimEnd()}\n…`;
+  return previewLine(s, cap);
 }
 
 function computeSavedPct(currentTokens, afterTokens) {
@@ -230,11 +250,10 @@ export function extractCheckpointCore(rawContent, maxChars = 12_000) {
         const avail = Math.max(400, sumBudget - overhead);
         balancedSummary = parts.map((p, idx) => {
           const share = Math.max(200, Math.floor((weights[idx] / totalW) * avail));
-          if (p.length <= share) return p;
-          return `${p.slice(0, share - 1).trimEnd()}…`;
+          return trimAtLineBoundary(p, share);
         }).join('\n\n');
       } else {
-        balancedSummary = `${summaryBody.slice(0, sumBudget - 1).trimEnd()}…`;
+        balancedSummary = trimAtLineBoundary(summaryBody, sumBudget);
       }
     }
     const combined = userReqSnippet
@@ -1568,23 +1587,13 @@ export function compileCompactInstructions(plan, overrides = {}) {
   }
 
   const handoffTopicId = makeDeterministicHandoffId((plan?.scopeSessionUid ? 'isolated:' : '') + sessionUid);
-  const directKeep = [
-    ...keepTheses.filter((t) => !t.review).slice(0, 8).map((t) => previewLine(t.title, 72)),
-    ...keepNotes.slice(0, 4).map((n) => previewLine(n.text, 72)),
-  ];
-  const directBrief = briefTheses.slice(0, 6).map((t) => previewLine(t.title, 60));
-  const directOmit = dropTheses.slice(0, 8).map((t) => previewLine(t.title, 60));
-  const directBits = [];
-  if (directKeep.length) directBits.push(`Keep exact details, reasons & paths: ${directKeep.join('; ')}.`);
-  if (directBrief.length) directBits.push(`1-line summary: ${directBrief.join('; ')}.`);
-  if (directOmit.length) directBits.push(`Silently omit: ${directOmit.join('; ')}.`);
-  if (sessionUid) directBits.push(`CrossMem checkpoint: ${handoffTopicId} (${sessionUid}).`);
-  const compactDirectPrompt = directBits.length ? `/compact ${directBits.join(' ')}` : '/compact ';
-
   const compactPrompt = packCompactLines(cp, [headline, plan?.sessionTitle, ...customNotes.map(n => n.text),
     ...approvedTheses.filter(t => t.turnRefs?.length || t.edited)
       .map(t => `${t.title} ${t.detail || t.briefLine}`)].join('\n'));
+  const compactDirectPrompt = '';
   const agyCompactPrompt = formatAgySlashCompact(compactPrompt);
+  const omittedTopics = dropTheses.map((t) => String(t.title || '').trim()).filter(Boolean);
+  const cleanCompactDirective = sanitizePromptTags(redactText(compactPrompt.replace(/^\/compact[ \t]*/i, '').trim()));
 
   // Build sleek, task-driven, concrete New-Chat Handoff Markdown (~1.5–3 KB, ZERO stale screenshot spam!)
   const rawHead = headline.trim();
@@ -1766,6 +1775,8 @@ export function compileCompactInstructions(plan, overrides = {}) {
       customNotesCount: customNotes.length,
     },
     compactPrompt,
+    compactDirective: cleanCompactDirective,
+    omittedTopics,
     compactDirectPrompt,
     agyCompactPrompt,
     handoffMarkdown: hm,

@@ -97,7 +97,12 @@
         if (button.title !== title) button.title = title;
         if (action === 'compact-this-chat') {
           const label = t(availability === 'checkpoint' ? 'scOpenCodeSave' : availability === 'copy' ? 'copy' : availability === 'draft' ? 'scInsertPrompt' : 'scCompactChat');
-          if (button.textContent !== label) button.textContent = label;
+          const lblNode = button.firstElementChild || button.children?.[0];
+          if (lblNode && lblNode !== button) {
+            if (lblNode.textContent !== label) lblNode.textContent = label;
+          } else if (button.textContent !== label) {
+            button.textContent = label;
+          }
         }
       }
       const status = root.querySelector('[data-compact-status]');
@@ -131,12 +136,17 @@
       const scopeSessionUid = isolated ? targetUid : '';
       if (draft.scopeSessionUid !== undefined && draft.scopeSessionUid !== scopeSessionUid) return false;
       // Core owns the deterministic ID. Never accept a target ID from the UI.
+      const opencodeCompactPrompt = source === 'opencode'
+        ? String(state.compactCompiled || '').replace(/^\/compact[ \t]*/i, '').trim()
+        : '';
       const card = {
         action: 'upsert', kind: 'handoff', checkpoint: true, state: 'foreground_active',
         projectKey, source, sessionUid: targetUid,
         scopeSessionUid, enforceScopeSessionUid: scopeSessionUid,
         title: draft.title, goal: draft.goal, epistemicStatus: draft.epistemicStatus,
-        layer2Summary: draft.layer2Summary, fullText: draft.fullText, compactText: draft.compactText, canonFacts: draft.canonFacts,
+        layer2Summary: draft.layer2Summary, fullText: draft.fullText, compactText: draft.compactText,
+        ...(opencodeCompactPrompt ? { compactPrompt: opencodeCompactPrompt } : {}),
+        canonFacts: draft.canonFacts,
         nextSteps: draft.nextSteps, linkedFiles: draft.linkedFiles, linkedMedia: draft.linkedMedia,
       };
       const key = JSON.stringify(card);
@@ -228,7 +238,7 @@
         }
         if (hasInput()) return;
         let result;
-        const sendPrompt = (agyNative && action.saved && state.compactDirect) ? state.compactDirect : promptText;
+        const sendPrompt = promptText;
         try {
           result = await adapter.sendToChat(sendPrompt, {
             sessionUid: targetUid, handoffMarkdown: codex ? draft.fullText : handoffMarkdown,
@@ -607,9 +617,12 @@
         );
       }
 
-      if (state.hostSource === 'codex') {
-        cardsWrap.append(el('div', { class: 'cm-muted', text: t('scCodexNote') }));
-      }
+      const hostKey = String(state.hostSource || ov.hostSource || 'agy').toLowerCase();
+      const envKeyMap = { agy: 'scEnvAgy', codex: 'scEnvCodex', claude: 'scEnvClaude', opencode: 'scEnvOpencode', kiro: 'scEnvKiro' };
+      const envNoteText = t(envKeyMap[hostKey] || 'scEnvAgy');
+      const recAction = (hostKey === 'codex' || hostKey === 'kiro') ? 'move' : 'compact';
+
+      dock.append(el('div', { class: 'cm-sc-env-note', 'data-sc-host': hostKey, text: envNoteText }));
       dock.append(compactStatus());
       dock.append(
         // A different chat cannot retrieve a private handoff by ID.
@@ -642,17 +655,23 @@
               onclick: () => { state.compactShowRaw = !state.compactShowRaw; render(); },
             }),
           ),
-          el('div', { class: 'cm-row' },
+          el('div', { class: 'cm-row cm-sc-actions' },
             el('button', {
-              type: 'button', class: 'cm-btn sm', 'data-action': 'move-new-chat',
-              text: t('scMoveNewChat'),
+              type: 'button', class: 'cm-btn sm cm-sc-action-btn', 'data-action': 'move-new-chat',
+              'data-recommended': recAction === 'move' ? 'true' : 'false',
               onclick: () => submitCompact(true),
-            }),
+            },
+              el('span', { class: 'cm-sc-btn-lbl', text: t('scMoveNewChat') }),
+              recAction === 'move' ? el('span', { class: 'cm-sc-rec-tag', text: t('scRecommended') }) : null,
+            ),
             el('button', {
-              type: 'button', class: 'cm-btn-solid-emerald', 'data-action': 'compact-this-chat',
-              text: t('scCompactChat'),
+              type: 'button', class: 'cm-btn sm cm-sc-action-btn', 'data-action': 'compact-this-chat',
+              'data-recommended': recAction === 'compact' ? 'true' : 'false',
               onclick: () => submitCompact(),
-            }),
+            },
+              el('span', { class: 'cm-sc-btn-lbl', text: t('scCompactChat') }),
+              recAction === 'compact' ? el('span', { class: 'cm-sc-rec-tag', text: t('scRecommended') }) : null,
+            ),
           ),
         ),
       );

@@ -222,4 +222,28 @@ test('approved brief is restored as brief while source preserves detail and drop
   assert.match(draft.compactText,/Concise/);
   assert.match(draft.compactText,/Must be included/);
   assert.doesNotMatch(draft.compactText+draft.canonFacts.join(' '),/Allowed long example|hidden words|Removed/);
+  assert.equal(p.compactDirectPrompt, '');
+  assert.doesNotMatch(JSON.stringify(draft), /hidden words|Removed/);
+  assert.match(p.compactDirective, /KEEP IN FULL[\s\S]*Must be included/);
+  assert.match(p.compactDirective, /COMPRESS TO BRIEF[\s\S]*Concise/);
+  assert.match(p.compactDirective, /SILENTLY OMIT[\s\S]*Removed/);
+  assert.deepEqual(p.omittedTopics, ['Removed']);
+});
+
+test('compileCompactInstructions preserves unbounded keep/brief/drop lists and custom notes without mid-word truncation',()=>{
+  const theses = [
+    ...Array.from({length:11},(_,i)=>({id:'k'+i,title:`Keep topic #${i+1} with exact path /etc/config/rule-${i+1}.conf`,detail:`Full detail for keep #${i+1} with causal rationale.`,recommendedMode:'keep'})),
+    ...Array.from({length:9},(_,i)=>({id:'b'+i,title:`Brief topic #${i+1} infrastructure milestone`,briefLine:`Smart 1-line summary for brief #${i+1}.`,detail:'Long raw detail',recommendedMode:'brief'})),
+    ...Array.from({length:10},(_,i)=>({id:'d'+i,title:`Dropped dead-end branch #${i+1} Cloudflare proxy`,detail:'Abandoned',recommendedMode:'drop'})),
+  ];
+  const customNotes = Array.from({length:6},(_,i)=>({text:`Custom operator rule #${i+1}: never edit production without explicit sign-off`,mode:'keep'}));
+  const p = compileCompactInstructions({sessionUid:'agy:full-test',sessionSource:'agy',projectKey:'test',theses},{customNotes});
+  assert.equal(p.compactDirectPrompt, '');
+  assert.match(p.compactPrompt, /Keep topic #11 with exact path \/etc\/config\/rule-11\.conf/);
+  assert.match(p.compactPrompt, /Full detail for keep #11 with causal rationale/);
+  assert.match(p.compactPrompt, /Smart 1-line summary for brief #9/);
+  assert.match(p.compactPrompt, /Dropped dead-end branch #10 Cloudflare proxy/);
+  assert.match(p.compactPrompt, /Custom operator rule #6: never edit production without explicit sign-off/);
+  assert.equal(p.omittedTopics.length, 10);
+  assert.doesNotMatch(JSON.stringify(p.handoffDraft), /Dropped dead-end branch/);
 });

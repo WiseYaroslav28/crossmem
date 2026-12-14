@@ -286,12 +286,19 @@ test('v1.11 bundled slash prompts (/crossmem-setup, /crossmem-chat), setup sync,
   const env = makeTempEnv('crossmem-prompts-');
   try {
     const fakeHome = path.join(env.root, 'home');
+    const agySkills = path.join(fakeHome, '.gemini', 'config', 'skills');
     const codexHome = path.join(fakeHome, '.codex');
     const claudeDir = path.join(fakeHome, '.claude');
     const opencodeDir = path.join(fakeHome, '.config', 'opencode');
-    fs.mkdirSync(codexHome, { recursive: true });
+    fs.mkdirSync(path.join(agySkills, 'smartcompact'), { recursive: true });
+    fs.mkdirSync(path.join(codexHome, 'skills', 'smartcompact'), { recursive: true });
+    fs.mkdirSync(path.join(codexHome, 'prompts'), { recursive: true });
     fs.mkdirSync(claudeDir, { recursive: true });
     fs.mkdirSync(opencodeDir, { recursive: true });
+    // Seed legacy CrossMem-managed smartcompact duplicates in GUI IDEs to verify automatic cleanup
+    fs.writeFileSync(path.join(agySkills, 'smartcompact', 'SKILL.md'), '---\nname: smartcompact\n---\nCrossMem memory_app_open\n', 'utf8');
+    fs.writeFileSync(path.join(codexHome, 'skills', 'smartcompact', 'SKILL.md'), '---\nname: smartcompact\n---\nCrossMem memory_app_open\n', 'utf8');
+    fs.writeFileSync(path.join(codexHome, 'prompts', 'smartcompact.md'), 'Call memory_app_open for CrossMem\n', 'utf8');
 
     const synced = syncBundledCrossmemSkills({
       homeDir: fakeHome,
@@ -302,10 +309,24 @@ test('v1.11 bundled slash prompts (/crossmem-setup, /crossmem-chat), setup sync,
     assert.equal(synced.ok, true);
     assert.ok(fs.existsSync(path.join(codexHome, 'prompts', 'crossmem-setup.md')));
     assert.ok(fs.existsSync(path.join(codexHome, 'prompts', 'crossmem-chat.md')));
+    assert.ok(!fs.existsSync(path.join(agySkills, 'smartcompact', 'SKILL.md')), 'GUI AntiGravity must clean up duplicate managed smartcompact skill');
+    assert.ok(!fs.existsSync(path.join(codexHome, 'skills', 'smartcompact', 'SKILL.md')), 'GUI Codex must clean up duplicate managed smartcompact skill');
+    assert.ok(!fs.existsSync(path.join(codexHome, 'prompts', 'smartcompact.md')), 'GUI Codex must clean up duplicate managed smartcompact prompt');
+    assert.ok(fs.existsSync(path.join(claudeDir, 'skills', 'smartcompact', 'SKILL.md')), 'Claude Code keeps smartcompact skill');
+    assert.ok(fs.existsSync(path.join(claudeDir, 'commands', 'smartcompact.md')), 'Claude Code keeps smartcompact command');
+    assert.ok(fs.existsSync(path.join(opencodeDir, 'skills', 'smartcompact', 'SKILL.md')), 'OpenCode keeps smartcompact skill');
+    assert.ok(fs.existsSync(path.join(opencodeDir, 'command', 'smartcompact.md')), 'OpenCode keeps smartcompact command');
     assert.ok(fs.existsSync(path.join(claudeDir, 'commands', 'crossmem-setup.md')));
     assert.ok(fs.existsSync(path.join(claudeDir, 'commands', 'crossmem-chat.md')));
     assert.ok(fs.existsSync(path.join(opencodeDir, 'command', 'crossmem-setup.md')));
     assert.ok(fs.existsSync(path.join(opencodeDir, 'command', 'crossmem-chat.md')));
+
+    // Unmanaged custom user smartcompact skill must NEVER be deleted
+    fs.mkdirSync(path.join(agySkills, 'smartcompact'), { recursive: true });
+    fs.writeFileSync(path.join(agySkills, 'smartcompact', 'SKILL.md'), '---\nname: smartcompact\n---\nMy custom user workflow\n', 'utf8');
+    syncBundledCrossmemSkills({ homeDir: fakeHome, codexHome, claudeConfigDir: claudeDir, opencodeConfigDir: opencodeDir });
+    assert.ok(fs.existsSync(path.join(agySkills, 'smartcompact', 'SKILL.md')), 'Custom user skill must remain untouched');
+    fs.rmSync(path.join(agySkills, 'smartcompact'), { recursive: true, force: true });
 
     // Uninstall removes extra prompts cleanly for targeted IDE only
     const un = uninstallCrossmemIntegrations({
