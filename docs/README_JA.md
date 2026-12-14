@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — すべての AI コーディングツールをつなぐ単一ローカル頭脳
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### 検索レイヤーの拡張と組み合わせ
 - **導入直後から動作（キー `0`、`100%` オフライン）：** **SQLite `FTS5 BM25+`**（形態・語幹一致）＋ **関連グラフ（`~3 ms`）**。同じファイルを編集した会話、同じシンボルに触れた会話、相互参照した会話を自動で結び付けます。
 - **意味検索・同義語検索を追加（セマンティックベクトル）：** 全 IDE で **PC 共通の単一ベクトルインデックス** を有効化できます（プロセス間ロックによりモデルの重複ロードやメモリ急増を防止）：
-  - **100% オフライン CPU：** `ONNX`（軽量高速な `e5-small` `130 MB`、または高精度な `EmbeddingGemma 300M` `210 MB`）
+  - **100% オフライン CPU：** `ONNX`（軽量高速な `EmbeddingGemma 2` `180 MB`、または高精度な `BGE-M3 1024d` `545 MB`）
   - **100% オフライン GPU：** `Ollama`（`bge-m3`、`qwen3-embedding`、`nomic-embed-text`、`mxbai-embed-large`）
   - **クラウド API：** `Gemini API`（`gemini-embedding-001`、768 次元）
 - **上位 12 件の精度を底上げ（Precision Rerank）：** **無料の `Gemini Decision`（`~0.3 秒`、出力トークン `0`）**、**100% オフライン `Ollama`**、または高速な **`API LLM`** で上位候補を再ランキング。リランクは `5h/1w` の CLI サブスクリプション枠を**一切消費しません**。

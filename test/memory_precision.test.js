@@ -28,7 +28,7 @@ for (const useVectors of [false,true]) {
     for (const [queryText, expected, scores] of cases) {
       const hit = rankLocalFallback(null, {
         queryText, candidates: { allRows:rows, expandSeeds:()=>({}) }, localReport:{},
-        vectors: useVectors ? { profile:VECTOR_PROFILES['gemma-300m'],
+        vectors: useVectors ? { profile:VECTOR_PROFILES['gemma-2'],
           scores:new Map(rows.map((r,i)=>[r.topic_id,scores[i]])) } : null,
       });
       assert.deepEqual(hit.activated, expected ? [expected] : [], queryText);
@@ -48,7 +48,7 @@ test('a single direction differs from a comparison of both directions', () => {
   }));
   const retrieve = queryText => rankLocalFallback(null, {
     queryText, candidates:{allRows,expandSeeds:()=>({})}, localReport:{},
-    vectors:{profile:VECTOR_PROFILES['gemma-300m'],scores:new Map([['Download',.93],['Upload',.93]])},
+    vectors:{profile:VECTOR_PROFILES['gemma-2'],scores:new Map([['Download',.93],['Upload',.93]])},
   }).activated;
   assert.deepEqual(retrieve('Show upload attachment limits.'),['Upload']);
   assert.deepEqual(retrieve('Show download attachment limits.'),['Download']);

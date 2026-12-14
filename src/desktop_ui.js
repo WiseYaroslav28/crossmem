@@ -37,6 +37,9 @@ window.crossmemDesktop = (() => {
     .cm-chr.cm-permission { color: #93c5fd; border-color: rgba(96,165,250,.55); white-space: nowrap; font-size: 11px; }
     :host([data-theme="light"]) .cm-chr.cm-permission { color: #1d4ed8; }
     .cm-chr.cm-permission .cm-dossier .cm-nib { stroke: currentColor; }
+    .cm-chr.cm-setup-needed { color: var(--cm-amber, #fbbf24); border-color: rgba(251,191,36,.48); white-space: nowrap; font-size: 11px; }
+    :host([data-theme="light"]) .cm-chr.cm-setup-needed { color: #b45309; border-color: rgba(180,83,9,.45); }
+    .cm-chr.cm-setup-needed .cm-dossier .cm-nib { stroke: currentColor; }
     .cm-chr.rec-sync .cm-dossier .cm-nib { stroke: var(--cm-amber); animation: cm-chr-pulse 1s ease-in-out infinite; }
     .cm-chr.rec-pulse { animation: cm-chr-halo 1.8s ease-out 2; }
     .cm-chr-busy-spin {
@@ -584,16 +587,18 @@ window.crossmemDesktop = (() => {
     return { controls, btnSearch, btnChr, btnCtx, btnBm, btnInfo, bmCountEl, chrCountEl, ctxPanes };
   }
 
-  function paintMemory(button, {count, mode, busy, hookTs = 0}) {
-    button.classList.remove('is-loading', 'cm-permission');
+  function paintMemory(button, {count, mode, busy, hookTs = 0, setupNeeded = false, setupLabel = ''}) {
+    button.classList.remove('is-loading', 'cm-permission', 'cm-setup-needed');
     button.classList.toggle('mode-rec', mode === 'mode-rec');
-    button.classList.toggle('mode-pause', mode === 'mode-pause');
+    button.classList.toggle('mode-pause', mode === 'mode-pause' && !setupNeeded);
     button.classList.toggle('rec-sync', Boolean(busy));
     const badge = button.querySelector('.cm-count');
     const value = Math.max(0, Number(count || 0));
-    const text = value > 99 ? '99+' : String(value);
+    const showSetup = Boolean(setupNeeded && value === 0 && !busy && setupLabel);
+    button.classList.toggle('cm-setup-needed', showSetup);
+    const text = showSetup ? String(setupLabel) : (value > 99 ? '99+' : String(value));
     if (badge.textContent !== text) badge.textContent = text;
-    badge.style.display = value > 0 ? '' : 'none';
+    badge.style.display = (value > 0 || showSetup) ? '' : 'none';
     const previous = Number(button.dataset.lastHook || 0);
     if (hookTs > previous) {
       button.dataset.lastHook = String(hookTs);

@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Ein lokales Gedächtnis für alle deine KI-Coding-Apps
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### So erweiterst und kombinierst du die Suchebenen
 - **Sofort einsatzbereit (`0` Keys, `100%` offline):** **SQLite `FTS5 BM25+`** (morphologisches Stemming) + **Beziehungsgraph (`~3 ms`)**, der Chats verbindet, die dieselben Dateien bearbeitet, dieselben Symbole berührt oder einander zitiert haben.
 - **Bedeutungs- & Synonymerkennung ergänzen (Semantische Vektoren):** Aktiviere einen **gemeinsamen PC-Vektorindex** für alle IDEs (keine doppelten Modelle oder RAM-Spitzen dank prozessübergreifender Sperre):
-  - **100% offline auf CPU:** `ONNX` (`e5-small` `130 MB` schnell oder `EmbeddingGemma 300M` `210 MB` präzise)
+  - **100% offline auf CPU:** `ONNX` (`EmbeddingGemma 2` `180 MB` schnell oder `BGE-M3 1024d` `545 MB` präzise)
   - **100% offline auf GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
   - **Cloud-API:** `Gemini API` (`gemini-embedding-001`, 768d)
 - **Top-12-Präzisionsschub ergänzen (Präzisions-Rerank):** Sortiert die besten Treffer neu — über das **kostenlose `Gemini Decision` (`~0,3 s`, `0` Output-Tokens)**, **100% lokales `Ollama`** oder ein schnelles **`API-LLM`**. Rerank verbraucht **niemals** deine `5h/1w`-CLI-Abokontingente.

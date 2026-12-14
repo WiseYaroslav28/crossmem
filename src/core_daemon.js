@@ -50,7 +50,9 @@ import {
   getCurrentCrossmemVersion,
 } from './updater.js';
 import { createWebUiServer } from './webui.js';
-import { disposeLoadedPipeline, getOnnxIndexLockStatus } from './vectors.js';
+import { disposeLoadedPipeline, getOnnxIndexLockStatus, maybeAutoBootstrapDefaultOnnxVectors } from './vectors.js';
+import { recordUsageEvent } from './usage_value.js';
+import { patchConfig } from './config.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1185,7 +1187,10 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       if (method === 'POST') {
         const body = await readJsonBody(req);
         const saved = await runBookmarkWrite(db, () => saveBookmark(db, body || {}), body?.deadlineAt);
-        if (saved.ok) broadcastEvent('bookmark_change', { sessionUid: saved.item?.sessionUid || '' });
+        if (saved.ok) {
+          recordUsageEvent(db, 'bookmark');
+          broadcastEvent('bookmark_change', { sessionUid: saved.item?.sessionUid || '' });
+        }
         sendJson(res, saved.ok ? 200 : 400, saved);
         return true;
       }
@@ -1445,6 +1450,16 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         }
       }, 2200);
       healTimer.unref?.();
+    }
+    if (!opts.dbPath && process.env.CROSSMEM_NO_AUTO_VECTOR !== '1') {
+      const vecBootTimer = setTimeout(() => {
+        if (closing) return;
+        maybeAutoBootstrapDefaultOnnxVectors(webuiHandle.db, loadConfig(), {
+          patchConfigFn: patchConfig,
+          onReady: () => { try { cardVectors?.refresh(); } catch {} },
+        }).catch(() => {});
+      }, 4000);
+      vecBootTimer.unref?.();
     }
   }
 

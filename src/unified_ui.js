@@ -1702,14 +1702,37 @@
       openExternal(`${origin}/wrapped?${params.toString()}`);
     }
 
-    function dismissStarPrompt({ openRepo = false, showThanks = false } = {}) {
+    function buildStarReceiptText(ov = state.overview) {
+      const uv = ov?.usageValue;
+      const rc = uv?.receipt;
+      if (!rc) return '';
+      const parts = [];
+      if (rc.searchCount > 0) parts.push(t('starReceiptSearches', { n: rc.searchCount, ms: rc.avgSearchMs || 18 }));
+      if (rc.agentMcpCalls > 0) parts.push(t('starReceiptAgents', { n: rc.agentMcpCalls }));
+      if (rc.cardsCount > 0) parts.push(t('starReceiptMemory', { n: rc.cardsCount }));
+      if (!parts.length) return '';
+      const dual = (state.hostSource === 'agy' && (uv.bothRepos ?? true)) ? ` ${t('starReceiptDualHint')}` : '';
+      return `${t('starReceiptIntro')} ${parts.join(', ')}.${dual}`;
+    }
+
+    function dismissStarPrompt({ openRepo = false, openBoth = false, repoUrl = '', showThanks = false } = {}) {
       state.showStarPrompt = false;
       state.starPromptChecked = true;
       try { localStorage.setItem('crossmem_star_prompt_done', '1'); } catch {}
       if (state.overview?.uiPrefs) state.overview.uiPrefs.starPromptDone = true;
       if (state.overview?.config?.ui) state.overview.config.ui.starPromptDone = true;
+      if (state.overview?.usageValue) state.overview.usageValue.due = false;
       void adapter.saveUiPrefs({ starPromptDone: true });
-      if (openRepo) openExternal(LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem');
+      const cmUrl = LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem';
+      const agyUrl = 'https://github.com/WiseYaroslav28/antigravity-features-v2';
+      if (openBoth) {
+        openExternal(agyUrl);
+        setTimeout(() => openExternal(cmUrl), 220);
+      } else if (repoUrl) {
+        openExternal(repoUrl);
+      } else if (openRepo) {
+        openExternal(state.hostSource === 'agy' ? agyUrl : cmUrl);
+      }
       if (showThanks) showToast(t('starThanks'));
       render();
     }
@@ -1844,14 +1867,31 @@
         if (state.lang !== 'en') state.secondaryLang = state.lang;
       }
       if (!state.starPromptChecked && ov?.ok) {
-        state.starPromptChecked = true;
         let localDone = false;
         try { localDone = localStorage.getItem('crossmem_star_prompt_done') === '1'; } catch {}
-        const firstSeen = Number(ui.firstSeenAt || 0);
-        const starMinAge = Number(i18nBundle.starMinAgeMs || (72 * 60 * 60 * 1000));
-        const starOldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= starMinAge;
-        if (!ui.starPromptDone && !localDone && starOldEnough) {
-          state.showStarPrompt = true;
+        if (ui.starPromptDone || localDone) {
+          state.starPromptChecked = true;
+          state.showStarPrompt = false;
+        } else if (ov.usageValue && typeof ov.usageValue.due === 'boolean') {
+          if (ov.usageValue.due) {
+            state.starPromptChecked = true;
+            state.showStarPrompt = true;
+          }
+        } else {
+          state.starPromptChecked = true;
+          const firstSeen = Number(ui.firstSeenAt || 0);
+          const starMinAge = Number(i18nBundle.starMinAgeMs || (72 * 60 * 60 * 1000));
+          const starOldEnough = firstSeen > 0 && (Date.now() - firstSeen) >= starMinAge;
+          const ideKey = ov.hostSource || state.hostSource;
+          const configured = Boolean(
+            wizardPreferences(ideKey)?.wizardCompleted
+            || ui.wizardCompleted
+            || ov.hasAiProvider
+            || ov.searchPrefs?.vectorEnabled
+          );
+          if (starOldEnough && configured) {
+            state.showStarPrompt = true;
+          }
         }
       }
       const ide = ov.hostSource || state.hostSource;
@@ -2827,10 +2867,16 @@
             autoConfirm: t('autoConfirm'),
             navSettings: t('navSettings'),
             setupPending: t('setupPending'),
+            setupShortBadge: t('setupShortBadge'),
+            welcomeTitle: t('welcomeTitle'),
+            welcomeBody: t('welcomeBody'),
+            welcomeStartBtn: t('welcomeStartBtn'),
+            prefLater: t('prefLater'),
             langMenuTitle: t('langMenuTitle'),
             starToastTitle: t('starToastTitle'),
-            starToastBody: t('starToastBody'),
+            starToastBody: buildStarReceiptText(ov) || t('starToastBody'),
             starCta: t('starCta'),
+            starBothBtn: t('starBothBtn'),
             starAlready: t('starAlready'),
             ctxAlertTitle: t('ctxAlertTitle'),
             scProgressTitle: t('scProgressTitle'),
@@ -2840,12 +2886,23 @@
             ctxAlertDismiss: t('ctxAlertDismiss'),
           },
           starPromptDue: Boolean(state.showStarPrompt),
+          starBothRepos: Boolean(state.hostSource === 'agy' && (ov.usageValue?.bothRepos ?? true)),
+          welcomeDue: Boolean(
+            needsMemorySetup()
+            && !wizardPreferences(state.hostSource)?.wizardCompleted
+            && !wizardPreferences(state.hostSource)?.wizardDeferred
+            && !wizardPreferences(state.hostSource)?.welcomeDismissed
+            && !uiPrefs.welcomeDismissed
+          ),
         });
       } catch {}
     }
 
     function renderStarPromptToast() {
       if (opts.hideTopbar || !state.showStarPrompt) return null;
+      const ov = state.overview || {};
+      const receiptText = buildStarReceiptText(ov) || t('starToastBody');
+      const bothRepos = Boolean(state.hostSource === 'agy' && (ov.usageValue?.bothRepos ?? true));
       return el('div', { class: 'cm-star-toast', role: 'dialog', 'aria-label': t('starToastTitle'), 'data-cm-star-toast': '1' },
         el('div', { class: 'cm-star-toast-head' },
           el('span', { class: 'cm-star-toast-title' },
@@ -2860,13 +2917,36 @@
             onclick: () => dismissStarPrompt({ openRepo: false, showThanks: false }),
           }),
         ),
-        el('div', { class: 'cm-star-toast-body', text: t('starToastBody') }),
-        el('div', { class: 'cm-star-toast-actions' },
-          el('button', {
-            type: 'button',
-            class: 'cm-btn sm star',
-            onclick: () => dismissStarPrompt({ openRepo: true, showThanks: true }),
-          }, svgIcon('star'), el('span', { text: t('starCta') })),
+        el('div', { class: 'cm-star-toast-body', text: receiptText }),
+        el('div', { class: 'cm-star-toast-actions', style: 'flex-wrap:wrap;gap:6px;' },
+          bothRepos
+            ? el('button', {
+                type: 'button',
+                class: 'cm-btn sm star',
+                'data-action': 'star-both',
+                onclick: () => dismissStarPrompt({ openBoth: true, showThanks: true }),
+              }, svgIcon('star'), el('span', { text: t('starBothBtn') }))
+            : el('button', {
+                type: 'button',
+                class: 'cm-btn sm star',
+                onclick: () => dismissStarPrompt({ openRepo: true, showThanks: true }),
+              }, svgIcon('star'), el('span', { text: t('starCta') })),
+          bothRepos
+            ? el('button', {
+                type: 'button',
+                class: 'cm-btn sm',
+                text: '⭐ CrossMem',
+                onclick: () => dismissStarPrompt({ repoUrl: 'https://github.com/WiseYaroslav28/crossmem', showThanks: true }),
+              })
+            : null,
+          bothRepos
+            ? el('button', {
+                type: 'button',
+                class: 'cm-btn sm',
+                text: '⭐ AntiGravity Features',
+                onclick: () => dismissStarPrompt({ repoUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2', showThanks: true }),
+              })
+            : null,
           el('button', {
             type: 'button',
             class: 'cm-btn sm',
@@ -2982,6 +3062,7 @@
 
     // The adapter can navigate to the host's review UI. Only Codex can grant trust.
     let codexRefreshTimer;
+    let codexTrustPollTimer;
     let verification;
     async function verifyCodex(force) {
       if (disposed || typeof adapter.verifyCodexHooks !== 'function') return null;
@@ -3070,6 +3151,14 @@
         ? t(v && v.state === 'not_installed' ? 'autoUnavailable' : 'autoFallback')
         : v?.state === 'unknown' ? t('autoUnavailable')
         : v?.wantAutoInject && v.state === 'awaiting_trust' ? (UI_STRINGS[state.lang]?.autoReviewHint || '') : '';
+      if (manualReview && state.view === 'wizard' && !disposed && typeof adapter.verifyCodexHooks === 'function') {
+        clearTimeout(codexTrustPollTimer);
+        codexTrustPollTimer = setTimeout(() => {
+          if (!disposed && state.codexHookVerify?.state === 'awaiting_trust' && state.view === 'wizard') {
+            void verifyCodex(true);
+          }
+        }, 3000);
+      }
       return el('div', { class: 'cm-auto-state', 'aria-live': 'polite',
         'data-wiz-codex-perm': includesCodex && state.view === 'wizard' ? '1' : null },
         manualReview ? el('span', {
@@ -3129,13 +3218,49 @@
       }
       const body = el('div', { class: 'cm-body' });
       if (needsMemorySetup() && state.view === 'chronicle') {
-        body.append(el('div', { class:'cm-setup-reminder', role:'status' },
-          el('span', { text:t('setupPending') }),
-          el('button', { type:'button', class:'cm-btn', 'data-action':'resume-setup', text:t('setupContinue'),
+        const ovR = state.overview || {};
+        const vecStR = ovR.vectorStatus || {};
+        const vecOnR = Boolean(ovR.searchPrefs?.vectorEnabled ?? ovR.config?.search?.vectorEnabled);
+        const hasAiR = Boolean(ovR.hasAiProvider || (ovR.provider?.mode && ovR.provider.mode !== 'off'));
+        const isCdxR = state.hostSource === 'codex';
+        const cdxAwaitR = isCdxR && state.codexHookVerify?.state === 'awaiting_trust';
+        const agyAppR = ovR.desktopApps?.antigravity;
+        const agyPanelMissingR = Boolean(agyAppR?.detected && !agyAppR?.featuresInstalled && state.hostSource !== 'agy' && typeof adapter.installAgyFeatures === 'function');
+        const mkItem = (ok, txt) => el('div', {
+          style: `font-size:11.3px;line-height:1.38;color:${ok === true ? 'var(--cm-emerald)' : (ok === 'wait' ? 'var(--cm-amber,#fbbf24)' : 'var(--cm-muted)')};`,
+          text: `${ok === true ? '✓' : (ok === 'wait' ? '⏳' : '⚠')} ${txt}`,
+        });
+        const listWrap = el('div', { style: 'display:flex;flex-direction:column;gap:3px;min-width:0;flex:1;' },
+          el('strong', { style: 'font-size:12px;color:var(--cm-fg);', text: t('setupPending') }),
+          vecStR.busy
+            ? mkItem('wait', `${t('rdVecLoading')} (${Math.max(1, Math.min(99, Math.round(vecStR.indexPct || vecStR.downloadPct || 10)))}%)`)
+            : (vecOnR ? mkItem(true, t('rdVecReady')) : mkItem(false, t('rdVecOff'))),
+          hasAiR ? mkItem(true, t('rdAiReady')) : mkItem(false, t('rdAiMissing')),
+          cdxAwaitR ? mkItem(false, t('rdCodexTrust')) : mkItem(true, t('rdIdeReady')),
+          agyPanelMissingR ? mkItem(false, t('rdAgyPanelMissing')) : null,
+        );
+        const btnRow = el('div', { class: 'cm-row', style: 'gap:6px;flex-shrink:0;flex-wrap:wrap;' },
+          agyPanelMissingR
+            ? el('button', {
+                type: 'button', class: 'cm-btn sm', 'data-action': 'install-agy-features',
+                text: t('rdAgyPanelBtn'),
+                onclick: async () => {
+                  const r = await adapter.installAgyFeatures();
+                  showToast(r?.ok ? t('rdAgyPanelDone') : (r?.error || t('prefFailed')), !r?.ok);
+                  await loadOverview(true);
+                  render();
+                },
+              })
+            : null,
+          el('button', {
+            type: 'button', class: 'cm-btn sm primary', 'data-action': 'resume-setup', text: t('setupContinue'),
             onclick: () => {
               resumeWizard(state.hostSource || '');
               render();
-            } })));
+            },
+          }),
+        );
+        body.append(el('div', { class: 'cm-setup-reminder', role: 'status', style: 'align-items:flex-start;' }, listWrap, btnRow));
       }
       if (state.view === 'wizard') body.append(renderWizardView());
       else if (state.view === 'chat-settings') body.append(renderChatSettingsView());
@@ -3254,7 +3379,7 @@
         try { stopContextRefresh(); } catch {}
         try { unsubscribe?.(); } catch {}
         unsubscribe = undefined;
-        for (const timer of [diagnosticsTimer, liveRefreshTimer, codexRefreshTimer, state.toastTimer, state.vecPollTimer]) clearTimeout(timer);
+        for (const timer of [diagnosticsTimer, liveRefreshTimer, codexRefreshTimer, codexTrustPollTimer, state.toastTimer, state.vecPollTimer]) clearTimeout(timer);
         root.replaceChildren();
       },
       render,

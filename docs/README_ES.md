@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Un solo cerebro local para todas tus apps de programación con IA
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### Cómo potenciar y combinar capas de búsqueda
 - **Funciona al instante (`0` claves, `100%` offline):** **SQLite `FTS5 BM25+`** (lematización morfológica) + **Grafo de relaciones (`~3 ms`)**, que conecta chats que editaron los mismos archivos, tocaron los mismos símbolos o se citaron entre sí.
 - **Añade búsqueda semántica y por sinónimos (Vectores semánticos):** Activa un **índice vectorial compartido en tu PC** para todos los IDEs (sin modelos duplicados ni picos de RAM gracias al bloqueo entre procesos):
-  - **100% offline en CPU:** `ONNX` (`e5-small` `130 MB` rápido o `EmbeddingGemma 300M` `210 MB` preciso)
+  - **100% offline en CPU:** `ONNX` (`EmbeddingGemma 2` `180 MB` rápido o `BGE-M3 1024d` `545 MB` preciso)
   - **100% offline en GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
   - **API en la nube:** `Gemini API` (`gemini-embedding-001`, 768d)
 - **Añade impulso de precisión al top 12 (Rerank de precisión):** Reordena los mejores resultados usando **`Gemini Decision` gratis (`~0,3 s`, `0` tokens de salida)**, **`Ollama` 100% offline** o un **`API LLM`** rápido. El rerank **nunca** consume tus cuotas CLI de `5h/1w`.

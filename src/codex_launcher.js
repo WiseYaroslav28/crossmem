@@ -81,6 +81,7 @@ import {
 } from './providers.js';
 import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
 import {
+  abortVectorInstall,
   getVectorStatus,
   normalizeEmbeddingProvider,
   normalizeVectorProfile,
@@ -89,12 +90,14 @@ import {
   syncVectorIndex,
   uninstallVectorRuntime,
 } from './vectors.js';
+import { evaluateStarPromptEligibility, readUsageValueStats, recordUsageEvent } from './usage_value.js';
 import { IDE_CAPABILITIES, IDE_IDS } from './ide_registry.js';
 import {
   detectDesktopApps,
   getAllIdeHookStatuses,
   getIdeHookStatus,
   getLastHookInjectionState,
+  installAntigravityFeaturesFromUi,
   inspectSessionHookSnapshot,
   isAnyCrystallizerLockActive,
   probeCodexHooksVerification,
@@ -264,16 +267,34 @@ export function createCrossmemHostBridge(opts = {}) {
         const cliTools = p.refreshCli ? await refreshInstalledClis({ force: true }) : detectInstalledClis({ fetchModels: false });
         const provider = getProviderStatus(cfg);
         const customProvider = getCustomProviderSettings(cfg);
+        const dbStats = getDatabaseStats(db, dbPath);
+        const desktopApps = detectDesktopApps(cfg);
+        const hasAi = hasCompactProvider(cfg, provider, customProvider);
+        const rawCfg = opts.config || loadConfig();
+        const usageValue = evaluateStarPromptEligibility({
+          stats: readUsageValueStats(db),
+          uiPrefs: ui,
+          cfg: rawCfg,
+          db,
+          hasAiProvider: hasAi,
+          vectorEnabled: Boolean(cfg?.search?.vectorEnabled),
+          wizardCompleted: Boolean(ui?.wizardCompleted || rawCfg?.profiles?.[host]?.ui?.wizardCompleted),
+          dbStats: dbStats?.totals || dbStats,
+          hostSource: host,
+        });
+        if (usageValue.alreadyDone) ui.starPromptDone = true;
         return {
           ok: true,
           features: UI_FEATURES,
           version: getCurrentCrossmemVersion(),
           hostSource: host,
+          envGeminiKeyAvailable: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim()),
+          usageValue,
           contextUsage,
           quota: hostQuota,
           bookmarksCount: Number(activeBookmarks?.count || 0),
           updateState: getCachedUpdateState(cfg),
-          database: getDatabaseStats(db, dbPath),
+          database: dbStats,
           media: getMediaStats(db),
           config: { ...cfg, ui },
           uiPrefs: ui,
@@ -298,10 +319,10 @@ export function createCrossmemHostBridge(opts = {}) {
           lastHookInjection: activeSession?.sessionUid ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey) : null,
           chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
-          hasAiProvider: hasCompactProvider(cfg, provider, customProvider),
+          hasAiProvider: hasAi,
           customProvider,
           keys: listMaskedGeminiKeysSafe(),
-          desktopApps: detectDesktopApps(cfg),
+          desktopApps,
           projects: listCleanProjects(db, { includeUnassigned: false, activeProjectKey: activeSession?.projectKey || '', limit: 80 }),
           recentSessions,
         };
@@ -426,7 +447,9 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'saveCard': {
-        return saveChronicleCard(db, cfg, { ...(p.card || p), actor: 'user:' + host });
+        const saved = saveChronicleCard(db, cfg, { ...(p.card || p), actor: 'user:' + host });
+        if (saved?.ok) recordUsageEvent(db, 'card');
+        return saved;
       }
 
       case 'historySync': {
@@ -466,7 +489,7 @@ export function createCrossmemHostBridge(opts = {}) {
         const roleArg = ['user', 'assistant', 'checkpoint', 'error'].includes(String(p.role || '').toLowerCase())
           ? String(p.role).toLowerCase()
           : (p.role === 'agent' ? 'assistant' : 'all');
-        return searchMemoryEnhanced(db, cfg, {
+        const sr = await searchMemoryEnhanced(db, cfg, {
           query: q,
           sources: isCurrentChat ? [active?.source || host] : (multiSources && multiSources.length ? multiSources : undefined),
           scope: isCurrentProject ? 'project' : 'all',
@@ -479,6 +502,8 @@ export function createCrossmemHostBridge(opts = {}) {
           includeChronicle: !isCurrentChat && p.includeChronicle !== false,
           includeMedia: !isCurrentChat && p.includeMedia !== false,
         });
+        if (sr?.ok) recordUsageEvent(db, 'search', { elapsedMs: sr.elapsedMs });
+        return sr;
       }
 
       case 'getMedia': {
@@ -498,7 +523,11 @@ export function createCrossmemHostBridge(opts = {}) {
         }, { fetchImpl: opts.fetchImpl, onProgress: notify });
       }
 
-      case 'compactCompile': return compileCompact(p);
+      case 'compactCompile': {
+        const resComp = compileCompact(p);
+        if (resComp?.ok) recordUsageEvent(db, 'compaction');
+        return resComp;
+      }
 
       case 'saveConfig': {
         const targetIde = profileTarget(p.targetIde, host);
@@ -680,9 +709,22 @@ export function createCrossmemHostBridge(opts = {}) {
         return { ...r, status: getVectorStatus(vecOpts) };
       }
 
+      case 'installAgyFeatures': {
+        const binScript = path.join(REPO_ROOT, 'bin', 'crossmem.js');
+        const r = await installAntigravityFeaturesFromUi({ dryRun: Boolean(p.dryRun), binScript, fetchImpl: opts.fetchImpl });
+        return { ...r, desktopApps: detectDesktopApps(getCfg()) };
+      }
+
+      case 'vectorAbort': {
+        const r = abortVectorInstall();
+        patchConfig({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        return r;
+      }
+
       case 'vectorUninstall': {
         const r = await uninstallVectorRuntime();
         patchIdeProfile(host, { search: { vectorEnabled: false } });
+        patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
         return { ...r, status: getVectorStatus({ embeddingProvider: cfg?.search?.embeddingProvider, modelProfile: cfg?.search?.vectorModel, ollamaEmbedModel: cfg?.search?.ollamaEmbedModel, geminiEmbedModel: cfg?.search?.geminiEmbedModel }) };
       }
 

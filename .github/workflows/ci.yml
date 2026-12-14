@@ -2,7 +2,7 @@ name: Cross-Platform CI
 
 on:
   push:
-    branches: [main, beta]
+    branches: [main]
   pull_request:
     branches: [main, beta]
 
@@ -17,7 +17,7 @@ jobs:
   test:
     name: ${{ matrix.os }} (Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

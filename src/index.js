@@ -174,6 +174,7 @@ export {
   getLastHookInjectionState,
   getOpencodePluginHookStatus,
   installCodexPlusPlusExtension,
+  installAntigravityFeaturesFromUi,
   probeCodexHooksVerification,
   readLatestCodexHookExecution,
   resolveCodexCliExecutable,
@@ -197,8 +198,10 @@ export {
   spawnCodexMsixSilent,
 } from './codex_launcher.js';
 export {
+  abortVectorInstall,
   acquireOnnxIndexLock,
   cardFingerprint,
+  createOnnxFeatureExtractor,
   DEFAULT_GEMINI_EMBED_MODEL,
   DEFAULT_OLLAMA_EMBED_MODELS,
   describeCardTopic,
@@ -211,6 +214,7 @@ export {
   getVectorStatus,
   isLowSignalVectorChunk,
   listVectorModelStats,
+  maybeAutoBootstrapDefaultOnnxVectors,
   normalizeEmbeddingProvider,
   pruneUnusedVectorModels,
   releaseOnnxIndexLock,
@@ -245,3 +249,4 @@ export {
 export { createCrossmemServer, CROSSMEM_APP_MIME, CROSSMEM_APP_URI, CROSSMEM_VERSION, startStdioMcpServer } from './mcp_server.js';
 export { createWebUiServer, DEFAULT_WEBUI_PORT, startWebUiServer } from './webui.js';
 export { createHudServer, DEFAULT_HUD_PORT, getHudStatus, readLiveCodexActiveRoute, readLiveCodexThreads, readRolloutLastTokenUsage, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from './hud.js';
+export { evaluateStarPromptEligibility, isGlobalStarPromptDone, readUsageValueStats, recordUsageEvent } from './usage_value.js';

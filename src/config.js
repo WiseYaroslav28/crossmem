@@ -17,7 +17,7 @@ const PER_IDE_UI_KEYS = new Set([
   'bookmarksEnabled',
   'quotaEnabled',
   'showLangPill',
-  'wizardCompleted', 'wizardDeferred', 'wizardResume',
+  'wizardCompleted', 'wizardDeferred', 'wizardResume', 'welcomeDismissed',
   'showSearchButton', 'showMemoryButton', 'showBookmarksButton', 'showContextButton',
   'overlayEnabled',
 ]);
@@ -132,7 +132,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     graphEnabled: true,           // chat relation graph boost (~3 ms) (per-IDE)
     vectorEnabled: false,         // semantic embedding search toggle (per-IDE)
     embeddingProvider: 'onnx',    // 'onnx' | 'ollama' | 'gemini' (GLOBAL PC-level index)
-    vectorModel: 'e5-small',      // ONNX profile: 'e5-small' | 'gemma-300m' (GLOBAL)
+    vectorModel: 'gemma-2',       // ONNX profile: 'gemma-2' (Gemma 4 Oct 2026, ~180 MB, 768d, 8192 tok) | 'bge-m3' (~545 MB, 1024d, 8192 tok) (GLOBAL)
     ollamaEmbedModel: 'bge-m3',   // Ollama embedding model on GPU/CPU (GLOBAL)
     geminiEmbedModel: 'gemini-embedding-001', // Cloud Gemini embedding model (GLOBAL)
     rerankEnabled: false,         // precision top-12 rerank toggle (per-IDE)
@@ -186,6 +186,10 @@ export const DEFAULT_CONFIG = Object.freeze({
     overlayEnabled: true, // set false for pure MCP + Web UI mode (no IDE topbar/composer injection)
     wizardDeferred: false,
     wizardCompleted: false, // step-by-step first-run onboarding wizard completion flag
+    welcomeDismissed: false, // per-IDE first-run welcome banner dismissed flag
+    vectorAutoBootstrapOff: false, // set true if user explicitly pauses/cancels background EmbeddingGemma 2 bootstrap
+    vectorUserToggled: false, // set true once user explicitly toggles vectorEnabled
+    cliOnboardingNotifiedAt: 0, // one-time headless CLI onboarding hint timestamp
     dismissedIdePrompts: [], // IDE keys ('antigravity'|'codex'|'claude'|'opencode') dismissed in "New IDE detected" banner
     codexTrustBannerDismissed: false, // opt-out from topbar/popover Codex 1-click Trust reminder
   },
@@ -251,7 +255,16 @@ function writeConfigAtomic(configPath, obj) {
   fs.renameSync(tmp, configPath);
 }
 
+function sanitizeMergedVectorModel(cfg) {
+  if (cfg && cfg.search && typeof cfg.search === 'object') {
+    const vm = String(cfg.search.vectorModel || '').trim().toLowerCase();
+    cfg.search.vectorModel = vm === 'bge-m3' ? 'bge-m3' : 'gemma-2';
+  }
+  return cfg;
+}
+
 function persistConfig(paths, obj) {
+  sanitizeMergedVectorModel(obj);
   writeConfigSnapshotToDb(paths.dbPath, obj);
   writeConfigAtomic(paths.configPath, obj);
 }
@@ -269,13 +282,13 @@ export function loadConfig() {
         const st = fs.statSync(configPath);
         if (dbSnap.updatedAtMs > 0 && st.mtimeMs > dbSnap.updatedAtMs + 1500) {
           const rawJson = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-          const mergedFromJson = deepMerge(DEFAULT_CONFIG, rawJson);
+          const mergedFromJson = sanitizeMergedVectorModel(deepMerge(DEFAULT_CONFIG, rawJson));
           writeConfigSnapshotToDb(dbPath, mergedFromJson);
           return mergedFromJson;
         }
       } catch {}
     }
-    return deepMerge(DEFAULT_CONFIG, dbSnap.config);
+    return sanitizeMergedVectorModel(deepMerge(DEFAULT_CONFIG, dbSnap.config));
   }
 
   if (!hasJson) {
@@ -283,7 +296,7 @@ export function loadConfig() {
   }
   try {
     const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const merged = deepMerge(DEFAULT_CONFIG, raw);
+    const merged = sanitizeMergedVectorModel(deepMerge(DEFAULT_CONFIG, raw));
     // Automatic one-time migration from legacy config.json into memory.db settings table
     writeConfigSnapshotToDb(dbPath, merged);
     return merged;

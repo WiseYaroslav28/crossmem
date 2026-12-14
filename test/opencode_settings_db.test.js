@@ -148,18 +148,18 @@ test('Unified settings table in memory.db: CRUD, scopes, config migration, delet
     fs.writeFileSync(legacyCfgPath, JSON.stringify({
       schemaVersion: 1,
       ui: { updateChannel: 'beta', autoUpdate: true, lang: 'ru' },
-      search: { vectorModel: 'gemma-300m', vectorEnabled: true },
+      search: { vectorModel: 'bge-m3', vectorEnabled: true },
     }, null, 2));
 
     const migrated = loadConfig();
     assert.equal(migrated.ui.updateChannel, 'beta');
-    assert.equal(migrated.search.vectorModel, 'gemma-300m');
+    assert.equal(migrated.search.vectorModel, 'bge-m3');
 
     // Even if config.json is deleted, memory.db remains the single source of truth!
     fs.unlinkSync(legacyCfgPath);
     const restoredFromDb = loadConfig();
     assert.equal(restoredFromDb.ui.updateChannel, 'beta');
-    assert.equal(restoredFromDb.search.vectorModel, 'gemma-300m');
+    assert.equal(restoredFromDb.search.vectorModel, 'bge-m3');
 
     // 2. Scoped settings CRUD (global, ide:antigravity, ide:opencode, chat:<id>)
     const db = openDatabase(path.join(tmp, 'memory.db'));

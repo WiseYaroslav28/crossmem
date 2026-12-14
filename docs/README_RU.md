@@ -1,6 +1,6 @@
-# 🧠 CrossMem v1.12.7 — Единый локальный мозг для всех ваших ИИ-сред разработки
+# 🧠 CrossMem v1.12.8 — Единый локальный мозг для всех ваших ИИ-сред разработки
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-535%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -33,9 +33,10 @@
 ## 🧭 AntiGravity Features или CrossMem — что ставить именно вам?
 
 - **Основная среда — Google AntiGravity 2.0?** Ставьте [**AntiGravity Features v5.7**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem уже встроен внутри**, плюс там же перевод AntiGravity на 12 языков, шкалы квот `5h/1w`, ширина чата, Wrapped 2026 и бесшовные обновления без рестарта.
-- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.12.7** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
+- **Работаете в OpenAI Codex Desktop / CLI, OpenCode Desktop / CLI, Claude Code / Desktop, Kiro IDE или Cursor** *(или хотите общую память между ними и AntiGravity)*? Ставьте **CrossMem v1.12.8** ниже. Оба инструмента работают с одной локальной базой `~/.crossmem/memory.db` и дают один и тот же интерфейс 1-в-1.
 
-### ✨ Новое в v1.12.1..v1.12.7 (полноценное Умное сжатие, единые кнопки для 5 сред и поиск по карточкам)
+### ✨ Новое в v1.12.1..v1.12.8 (EmbeddingGemma 2 8K, понятная настройка из коробки и полноценное Умное сжатие)
+- **EmbeddingGemma 2 (Gemma 4 · 8K), BGE-M3 1024d, наглядный онбординг и единый учёт пользы (`v1.12.8`):** локальный CPU-поиск обновлён до **EmbeddingGemma 2** (`~180 МБ` `q4` на Gemma 4, `768d`, окно `8192` токена, с тихой фоновой автоподготовкой) и **BGE-M3 568M** (`~545 МБ` `q8`, `1024d`, `8192` токена) с полным удалением устаревшей `e5-small`; добавлены индикатор «Настроить» в шапке, чек-лист готовности из 4 пунктов, рецепт «Золотой стандарт» для подключения бесплатного Gemini API за 30 секунд, установка верхней панели AntiGravity в 1 клик, одноразовая подсказка для CLI-сред и единый кросс-IDE отчёт пользы без повторных напоминаний.
 - **Полноценное Умное сжатие без обрезки, единые кнопки для 5 сред и перелив в файл для Codex (`v1.12.7`):** Smart `/compact` передаёт полный ИИ-конспект (`KEEP / BRIEF / SILENTLY OMIT`) без скриптовой обрезки, пропускает Pre-Turn Radar при отправке `/compact`, сохраняет `SILENTLY OMIT` в OpenCode, автоматически выгружает длинный конспект Codex в `<workspace>/.crossmem/compact-handoff.md` (с автозаписью в `.git/info/exclude`), выравнивает порядок и стиль нижних кнопок во всех 5 средах с подписью «Рекомендуется» на 12 языках и строкой-пояснением, очищает дубли скилла `smartcompact` в GUI-средах с перехватом клика по `pointerdown` и исправляет гонку таймера в тестах Windows CI.
 - **Семантический поиск по карточкам, поддержка Ollama GPU в Радаре и очистка старых моделей (`v1.12.6`, по [Issue #8](https://github.com/WiseYaroslav28/crossmem/issues/8) от [@Vldmrkh](https://github.com/Vldmrkh)):** векторный поиск теперь ищет по смыслу и синонимам как в чатах, так и по карточкам Летописца (например, «мыло» находит карточки с «email»), локальный векторный Радар заработал с **Ollama (GPU)** и произвольной размерностью моделей, для `qwen3-embedding` добавлен инструкционный префикс запроса и отсев короткого шума (`/clear`, `"ddd"`, пустые вызовы инструментов), в настройках появилась динамическая подпись движка (`ONNX` / `Ollama GPU` / `Gemini API`), счётчик проиндексированных карточек и кнопка очистки старых векторных моделей, реализовано живое слэш-меню `/smartcompact` и `/smartcompact auto` со сжатием в один клик, а ярлыки `Codex (CrossMem)` в Windows 11 переведены на постоянную иконку `~/.crossmem/icons/codex-crossmem.ico` с автолечением.
 - **Живой контекст Codex и понятный Trust в 1 клик (`v1.12.2`):** исправлено залипание `0%` и «Умного сжатия» в новых чатах Codex с временным клиентским ID `local:client-new-thread:` (чтение реального `conversationId` с видимых сообщений из нужного `<main>` + подстраховка доиндексацией на бэкенде), переведена проверка `hooks/list` на строгое JSON-RPC рукопожатие, прямой нативный `codex.exe` и 0-мс fast-path, добавлены янтарный индикатор в шапке и баннер-подсказка Trust на 12 языках, а при первом подключении AI-провайдера автопамять `every_turn` включается сразу.
@@ -113,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### Как усиливать и комбинировать поиск
 - **Сразу из коробки (`0` ключей, `100%` офлайн):** **SQLite `FTS5 BM25+`** (морфология RU/EN) + **Граф связей (`~3 мс`)**, который связывает диалоги по общим изменённым файлам, символам кода и ссылкам.
 - **Добавляем поиск по смыслу и синонимам (AI-векторы):** Включается **единый индекс ПК** на все IDE сразу (никаких дублей моделей и скачков RAM благодаря межпроцессной блокировке):
-  - **100% офлайн на CPU:** `ONNX` (`e5-small` `130 МБ` быстрая или `EmbeddingGemma 300M` `210 МБ` точная)
+  - **100% офлайн на CPU:** `ONNX` (`EmbeddingGemma 2` `180 МБ` быстрая или `BGE-M3 1024d` `545 МБ` точная)
   - **100% офлайн на GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
   - **Облачный API:** `Gemini API` (`gemini-embedding-001`, 768d)
 - **Добавляем идеальный порядок топ-12 (Точный Rerank):** Пересортировка через **бесплатный `Gemini Decision` (`~0.3 с`, `0` выходных токенов)**, **100% офлайн `Ollama`** или быстрый **`API LLM`**. Rerank **никогда** не тратит ваши `5h/1w` CLI-квоты.

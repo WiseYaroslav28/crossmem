@@ -18,6 +18,18 @@ Execute the steps below strictly on the user's local machine. **Safety rules:**
 - **Never expose secrets:** Never print raw API keys or upload `~/.crossmem/memory.db` anywhere.
 - **Preserve existing user data:** If `~/.crossmem/memory.db`, `config.json`, or `providers.json` already exist, keep them untouched.
 
+### Step 0 — Check if running inside Google AntiGravity (prevent missing topbar UI!)
+
+Before running the installer, check whether Google AntiGravity is installed on this machine AND whether **AntiGravity Features** (`~/.antigravity-features-v2` / `%USERPROFILE%\.antigravity-features-v2`) is already installed:
+- If you are executing inside **Google AntiGravity** (or AntiGravity is installed on this machine) and **AntiGravity Features is NOT installed yet**:
+  - Standalone CrossMem alone cannot add the topbar buttons (`[Search][Memory][Bookmarks][Context%][Settings]`), 12-language UI localization, or `5h / 1w` quota gauges inside AntiGravity without the UI module (`AntiGravity Features`).
+  - Ask the user **up front before Step 2** (never patch AntiGravity's UI bundle without explicit consent):
+    > *"Google AntiGravity is installed without the native topbar UI module (**AntiGravity Features**). Would you like me to install CrossMem **together with the full native AntiGravity topbar UI** (Search, Project Memory, Bookmarks, Context %, 12 languages & 5h/1w Quota HUD)? (Recommended — say yes for full native topbar, or no for headless MCP + side-panel only.)"*
+  - If the user says **yes**, pass `CROSSMEM_INSTALL_AGY_UI=1` when running Step 2:
+    - **Windows (PowerShell):** `$env:CROSSMEM_INSTALL_AGY_UI='1'; irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex`
+    - **macOS / Linux (Bash):** `CROSSMEM_INSTALL_AGY_UI=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.sh)"`
+  - If the user says **no**, pass `CROSSMEM_INSTALL_AGY_UI=0`.
+
 ### Step 1 — Check Node.js (`>= 22.5.0` required for built-in `node:sqlite`)
 
 Run:

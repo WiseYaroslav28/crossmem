@@ -540,7 +540,7 @@
         const embProv = ['onnx', 'ollama', 'gemini'].includes(String(cfgSearch.embeddingProvider || 'onnx'))
           ? String(cfgSearch.embeddingProvider || 'onnx')
           : 'onnx';
-        const vecModel = String(cfgSearch.vectorModel || 'e5-small');
+        const vecModel = cfgSearch.vectorModel === 'bge-m3' ? 'bge-m3' : 'gemma-2';
         const ollamaEmbedModel = String(cfgSearch.ollamaEmbedModel || 'bge-m3');
         const geminiEmbedModel = String(cfgSearch.geminiEmbedModel || 'gemini-embedding-001');
         const rerankOn = Boolean(cfgSearch.rerankEnabled);
@@ -647,14 +647,16 @@
             vecBox.append(
               el('div', { class: 'cm-seg-group' },
                 el('button', {
-                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'e5-small' ? ' active' : ''),
-                  text: t('searchVecFast'),
-                  onclick: () => saveSearchPref({ vectorModel: 'e5-small' }),
+                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'gemma-2' ? ' active' : ''),
+                  'data-onnx-model': 'gemma-2',
+                  text: t('searchVecAcc'),
+                  onclick: () => saveSearchPref({ vectorModel: 'gemma-2' }),
                 }),
                 el('button', {
-                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'gemma-300m' ? ' active' : ''),
-                  text: t('searchVecAcc'),
-                  onclick: () => saveSearchPref({ vectorModel: 'gemma-300m' }),
+                  type: 'button', class: 'cm-seg-btn' + (vecModel === 'bge-m3' ? ' active' : ''),
+                  'data-onnx-model': 'bge-m3',
+                  text: t('searchVecFast'),
+                  onclick: () => saveSearchPref({ vectorModel: 'bge-m3' }),
                 }),
               ),
             );

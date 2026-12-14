@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Єдиний локальний мозок для всіх ваших ШІ-середовищ розробки
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### Як підсилювати й комбінувати шари пошуку
 - **Працює одразу (`0` ключів, `100%` офлайн):** **SQLite `FTS5 BM25+`** (морфологічний стемінг) + **Граф зв’язків (`~3 мс`)**, який поєднує чати, що редагували ті самі файли, торкалися тих самих символів коду або посилалися одне на одного.
 - **Додайте пошук за змістом і синонімами (Семантичні вектори):** Увімкніть один **спільний векторний індекс на ПК** для всіх IDE (без дублювання моделей і стрибків RAM завдяки міжпроцесному блокуванню):
-  - **100% офлайн на CPU:** `ONNX` (`e5-small` `130 МБ` швидка або `EmbeddingGemma 300M` `210 МБ` точніша)
+  - **100% офлайн на CPU:** `ONNX` (`EmbeddingGemma 2` `180 МБ` швидка або `BGE-M3 1024d` `545 МБ` точніша)
   - **100% офлайн на GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
   - **Хмарний API:** `Gemini API` (`gemini-embedding-001`, 768d)
 - **Додайте буст точності топ-12 (Точний Rerank):** Перевпорядковуйте найкращі результати через **безкоштовний `Gemini Decision` (`~0.3 с`, `0` вихідних токенів)**, **100% офлайн `Ollama`** або швидкий **`API LLM`**. Rerank **ніколи** не витрачає ваші `5h/1w` квоти CLI-підписки.

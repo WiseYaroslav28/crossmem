@@ -91,6 +91,54 @@
             'aria-expanded': String(expanded), onclick: () => { state.searchFiltersOpen = !expanded; refreshSearch(); } },
             t('searchFilters'), svgIcon('chevron'))),
       );
+      const ovSearch = state.overview;
+      const vecStSearch = ovSearch?.vectorStatus;
+      const vecOnSearch = Boolean(ovSearch?.searchPrefs?.vectorEnabled ?? ovSearch?.config?.search?.vectorEnabled);
+      if (vecStSearch?.busy) {
+        ensureVectorPolling();
+        const pct = vecStSearch.phase === 'indexing' ? (vecStSearch.indexPct || 10) : (vecStSearch.downloadPct || 8);
+        panel.append(el('div', {
+          class: 'cm-find-summary',
+          'data-search-vec-progress': '1',
+          style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;',
+        },
+          el('span', { class: 'cm-muted', text: `⏳ ${t('rdVecLoading')} · ${Math.max(1, Math.min(99, Math.round(pct)))}%` }),
+          typeof adapter.vectorAbort === 'function'
+            ? button({
+                class: 'cm-btn sm ghost',
+                'data-action': 'pause-vec-bootstrap',
+                text: t('rdPauseBtn'),
+                onclick: async () => {
+                  try { await adapter.vectorAbort(); } catch {}
+                  await loadOverview(true);
+                  render();
+                },
+              })
+            : null,
+        ));
+      } else if (ovSearch && !vecOnSearch && typeof adapter.vectorInstall === 'function') {
+        panel.append(el('div', {
+          class: 'cm-find-summary',
+          'data-search-vec-off': '1',
+          style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;',
+        },
+          el('span', { class: 'cm-muted', text: `⚠ ${t('rdVecOff')}` }),
+          button({
+            class: 'cm-btn sm',
+            'data-action': 'enable-vec-from-search',
+            text: t('rdEnableVecBtn'),
+            onclick: async () => {
+              try {
+                const r = await adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde: state.hostSource });
+                if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                ensureVectorPolling();
+              } catch {}
+              await loadOverview(true);
+              render();
+            },
+          }),
+        ));
+      }
       if (filters.length || where || unavailable) {
         panel.append(el('div', { class: 'cm-find-summary' },
           el('span', { text: [unavailable ? (chat ? t('noActiveChatTitle') : t('noWs')) : where, ...filters].filter(Boolean).join(' · ') }),

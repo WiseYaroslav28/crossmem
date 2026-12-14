@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — 面向所有 AI 编程工具的统一本地大脑
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### 自由增强并组合多层搜索能力
 - **开箱即用（`0` 密钥、`100%` 离线）：** **SQLite `FTS5 BM25+`**（词形词干匹配）+ **关系图谱（`~3 ms`）**，自动关联修改过相同文件、涉及相同代码符号或互相引用的历史对话。
 - **加入语义与同义词召回（语义向量）：** 开启全机所有 IDE **共享的单一向量索引**（跨进程锁机制，杜绝重复加载模型或内存飙升）：
-  - **100% 离线 CPU：** `ONNX`（`e5-small` `130 MB` 轻量高速，或 `EmbeddingGemma 300M` `210 MB` 更高精度）
+  - **100% 离线 CPU：** `ONNX`（`EmbeddingGemma 2` `180 MB` 轻量高速，或 `BGE-M3 1024d` `545 MB` 更高精度）
   - **100% 离线 GPU：** `Ollama`（`bge-m3`、`qwen3-embedding`、`nomic-embed-text`、`mxbai-embed-large`）
   - **云端 API：** `Gemini API`（`gemini-embedding-001`，768 维）
 - **加入 Top-12 精准重排（Precision Rerank）：** 使用 **免费 `Gemini Decision`（`~0.3 s`、`0` 输出 token）**、**100% 离线 `Ollama`** 或高速 **`API LLM`** 对头部结果重排序。重排**绝不**消耗你的 `5h/1w` CLI 订阅额度。

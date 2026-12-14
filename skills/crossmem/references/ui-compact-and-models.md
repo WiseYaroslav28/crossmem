@@ -25,7 +25,7 @@ Read this reference when opening the CrossMem UI (`memory_app_open`), onboarding
 - **Headless / agent-driven flow:** Call `memory_showcase({ scope: "compact-prep", workspace, sessionUid, fullSession: false, autoDescribeMedia: true, mediaEnrichLimit: 6 })` to receive structured theses of the active window after the latest checkpoint + compact L0 media summaries + clickable `file://` links.
 
 ## 4. AI Providers & Per-Task Model Routing (`0` Secrets Exposed to LLM)
-- **0 API keys required** for `<50 ms` FTS5 BM25+ search, Relation Graph (`memory_related`), manual `memory_save`, cross-IDE bookmarks, local ONNX (`e5-small` / `gemma-300m`) vector search, and `knowledge` `.md` indexing.
+- **0 API keys required** for `<50 ms` FTS5 BM25+ search, Relation Graph (`memory_related`), manual `memory_save`, cross-IDE bookmarks, local ONNX (`gemma-2` / `bge-m3`) vector search, and `knowledge` `.md` indexing.
 - **Optional AI engines** (for automatic background Chronicle crystallization, Semantic Pre-Turn Radar, Smart `/compact`, and Vision/PDF/Audio L0/L1):
   1. **Subscription CLIs (`cli:agy`, `cli:codex`, `cli:claude`, `cli:gemini`):** Uses existing flat-rate IDE/CLI logins via the warm Hot CLI Broker.
   2. **Free Google AI Studio (`byok-gemini`):** Unlocks `gemini-decision-1` (`0` output tokens, up to 10,000 free RPD per Google Cloud project; supports multi-key rotation/failover).

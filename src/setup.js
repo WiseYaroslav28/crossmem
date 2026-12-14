@@ -2721,3 +2721,63 @@ export function installCodexPlusPlusExtension(opts = {}) {
     files: ['codexpp.json', 'main.js', 'backend/main.mjs', 'crossmem-root.json'],
   };
 }
+
+/**
+ * 1-click installer for AntiGravity Features (native topbar, 12-language UI, 5h/1w quotas)
+ * triggered explicitly by user consent from CrossMem WebUI / Wizard / Sidecar when plain
+ * Google AntiGravity is detected without AntiGravity Features.
+ */
+export async function installAntigravityFeaturesFromUi(opts = {}) {
+  const existing = detectAntigravityFeaturesInstalled();
+  if (existing.installed) {
+    return { ok: true, alreadyInstalled: true, version: existing.version, restartRequired: false };
+  }
+  if (opts.dryRun) {
+    return { ok: true, dryRun: true, platform: process.platform, restartRequired: true };
+  }
+  const isWin = process.platform === 'win32';
+  const scriptUrl = isWin
+    ? 'https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.ps1'
+    : 'https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/install.sh';
+  const fetchFn = opts.fetchImpl || fetch;
+  let scriptText = '';
+  try {
+    const r = await fetchFn(scriptUrl, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return { ok: false, error: `Download failed (HTTP ${r.status})` };
+    scriptText = await r.text();
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+  if (!scriptText || scriptText.length < 100) {
+    return { ok: false, error: 'Downloaded installer script is empty' };
+  }
+  const tmpFile = path.join(os.tmpdir(), `agy-features-install-${Date.now()}.${isWin ? 'ps1' : 'sh'}`);
+  fs.writeFileSync(tmpFile, scriptText, { mode: 0o700 });
+  try {
+    const cmd = isWin ? 'powershell.exe' : 'bash';
+    const args = isWin
+      ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpFile]
+      : [tmpFile];
+    const runRes = await new Promise((resolve) => {
+      execFile(cmd, args, { timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        resolve({ ok: !err, code: err?.code || 0, stdout: String(stdout || ''), stderr: String(stderr || ''), err });
+      });
+    });
+    if (!runRes.ok) {
+      return { ok: false, error: (runRes.stderr || runRes.stdout || runRes.err?.message || 'Installer exited with error').trim().slice(-400) };
+    }
+    const binScript = opts.binScript || path.resolve(__dirname, '..', 'bin', 'crossmem.js');
+    try {
+      configureDesktopApps({ targets: ['antigravity'], binScript });
+    } catch {}
+    const after = detectAntigravityFeaturesInstalled();
+    return {
+      ok: true,
+      installed: Boolean(after.installed),
+      version: after.version || '',
+      restartRequired: true,
+    };
+  } finally {
+    try { fs.rmSync(tmpFile, { force: true }); } catch {}
+  }
+}

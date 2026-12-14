@@ -14,8 +14,8 @@ import { createCardVectorService } from '../src/card_vector_service.js';
 import { indexCards } from '../src/card_vector_worker.js';
 import { VECTOR_PROFILES } from '../src/vectors.js';
 
-const model = 'e5-small';
-const vec = new Float32Array(384);
+const model = 'gemma-2';
+const vec = new Float32Array(768);
 vec[0] = 1;
 function fixture(t) {
   const cfg = structuredClone(DEFAULT_CONFIG);
@@ -103,7 +103,7 @@ test('the semantic background of the project is not a foreground match or a card
   const scores = new Map(allRows.map((r,i)=>[r.topic_id,i<310 ? 0.57 : 0.73]));
   const hit = rankLocalFallback(null,{queryText:'When should we replace our recovery copies?',
     sessionUid:'codex:test',localReport:{},candidates:{allRows, expandSeeds:()=>({})},
-    vectors:{scores,profile:VECTOR_PROFILES['gemma-300m']}});
+    vectors:{scores,profile:VECTOR_PROFILES['gemma-2']}});
   assert.equal(hit.evaluatedCount,363);
   assert.deepEqual(hit.activated.sort(),allRows.slice(310).map(row=>row.topic_id).sort());
 });
@@ -117,7 +117,7 @@ test('high similarity cannot transfer a limit to a different operation, revive o
   const run = (queryText, exactActivated = []) => rankLocalFallback(null, {
     queryText, localReport: { exactActivated }, candidates: { allRows, expandSeeds: () => ({}) },
     vectors: { scores: new Map([['digest', 0.91], ['timer', 0.94], ['old', 0.99]]),
-      profile: VECTOR_PROFILES['gemma-300m'] },
+      profile: VECTOR_PROFILES['gemma-2'] },
   }).activated;
   assert.deepEqual(run('Какой лимит параллельных задач согласован для импорта заказов?'), []);
   assert.deepEqual(run('Какое качество формирования карточек, подмешиваемого контекста и ответов? Как идёт процесс умного сжатия?'), []);

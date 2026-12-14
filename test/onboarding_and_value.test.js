@@ -1,0 +1,462 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+import { setImmediate as settle } from 'node:timers/promises';
+import uiBundle from '../src/ui_bundle.cjs';
+import { DEFAULT_CONFIG, loadConfig } from '../src/config.js';
+import { openDatabase } from '../src/db.js';
+import { saveUiProfile } from '../src/profile_api.js';
+import { evaluateStarPromptEligibility, isGlobalStarPromptDone, readUsageValueStats, recordUsageEvent } from '../src/usage_value.js';
+import { abortVectorInstall, getVectorStatus, maybeAutoBootstrapDefaultOnnxVectors, normalizeVectorProfile, VECTOR_PROFILES } from '../src/vectors.js';
+import { renderBrowserI18nScript, UI_LANGS, UI_STRINGS } from '../src/ui_i18n.js';
+
+function makeTmpDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('EmbeddingGemma 2 (gemma-2) and BGE-M3 (bge-m3) replace obsolete e5-small/gemma-300m and respect test/opt-out guards', async () => {
+  assert.equal(DEFAULT_CONFIG.search.vectorModel, 'gemma-2');
+  assert.deepEqual(Object.keys(VECTOR_PROFILES), ['gemma-2', 'bge-m3']);
+  assert.equal('e5-small' in VECTOR_PROFILES, false);
+  assert.equal('gemma-300m' in VECTOR_PROFILES, false);
+  assert.equal(normalizeVectorProfile('e5-small'), 'gemma-2');
+  assert.equal(normalizeVectorProfile('gemma-300m'), 'gemma-2');
+  assert.equal(normalizeVectorProfile('bge-m3'), 'bge-m3');
+
+  const tmp = makeTmpDir('cm-onnx-default-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmp;
+  const dbPath = path.join(tmp, 'memory.db');
+  fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify({ schemaVersion: 1, search: { vectorModel: 'e5-small', vectorEnabled: true } }));
+  const migratedCfg = loadConfig();
+  assert.equal(migratedCfg.search.vectorModel, 'gemma-2', 'Legacy e5-small in config.json must normalize to gemma-2');
+  const db = openDatabase(dbPath);
+  try {
+    const st = getVectorStatus({ vectorsDbPath: path.join(tmp, 'vectors.db'), runtimeDir: path.join(tmp, 'rt') });
+    assert.equal(st.modelProfile, 'gemma-2');
+    assert.equal(st.activeModelKey, 'gemma-2');
+    // Under node:test (NODE_TEST_CONTEXT), auto-bootstrap safely skips background network downloads
+    const skippedTest = await maybeAutoBootstrapDefaultOnnxVectors(db);
+    assert.equal(skippedTest.ok, false);
+    assert.equal(skippedTest.skipped, 'test_or_ci');
+
+    const optedOut = await maybeAutoBootstrapDefaultOnnxVectors(db, { ui: { vectorAutoBootstrapOff: true } }, { force: true });
+    assert.equal(optedOut.ok, false);
+    assert.equal(optedOut.skipped, 'user_opted_out');
+
+    const abortRes = abortVectorInstall();
+    assert.equal(abortRes.ok, true);
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    try { db.close(); } catch {}
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('All 29 onboarding, readiness, Golden Standard wizard & dual-repo star receipt keys exist in 12 languages with clean RU typography', () => {
+  const keys = [
+    'setupShortBadge', 'welcomeTitle', 'welcomeBody', 'welcomeStartBtn',
+    'rdTitle', 'rdVecReady', 'rdVecLoading', 'rdVecOff',
+    'rdAiReady', 'rdAiMissing', 'rdIdeReady', 'rdCodexTrust',
+    'rdAgyPanelMissing', 'rdAgyPanelBtn', 'rdAgyPanelDone', 'rdPauseBtn', 'rdEnableVecBtn',
+    'wizGoldTitle', 'wizGoldSub', 'wizGetKeyBtn', 'wizUseEnvKeyBtn', 'wizCodexOpenPermBtn', 'wizCodexShortcutTip',
+    'starReceiptIntro', 'starReceiptSearches', 'starReceiptAgents', 'starReceiptMemory', 'starReceiptDualHint', 'starBothBtn',
+  ];
+  for (const lang of UI_LANGS) {
+    const dict = UI_STRINGS[lang.code];
+    assert.ok(dict, `Missing locale ${lang.code}`);
+    for (const k of keys) {
+      assert.ok(typeof dict[k] === 'string' && dict[k].trim().length > 0, `Missing ${lang.code}.${k}`);
+      if (lang.code === 'ru') {
+        assert.ok(!dict[k].includes('—') && !dict[k].includes('–'), `Russian key ${k} must not contain em/en dashes: ${dict[k]}`);
+      }
+    }
+  }
+});
+
+test('Usage-driven dual-repo star prompt: blocks idle/unconfigured users, fast-tracks Day-2 power users, and paces regular users across Days 3-5', () => {
+  const tmp = makeTmpDir('cm-usage-value-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    const baseNow = Date.UTC(2026, 11, 14, 18, 0, 0);
+    const tenDaysAgo = baseNow - 10 * 24 * 3600_000;
+
+    // 1. Unconfigured & zero usage even after 10 days -> NEVER prompt!
+    const res0 = evaluateStarPromptEligibility({
+      stats: readUsageValueStats(db),
+      uiPrefs: { firstSeenAt: tenDaysAgo },
+      hasAiProvider: false,
+      vectorEnabled: false,
+      wizardCompleted: false,
+      agyFeaturesInstalled: true,
+      hostSource: 'agy',
+      now: baseNow,
+    });
+    assert.equal(res0.due, false);
+    assert.equal(res0.triggerReason, 'unconfigured');
+
+    // 2. Configured user with very rare usage (2 searches total after 6 days) -> NOT due yet!
+    const sixDaysAgo = baseNow - 6 * 24 * 3600_000;
+    recordUsageEvent(db, 'search', { elapsedMs: 24, now: baseNow - 5 * 24 * 3600_000 });
+    recordUsageEvent(db, 'search', { elapsedMs: 32, now: baseNow - 2 * 24 * 3600_000 });
+    const resLight = evaluateStarPromptEligibility({
+      stats: readUsageValueStats(db),
+      uiPrefs: { firstSeenAt: sixDaysAgo },
+      hasAiProvider: true,
+      vectorEnabled: true,
+      wizardCompleted: true,
+      agyFeaturesInstalled: true,
+      hostSource: 'agy',
+      now: baseNow,
+    });
+    assert.equal(resLight.due, false);
+    assert.equal(resLight.triggerReason, 'awaiting_usage');
+
+    // 3. Heavy power user on Day 2 (20.5h after install, 2 active calendar days, active searches + agent skill calls + hooks + cards) -> FAST-TRACKED!
+    const dbPower = openDatabase(path.join(tmp, 'power.db'));
+    try {
+      const day1 = Date.UTC(2026, 11, 13, 21, 0, 0);
+      const day2 = Date.UTC(2026, 11, 14, 17, 30, 0); // 20.5h elapsed across 2 UTC days
+
+      for (let i = 0; i < 6; i++) recordUsageEvent(dbPower, 'search', { elapsedMs: 26, now: day1 + i * 1000 });
+      for (let i = 0; i < 5; i++) recordUsageEvent(dbPower, 'agent_mcp', { now: day1 + 10_000 + i * 1000 });
+      for (let i = 0; i < 4; i++) recordUsageEvent(dbPower, 'hook_inject', { now: day2 - 3600_000 + i * 1000 });
+      for (let i = 0; i < 3; i++) recordUsageEvent(dbPower, 'card', { count: 2, now: day2 - 1800_000 + i * 1000 });
+      recordUsageEvent(dbPower, 'compaction', { now: day2 - 600_000 });
+
+      const stats = readUsageValueStats(dbPower);
+      assert.equal(stats.searchCount, 6);
+      assert.equal(stats.avgSearchMs, 26);
+      assert.equal(stats.agentMcpCalls, 5);
+      assert.equal(stats.hookInjections, 4);
+      assert.equal(stats.cardsUpdated, 6);
+      assert.equal(stats.compactions, 1);
+      assert.equal(stats.activeDays.length, 2);
+
+      const resPower = evaluateStarPromptEligibility({
+        stats,
+        uiPrefs: { firstSeenAt: day1 },
+        hasAiProvider: true,
+        vectorEnabled: true,
+        wizardCompleted: true,
+        agyFeaturesInstalled: true,
+        hostSource: 'agy',
+        now: day2,
+      });
+      assert.equal(resPower.due, true);
+      assert.equal(resPower.triggerReason, 'power_user_day2');
+      assert.equal(resPower.bothRepos, true);
+      assert.equal(resPower.repos.length, 2);
+      assert.equal(resPower.receipt.searchCount, 6);
+      assert.equal(resPower.receipt.avgSearchMs, 26);
+      assert.equal(resPower.receipt.agentMcpCalls, 5);
+
+      // Once starPromptDone is set, never prompts again
+      const resDismissed = evaluateStarPromptEligibility({
+        stats,
+        uiPrefs: { firstSeenAt: day1, starPromptDone: true },
+        hasAiProvider: true,
+        vectorEnabled: true,
+        wizardCompleted: true,
+        agyFeaturesInstalled: true,
+        hostSource: 'agy',
+        now: day2,
+      });
+      assert.equal(resDismissed.due, false);
+      assert.equal(resDismissed.triggerReason, 'already_done');
+    } finally {
+      try { dbPower.close(); } catch {}
+    }
+
+    // 4. Regular steady user reaches critical mass on Day 5+ (score >= 16, >= 5 events)
+    for (let i = 0; i < 4; i++) recordUsageEvent(db, 'agent_mcp', { now: baseNow - 3600_000 });
+    recordUsageEvent(db, 'card', { count: 3, now: baseNow - 1800_000 });
+    const resDay5 = evaluateStarPromptEligibility({
+      stats: readUsageValueStats(db),
+      uiPrefs: { firstSeenAt: sixDaysAgo },
+      hasAiProvider: true,
+      vectorEnabled: true,
+      wizardCompleted: true,
+      hostSource: 'codex',
+      now: baseNow,
+    });
+    assert.equal(resDay5.due, true);
+    assert.equal(resDay5.bothRepos, false, 'Non-AntiGravity IDEs must offer ONLY CrossMem');
+    assert.equal(resDay5.repos.length, 1);
+    assert.equal(resDay5.repos[0].id, 'crossmem');
+
+    // 5. Global Cross-IDE deduplication: reacting once in Codex silences AntiGravity, Claude, OpenCode, and Kiro forever
+    const prevHome = process.env.CROSSMEM_HOME;
+    process.env.CROSSMEM_HOME = tmp;
+    try {
+      saveUiProfile({ starPromptDone: true }, 'codex');
+      const syncedCfg = loadConfig();
+      assert.equal(isGlobalStarPromptDone({ cfg: syncedCfg, db }), true);
+      for (const ide of ['agy', 'codex', 'claude', 'opencode', 'kiro']) {
+        const afterReact = evaluateStarPromptEligibility({
+          stats: readUsageValueStats(db),
+          uiPrefs: { firstSeenAt: sixDaysAgo },
+          cfg: syncedCfg,
+          db,
+          hasAiProvider: true,
+          vectorEnabled: true,
+          wizardCompleted: true,
+          hostSource: ide,
+          now: baseNow,
+        });
+        assert.equal(afterReact.due, false, `Star prompt must not repeat in ${ide} after Codex dismissal`);
+        assert.equal(afterReact.alreadyDone, true);
+        assert.equal(afterReact.triggerReason, 'already_done');
+      }
+    } finally {
+      if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+      else process.env.CROSSMEM_HOME = prevHome;
+    }
+  } finally {
+    try { db.close(); } catch {}
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+class MiniEl {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.attrs = {};
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.handlers = {};
+    this.className = '';
+    this.textContent = '';
+    this.value = '';
+    this.classList = {
+      add: (...names) => {
+        const set = new Set(this.className.split(/\s+/).filter(Boolean));
+        names.forEach((n) => set.add(n));
+        this.className = [...set].join(' ');
+      },
+      remove: (...names) => {
+        const set = new Set(this.className.split(/\s+/).filter(Boolean));
+        names.forEach((n) => set.delete(n));
+        this.className = [...set].join(' ');
+      },
+      toggle: (name, force) => {
+        const has = this.className.split(/\s+/).includes(name);
+        const want = force === undefined ? !has : Boolean(force);
+        if (want) this.classList.add(name);
+        else this.classList.remove(name);
+        return want;
+      },
+      contains: (name) => this.className.split(/\s+/).includes(name),
+    };
+  }
+  set innerHTML(_) { this.replaceChildren(); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(k, fn) { this.handlers[k] = fn; }
+  click() { assert.ok(!this.disabled); this.handlers.click?.({ stopPropagation() {}, preventDefault() {} }); }
+  append(...nodes) { this.children.push(...nodes.filter(Boolean)); }
+  appendChild(node) { if (node) this.children.push(node); return node; }
+  prepend(...nodes) { this.children.unshift(...nodes.filter(Boolean)); }
+  replaceChildren(...nodes) { this.children = nodes.filter(Boolean); }
+  all() { return [this, ...this.children.flatMap((c) => (c && typeof c.all === 'function' ? c.all() : []))]; }
+  withAttr(name, value) {
+    return this.all().filter((n) => n.attrs && name in n.attrs && (value === undefined || n.attrs[name] === value));
+  }
+  fullText() {
+    return [this.textContent || '', ...this.children.map((c) => (typeof c?.fullText === 'function' ? c.fullText() : ''))].join(' ');
+  }
+  querySelector(selector) {
+    if (selector.includes(':focus') || selector.includes(':active')) return null;
+    if (selector.startsWith('[') && selector.endsWith(']')) {
+      const m = selector.slice(1, -1).split('=');
+      const k = m[0];
+      const v = m[1]?.replace(/^"|"$/g, '');
+      return this.withAttr(k, v)[0] || null;
+    }
+    const [tag, cls] = selector.split('.');
+    return this.all().find((n) => (!tag || n.tag === tag) && (!cls || n.classList.contains(cls))) || null;
+  }
+}
+
+test('Shared UI renders topbar setup badge, 4-row readiness checklist, Golden Standard Gemini wizard, and dual-repo receipt toast', async () => {
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    head: new MiniEl('head'),
+    body: new MiniEl('body'),
+    createElement: (tag) => new MiniEl(tag),
+    createElementNS: (_, tag) => new MiniEl(tag),
+    createTextNode: (t) => Object.assign(new MiniEl('text'), { textContent: t }),
+    createDocumentFragment: () => new MiniEl('fragment'),
+  });
+  const desktopSrc = fs.readFileSync(new URL('../src/desktop_ui.js', import.meta.url), 'utf8');
+  const unifiedSrc = uiBundle.unifiedSource();
+  const i18nJs = renderBrowserI18nScript();
+  const timers = [];
+  vm.runInNewContext(`${i18nJs}\n${desktopSrc}\n${unifiedSrc}`, {
+    window,
+    document,
+    navigator: { language: 'ru' },
+    AbortController,
+    URLSearchParams,
+    queueMicrotask,
+    setTimeout: (fn) => { timers.push(fn); return fn; },
+    clearTimeout: () => {},
+  });
+
+  // 1. Verify desktop.paintMemory renders visible setup pill when count === 0 and setupNeeded === true
+  const { btnChr, chrCountEl } = window.crossmemDesktop.createButtons();
+  window.crossmemDesktop.paintMemory(btnChr, { count: 0, setupNeeded: true, setupLabel: 'Настроить' });
+  assert.ok(btnChr.classList.contains('cm-setup-needed'));
+  assert.equal(chrCountEl.textContent, 'Настроить');
+  assert.notEqual(chrCountEl.style.display, 'none');
+
+  window.crossmemDesktop.paintMemory(btnChr, { count: 5, setupNeeded: false });
+  assert.ok(!btnChr.classList.contains('cm-setup-needed'));
+  assert.equal(chrCountEl.textContent, '5');
+
+  // 2. Mount unified UI in fresh unconfigured state -> check 4-row readiness checklist + welcomeDue + setupShortBadge
+  const savedKeys = [];
+  let savedConfig = null;
+  const openedUrls = [];
+  let lastSnapshot = null;
+  const root = new MiniEl('root');
+  const freshOverview = {
+    ok: true,
+    hostSource: 'codex',
+    hasAiProvider: false,
+    envGeminiKeyAvailable: true,
+    provider: { mode: 'off', geminiKeyCount: 0 },
+    vectorStatus: { busy: true, indexPct: 42, modelProfile: 'gemma-2' },
+    searchPrefs: { vectorEnabled: true, vectorModel: 'gemma-2' },
+    desktopApps: {
+      antigravity: { detected: true, featuresInstalled: false, mcpConfigured: true },
+      codex: { detected: true, mcpConfigured: true },
+    },
+    recordingProfiles: {
+      agy: { engine: '', recordEnabled: false, sourceEnabled: true },
+      codex: { engine: '', recordEnabled: false, sourceEnabled: true },
+    },
+    config: {
+      ui: { lang: 'ru', firstSeenAt: Date.now() - 24 * 3600_000, wizardCompleted: false, wizardDeferred: false, welcomeDismissed: false },
+      search: { vectorEnabled: true, vectorModel: 'gemma-2' },
+      chronicle: { provider: 'off', injectMode: 'on_demand', routing: { enabled: false, cliEnabled: [] } },
+      profiles: { codex: { ui: { wizardCompleted: false, wizardDeferred: false }, chronicle: { provider: 'off', injectMode: 'on_demand' } } },
+    },
+    uiPrefs: { lang: 'ru', firstSeenAt: Date.now() - 24 * 3600_000, wizardCompleted: false, wizardDeferred: false, welcomeDismissed: false },
+    usageValue: {
+      due: false,
+      bothRepos: true,
+      receipt: { searchCount: 0, avgSearchMs: 0, agentMcpCalls: 0, cardsCount: 0, hookInjections: 0, compactions: 0 },
+    },
+  };
+
+  const controller = window.mountCrossmemUnifiedUi({
+    getOverview: async () => structuredClone(freshOverview),
+    getChronicle: async () => ({ ok: true, plane1: [], plane2: [], plane3: [], counts: {} }),
+    manageKey: async (payload) => { savedKeys.push(payload); return { ok: true, keyId: 'k1' }; },
+    testProvider: async () => ({ ok: true }),
+    saveConfig: async (patch) => { savedConfig = patch; return { ok: true }; },
+    saveUiPrefs: async () => ({ ok: true }),
+    installAgyFeatures: async () => ({ ok: true }),
+    vectorInstall: async () => ({ ok: true }),
+    openExternal: (url) => openedUrls.push(url),
+  }, {
+    root,
+    hostSource: 'codex',
+    initialView: 'chronicle',
+    hideTopbar: false,
+    onStateSync: (snap) => { lastSnapshot = snap; },
+  });
+
+  await controller.init(structuredClone(freshOverview));
+  await settle();
+
+  assert.equal(lastSnapshot.setupPending, true);
+  assert.equal(lastSnapshot.welcomeDue, true);
+  assert.equal(lastSnapshot.labels.setupShortBadge, 'Настроить');
+  const reminder = root.querySelector('.cm-setup-reminder');
+  assert.ok(reminder, 'Expected 4-row readiness checklist in Chronicle view');
+  assert.match(reminder.fullText(), /EmbeddingGemma 2/);
+  assert.equal(root.withAttr('data-action', 'install-agy-features').length, 1, 'Expected 1-click AntiGravity topbar install action');
+
+  // Verify Settings -> Search tab exposes ONLY gemma-2 and bge-m3 (never e5-small)
+  controller.setView('settings', { settingsTab: 'search' });
+  assert.equal(root.withAttr('data-onnx-model', 'gemma-2').length, 1);
+  assert.equal(root.withAttr('data-onnx-model', 'bge-m3').length, 1);
+  assert.equal(root.withAttr('data-onnx-model', 'e5-small').length, 0);
+  assert.doesNotMatch(root.fullText(), /e5-small|E5-Small|130 MB|130 МБ/i);
+
+  // 3. Open Wizard -> Step 1 shows AntiGravity topbar banner; Step 3 shows Golden Standard Gemini API inline box
+  controller.setView('wizard');
+  assert.equal(root.withAttr('data-action', 'wiz-install-agy-features').length, 1);
+  controller.state.wizardTargetIde = 'agy';
+  controller.state.wizardMode = 'every_turn';
+  controller.state.wizardStep = 3;
+  controller.render();
+  assert.equal(root.withAttr('data-wiz-gold-recipe', '1').length, 1);
+  assert.equal(root.withAttr('data-action', 'wiz-use-env-gemini').length, 1);
+
+  const keyInput = root.withAttr('data-action', 'wiz-inline-gemini-input')[0];
+  keyInput.value = 'AIzaSyTestGoldenKey1234567890';
+  root.withAttr('data-action', 'wiz-inline-gemini-save')[0].click();
+  await settle();
+  await settle();
+  assert.equal(savedKeys.length, 1);
+  assert.equal(savedKeys[0].keyValue, 'AIzaSyTestGoldenKey1234567890');
+  assert.equal(savedConfig.provider, 'byok-gemini');
+  assert.equal(savedConfig.rerankEnabled, true);
+  assert.equal(savedConfig.vectorModel, 'gemma-2');
+
+  // 4. Verify per-IDE repo offering: Codex shows ONLY CrossMem even when AntiGravity Features is installed; AntiGravity shows BOTH projects
+  const starOverview = structuredClone(freshOverview);
+  starOverview.hasAiProvider = true;
+  starOverview.config.ui.wizardCompleted = true;
+  starOverview.config.profiles.codex.ui.wizardCompleted = true;
+  starOverview.uiPrefs.wizardCompleted = true;
+  starOverview.desktopApps.antigravity.featuresInstalled = true;
+  starOverview.usageValue = {
+    due: true,
+    triggerReason: 'power_user_day2',
+    bothRepos: false,
+    receipt: { searchCount: 12, avgSearchMs: 25, agentMcpCalls: 9, cardsCount: 18, hookInjections: 14, compactions: 2 },
+  };
+  await controller.init(starOverview);
+  controller.setView('chronicle');
+  await settle();
+  assert.equal(lastSnapshot.starPromptDue, true);
+  assert.equal(lastSnapshot.starBothRepos, false, 'Codex host must NOT offer AntiGravity Features');
+  assert.equal(root.withAttr('data-action', 'star-both').length, 0);
+
+  // Switch host context to AntiGravity -> offers BOTH projects with "Star both projects" CTA
+  controller.setContext({ hostSource: 'agy' });
+  const agyStarOverview = structuredClone(starOverview);
+  agyStarOverview.hostSource = 'agy';
+  agyStarOverview.usageValue.bothRepos = true;
+  controller.state.starPromptChecked = false;
+  controller.state.showStarPrompt = false;
+  await controller.init(agyStarOverview);
+  controller.setView('chronicle');
+  await settle();
+
+  assert.equal(lastSnapshot.starPromptDue, true);
+  assert.equal(lastSnapshot.starBothRepos, true);
+  assert.match(lastSnapshot.labels.starToastBody, /12/);
+  assert.match(lastSnapshot.labels.starToastBody, /25/);
+  const bothBtn = root.withAttr('data-action', 'star-both')[0];
+  assert.ok(bothBtn, 'Expected Star both projects CTA button');
+  bothBtn.click();
+  // Drain the 220ms second-tab timer so both repo URLs open
+  timers.splice(0).forEach((fn) => { try { fn(); } catch {} });
+  assert.deepEqual(openedUrls, [
+    'https://github.com/WiseYaroslav28/antigravity-features-v2',
+    'https://github.com/WiseYaroslav28/crossmem',
+  ]);
+
+  controller.dispose();
+});

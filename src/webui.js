@@ -75,6 +75,7 @@ import {
 } from './providers.js';
 import { readSessionTurns, searchMemory, searchMemoryEnhanced } from './search.js';
 import {
+  abortVectorInstall,
   getVectorStatus,
   normalizeVectorProfile,
   pruneUnusedVectorModels,
@@ -82,11 +83,13 @@ import {
   syncVectorIndex,
   uninstallVectorRuntime,
 } from './vectors.js';
+import { evaluateStarPromptEligibility, readUsageValueStats, recordUsageEvent } from './usage_value.js';
 import { IDE_APP_KEYS, IDE_CAPABILITIES, normalizeIdeId } from './ide_registry.js';
 import {
   detectDesktopApps,
   getAllIdeHookStatuses,
   getIdeHookStatus,
+  installAntigravityFeaturesFromUi,
   inspectSessionHookSnapshot,
   getLastHookInjectionState,
   isAnyCrystallizerLockActive,
@@ -490,9 +493,15 @@ export function createWebUiServer(opts = {}) {
           return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: cfg?.search?.embeddingProvider, modelProfile: cfg?.search?.vectorModel, ollamaEmbedModel: cfg?.search?.ollamaEmbedModel, geminiEmbedModel: cfg?.search?.geminiEmbedModel }) });
         }
         const r = await uninstallVectorRuntime();
-        patchConfig({ search: { vectorEnabled: false } });
+        patchConfig({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
         const afterCfg = getCfg();
         return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: afterCfg?.search?.embeddingProvider, modelProfile: afterCfg?.search?.vectorModel, ollamaEmbedModel: afterCfg?.search?.ollamaEmbedModel, geminiEmbedModel: afterCfg?.search?.geminiEmbedModel }) });
+      }
+      if (method === 'POST' && pathname === '/api/vectors/abort') {
+        const r = abortVectorInstall();
+        patchConfig({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        opts.onProfileChanged?.();
+        return sendJson(res, 200, r);
       }
 
       if (method === 'GET' && pathname === '/api/update/check') {
@@ -551,16 +560,35 @@ export function createWebUiServer(opts = {}) {
         if (!opts.disableAutoUpdate) maybeAutoUpdateInBackground(cfg);
         const provider = getProviderStatus(cfg);
         const customProvider = getCustomProviderSettings(cfg);
+        const dbStats = getDatabaseStats(db, dbPath);
+        const desktopApps = detectDesktopApps(cfg);
+        const hasAi = hasCompactProvider(cfg, provider, customProvider);
+        const effHost = reqHostSource || activeSession?.source || 'agy';
+        const rawCfg = getCfg();
+        const usageValue = evaluateStarPromptEligibility({
+          stats: readUsageValueStats(db),
+          uiPrefs,
+          cfg: rawCfg,
+          db,
+          hasAiProvider: hasAi,
+          vectorEnabled: Boolean(cfg?.search?.vectorEnabled),
+          wizardCompleted: Boolean(uiPrefs?.wizardCompleted || rawCfg?.profiles?.[effHost]?.ui?.wizardCompleted),
+          dbStats: dbStats?.totals || dbStats,
+          hostSource: effHost,
+        });
+        if (usageValue.alreadyDone) uiPrefs.starPromptDone = true;
         return sendJson(res, 200, {
           ok: true,
           version: getCurrentCrossmemVersion() || version,
           features: UI_FEATURES,
-          hasAiProvider: hasCompactProvider(cfg, provider, customProvider),
+          hasAiProvider: hasAi,
+          envGeminiKeyAvailable: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim()),
+          usageValue,
           platform: process.platform,
-          hostSource: reqHostSource || activeSession?.source || 'agy',
+          hostSource: effHost,
           contextUsage: readSessionContextUsage(db, cfg, activeSession),
           updateState: getCachedUpdateState(cfg),
-          database: getDatabaseStats(db, dbPath),
+          database: dbStats,
           media: getMediaStats(db),
           provider,
           usage: getGeminiUsageReport(cfg),
@@ -576,7 +604,7 @@ export function createWebUiServer(opts = {}) {
             ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
             geminiEmbedModel: cfg?.search?.geminiEmbedModel,
           }),
-          desktopApps: detectDesktopApps(cfg),
+          desktopApps,
           ideCapabilities: IDE_CAPABILITIES,
           hookStatus: getIdeHookStatus(reqHostSource || activeSession?.source || 'agy', { cfg }),
           allHookStatuses: getAllIdeHookStatuses({ cfg }),
@@ -692,6 +720,7 @@ export function createWebUiServer(opts = {}) {
           rerankEnabled: doRerank,
           fetchImpl: opts.fetchImpl,
         });
+        if (resSearch?.ok) recordUsageEvent(db, 'search', { elapsedMs: resSearch.elapsedMs });
         return sendJson(res, 200, { ...resSearch, rerank: resSearch.layers?.rerank ? { applied: true, engine: resSearch.layers?.rerankEngine || 'decision' } : null });
       }
 
@@ -871,6 +900,7 @@ export function createWebUiServer(opts = {}) {
       if (method === 'POST' && pathname === '/api/chronicle/save') {
         const body = await readJsonBody(req);
         const r = saveChronicleCard(db, getCfg(), { ...body, actor: 'user:webui' });
+        if (r?.ok) recordUsageEvent(db, 'card');
         return sendJson(res, r.ok ? 200 : 400, r);
       }
 
@@ -1012,6 +1042,7 @@ export function createWebUiServer(opts = {}) {
 
       if (method === 'POST' && pathname === '/api/compact/compile') {
         const result = compileCompact(await readJsonBody(req));
+        if (result?.ok) recordUsageEvent(db, 'compaction');
         return sendJson(res, result.ok ? 200 : 400, result);
       }
 
@@ -1205,6 +1236,10 @@ export function createWebUiServer(opts = {}) {
             modules: nextModules,
             chronicle: { ...current.chronicle, ...(patch.chronicle || {}) },
           });
+        }
+        const explicitVecToggle = typeof body.vectorEnabled === 'boolean' || typeof body.search?.vectorEnabled === 'boolean';
+        if (explicitVecToggle) {
+          patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: !nextSearch.vectorEnabled } });
         }
         const hookFailure = syncAllIdeHooksForProfile(saved, targetIde, patch.chronicle);
         if (hookFailure) return sendJson(res, 200, hookFailure);
@@ -1515,6 +1550,12 @@ export function createWebUiServer(opts = {}) {
           } catch {}
         }
         return sendJson(res, 200, { ...r, desktopApps: detectDesktopApps(getCfg()), ...(codexShortcut ? { codexShortcut } : {}) });
+      }
+
+      if (method === 'POST' && pathname === '/api/setup/install-agy-features') {
+        const body = await readJsonBody(req);
+        const r = await installAntigravityFeaturesFromUi({ dryRun: Boolean(body?.dryRun), binScript: BIN_PATH, fetchImpl: opts.fetchImpl });
+        return sendJson(res, r.ok ? 200 : 400, { ...r, desktopApps: detectDesktopApps(getCfg()) });
       }
 
       if (method === 'GET' && pathname === '/api/hooks/codex-verify') {

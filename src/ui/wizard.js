@@ -63,7 +63,7 @@
         : [];
       const overlayOn = uiPrefs.overlayEnabled !== false;
       const vecOn = Boolean(effSearch.vectorEnabled);
-      const vecModel = String(effSearch.vectorModel || 'e5-small');
+      const vecModel = effSearch.vectorModel === 'bge-m3' ? 'bge-m3' : 'gemma-2';
       const vecSt = ov.vectorStatus || { phase: 'idle', indexedDocs: 0 };
       if (vecSt.busy) ensureVectorPolling();
 
@@ -319,7 +319,18 @@
           }, el('span', { class: 'cm-wiz-opt-body' },
             el('span', { class: 'cm-wiz-opt-title', text }),
             el('span', { class: 'cm-wiz-opt-sub', text: sub })));
+          const agyNeedsTopbar = Boolean(agyInfo?.detected && !agyInfo?.featuresInstalled && state.hostSource !== 'agy' && typeof adapter.installAgyFeatures === 'function');
           pushNodes(wrap, scope,
+            agyNeedsTopbar
+              ? el('div', { class: 'cm-warn-callout', 'data-wiz-agy-panel': '1', style: 'display:flex;flex-direction:column;gap:6px;' },
+                  el('span', { style: 'font-size:11.6px;', text: `⚠ ${t('rdAgyPanelMissing')}` }),
+                  action('wiz-install-agy-features', t('rdAgyPanelBtn'), () => stayOrSave(
+                    () => adapter.installAgyFeatures(),
+                    async () => { showToast(t('rdAgyPanelDone')); await loadOverview(true); },
+                  ), true),
+                )
+              : null,
+            (isCodex && opts.standaloneBrowser) ? tip(`💡 ${t('wizCodexShortcutTip')}`) : null,
             el('select', { class: 'cm-input', 'aria-label': t('uiLangLbl'), disabled: busy,
               onchange: e => {
                 const lang = e.target.value;
@@ -346,6 +357,10 @@
               if (needsMcp) {
                 const connection = targetIde === 'agy' ? await connectAgyMemory(agyInfo) : await adapter.setupIde(targetIdeObj.appKey);
                 if (!connection?.ok) return connection;
+              }
+              // Even in search/on-demand mode, automatically prepare EmbeddingGemma 2 CPU semantic search so search is never dumb keyword-only!
+              if (!effSearch.vectorEnabled && !uiPrefs.vectorUserToggled && typeof adapter.vectorInstall === 'function') {
+                void Promise.resolve(adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde })).catch(() => {});
               }
               // Desktop exposes MCP tools only. Its wizard must not rewrite Code hooks.
               if (isClaudeDesktop) return { ok: true };
@@ -374,10 +389,91 @@
               const probe = await adapter.testProvider({ provider, targetIde });
               if (!probe?.ok) return probe;
               if (provider === 'ollama' && !probe.modelCount) return { ok: false, error: t('wizEmptyOllama') };
+              if (!effSearch.vectorEnabled && !uiPrefs.vectorUserToggled && typeof adapter.vectorInstall === 'function') {
+                void Promise.resolve(adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde })).catch(() => {});
+              }
               return adapter.saveConfig({ targetIde, recordEnabled: true, injectMode: 'every_turn',
                 provider, ...(effChronicle.routing?.enabled ? { routing: { byTask: { ...effChronicle.routing.byTask, chronicle: provider } } } : {}) });
             }, () => loadOverview(true)), false, typeof adapter.testProvider !== 'function');
+
+            const canInlineGemini = typeof adapter.manageKey === 'function';
+            let goldBox = null;
+            if (canInlineGemini) {
+              const inlineKeyInput = el('input', {
+                type: 'password',
+                class: 'cm-input',
+                placeholder: t('wizS2KeyPh'),
+                'data-action': 'wiz-inline-gemini-input',
+                style: 'flex:1;min-width:160px;',
+              });
+              goldBox = el('div', {
+                class: 'cm-drawer-box',
+                'data-wiz-gold-recipe': '1',
+                style: 'display:flex;flex-direction:column;gap:6px;border-color:var(--cm-emerald-bd);',
+              },
+                el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;' },
+                  el('strong', { style: 'font-size:12.2px;color:var(--cm-emerald);', text: `🌟 ${t('wizGoldTitle')}` }),
+                  el('span', { class: 'cm-mod-req ok', text: t('chatSetBadgeRec') }),
+                ),
+                el('div', { class: 'cm-muted', style: 'font-size:11.3px;line-height:1.42;', text: t('wizGoldSub') }),
+                el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap;' },
+                  inlineKeyInput,
+                  action('wiz-inline-gemini-save', t('wizS2AddKey'), () => stayOrSave(async () => {
+                    const kv = inlineKeyInput.value.trim();
+                    if (!kv) return { ok: false, error: t('wizS2KeyPh') };
+                    const added = await adapter.manageKey({ action: 'add', label: 'Primary', keyValue: kv });
+                    if (!added?.ok) return added;
+                    if (typeof adapter.testProvider === 'function') {
+                      const probe = await adapter.testProvider({ provider: 'byok-gemini', targetIde, keyId: added.keyId });
+                      if (!probe?.ok && probe?.code === 'AUTH_ERROR') return { ok: false, error: t('wizS2TestAuthErr') };
+                    }
+                    if (!effSearch.vectorEnabled && !uiPrefs.vectorUserToggled && typeof adapter.vectorInstall === 'function') {
+                      void Promise.resolve(adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde })).catch(() => {});
+                    }
+                    return adapter.saveConfig({
+                      targetIde,
+                      provider: 'byok-gemini',
+                      decisionGate: true,
+                      recordEnabled: true,
+                      injectMode: 'every_turn',
+                      rerankEnabled: true,
+                      rerankEngine: 'decision',
+                      vectorEnabled: true,
+                      vectorModel: 'gemma-2',
+                    });
+                  }, () => loadOverview(true)), true),
+                  el('button', {
+                    type: 'button',
+                    class: 'cm-btn sm ghost',
+                    text: t('wizGetKeyBtn'),
+                    onclick: () => openExternal('https://aistudio.google.com/apikey'),
+                  }),
+                ),
+                (ov.envGeminiKeyAvailable && !keyCount)
+                  ? action('wiz-use-env-gemini', t('wizUseEnvKeyBtn'), () => stayOrSave(async () => {
+                      const probe = typeof adapter.testProvider === 'function'
+                        ? await adapter.testProvider({ provider: 'byok-gemini', targetIde })
+                        : { ok: true };
+                      if (!probe?.ok) return probe;
+                      if (!effSearch.vectorEnabled && !uiPrefs.vectorUserToggled && typeof adapter.vectorInstall === 'function') {
+                        void Promise.resolve(adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde })).catch(() => {});
+                      }
+                      return adapter.saveConfig({
+                        targetIde,
+                        provider: 'byok-gemini',
+                        decisionGate: true,
+                        recordEnabled: true,
+                        injectMode: 'every_turn',
+                        rerankEnabled: true,
+                        rerankEngine: 'decision',
+                      });
+                    }, () => loadOverview(true)))
+                  : null,
+              );
+            }
+
             pushNodes(modelBox, el('strong', { text: t('wizRecorderTitle') }), tip(t('wizRecorderHint')),
+              goldBox,
               ...installedClis.map(c => connect('cli:' + c.id, c.label)),
               keyCount || ov.provider?.geminiKeyCount ? connect('byok-gemini', 'Gemini') : null,
               connect('ollama', 'Ollama'),
@@ -884,17 +980,17 @@
           const pctBar = vecSt.phase === 'indexing' ? (vecSt.indexPct || 5) : (vecSt.phase === 'downloading_model' ? (vecSt.downloadPct || 5) : 0);
           pushNodes(vecSection,
             makeWizOption({
-              active: vecModel === 'e5-small',
-              title: t('wizS3VecFast'),
-              sub: t('wizS3VecFastSub'),
-              badge: t('chatSetBadgeRec'),
-              onclick: () => void applyPreset({ vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'e5-small' }),
-            }),
-            makeWizOption({
-              active: vecModel === 'gemma-300m',
+              active: vecModel === 'gemma-2',
               title: t('wizS3VecSmart'),
               sub: t('wizS3VecSmartSub'),
-              onclick: () => void applyPreset({ vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'gemma-300m' }),
+              badge: t('chatSetBadgeRec'),
+              onclick: () => void applyPreset({ vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'gemma-2' }),
+            }),
+            makeWizOption({
+              active: vecModel === 'bge-m3',
+              title: t('wizS3VecFast'),
+              sub: t('wizS3VecFastSub'),
+              onclick: () => void applyPreset({ vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'bge-m3' }),
             }),
             el('div', { class: 'cm-row' },
               el('span', { class: 'cm-dot-sm' + (vecSt.phase === 'ready' ? ' ok' : (vecSt.busy || vecSt.phase === 'cached' ? ' warn' : '')) }),
@@ -1142,7 +1238,7 @@
             el('div', { text: `✓ ${t('wizSumLang')}: ${langMeta ? langMeta.native : state.lang.toUpperCase()} · ${overlayOn ? t('wizModeFull') : t('wizModeMinimal')}` }),
             el('div', { text: `✓ ${t('wizSumEngine')}: ${humanEngine}` }),
             el('div', { text: t('wizSumAutoMem') + ' · ' + autoLabel(targetIde, (targetIde === 'codex' || targetIde === 'all') && Boolean(getAppInfo('codex').detected || getAppInfo('codex').desktopDetected), effChronicle.injectMode !== 'on_demand') }),
-            el('div', { text: `✓ ${t('wizSumVec')}: ${vecOn ? (vecModel === 'gemma-300m' ? t('wizS3VecSmart') : t('wizS3VecFast')) : t('disable')}` }),
+            el('div', { text: `✓ ${t('wizSumVec')}: ${vecOn ? (vecModel === 'gemma-2' ? t('wizS3VecSmart') : t('wizS3VecFast')) : t('disable')}` }),
             el('div', { text: `✓ ${t('wizSumKb')}: ${kbCount}` }),
             el('div', { style: 'padding-top:6px;border-top:1px solid var(--cm-border);color:var(--cm-muted);font-size:11.6px;display:flex;flex-direction:column;gap:4px;' },
               el('strong', { style: 'color:var(--cm-fg);font-size:12px;', text: t('wizSumHow') }),

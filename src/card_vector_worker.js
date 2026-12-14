@@ -6,8 +6,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   acquireOnnxIndexLock,
+  createOnnxFeatureExtractor,
   embedTextsWithOllama,
   loadTransformersModule,
+  normalizeVectorProfile,
   releaseOnnxIndexLock,
   VECTOR_PROFILES,
 } from './vectors.js';
@@ -16,18 +18,19 @@ import { systemMemoryPressure } from './config.js';
 
 export async function createOfflineEncoder(runtimeDir, model) {
   const tf = await loadTransformersModule(runtimeDir);
-  const profile = VECTOR_PROFILES[model];
+  const pid = normalizeVectorProfile(model);
+  const profile = VECTOR_PROFILES[pid];
   const models = path.join(runtimeDir, 'models');
   tf.env.localModelPath = models + path.sep;
   tf.env.cacheDir = models;
   tf.env.allowLocalModels = true;
   tf.env.allowRemoteModels = false;
-  const encoder = await tf.pipeline('feature-extraction', profile.repo, {
-    dtype:profile.dtype, local_files_only:true,
-    session_options: { intraOpNumThreads: 2, interOpNumThreads: 1, enableCpuMemArena:false },
+  const encoder = await createOnnxFeatureExtractor(tf, profile, {
+    local_files_only: true,
+    session_options: { intraOpNumThreads: 2, interOpNumThreads: 1, enableCpuMemArena: false },
   });
   return async text => {
-    const out = await encoder(text, { pooling:'mean', normalize:true, truncation:true });
+    const out = await encoder(text, { pooling: profile.pooling || 'mean', normalize: true, truncation: true });
     return unitVector(out.data, profile.dim);
   };
 }

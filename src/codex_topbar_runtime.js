@@ -1593,7 +1593,7 @@
     langPop.className = 'cm-lang-pop';
     langPop.setAttribute('role', 'menu');
 
-    // One-time polite 72h GitHub Star prompt floating cleanly in bottom-right of Codex Desktop
+    // One-time usage-driven GitHub Star prompt floating cleanly in bottom-right of Codex / OpenCode Desktop
     const starToastEl = document.createElement('div');
     starToastEl.className = 'cm-codex-star-toast';
     starToastEl.setAttribute('role', 'dialog');
@@ -1617,21 +1617,67 @@
     cstBody.className = 'cm-cst-body';
     const cstActions = document.createElement('div');
     cstActions.className = 'cm-cst-actions';
+    cstActions.style.flexWrap = 'wrap';
+    const cstStarBothBtn = document.createElement('button');
+    cstStarBothBtn.type = 'button';
+    cstStarBothBtn.className = 'cm-cst-btn star';
+    cstStarBothBtn.style.display = 'none';
     const cstStarBtn = document.createElement('button');
     cstStarBtn.type = 'button';
     cstStarBtn.className = 'cm-cst-btn star';
+    const cstStarAgyBtn = document.createElement('button');
+    cstStarAgyBtn.type = 'button';
+    cstStarAgyBtn.className = 'cm-cst-btn';
+    cstStarAgyBtn.style.display = 'none';
     const cstAlreadyBtn = document.createElement('button');
     cstAlreadyBtn.type = 'button';
     cstAlreadyBtn.className = 'cm-cst-btn';
-    cstActions.append(cstStarBtn, cstAlreadyBtn);
+    cstActions.append(cstStarBothBtn, cstStarBtn, cstStarAgyBtn, cstAlreadyBtn);
     starToastEl.append(cstHead, cstBody, cstActions);
+
+    // Non-blocking first-run onboarding welcome card (shown once when CrossMem is not yet configured)
+    const welcomeToastEl = document.createElement('div');
+    welcomeToastEl.className = 'cm-codex-star-toast';
+    welcomeToastEl.setAttribute('role', 'dialog');
+    welcomeToastEl.setAttribute('data-cm-codex-welcome-toast', '1');
+    welcomeToastEl.style.borderColor = 'rgba(52, 211, 153, 0.38)';
+    const wltHead = document.createElement('div');
+    wltHead.className = 'cm-cst-head';
+    const wltTitle = document.createElement('span');
+    wltTitle.className = 'cm-cst-title';
+    const wltTitleTxt = document.createElement('span');
+    wltTitle.append(
+      (() => { const sp = document.createElement('span'); sp.style.color = '#34d399'; sp.textContent = '✦'; return sp; })(),
+      wltTitleTxt,
+    );
+    const wltX = document.createElement('button');
+    wltX.type = 'button';
+    wltX.className = 'cm-cst-x';
+    wltX.setAttribute('aria-label', 'Close');
+    wltX.textContent = '✕';
+    wltHead.append(wltTitle, wltX);
+    const wltBody = document.createElement('div');
+    wltBody.className = 'cm-cst-body';
+    const wltActions = document.createElement('div');
+    wltActions.className = 'cm-cst-actions';
+    const wltStartBtn = document.createElement('button');
+    wltStartBtn.type = 'button';
+    wltStartBtn.className = 'cm-cst-btn star';
+    wltStartBtn.style.borderColor = 'rgba(52, 211, 153, 0.48)';
+    wltStartBtn.style.background = 'rgba(16, 185, 129, 0.16)';
+    wltStartBtn.style.color = '#34d399';
+    const wltLaterBtn = document.createElement('button');
+    wltLaterBtn.type = 'button';
+    wltLaterBtn.className = 'cm-cst-btn';
+    wltActions.append(wltStartBtn, wltLaterBtn);
+    welcomeToastEl.append(wltHead, wltBody, wltActions);
 
     const meterAlert = desktop.contextAlert(null, () => openOrToggleView('compact', btnCtx), false,
       hostSource === 'codex' ? uid => !chatSwitching && uid === lastSnap.sessionUid
         && compactGuard(uid) === 'idle' : null, btnCtx);
     const ctxAlertEl = meterAlert.el;
 
-    popShadow.append(popShellStyle, popCard, subPop, quotaPop, langPop, starToastEl, ctxAlertEl);
+    popShadow.append(popShellStyle, popCard, subPop, quotaPop, langPop, starToastEl, welcomeToastEl, ctxAlertEl);
 
     const bookmarks = globalScope.createCrossmemBookmarkStore({
       adapter, source: hostSource,
@@ -1755,6 +1801,7 @@
       `;
     }
 
+    let welcomeDismissedLocal = false;
     function updateHeaderButtons() {
       const s = lastSnap;
       const lbl = s.labels || {};
@@ -1767,7 +1814,7 @@
         btnQuota.className = 'cm-cq-btn hidden';
         ensureComposerQuotaMounted();
         bmStageHost.style.display = 'none';
-        try { ctxAlertEl.classList.remove('open'); } catch {}
+        try { ctxAlertEl.classList.remove('open'); welcomeToastEl.classList.remove('open'); } catch {}
         return;
       }
       barHost.style.display = '';
@@ -1819,9 +1866,18 @@
           chrCountEl.textContent = '…';
         } else {
           const isBusy = Boolean(s.chronicleBusy);
-          desktop.paintMemory(btnChr, {count:s.focusCount, mode:s.chrModeCls, busy:isBusy, hookTs:s.lastHookInjectionTs});
+          const setupNeeded = Boolean(s.setupPending && !s.awaitingMemoryReview);
+          desktop.paintMemory(btnChr, {
+            count: s.focusCount,
+            mode: s.chrModeCls,
+            busy: isBusy,
+            hookTs: s.lastHookInjectionTs,
+            setupNeeded,
+            setupLabel: lbl.setupShortBadge || (isRu ? 'Настроить' : 'Set up'),
+          });
           const busyNote = isBusy ? (isRu ? ' · идёт разбор…' : ' · analyzing…') : '';
-          btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}${busyNote}`;
+          const setupNote = setupNeeded ? ` · ${lbl.setupPending || (isRu ? 'Настройка не завершена' : 'Setup incomplete')}` : '';
+          btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}${busyNote}${setupNote}`;
           btnChr.setAttribute('aria-label', btnChr.title);
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
 
@@ -1884,6 +1940,7 @@
       btnCaret.setAttribute('aria-expanded', String(langMenuOpen));
       if (langMenuOpen) renderLangDropdown();
       syncCtxAlertToast();
+      syncWelcomeToast();
     }
 
     function closeSubPop() {
@@ -2183,22 +2240,76 @@
       });
     }
 
+    const dismissWelcomeToast = (deferWizard = true) => {
+      welcomeDismissedLocal = true;
+      welcomeToastEl.classList.remove('open');
+      if (typeof wrappedAdapter.saveUiPrefs === 'function') {
+        void Promise.resolve(wrappedAdapter.saveUiPrefs({
+          targetIde: hostSource,
+          welcomeDismissed: true,
+          ...(deferWizard ? { wizardDeferred: true } : {}),
+        })).catch(() => {});
+      }
+    };
+    function syncWelcomeToast() {
+      const show = !welcomeDismissedLocal
+        && Boolean(lastSnap?.welcomeDue)
+        && !lastSnap?.starPromptDue
+        && !popoverOpen
+        && !activeSubPop
+        && lastSnap?.uiPrefs?.overlayEnabled !== false;
+      if (!show) {
+        welcomeToastEl.classList.remove('open');
+        return;
+      }
+      const lbl = lastSnap.labels || {};
+      wltTitleTxt.textContent = lbl.welcomeTitle || 'Welcome to CrossMem';
+      wltBody.textContent = lbl.welcomeBody || 'Local EmbeddingGemma 2 semantic search is preparing in the background. Connect a free Gemini API key or IDE CLI for automatic Project Memory.';
+      wltStartBtn.textContent = lbl.welcomeStartBtn || 'Set up (30s)';
+      wltLaterBtn.textContent = lbl.later || (lastSnap.lang === 'ru' ? 'Позже' : 'Later');
+      wltX.setAttribute('aria-label', lbl.close || (lastSnap.lang === 'ru' ? 'Закрыть' : 'Close'));
+      welcomeToastEl.classList.add('open');
+    };
+    wltX.addEventListener('click', (e) => { e.stopPropagation(); dismissWelcomeToast(true); });
+    wltLaterBtn.addEventListener('click', (e) => { e.stopPropagation(); dismissWelcomeToast(true); });
+    wltStartBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissWelcomeToast(false);
+      openOrToggleView('wizard', btnChr, { forceOpen: true });
+    });
+
     const syncStarToast = () => {
-      const due = Boolean(lastSnap?.starPromptDue);
+      const due = Boolean(lastSnap?.starPromptDue) && lastSnap?.uiPrefs?.overlayEnabled !== false;
       if (!due) {
         starToastEl.classList.remove('open');
         return;
       }
+      welcomeToastEl.classList.remove('open');
       const lbl = lastSnap.labels || {};
+      const both = Boolean(lastSnap.starBothRepos);
       cstTitleTxt.textContent = lbl.starToastTitle || 'Enjoying CrossMem?';
       cstBody.textContent = lbl.starToastBody || 'If shared cross-IDE memory saves you time, a quick GitHub Star helps keep this open-source tool growing!';
-      cstStarBtn.textContent = `★ ${lbl.starCta || 'Star on GitHub'}`;
+      if (both) {
+        cstStarBothBtn.style.display = '';
+        cstStarBothBtn.textContent = `★ ${lbl.starBothBtn || 'Star both projects'}`;
+        cstStarBtn.className = 'cm-cst-btn';
+        cstStarBtn.textContent = '★ CrossMem';
+        cstStarAgyBtn.style.display = '';
+        cstStarAgyBtn.textContent = '★ AntiGravity Features';
+      } else {
+        cstStarBothBtn.style.display = 'none';
+        cstStarAgyBtn.style.display = 'none';
+        cstStarBtn.className = 'cm-cst-btn star';
+        cstStarBtn.textContent = `★ ${lbl.starCta || 'Star on GitHub'}`;
+      }
       cstAlreadyBtn.textContent = `✓ ${lbl.starAlready || 'Already starred'}`;
       cstX.setAttribute('aria-label', lbl.close || (lastSnap.lang === 'ru' ? 'Закрыть' : 'Close'));
       starToastEl.classList.add('open');
     };
     cstX.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: false }); });
-    cstStarBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, showThanks: true }); });
+    cstStarBothBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, openBoth: true, showThanks: true }); });
+    cstStarBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, repoUrl: 'https://github.com/WiseYaroslav28/crossmem', showThanks: true }); });
+    cstStarAgyBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, repoUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2', showThanks: true }); });
     cstAlreadyBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: true }); });
 
     const controller = globalScope.mountCrossmemUnifiedUi(wrappedAdapter, {
@@ -2244,6 +2355,7 @@
         if (switched || (bookmarkUiChanged && bookmarks.scope)) syncBookmarkUi();
         updateHeaderButtons();
         syncStarToast();
+        syncWelcomeToast();
       },
     });
 

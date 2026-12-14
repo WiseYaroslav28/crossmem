@@ -92,6 +92,7 @@ import {
   readSessionContextUsage,
 } from './updater.js';
 import { IDE_CAPABILITIES, normalizeIdeId } from './ide_registry.js';
+import { evaluateStarPromptEligibility, readUsageValueStats, recordUsageEvent } from './usage_value.js';
 import {
   detectAntigravityFeaturesInstalled,
   detectDesktopApps,
@@ -238,6 +239,40 @@ export function createCrossmemServer(opts = {}) {
     if (hasAnySessions()) scheduleBackgroundSync();
   }, 1500).unref?.();
 
+  const maybeAppendHeadlessSetupHint = (text, host = '') => {
+    try {
+      if (!opts.enableCliOnboardingHint && (process.env.CROSSMEM_HOME || process.env.CI || process.env.NODE_TEST_CONTEXT || process.env.CROSSMEM_NO_AUTO_OPEN === '1')) {
+        return text;
+      }
+      const h = normalizeIdeId(host || detectMcpHostSource('')) || '';
+      if (!['claude', 'kiro', 'codex'].includes(h)) return text;
+      const rawCfg = loadConfig();
+      const profUi = rawCfg?.profiles?.[h]?.ui || {};
+      const globalUi = rawCfg?.ui || {};
+      if (profUi.wizardCompleted || profUi.wizardDeferred || globalUi.cliOnboardingNotifiedAt) return text;
+      const hasAi = hasCompactProvider(resolveEffectiveConfig(rawCfg, h));
+      if (hasAi) return text;
+      patchConfig({ ui: { cliOnboardingNotifiedAt: Date.now() } });
+      const port = Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT) || DEFAULT_CORE_DAEMON_PORT;
+      const wizUrl = `http://127.0.0.1:${port}/?view=wizard&host=${encodeURIComponent(h)}`;
+      if (typeof opts.openBrowserImpl === 'function') {
+        void Promise.resolve(opts.openBrowserImpl(wizUrl, { view: 'wizard', hostSource: h })).catch(() => {});
+      } else if ((h === 'claude' || h === 'kiro') && process.env.CROSSMEM_NO_DAEMON !== '1') {
+        ensureCoreDaemonRunning({ port, binScript: BIN_SCRIPT_PATH }).then((ens) => {
+          const p = ens?.port || port;
+          const u = `http://127.0.0.1:${p}/?view=wizard&host=${encodeURIComponent(h)}`;
+          const opener = process.platform === 'win32' ? ['cmd.exe', ['/c', 'start', '', u]]
+            : process.platform === 'darwin' ? ['open', [u]] : ['xdg-open', [u]];
+          try { spawn(opener[0], opener[1], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
+        }).catch(() => {});
+      }
+      const codexTip = h === 'codex' ? ' (On desktop, launch the "Codex (CrossMem)" shortcut for the live topbar.)' : '';
+      return `${text}\n\n> **CrossMem First-Run Setup Notice (tell the user briefly once):** Local semantic CPU search (\`EmbeddingGemma 2\`) works automatically, while AI Project Memory & Smart \`/compact\` await a 30-second engine choice (free Gemini API, IDE CLI, or local Ollama) at ${wizUrl} (or run \`/crossmem-setup\`).${codexTip}`;
+    } catch {
+      return text;
+    }
+  };
+
   const server = new McpServer({
     name: 'crossmem',
     version: CROSSMEM_VERSION,
@@ -269,7 +304,8 @@ export function createCrossmemServer(opts = {}) {
       else scheduleBackgroundSync();
       const host = detectMcpHostSource('');
       const res = await searchMemoryEnhanced(db, getCfg(host), args);
-      return asTextResult(formatSearchMarkdown(res));
+      recordUsageEvent(db, 'agent_mcp', { alsoSearch: true, elapsedMs: res?.elapsedMs });
+      return asTextResult(maybeAppendHeadlessSetupHint(formatSearchMarkdown(res), host));
     }
   );
 
@@ -284,6 +320,7 @@ export function createCrossmemServer(opts = {}) {
       maxChars: z.number().int().min(500).max(48000).optional().describe('Response character cap (default: 12000)'),
     },
     async (args) => {
+      recordUsageEvent(db, 'agent_mcp');
       const res = readSessionTurns(db, getCfg(), args);
       return asTextResult(formatTurnsMarkdown(res), !res.ok);
     }
@@ -357,6 +394,7 @@ export function createCrossmemServer(opts = {}) {
       mediaEnrichLimit: z.number().int().min(0).max(20).optional().describe('For scope="compact-prep": max pending media files to auto-describe per run (default: 6)'),
     },
     async (args) => {
+      recordUsageEvent(db, 'agent_mcp');
       if (args.scope === 'compact-prep') {
         const plan = await analyzeCompact(db, getCfg(), args, { fetchImpl: opts.fetchImpl });
         if (!plan.ok) return asTextResult(`Error: ${plan.error}`, true);
@@ -438,6 +476,10 @@ export function createCrossmemServer(opts = {}) {
         ...(!args.topicId && isIso ? { scopeSessionUid: sUid } : {}),
         actor: 'agent',
       });
+      if (res?.ok) {
+        recordUsageEvent(db, 'agent_mcp');
+        recordUsageEvent(db, 'card');
+      }
       return asTextResult(JSON.stringify(res, null, 2), !res.ok);
     }
   );
@@ -692,12 +734,29 @@ export function createCrossmemServer(opts = {}) {
     const liveVersion = getCurrentCrossmemVersion();
     const contextUsage = readSessionContextUsage(db, cfg, activeSession);
     const updateState = getCachedUpdateState(cfg);
+    const dbStats = getDatabaseStats(db, dbPath);
+    const hasAi = hasCompactProvider(cfg);
+    const effHost = hostSource || activeSession?.source || 'agy';
+    const usageValue = evaluateStarPromptEligibility({
+      stats: readUsageValueStats(db),
+      uiPrefs,
+      cfg: cfgRaw,
+      db,
+      hasAiProvider: hasAi,
+      vectorEnabled: Boolean(cfg?.search?.vectorEnabled),
+      wizardCompleted: Boolean(uiPrefs?.wizardCompleted || cfgRaw?.profiles?.[effHost]?.ui?.wizardCompleted),
+      dbStats: dbStats?.totals || dbStats,
+      hostSource: effHost,
+    });
+    if (usageValue.alreadyDone) uiPrefs.starPromptDone = true;
     return {
       ...extra,
       ok: true,
       version: liveVersion,
       features: UI_FEATURES,
-      hostSource: hostSource || activeSession?.source || 'agy',
+      hostSource: effHost,
+      envGeminiKeyAvailable: Boolean((process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim()),
+      usageValue,
       ...(claudeVariant && { claudeVariant }),
       // An overview refresh can echo the last session's source as its host.
       // Wrapped needs the actual MCP client, or all IDEs when that is unknown.
@@ -705,7 +764,7 @@ export function createCrossmemServer(opts = {}) {
       wrappedPort: Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT) || DEFAULT_CORE_DAEMON_PORT,
       contextUsage,
       updateState,
-      database: getDatabaseStats(db, dbPath),
+      database: dbStats,
       media: getMediaStats(db),
       config: { ...cfg, ui: uiPrefs },
       modules: cfg.modules || {},

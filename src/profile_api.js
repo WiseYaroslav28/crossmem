@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { IDE_APP_KEYS, IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import { loadConfig, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig } from './config.js';
 import { getCustomProviderSettings, getProviderStatus, normalizeRoutingConfig, resolveTaskEngineChain } from './providers.js';
+import { getSetting, setSetting } from './settings_store.js';
 import { getCachedUpdateState } from './updater.js';
 
 export function hasCompactProvider(cfg, ps = getProviderStatus(cfg), cp = getCustomProviderSettings(cfg)) {
@@ -66,7 +70,8 @@ export function uiProfilePatch(input = {}) {
   if (typeof lang === 'string' && lang.trim()) patch.lang = lang.trim().slice(0, 12);
   for (const key of ['starPromptDone', 'autoUpdate', 'ctxEnabled', 'ctxTopbarIndicator', 'ctxAutoAlert',
     'showSearchButton', 'showMemoryButton', 'showBookmarksButton', 'showContextButton',
-    'bookmarksEnabled', 'quotaEnabled', 'showLangPill', 'overlayEnabled', 'wizardCompleted', 'wizardDeferred', 'codexTrustBannerDismissed']) {
+    'bookmarksEnabled', 'quotaEnabled', 'showLangPill', 'overlayEnabled', 'wizardCompleted', 'wizardDeferred',
+    'welcomeDismissed', 'vectorAutoBootstrapOff', 'vectorUserToggled', 'codexTrustBannerDismissed']) {
     if (typeof input[key] === 'boolean') patch[key] = input[key];
   }
   if (typeof input.lastSeenWhatsNewVersion === 'string') patch.lastSeenWhatsNewVersion = input.lastSeenWhatsNewVersion.trim().slice(0, 24);
@@ -87,6 +92,44 @@ export function saveUiProfile(input = {}, host = '') {
   if (input.targetIde && !target) return { ok: false, error: 'Unknown target IDE' };
   const patch = { ui: uiProfilePatch(input) };
   const saved = target === 'all' ? patchAllIdeProfiles(patch) : target ? patchIdeProfile(target, patch) : patchConfig(patch);
+  if (typeof patch.ui.starPromptDone === 'boolean') {
+    const doneVal = patch.ui.starPromptDone;
+    if (target !== 'all') {
+      try { patchAllIdeProfiles({ ui: { starPromptDone: doneVal } }); } catch {}
+    }
+    try {
+      setSetting(undefined, 'global', 'star_prompt_done', doneVal);
+      if (doneVal) {
+        const agyTk = getSetting(undefined, 'ide:antigravity', 'toolkitSettings', null);
+        if (agyTk && typeof agyTk === 'object' && agyTk.starPromptDone !== true) {
+          setSetting(undefined, 'ide:antigravity', 'toolkitSettings', { ...agyTk, starPromptDone: true });
+        }
+      }
+    } catch {}
+    const inIsolatedOrTest = Boolean(
+      process.env.CROSSMEM_HOME
+      || process.env.NODE_TEST_CONTEXT
+      || process.argv.includes('--test')
+      || process.execArgv.includes('--test')
+    );
+    if (doneVal && !inIsolatedOrTest) {
+      try {
+        const agySettingsPath = path.join(os.homedir(), '.antigravity-features-v2', 'settings.json');
+        if (fs.existsSync(agySettingsPath)) {
+          const parsed = JSON.parse(fs.readFileSync(agySettingsPath, 'utf8'));
+          if (parsed && typeof parsed === 'object' && parsed.toolkitSettings?.starPromptDone !== true) {
+            parsed.toolkitSettings = { ...(parsed.toolkitSettings || {}), starPromptDone: true };
+            const tmp = `${agySettingsPath}.cm-${process.pid}.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+            try { fs.renameSync(tmp, agySettingsPath); } catch {
+              fs.writeFileSync(agySettingsPath, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+              try { fs.unlinkSync(tmp); } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
+  }
   return { ok: true, uiPrefs: saved.ui, updateState: getCachedUpdateState(saved), targetIde: target || 'global', activeProfile: target };
 }
 

@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — 모든 AI 코딩 앱을 위한 하나의 로컬 브레인
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### 검색 레이어 확장 및 조합 방법
 - **즉시 동작 (키 `0`개, `100%` 오프라인):** **SQLite `FTS5 BM25+`**(형태소 스테밍) + **관계 그래프(`~3 ms`)**가 같은 파일을 수정했거나 동일한 코드 심볼을 다루었거나 서로 인용한 채팅을 자동으로 연결합니다.
 - **의미·동의어 검색 추가 (시맨틱 벡터):** 모든 IDE가 함께 쓰는 **PC 공용 단일 벡터 인덱스**를 켜세요 (프로세스 간 잠금으로 중복 모델 로드와 RAM 급증 방지):
-  - **100% 오프라인 CPU:** `ONNX` (빠른 `e5-small` `130 MB` 또는 고정밀 `EmbeddingGemma 300M` `210 MB`)
+  - **100% 오프라인 CPU:** `ONNX` (빠른 `EmbeddingGemma 2` `180 MB` 또는 고정밀 `BGE-M3 1024d` `545 MB`)
   - **100% 오프라인 GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
   - **클라우드 API:** `Gemini API` (`gemini-embedding-001`, 768d)
 - **상위 12개 정확도 부스트 (정밀 리랭크):** **무료 `Gemini Decision` (`~0.3초`, 출력 토큰 `0`)**, **100% 오프라인 `Ollama`**, 또는 빠른 **`API LLM`**으로 상위 결과를 재정렬합니다. 리랭크는 `5h/1w` CLI 구독 한도를 **절대 소모하지 않습니다**.

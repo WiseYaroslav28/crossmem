@@ -8,7 +8,7 @@ import { hasCompactProvider, getRecordingProfiles } from '../src/profile_api.js'
 
 test('Gemma-only selection cannot consult a cloud fallback, even while its index is cold', () => {
   const cfg = structuredClone(DEFAULT_CONFIG);
-  Object.assign(cfg.search, {vectorEnabled:true, embeddingProvider:'onnx',vectorModel:'gemma-300m'});
+  Object.assign(cfg.search, {vectorEnabled:true, embeddingProvider:'onnx',vectorModel:'gemma-2'});
   Object.assign(cfg.chronicle,{provider:'byok-gemini',routing:{byTask:{radar:'local-index'}}});
   for (const host of ['agy','codex','opencode']) assert.equal(acceptsCardVectors(cfg, host),true);
   assert.deepEqual(resolveTaskEngineChain(cfg,'radar').chain,[]);

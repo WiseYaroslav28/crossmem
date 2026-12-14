@@ -917,8 +917,12 @@ Usage:
         }));
       };
 
-      const emitHookContext = (hookEventName, msg) => {
+      const emitHookContext = async (hookEventName, msg) => {
         if (!msg) { emitHookEmpty(hookHost); return; }
+        try {
+          const { recordUsageEvent } = await import('../src/usage_value.js');
+          recordUsageEvent(db, 'hook_inject');
+        } catch {}
         if (hookHost === 'kiro') {
           process.stdout.write(`${msg}\n`);
           return;

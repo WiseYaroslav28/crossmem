@@ -1,6 +1,6 @@
 # 🧠 CrossMem v1.8 — Tüm Yapay Zeka Kodlama Uygulamalarınız İçin Tek Yerel Beyin
 
-[![Version](https://img.shields.io/badge/version-v1.12.7-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![Version](https://img.shields.io/badge/version-v1.12.8-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
 [![CI](https://img.shields.io/badge/tests-55%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
@@ -89,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 ### Arama Katmanlarını Güçlendirme ve Birleştirme
 - **Hemen çalışır (`0` anahtar, `%100` çevrimdışı):** **SQLite `FTS5 BM25+`** (morfolojik kök bulma) + aynı dosyaları düzenleyen, aynı sembollere dokunan veya birbirine atıfta bulunan sohbetleri bağlayan **İlişki Grafı (`~3 ms`)**.
 - **Anlam ve eş anlamlı arama ekleyin (Anlamsal Vektörler):** Tüm IDE’ler için **tek bir paylaşılan PC vektör indeksi** açın (süreçler arası kilit sayesinde çift model indirme veya RAM sıçraması yok):
-  - **CPU’da `%100` çevrimdışı:** `ONNX` (`e5-small` `130 MB` hızlı veya `EmbeddingGemma 300M` `210 MB` isabetli)
+  - **CPU’da `%100` çevrimdışı:** `ONNX` (`EmbeddingGemma 2` `180 MB` hızlı veya `BGE-M3 1024d` `545 MB` isabetli)
   - **GPU’da `%100` çevrimdışı:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`)
   - **Bulut API:** `Gemini API` (`gemini-embedding-001`, 768d)
 - **İlk 12 sonuç için doğruluk artışı ekleyin (Hassas Rerank):** En iyi sonuçları **ücretsiz `Gemini Decision` (`~0,3 sn`, `0` çıkış token’ı)**, **`%100` çevrimdışı `Ollama`** veya hızlı **`API LLM`** ile yeniden sıralayın. Rerank **asla** `5h/1w` CLI abonelik kotalarınızdan harcamaz.

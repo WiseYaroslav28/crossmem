@@ -5746,7 +5746,7 @@ test('v1.7.0-beta.18: 1-in-1 5-tab Settings backend (Chat prefs, BM25/Graph/ONNX
       smartSearch: true,
       graphEnabled: false,
       vectorEnabled: false,
-      vectorModel: 'gemma-300m',
+      vectorModel: 'bge-m3',
       rerankEnabled: false,
       decisionCap: 25000,
       keyRotation: 'round-robin',
@@ -5754,7 +5754,7 @@ test('v1.7.0-beta.18: 1-in-1 5-tab Settings backend (Chat prefs, BM25/Graph/ONNX
     });
     assert.equal(cfgRes.ok, true);
     assert.equal(cfgRes.config.search.graphEnabled, false);
-    assert.equal(cfgRes.config.search.vectorModel, 'gemma-300m');
+    assert.equal(cfgRes.config.search.vectorModel, 'bge-m3');
     assert.equal(cfgRes.config.modules.projectMemoryEnabled, false);
     assert.equal(cfgRes.config.chronicle.decisionCap, 25000);
     assert.equal(cfgRes.config.chronicle.keyRotation, 'round-robin');
@@ -6147,7 +6147,7 @@ test('v1.7.3: Per-IDE profiles isolate Codex vs AntiGravity vs Claude while pres
     patchIdeProfile('codex', {
       ui: { bookmarksEnabled: false, chatWidth: 'full', autoUpdate: false }, // autoUpdate is GLOBAL!
       modules: { quotaEnabled: false },
-      search: { rerankEnabled: true, vectorModel: 'gemma-300m' }, // vectorModel is GLOBAL; rerankEnabled is PER-IDE (v1.8.0)!
+      search: { rerankEnabled: true, vectorModel: 'bge-m3' }, // vectorModel is GLOBAL; rerankEnabled is PER-IDE (v1.8.0)!
     });
 
     // 3. Verify strict isolation between AGY and Codex!
@@ -6177,7 +6177,7 @@ test('v1.7.3: Per-IDE profiles isolate Codex vs AntiGravity vs Claude while pres
       assert.equal(c.chronicle.decisionCap, 8500, 'decisionCap must be global');
       assert.equal(c.chronicle.keyRotation, 'round-robin', 'keyRotation must be global');
       assert.equal(c.ui.autoUpdate, false, 'autoUpdate must be global');
-      assert.equal(c.search.vectorModel, 'gemma-300m', 'search.vectorModel must be global (shared PC index)');
+      assert.equal(c.search.vectorModel, 'bge-m3', 'search.vectorModel must be global (shared PC index)');
     }
     assert.equal(codexCfg.search.rerankEnabled, true, 'Codex search.rerankEnabled must stay true');
     assert.equal(agyCfg.search.rerankEnabled, false, 'AGY search.rerankEnabled must stay isolated per IDE');
@@ -6324,21 +6324,21 @@ test('v1.7.5: Cultural lucky version policy, dynamic MSIX alias parser, ONNX cro
     assert.equal(parseMsixAppExecutionAlias(manifestDir), 'codex-future-alias.exe');
 
     // 3. Cross-process ONNX indexing lock prevents dual neural-net RAM spikes
-    const lockA = await acquireOnnxIndexLock('crossmem', { modelProfile: 'gemma-300m', lockWaitMs: 0 });
+    const lockA = await acquireOnnxIndexLock('crossmem', { modelProfile: 'gemma-2', lockWaitMs: 0 });
     assert.equal(lockA.acquired, true);
     assert.equal(getOnnxIndexLockStatus().locked, true);
-    const lockB = await acquireOnnxIndexLock('antigravity-features', { modelProfile: 'gemma-300m', lockWaitMs: 0 });
+    const lockB = await acquireOnnxIndexLock('antigravity-features', { modelProfile: 'gemma-2', lockWaitMs: 0 });
     assert.equal(lockB.acquired, false);
     assert.equal(lockB.deferred, true);
     assert.equal(releaseOnnxIndexLock(lockA), true);
     assert.equal(getOnnxIndexLockStatus().locked, false);
 
     // 4. Global search setting patch stamps search.syncedAt for two-way AGY Features sync
-    const patched = patchConfig({ search: { vectorEnabled: true, vectorModel: 'gemma-300m' } });
+    const patched = patchConfig({ search: { vectorEnabled: true, vectorModel: 'bge-m3' } });
     assert.equal(patched.search.vectorEnabled, true);
-    assert.equal(patched.search.vectorModel, 'gemma-300m');
+    assert.equal(patched.search.vectorModel, 'bge-m3');
     assert.ok(Number(patched.search.syncedAt) > 0, 'patchConfig must stamp search.syncedAt');
-    assert.equal(loadConfig().search.vectorModel, 'gemma-300m');
+    assert.equal(loadConfig().search.vectorModel, 'bge-m3');
 
     // 5. Core Daemon exposes self-healing health telemetry on /api/daemon/health & locks/health-telemetry.json
     daemon = await startCrossmemCoreDaemon({

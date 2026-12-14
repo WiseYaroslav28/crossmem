@@ -142,12 +142,12 @@ async function main() {
 
   // 4. Cross-process ONNX indexing mutex test
   try {
-    const h1 = await acquireOnnxIndexLock('audit-a', { modelProfile: 'gemma-300m', lockWaitMs: 0 });
+    const h1 = await acquireOnnxIndexLock('audit-a', { modelProfile: 'gemma-2', lockWaitMs: 0 });
     assert.equal(h1.acquired, true);
     const st = getOnnxIndexLockStatus();
     assert.equal(st.locked, true);
     assert.equal(st.owner, 'audit-a');
-    const h2 = await acquireOnnxIndexLock('audit-b', { modelProfile: 'gemma-300m', lockWaitMs: 0 });
+    const h2 = await acquireOnnxIndexLock('audit-b', { modelProfile: 'gemma-2', lockWaitMs: 0 });
     assert.equal(h2.acquired, false);
     assert.equal(h2.deferred, true);
     assert.equal(h2.lockedByPid, process.pid);

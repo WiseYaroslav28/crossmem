@@ -417,44 +417,48 @@ export function releaseOnnxIndexLock(handle) {
 }
 
 export const VECTOR_PROFILES = Object.freeze({
-  'e5-small': {
-    id: 'e5-small',
-    label: 'Fast (E5-Small)',
-    repo: 'Xenova/multilingual-e5-small',
-    dtype: 'q8',
-    dim: 384,
-    approxMB: 130,
-    minCosine: 0.79,
-    strongCosine: 0.835,
-    maxGapFromTop: 0.065,
-    batchSize: 4,
-    formatQuery: (q) => `query: ${q}`,
-    formatDoc: (title, body) => `passage: ${title ? title + '. ' : ''}${body}`,
-  },
-  'gemma-300m': {
-    id: 'gemma-300m',
-    label: 'Accurate (EmbeddingGemma 300M)',
-    repo: 'onnx-community/embeddinggemma-300m-ONNX',
+  'gemma-2': {
+    id: 'gemma-2',
+    label: 'EmbeddingGemma 2 (Gemma 4 · 8K)',
+    repo: 'onnx-community/embeddinggemma-2-ONNX',
     dtype: 'q4',
+    textOnlyModel: true,
+    pooling: 'mean',
     dim: 768,
-    approxMB: 210,
-    minCosine: 0.50,
-    strongCosine: 0.545,
-    maxGapFromTop: 0.18,
+    approxMB: 180,
+    minCosine: 0.61,
+    strongCosine: 0.665,
+    maxGapFromTop: 0.14,
     batchSize: 2,
     formatQuery: (q) => `task: search result | query: ${q}`,
     formatDoc: (title, body) => `title: ${title || 'none'} | text: ${body}`,
+  },
+  'bge-m3': {
+    id: 'bge-m3',
+    label: 'BGE-M3 568M (1024d 8-bit · 8K)',
+    repo: 'Xenova/bge-m3',
+    dtype: 'q8',
+    textOnlyModel: false,
+    pooling: 'cls',
+    dim: 1024,
+    approxMB: 545,
+    minCosine: 0.45,
+    strongCosine: 0.52,
+    maxGapFromTop: 0.16,
+    batchSize: 2,
+    formatQuery: (q) => String(q || ''),
+    formatDoc: (title, body) => `${title ? title + '. ' : ''}${body}`,
   },
 });
 
 export function normalizeVectorProfile(raw) {
   const key = String(raw || '').trim().toLowerCase();
-  return VECTOR_PROFILES[key] ? key : 'e5-small';
+  return VECTOR_PROFILES[key] ? key : 'gemma-2';
 }
 
 const runtimeState = {
   phase: 'idle', // 'idle' | 'installing_runtime' | 'downloading_model' | 'indexing' | 'ready' | 'error'
-  activeProfile: 'e5-small',
+  activeProfile: 'gemma-2',
   downloadPct: 0,
   downloadFile: '',
   indexedDocs: 0,
@@ -481,7 +485,12 @@ function getTransformersPkgPath(runtimeDir) {
 
 export function isVectorRuntimeInstalled(runtimeDir) {
   try {
-    return Boolean(runtimeDir && fs.existsSync(getTransformersPkgPath(runtimeDir)));
+    if (!runtimeDir) return false;
+    const pkgPath = getTransformersPkgPath(runtimeDir);
+    if (!fs.existsSync(pkgPath)) return false;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const maj = parseInt(String(pkg?.version || '0').split('.')[0], 10);
+    return Number.isFinite(maj) && maj >= 4;
   } catch {
     return false;
   }
@@ -771,6 +780,65 @@ function bumpIdleDisposeTimer() {
   __idleDisposeTimer.unref?.();
 }
 
+export async function createOnnxFeatureExtractor(tf, prof, loadOpts = {}) {
+  if (prof.textOnlyModel && tf.AutoConfig && tf.AutoTokenizer && tf.AutoModel) {
+    const commonOpts = {};
+    if (loadOpts.local_files_only) commonOpts.local_files_only = true;
+    if (loadOpts.progress_callback) commonOpts.progress_callback = loadOpts.progress_callback;
+    const config = await tf.AutoConfig.from_pretrained(prof.repo, commonOpts);
+    config.vision_config = null;
+    config.audio_config = null;
+    const tokenizer = await tf.AutoTokenizer.from_pretrained(prof.repo, commonOpts);
+    const model = await tf.AutoModel.from_pretrained(prof.repo, {
+      ...commonOpts,
+      config,
+      dtype: prof.dtype,
+      ...(loadOpts.session_options ? { session_options: loadOpts.session_options } : {}),
+    });
+    const fn = async (textOrList) => {
+      const list = Array.isArray(textOrList) ? textOrList.map((s) => String(s || '')) : [String(textOrList || '')];
+      const inputs = await tokenizer(list, { padding: true, truncation: true });
+      const out = await model(inputs);
+      const emb = out?.sentence_embedding || out?.pooler_output || out?.last_hidden_state;
+      const rawData = emb?.data || new Float32Array(0);
+      const n = list.length;
+      const dim = n > 0 ? Math.floor(rawData.length / n) : (prof.dim || 768);
+      if (n <= 1) {
+        return { data: l2NormalizeFloat32(rawData), dims: [1, dim] };
+      }
+      const flat = new Float32Array(n * dim);
+      for (let k = 0; k < n; k++) {
+        flat.set(l2NormalizeFloat32(rawData.subarray(k * dim, (k + 1) * dim)), k * dim);
+      }
+      return { data: flat, dims: [n, dim] };
+    };
+    fn.dispose = async () => {
+      try { await model.dispose?.(); } catch {}
+    };
+    return fn;
+  }
+  const pipe = await tf.pipeline('feature-extraction', prof.repo, {
+    dtype: prof.dtype,
+    ...(loadOpts.local_files_only ? { local_files_only: true } : {}),
+    ...(loadOpts.progress_callback ? { progress_callback: loadOpts.progress_callback } : {}),
+    ...(loadOpts.session_options ? { session_options: loadOpts.session_options } : {}),
+  });
+  const pooling = prof.pooling || 'mean';
+  const fn = async (textOrList, callOpts = {}) => pipe(
+    Array.isArray(textOrList) ? textOrList.map((s) => String(s || '')) : String(textOrList || ''),
+    {
+      pooling: callOpts.pooling || pooling,
+      normalize: callOpts.normalize !== false,
+      truncation: callOpts.truncation !== false,
+      ...(callOpts.padding !== undefined ? { padding: callOpts.padding } : {}),
+    },
+  );
+  fn.dispose = async () => {
+    try { await pipe.dispose?.(); } catch {}
+  };
+  return fn;
+}
+
 async function ensurePipelineLoaded(runtimeDir, profileId) {
   const pid = normalizeVectorProfile(profileId);
   if (__loadedPipeline && __loadedProfileId === pid && __loadedRuntimeDir === runtimeDir) {
@@ -787,8 +855,7 @@ async function ensurePipelineLoaded(runtimeDir, profileId) {
     tf.env.allowLocalModels = true;
     tf.env.allowRemoteModels = true;
   }
-  const pipe = await tf.pipeline('feature-extraction', prof.repo, {
-    dtype: prof.dtype,
+  const pipe = await createOnnxFeatureExtractor(tf, prof, {
     progress_callback: (ev) => {
       if (!ev) return;
       if (ev.file) runtimeState.downloadFile = String(ev.file);
@@ -812,7 +879,7 @@ function installRuntimePackage(runtimeDir) {
   }
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   return new Promise((resolve, reject) => {
-    const child = spawn(npmCmd, ['install', '--no-audit', '--no-fund', '--omit=dev', '@huggingface/transformers@^3'], {
+    const child = spawn(npmCmd, ['install', '--no-audit', '--no-fund', '--omit=dev', '@huggingface/transformers@^4.3.2'], {
       cwd: runtimeDir,
       windowsHide: true,
       shell: process.platform === 'win32',
@@ -971,7 +1038,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
         const takeChunk = (slice, idx) => {
           const text = slice.map((m) => String(m.text || '').trim()).filter(Boolean).join('\n').replace(/\s+/g, ' ').trim();
           if (text.length < 24 || isLowSignalVectorChunk(text, s.title)) return;
-          const body = text.slice(0, 720);
+          const body = text.slice(0, 2400);
           const docId = `${s.session_uid}#c${idx}`;
           const hash = crypto.createHash('sha1').update(`${s.title}|${body}`).digest('hex').slice(0, 16);
           chunks.push({
@@ -1032,7 +1099,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
         for (let i = 0; i < toEmbed.length; i++) {
           if (runtimeState.abortRequested) break;
           const doc = toEmbed[i];
-          const out = await extractor(prof.formatDoc(doc.title, doc.body), { pooling: 'mean', normalize: true, truncation: true });
+          const out = await extractor(prof.formatDoc(doc.title, doc.body), { pooling: prof.pooling || 'mean', normalize: true, truncation: true });
           const vecBuf = float32ToInt16Buf(out.data);
           upsert.run(
             doc.docId, modelId, doc.sessionUid, doc.source, doc.projectKey, doc.turnIndex,
@@ -1100,7 +1167,7 @@ export async function syncVectorIndex(crossmemDb, opts = {}) {
             for (let i = 0; i < cardsToEmbed.length; i++) {
               if (runtimeState.abortRequested) break;
               const { row, fp } = cardsToEmbed[i];
-              const out = await extractor(embSpec.formatDoc(row.title, describeCardTopic(row)), { pooling: 'mean', normalize: true, truncation: true });
+              const out = await extractor(embSpec.formatDoc(row.title, describeCardTopic(row)), { pooling: prof.pooling || 'mean', normalize: true, truncation: true });
               const unit = l2NormalizeFloat32(out.data);
               upsertCard.run(modelId, row.topic_id, fp, Buffer.from(unit.buffer));
               addedCards++;
@@ -1238,7 +1305,8 @@ export async function embedQueryVector(query, opts = {}) {
     let qFloat = null;
     if (embSpec.provider === 'onnx') {
       const extractor = await ensurePipelineLoaded(runtimeDir, pid);
-      const out = await extractor(embSpec.formatQuery(q), { pooling: 'mean', normalize: true, truncation: true });
+      const prof = VECTOR_PROFILES[pid];
+      const out = await extractor(embSpec.formatQuery(q), { pooling: prof.pooling || 'mean', normalize: true, truncation: true });
       qFloat = l2NormalizeFloat32(out.data);
     } else if (embSpec.provider === 'ollama') {
       const vecs = await embedTextsWithOllama([embSpec.formatQuery(q)], opts);
@@ -1359,6 +1427,63 @@ export async function searchVectorsLocal(opts = {}) {
     return { ok: true, available: true, embeddingProvider: embSpec.provider, modelProfile: pid, modelId: embSpec.modelKey, indexedDocs: rows.length, results, elapsedMs: Date.now() - t0 };
   } catch (err) {
     return { ok: false, available: false, error: String(err?.message || err), results: [], elapsedMs: Date.now() - t0 };
+  }
+}
+
+export function abortVectorInstall() {
+  runtimeState.abortRequested = true;
+  return { ok: true, aborted: true, status: getVectorStatus() };
+}
+
+/**
+ * Automatically enables and prepares the default local CPU ONNX semantic search model
+ * (`gemma-2` / EmbeddingGemma 2 on Gemma 4, ~180 MB, 768d, 8192 tokens) in a low-priority
+ * background job on real user machines (strictly skipped in tests/CI or when opted out).
+ */
+export async function maybeAutoBootstrapDefaultOnnxVectors(crossmemDb, cfg = {}, opts = {}) {
+  try {
+    if (!opts.force && (
+      process.env.CROSSMEM_HOME
+      || process.env.CI
+      || process.env.NODE_TEST_CONTEXT
+      || process.env.CROSSMEM_NO_AUTO_SYNC === '1'
+      || process.env.CROSSMEM_NO_AUTO_VECTOR === '1'
+    )) {
+      return { ok: false, skipped: 'test_or_ci' };
+    }
+    const ui = cfg?.ui || {};
+    if (ui.vectorAutoBootstrapOff || (ui.vectorUserToggled && !cfg?.search?.vectorEnabled)) {
+      return { ok: false, skipped: 'user_opted_out' };
+    }
+    const curProv = normalizeEmbeddingProvider(cfg?.search?.embeddingProvider);
+    if (curProv !== 'onnx') {
+      return { ok: false, skipped: 'non_onnx_provider' };
+    }
+    const { home } = getPaths();
+    try {
+      if (typeof fs.statfsSync === 'function') {
+        const st = fs.statfsSync(fs.existsSync(home) ? home : path.dirname(home));
+        const freeBytes = Number(st.bavail || 0) * Number(st.bsize || 0);
+        if (freeBytes > 0 && freeBytes < 2 * 1024 * 1024 * 1024) {
+          return { ok: false, skipped: 'low_disk_space' };
+        }
+      }
+    } catch {}
+    const targetModel = normalizeVectorProfile(cfg?.search?.vectorModel || 'gemma-2');
+    if (!cfg?.search?.vectorEnabled && typeof opts.patchConfigFn === 'function') {
+      opts.patchConfigFn({ search: { vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: targetModel } });
+    }
+    const { runtimeDir } = resolveVectorRuntimeDir();
+    const vs = getVectorStatus({ embeddingProvider: 'onnx', modelProfile: targetModel });
+    if (vs.busy || (isVectorRuntimeInstalled(runtimeDir) && isModelCachedLocally(runtimeDir, targetModel) && vs.indexedDocs > 0)) {
+      return { ok: true, skipped: 'already_ready', modelProfile: targetModel };
+    }
+    void startVectorInstallAndIndex(crossmemDb, { embeddingProvider: 'onnx', modelProfile: targetModel })
+      .then(() => opts.onReady?.())
+      .catch(() => {});
+    return { ok: true, started: true, modelProfile: targetModel };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
   }
 }
 
