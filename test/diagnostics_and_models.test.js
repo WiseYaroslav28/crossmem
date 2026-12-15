@@ -313,6 +313,27 @@ test('resolved CrossMemSync EPERM log from older updater does not trigger false 
   assert.equal(dWarn.checks.find((c) => c.id === 'recent_logs').status, 'warn');
 });
 
+test('older agy CLI unsupported usage subcommand does not trigger false recent_logs warning (Issue #25)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-agy-usage-'));
+  const logFile = path.join(dir, 'features_v2.log');
+  const db = openDatabase(':memory:');
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const nowIso = new Date().toISOString();
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.12-beta.3' }) });
+
+  fs.writeFileSync(logFile, [
+    `[${nowIso}] [Index] [Quota] agy usage failed (#1, backoff 1m): Error: unexpected argument "usage".`,
+    `[${nowIso}] [Index] [Quota] agy usage failed (#2, backoff 2m): Error: unexpected argument "usage".`,
+    `[${nowIso}] [Index] [Quota] agy usage failed (#3, backoff 4m): Error: unexpected argument "usage".`,
+  ].join('\n'));
+  const dOk = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dOk.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+  assert.ok(dOk.recentErrors.some((l) => l.includes('unexpected argument "usage"')), 'line stays in historical diagnostic evidence');
+});
+
 test('two-way bug report tracking: local save, status poll, unread badge, seen clear, and HMAC follow-up', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-reports-track-'));
   const reportsPath = path.join(dir, 'submitted-reports.json');

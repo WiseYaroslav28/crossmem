@@ -246,12 +246,14 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
           || (currentCrossmemVer && compareSemverTuple(currentCrossmemVer, syncFailMatch[1]) >= 0)
         )
       );
+      // Non-fatal optional quota notice from older agy CLI builds without the `agy usage` subcommand (Issue #25)
+      const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?)/i.test(line);
       // Use the same window for warnings and critical errors. Preserve older
       // evidence in the diagnostic report. Undated lines stay actionable.
       const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
       const ts = tsMatch ? Date.parse(tsMatch[1]) : NaN;
       const tagged = '[' + c.tag + '] ' + clean;
-      if (!resolvedSyncFailure && (!Number.isFinite(ts) || nowMs - ts <= 30 * 60_000)) {
+      if (!resolvedSyncFailure && !optionalUnsupportedQuota && (!Number.isFinite(ts) || nowMs - ts <= 30 * 60_000)) {
         active.add(tagged);
         if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
       }
