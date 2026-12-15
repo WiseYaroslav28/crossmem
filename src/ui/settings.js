@@ -2,6 +2,25 @@
       return 'preferences';
     }
 
+    function formatDiagSummary(item, fallback = '') {
+      if (!item) return String(fallback || '');
+      const key = item.summaryKey;
+      if (key) {
+        const raw = item.summaryParams && typeof item.summaryParams === 'object' ? { ...item.summaryParams } : {};
+        const phaseRaw = String(raw.vecPhase || '').trim().toLowerCase()
+          || (typeof raw.vecPart === 'string' ? raw.vecPart.replace(/^[ ·]+/, '').trim().toLowerCase() : '');
+        if (phaseRaw && key === 'diagSumIdxOk') {
+          const mapKey = phaseRaw === 'ready' ? 'diagVecReady'
+            : (phaseRaw === 'indexing' || phaseRaw === 'downloading' || phaseRaw === 'loading' ? 'diagVecIndexing'
+              : (phaseRaw === 'idle' ? 'diagVecIdle' : ''));
+          if (mapKey && t(mapKey) !== mapKey) raw.vecPart = ` · ${t(mapKey)}`;
+        }
+        const translated = t(key, raw);
+        if (translated && translated !== key) return translated;
+      }
+      return String(item.summary || fallback || '');
+    }
+
     function agyMcpRestriction(info) {
       if (info?.mcpDisabled || info?.mcpState === 'disabled') return t('prefMcpDisabled');
       if (info?.mcpState === 'invalid') return t('prefMcpInvalid');
@@ -398,8 +417,7 @@
           const isErr = primary.status === 'error' || diag.overall === 'error';
           const lblKey = `diagCheck_${primary.id}`;
           const partLabel = t(lblKey) !== lblKey ? t(lblKey) : primary.id;
-          const sumTxt = primary.summaryKey && t(primary.summaryKey, primary.summaryParams || {}) !== primary.summaryKey
-            ? t(primary.summaryKey, primary.summaryParams || {}) : String(primary.summary || t('diagAlertBanner'));
+          const sumTxt = formatDiagSummary(primary, t('diagAlertBanner'));
           const alertSig = `${primary.id}:${primary.status}:${sumTxt}`;
           if (state.diagDismissedSig && state.diagDismissedSig === alertSig) return null;
           const autoTried = Boolean(diag.autoHeal?.attempted && !diag.autoHeal?.resolvedIds?.includes(primary.id));
@@ -2026,14 +2044,14 @@
             }, el('span', { text: diagBadgeTxt }), el('span', { text: state.diagExpanded ? '▴' : '▾' })),
           ),
           el('div', { class: 'cm-muted', text: problem && !state.diagExpanded
-            ? (problem.summaryKey && t(problem.summaryKey) !== problem.summaryKey ? t(problem.summaryKey) : problem.summary || t('diagSub'))
+            ? formatDiagSummary(problem, t('diagSub'))
             : t('diagSub') }),
           missingMcp || (activeHostKey === 'agy' && (mcpWarning || mcpMissing)) ? mcpNotice() : null,
           ...(state.diagExpanded && diagChecks.length
             ? [el('div', { class: 'cm-diag-list' }, ...diagChecks.map((c) => {
                 const lblKey = `diagCheck_${c.id}`;
                 const chkTitle = t(lblKey) !== lblKey ? t(lblKey) : c.id;
-                const summary = c.summaryKey && t(c.summaryKey, c.summaryParams || {});
+                const summary = formatDiagSummary(c, '');
                 const template = c.detailKey && t(c.detailKey);
                 const detail = typeof template === 'string' && template !== c.detailKey
                     && [...template.matchAll(/\{(\w+)\}/g)].every(([, key]) => c.metrics?.codexOverview?.[key] != null)
@@ -2043,7 +2061,7 @@
                   el('div', { class: 'cm-grow', style: 'min-width:0;' },
                     el('div', { style: 'font-weight:600;font-size:11.6px;', text: chkTitle }),
                     el('div', { class: 'cm-muted', style: 'font-size:11px;word-break:break-word;',
-                      text: summary && summary !== c.summaryKey ? summary : c.summary || '' }),
+                      text: summary || '' }),
                     detail && c.status !== 'ok'
                       ? el('div', { class: 'cm-muted', style: 'font-size:10.4px;opacity:0.8;word-break:break-word;', text: detail })
                       : null,

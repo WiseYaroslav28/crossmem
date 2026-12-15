@@ -1,4 +1,32 @@
-    // Only the local clock ticks. Step counts come from the running job.
+    // Smooth monotonic progress fill + live clock. Step counts come from the running job,
+    // while the bar glides smoothly from 3% immediately so the UI never looks stuck at 0%.
+    function computeSmoothProgressPct(stage, done, total, ms) {
+      const sec = Math.max(0, ms / 1000);
+      let floorPct = 3;
+      let ceilPct = 16;
+      if (stage === 'queued') {
+        floorPct = 2;
+        ceilPct = 9;
+      } else if (stage === 'compile' || stage === 'verify') {
+        floorPct = 92;
+        ceilPct = 98;
+      } else if (total > 0 && Number.isInteger(done) && done >= 0 && done <= total) {
+        floorPct = Math.max(8, Math.round((done / total) * 84) + 6);
+        ceilPct = done < total
+          ? Math.min(91, Math.round(((done + 0.88) / total) * 84) + 6)
+          : 94;
+      } else if (stage === 'analysis') {
+        floorPct = 8;
+        ceilPct = 42;
+      }
+      const ease = 1 - Math.exp(-sec / (stage === 'analysis' ? 12 : 6));
+      const target = floorPct + (ceilPct - floorPct) * ease;
+      const prev = Number(selectedCompact.visualPct || 0);
+      const next = Math.min(98, Math.max(prev, Math.round(target * 10) / 10));
+      selectedCompact.visualPct = next;
+      return next;
+    }
+
     function renderCompactProgress(modelLabel) {
       const { stage, done, total, ahead } = state.compactProgress || {};
       const known = total > 0 && Number.isInteger(done) && done >= 0 && done <= total;
@@ -6,15 +34,21 @@
         : stage === 'analysis' ? 'scProgressAnalyze' : 'scProgressPrepare');
       const count = known ? t('scPartsDone', { n: done, total }) : '';
       const elapsed = el('span', { class: 'cm-sc-elapsed', role: 'timer' });
+      const pctEl = el('strong', { class: 'cm-sc-progress-pct', text: count });
+      const initialPct = computeSmoothProgressPct(stage, done, total, Math.max(0, Date.now() - (selectedCompact.startedAt || Date.now())));
+      const fill = el('div', { class: 'cm-sc-progress-fill', style: 'width:' + initialPct + '%' });
       const track = el('div', {
         class: 'cm-sc-progress-track', role: 'progressbar', 'aria-label': t('scProgressTitle'),
         'aria-valuetext': count || label,
         ...(known ? { 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(done) } : {}),
-      }, el('div', { class: 'cm-sc-progress-fill', style: 'width:' + (known ? 100 * done / total : 0) + '%' }));
+      }, fill);
       const tick = () => {
-        const ms = Math.max(0, Date.now() - selectedCompact.startedAt);
+        const ms = Math.max(0, Date.now() - (selectedCompact.startedAt || Date.now()));
         elapsed.textContent = t('scProgressElapsed', { n: Math.floor(ms / 1000) });
-        if (!compactBackground) compactTick = setTimeout(tick, 1000 - ms % 1000);
+        const smoothPct = computeSmoothProgressPct(stage, done, total, ms);
+        fill.style.width = smoothPct + '%';
+        if (!known) pctEl.textContent = Math.max(1, Math.round(smoothPct)) + '%';
+        if (!compactBackground) compactTick = setTimeout(tick, 350);
       };
       tick();
       const background = typeof opts.onCompactReady === 'function' && typeof opts.onClose === 'function'
@@ -28,7 +62,7 @@
           }) : null;
       return el('div', { class: 'cm-sc-progress' },
         el('div', { class: 'cm-sc-progress-line', role: 'status' },
-          el('span', { text: label }), el('strong', { class: 'cm-sc-progress-pct', text: count })),
+          el('span', { text: label }), pctEl),
         track,
         el('div', { class: 'cm-sc-progress-foot' },
           modelLabel ? el('span', { class: 'cm-sc-progress-model', title: modelLabel },
@@ -319,6 +353,13 @@
           ),
         ),
       );
+
+      // Never flash "Connect AI model" while overview/provider status is still loading!
+      if (!state.overview && !state.compactLoading) {
+        if (!selectedCompact.startedAt) selectedCompact.startedAt = Date.now();
+        panel.append(renderCompactProgress(''));
+        return panel;
+      }
 
       if (!hasAi && !state.compactLoading) {
         panel.append(

@@ -415,7 +415,7 @@ test('Codex 4-state hook verification (not_installed -> awaiting_trust -> truste
 
     // State 4: active_verified (trusted + verified codex:* execution in hook-radar-state.json)
     fs.writeFileSync(path.join(locksDir, 'hook-radar-state.json'), JSON.stringify({
-      'codex:thread-777': { ts: Date.now(), event: 'UserPromptSubmit', sessionUid: 'codex:thread-777', approxTokens: 180 },
+      'codex:thread-777': { ts: Math.max(Date.now(), Math.ceil(fs.statSync(hooksPath).mtimeMs) + 1), event: 'UserPromptSubmit', sessionUid: 'codex:thread-777', approxTokens: 180 },
     }), 'utf8');
     const s4 = await probeCodexHooksVerification({ cfg: cfgAuto, codexHome, hooksPath, locksDir, force: true, mockProbe: mkRpc('trusted') });
     assert.equal(s4.state, 'active_verified');
@@ -469,7 +469,7 @@ test('v1.12.2: Codex client-new-thread route fix, 0-ms observed-execution fast-p
     const opts = { cfg: cfgAuto, codexHome, hooksPath, locksDir, mockProbe };
     assert.equal((await probeCodexHooksVerification(opts)).state, 'trusted_unverified');
     fs.writeFileSync(path.join(locksDir, 'hook-radar-state.json'), JSON.stringify({
-      'codex:thread-fast': { ts: Date.now(), event: 'UserPromptSubmit', sessionUid: 'codex:thread-fast', approxTokens: 210 },
+      'codex:thread-fast': { ts: Math.max(Date.now(), Math.ceil(fs.statSync(hooksPath).mtimeMs) + 1), event: 'UserPromptSubmit', sessionUid: 'codex:thread-fast', approxTokens: 210 },
     }), 'utf8');
     const fastRes = await probeCodexHooksVerification(opts);
     assert.equal(calls, 1);

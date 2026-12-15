@@ -394,7 +394,7 @@ function checkSearchIndexHealth(db, cfg) {
       status: 'ok',
       summary: `FTS5+ OK (${ftsCount} msgs${vecOn ? ` · ${vecSt?.phase || 'idle'}` : ''})`,
       summaryKey: 'diagSumIdxOk',
-      summaryParams: { msgs: ftsCount, vecPart: vecOn ? ` · ${vecSt?.phase || 'idle'}` : '' },
+      summaryParams: { msgs: ftsCount, vecPhase: vecOn ? String(vecSt?.phase || 'idle') : '', vecPart: vecOn ? ` · ${vecSt?.phase || 'idle'}` : '' },
       detail: vecOn ? `vector=${vecSt?.phase || 'idle'} (${vecSt?.indexedDocs || 0} chunks)` : 'Local <50ms FTS5+ ready',
       fixable: false,
       repairAction: '',

@@ -1925,7 +1925,7 @@
     const compactSessions = new Map();
     function newCompactSession(uid) {
       return {
-        compactSessionUid: uid, compactLoading: false, compactProgress: null,
+        compactSessionUid: uid, compactLoading: false, compactProgress: null, visualPct: 0,
         compactData: null, compactPlan: null, compactStats: null,
         compactModes: {}, compactEditedTitles: {}, compactEditedDetails: {},
         compactDeletedIds: [], compactCustomNotes: [], compactEditingId: '',
@@ -2978,6 +2978,8 @@
             scEmptyHandoffErr: t('scEmptyHandoffErr'),
             scHandoffCopied: t('scHandoffCopied'),
             scHandoffPasteNew: t('scHandoffPasteNew'),
+            slashSmartCompactDesc: t('slashSmartCompactDesc'),
+            slashSmartCompactAutoDesc: t('slashSmartCompactAutoDesc'),
           },
           starPromptDue: Boolean(state.showStarPrompt),
           starBothRepos: Boolean(state.hostSource === 'agy' && (ov.usageValue?.bothRepos ?? true)),
@@ -3530,12 +3532,14 @@
             void runCompactAnalyze('', forceRefresh, { autoSubmit });
           } else if (!staleOrMissing && autoSubmit && !state.compactLoading) {
             void submitCompact(false, { autoSend: true });
-          } else if (!state.overview && (autoSubmit || viewOpts.fromSlashCommand)) {
+          } else if (!state.overview) {
             void loadOverview(true, { join: true }).then(() => {
               if (!disposed && state.view === 'compact' && !state.compactLoading) {
                 const ov2 = state.overview || {};
                 if (!ov2.activeSession?.isNewEmptyChat && (ov2.hasAiProvider || (ov2.provider?.mode && ov2.provider.mode !== 'off'))) {
-                  void runCompactAnalyze('', false, { autoSubmit });
+                  void runCompactAnalyze('', forceRefresh, { autoSubmit });
+                } else {
+                  render();
                 }
               }
             });

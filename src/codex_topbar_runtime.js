@@ -2857,18 +2857,18 @@
     };
     function renderSlashMenu(ed) {
       slashTargetEd = ed;
-      const ru = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      const lbl = lastSnap.labels || {};
       const items = [
         {
           icon: '✂',
           cmd: '/smartcompact',
-          desc: ru ? 'Умное сжатие чата CrossMem (выбор тезисов и сжатие в 1 клик)' : 'CrossMem Smart Compact (review theses & compact in 1 click)',
+          desc: lbl.slashSmartCompactDesc || 'CrossMem Smart Compact (review theses & compact in 1 click)',
           auto: false,
         },
         {
           icon: '⚡',
           cmd: '/smartcompact auto',
-          desc: ru ? 'Проанализировать и сразу автоматически сжать чат' : 'Analyze and automatically compact this chat immediately',
+          desc: lbl.slashSmartCompactAutoDesc || 'Analyze and automatically compact this chat immediately',
           auto: true,
         },
       ];
