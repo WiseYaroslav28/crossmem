@@ -429,6 +429,7 @@ function checkAiProvidersHealth(cfg) {
       detail: `compact=[${compact.join(' → ')}] · chronicle=[${record.join(' → ')}]${notes.length ? ` · ${notes.join('; ')}` : ''}`,
       fixable: false,
       repairAction: '',
+      actionKind: hasWarn ? 'open_models' : '',
     };
   } catch (err) {
     return {
@@ -438,6 +439,7 @@ function checkAiProvidersHealth(cfg) {
       detail: sanitizeForBugReport(String(err?.message || err), { maxLen: 160 }),
       fixable: false,
       repairAction: '',
+      actionKind: 'open_models',
     };
   }
 }
@@ -482,9 +484,14 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
 
     const connected = [];
     const warnings = [];
+    const hostWarnings = [];
     const errors = [];
     const notes = [];
     const host = normalizeIdeId(hostSource) || String(hostSource || '').toLowerCase();
+    const pushWarn = (ideId, msg) => {
+      warnings.push(msg);
+      if (!host || host === 'webui' || ideId === host) hostWarnings.push(msg);
+    };
 
     // Keep beta health visible, but never ask a primary host to repair optional clients.
     const inScope = (ide) => {
@@ -500,25 +507,31 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     if (agy?.detected) {
       if (agyMcp === 'configured') connected.push('AntiGravity');
       else if (agyMcp === 'disabled') notes.push('AntiGravity CrossMem MCP disabled in settings');
-      else (host === 'agy' ? errors : warnings).push(agyMcp === 'invalid'
+      else if (host === 'agy') errors.push(agyMcp === 'invalid'
+        ? 'AntiGravity mcp_config.json invalid or unreadable'
+        : 'AntiGravity CrossMem MCP not configured');
+      else pushWarn('agy', agyMcp === 'invalid'
         ? 'AntiGravity mcp_config.json invalid or unreadable'
         : 'AntiGravity CrossMem MCP not configured');
       if (wantInject('agy') && !hooks.agy?.installed) {
-        warnings.push('AntiGravity PreInvocation hook missing');
+        pushWarn('agy', 'AntiGravity PreInvocation hook missing');
       }
     }
     if (apps.codex?.detected || (codexVerification && host === 'codex')) {
       if (apps.codex?.mcpConfigured) connected.push('Codex');
-      else if (apps.codex?.detected) (host === 'codex' ? errors : warnings).push('Codex MCP not configured');
+      else if (apps.codex?.detected) {
+        if (host === 'codex') errors.push('Codex MCP not configured');
+        else pushWarn('codex', 'Codex MCP not configured');
+      }
       if (codexVerification) {
         if (codexVerification.state === 'not_installed' && wantInject('codex')) {
-          warnings.push(codexVerification.probeError === 'windows-command-needs-update'
+          pushWarn('codex', codexVerification.probeError === 'windows-command-needs-update'
             ? 'Codex hooks use an outdated Windows command. Enable automatic memory again to update it.'
             : 'Codex hooks not installed (UserPromptSubmit / PostCompact)');
         } else if (codexVerification.state === 'unknown') {
-          warnings.push('Codex automatic memory status unavailable');
+          pushWarn('codex', 'Codex automatic memory status unavailable');
         } else if (codexVerification.state === 'awaiting_trust') {
-          warnings.push('Codex automatic memory awaiting confirmation');
+          pushWarn('codex', 'Codex automatic memory awaiting confirmation');
         } else if (codexVerification.state === 'trusted_unverified' && wantInject('codex')) {
           const explanation = {
             no_cards: 'The last hook found no eligible cards in its memory scope.',
@@ -531,47 +544,62 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
           notes.push('Codex hooks verified active');
         }
       } else if (wantInject('codex') && !hooks.codex?.installed) {
-        warnings.push('Codex hooks.json missing (UserPromptSubmit / PostCompact)');
+        pushWarn('codex', 'Codex hooks.json missing (UserPromptSubmit / PostCompact)');
       } else if (wantInject('codex') && hooks.codex?.installed) {
         notes.push('Codex hooks installed. Approval and memory delivery have not been checked.');
       }
     }
     if (readiness.claudeDesktop) {
       if (readiness.claudeDesktop.mcp) connected.push('Claude Desktop');
-      else if (inScope('claude')) (host === 'claude' && !readiness.claude ? errors : warnings).push('Claude Desktop MCP not configured');
+      else if (inScope('claude')) {
+        if (host === 'claude' && !readiness.claude) errors.push('Claude Desktop MCP not configured');
+        else pushWarn('claude', 'Claude Desktop MCP not configured');
+      }
     }
     if (readiness.claude) {
       if (readiness.claude.mcp) connected.push('Claude Code');
-      else if (inScope('claude')) (host === 'claude' ? errors : warnings).push('Claude Code MCP not configured');
+      else if (inScope('claude')) {
+        if (host === 'claude') errors.push('Claude Code MCP not configured');
+        else pushWarn('claude', 'Claude Code MCP not configured');
+      }
       if (inScope('claude') && wantInject('claude') && !hooks.claude?.installed) {
-        warnings.push('Claude Code hooks missing');
+        pushWarn('claude', 'Claude Code hooks missing');
       }
     }
     if (apps.opencode?.detected) {
       if (apps.opencode.mcpConfigured) connected.push('OpenCode');
-      else (host === 'opencode' ? errors : warnings).push('OpenCode MCP not configured');
+      else if (host === 'opencode') errors.push('OpenCode MCP not configured');
+      else pushWarn('opencode', 'OpenCode MCP not configured');
       if (wantInject('opencode') && !hooks.opencode?.installed) {
-        warnings.push('OpenCode plugin hook missing');
+        pushWarn('opencode', 'OpenCode plugin hook missing');
       }
       if (ocAsar && !ocAsar.patched && resolveEffectiveConfig(cfg, 'opencode')?.ui?.overlayEnabled !== false) {
-        warnings.push('OpenCode widget patch not applied');
+        pushWarn('opencode', 'OpenCode widget patch not applied');
       }
     }
     if (apps.kiro?.detected) {
       if (apps.kiro.mcpConfigured) connected.push('Kiro');
-      else if (inScope('kiro')) (host === 'kiro' ? errors : warnings).push('Kiro MCP not configured');
+      else if (inScope('kiro')) {
+        if (host === 'kiro') errors.push('Kiro MCP not configured');
+        else pushWarn('kiro', 'Kiro MCP not configured');
+      }
       if (inScope('kiro') && wantInject('kiro') && !hooks.kiro?.installed) {
-        warnings.push('Kiro hooks missing');
+        pushWarn('kiro', 'Kiro hooks missing');
       }
     }
 
     for (const [ide, item] of Object.entries(readiness)) {
       if (!inScope(ide)) continue;
-      if (item.error) warnings.push('OpenCode: ' + item.error);
-      if (item.write === 'missing') warnings.push(ide + ': recording hook missing');
-      if (item.read === 'missing' && hooks[ide]?.installed) warnings.push(ide + ': injection hook missing');
+      const ideNorm = ide === 'claudeDesktop' ? 'claude' : ide;
+      const configuredIde = Boolean(item.mcp || hooks[ideNorm]?.installed);
+      if (item.error) pushWarn(ideNorm, ide + ': ' + item.error);
+      if (item.write === 'missing' && (configuredIde || ideNorm === host)) pushWarn(ideNorm, ide + ': recording hook missing');
+      if (item.read === 'missing' && hooks[ideNorm]?.installed) pushWarn(ideNorm, ide + ': injection hook missing');
     }
     const status = errors.length > 0 ? 'error' : (warnings.length > 0 ? 'warn' : 'ok');
+    const secondaryOnly = errors.length === 0 && hostWarnings.length === 0 && warnings.length > 0;
+    const activeIssues = errors.length > 0 ? errors : (hostWarnings.length > 0 ? hostWarnings : warnings);
+    const awaitingCodexTrust = host === 'codex' && codexVerification?.state === 'awaiting_trust';
     const hookSummary = IDE_IDS.filter(inScope).map((id) => {
       if (id === 'codex' && codexVerification) return `codex=${codexVerification.state}`;
       return `${id}=${hooks[id]?.installed ? 'on' : 'off'}`;
@@ -579,14 +607,16 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     return {
       id: 'ide_integration',
       status,
+      secondaryOnly,
       summary: errors.length > 0
         ? errors.join(' · ')
-        : (warnings.length > 0
-          ? `${connected.join(', ') || 'IDE'} · ${warnings[0]}`
+        : (activeIssues.length > 0
+          ? `${connected.join(', ') || 'IDE'} · ${activeIssues[0]}`
           : (connected.length ? `Connected: ${connected.join(', ')}` : 'No desktop IDEs detected yet')),
       detail: [agy?.detected ? 'AntiGravity CrossMem MCP=' + agyMcp : '', 'Hooks: ' + hookSummary, ...notes].filter(Boolean).join(' · '),
-      fixable: !agyManual && (errors.length > 0 || warnings.length > 0),
-      repairAction: canConnectAgy ? 'connect_agy_mcp' : agyManual ? '' : 'resync_hooks',
+      fixable: !agyManual && !awaitingCodexTrust && (errors.length > 0 || warnings.length > 0),
+      repairAction: canConnectAgy ? 'connect_agy_mcp' : (agyManual || awaitingCodexTrust) ? '' : 'resync_hooks',
+      actionKind: awaitingCodexTrust || agyManual ? 'open_connections' : ((!agyManual && (errors.length > 0 || hostWarnings.length > 0)) ? 'repair' : 'open_connections'),
       connectedIdes: connected,
       readiness,
       hookStatuses: hooks,
@@ -604,6 +634,137 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       codexVerification: null,
     };
   }
+}
+
+const AUTO_HEAL_WINDOW_MS = 10 * 60_000;
+const AUTO_HEAL_MAX_PER_WINDOW = 2;
+const autoHealAttempts = new Map();
+
+export function resetDiagnosticsAutoHealState() {
+  autoHealAttempts.clear();
+}
+
+function canAttemptAutoHeal(key, nowMs = Date.now()) {
+  const prev = autoHealAttempts.get(key) || [];
+  const fresh = prev.filter((ts) => (nowMs - ts) < AUTO_HEAL_WINDOW_MS);
+  if (fresh.length >= AUTO_HEAL_MAX_PER_WINDOW) {
+    autoHealAttempts.set(key, fresh);
+    return false;
+  }
+  fresh.push(nowMs);
+  autoHealAttempts.set(key, fresh);
+  return true;
+}
+
+function cleanDeadBootLocks(locksDirOverride) {
+  let cleaned = 0;
+  try {
+    const locksDir = locksDirOverride || getPaths().locksDir;
+    if (!locksDir || !fs.existsSync(locksDir)) return 0;
+    const now = Date.now();
+    for (const name of fs.readdirSync(locksDir)) {
+      if (!name.endsWith('.boot.lock')) continue;
+      const full = path.join(locksDir, name);
+      try {
+        const st = fs.statSync(full);
+        if (now - st.mtimeMs < 15_000) continue;
+        let ownerAlive = false;
+        try {
+          const raw = JSON.parse(fs.readFileSync(full, 'utf8'));
+          if (Number(raw?.pid) > 0) {
+            try { process.kill(Number(raw.pid), 0); ownerAlive = true; } catch (e) { ownerAlive = e?.code === 'EPERM'; }
+          }
+        } catch {}
+        if (!ownerAlive) {
+          fs.unlinkSync(full);
+          cleaned++;
+        }
+      } catch {}
+    }
+  } catch {}
+  return cleaned;
+}
+
+function runSafeAutoHealPass({
+  db, dbPath, rawCfg, cfg, hostSource, hostNorm, apps, codexVerification, locksDir,
+  sqliteCheck, ideCheck, searchCheck, deep,
+}) {
+  const actions = [];
+  const resolvedIds = [];
+  let nextSqlite = sqliteCheck;
+  let nextIde = ideCheck;
+  let nextSearch = searchCheck;
+  let attempted = false;
+
+  // 1. Always reap dead-PID .boot.lock files silently (zero side effects)
+  const cleanedLocks = cleanDeadBootLocks(locksDir);
+  if (cleanedLocks > 0) {
+    attempted = true;
+    actions.push(`Cleaned ${cleanedLocks} stale lockfile(s)`);
+  }
+
+  // 2. Passive SQLite WAL checkpoint when WAL >= 64 MB
+  if (
+    nextSqlite?.status !== 'ok'
+    && nextSqlite?.repairAction === 'wal_checkpoint'
+    && db && typeof db.exec === 'function'
+    && canAttemptAutoHeal(`${hostSource}:sqlite`)
+  ) {
+    attempted = true;
+    try {
+      db.exec('PRAGMA wal_checkpoint(PASSIVE);');
+      actions.push('Auto-checkpointed SQLite WAL');
+      nextSqlite = checkSqliteHealth(db, dbPath, cfg, { deep });
+      if (nextSqlite.status === 'ok') resolvedIds.push('sqlite');
+    } catch {}
+  }
+
+  // 3. Rebuild corrupted FTS5 virtual table automatically
+  if (
+    nextSearch?.status === 'error'
+    && nextSearch?.repairAction === 'reindex'
+    && db && typeof db.exec === 'function'
+    && canAttemptAutoHeal(`${hostSource}:search_index`)
+  ) {
+    attempted = true;
+    try {
+      db.exec("INSERT INTO messages_fts(messages_fts) VALUES('rebuild');");
+      actions.push('Auto-rebuilt FTS5 search index');
+      nextSearch = checkSearchIndexHealth(db, cfg);
+      if (nextSearch.status === 'ok') resolvedIds.push('search_index');
+    } catch {}
+  }
+
+  // 4. Re-sync hooks ONLY for the active host IDE when the user explicitly opted into auto-memory
+  // (never silently touch unconfigured neighbor IDEs or disabled/malformed configs)
+  const activeWantInject = hostNorm && resolveEffectiveConfig(rawCfg, hostNorm)?.chronicle?.injectMode !== 'on_demand';
+  if (
+    nextIde?.status !== 'ok'
+    && !nextIde?.secondaryOnly
+    && nextIde?.repairAction === 'resync_hooks'
+    && activeWantInject
+    && canAttemptAutoHeal(`${hostSource}:ide_integration`)
+  ) {
+    attempted = true;
+    try {
+      syncBundledCrossmemSkills({ dryRun: false });
+      const syncRes = syncAllIdeHooks(String(resolveEffectiveConfig(rawCfg, hostNorm)?.chronicle?.injectMode || 'every_turn'), {
+        cfg: rawCfg,
+        apps,
+        targets: [hostNorm],
+        onlyDetected: true,
+        usePerIdeConfig: true,
+      });
+      const ok = Boolean(syncRes?.results?.[hostNorm]?.ok && !syncRes?.results?.[hostNorm]?.skipped);
+      if (ok) {
+        actions.push(`Auto-synced ${hostNorm} hooks & skills`);
+        nextIde = checkIdeIntegrationHealth(rawCfg, hostSource, { apps, codexVerification, locksDir });
+        if (nextIde.status === 'ok' || nextIde.secondaryOnly) resolvedIds.push('ide_integration');
+      }
+    } catch {}
+  }
+
+  return { attempted, actions, resolvedIds, sqliteCheck: nextSqlite, ideCheck: nextIde, searchCheck: nextSearch };
 }
 
 /**
@@ -709,10 +870,40 @@ export async function runSelfDiagnostics(opts = {}) {
   }
 
   // 2–5. Synchronous fast checks
-  const sqliteCheck = checkSqliteHealth(db, dbPath, cfg, { deep: Boolean(opts.deep) });
-  const ideCheck = checkIdeIntegrationHealth(rawCfg, hostSource, { apps, codexVerification, locksDir: opts.locksDir });
+  let sqliteCheck = checkSqliteHealth(db, dbPath, cfg, { deep: Boolean(opts.deep) });
+  let ideCheck = checkIdeIntegrationHealth(rawCfg, hostSource, { apps, codexVerification, locksDir: opts.locksDir });
   const aiCheck = checkAiProvidersHealth(cfg);
-  const searchCheck = checkSearchIndexHealth(db, cfg);
+  let searchCheck = checkSearchIndexHealth(db, cfg);
+
+  // Level 1: Safe, rate-limited background auto-heal for non-destructive local issues
+  // (never restarts active IDE windows, never touches unconfigured neighbor IDEs or API keys).
+  const autoHealEnabled = opts.autoHeal === true || (opts.autoHeal !== false && dbPath !== ':memory:');
+  const autoHeal = { attempted: false, actions: [], resolvedIds: [] };
+  if (autoHealEnabled) {
+    const healOutcome = runSafeAutoHealPass({
+      db,
+      dbPath,
+      rawCfg,
+      cfg,
+      hostSource,
+      hostNorm,
+      apps,
+      codexVerification,
+      locksDir: opts.locksDir,
+      sqliteCheck,
+      ideCheck,
+      searchCheck,
+      deep: Boolean(opts.deep),
+    });
+    if (healOutcome.attempted) {
+      autoHeal.attempted = true;
+      autoHeal.actions = healOutcome.actions;
+      autoHeal.resolvedIds = healOutcome.resolvedIds;
+      sqliteCheck = healOutcome.sqliteCheck;
+      ideCheck = healOutcome.ideCheck;
+      searchCheck = healOutcome.searchCheck;
+    }
+  }
 
   // 6. Recent sanitized log error scan
   const logScan = collectRecentSanitizedLogErrors(opts.extraLogPaths || []);
@@ -728,16 +919,30 @@ export async function runSelfDiagnostics(opts = {}) {
     metrics: { active:logScan.active.length, historical:logScan.historicalCount },
     fixable: false,
     repairAction: '',
+    actionKind: logScan.active.length ? 'recheck_report' : '',
   };
+
+  if (daemonCheck.status !== 'ok' && !daemonCheck.actionKind) {
+    daemonCheck.actionKind = daemonCheck.fixable ? 'repair' : 'recheck_report';
+  }
+  if (sqliteCheck.status !== 'ok' && !sqliteCheck.actionKind) {
+    sqliteCheck.actionKind = sqliteCheck.fixable ? 'repair' : 'recheck_report';
+  }
+  if (searchCheck.status !== 'ok' && !searchCheck.actionKind) {
+    searchCheck.actionKind = searchCheck.fixable ? 'repair' : 'recheck_report';
+  }
 
   const checks = [daemonCheck, sqliteCheck, ideCheck, aiCheck, searchCheck, logsCheck];
   const summary = { ok: 0, warn: 0, error: 0 };
+  let actionableWarn = 0;
   for (const c of checks) {
     if (c.status === 'error') summary.error++;
-    else if (c.status === 'warn') summary.warn++;
-    else summary.ok++;
+    else if (c.status === 'warn') {
+      summary.warn++;
+      if (!c.secondaryOnly) actionableWarn++;
+    } else summary.ok++;
   }
-  const overall = summary.error > 0 ? 'error' : (summary.warn > 0 ? 'warn' : 'ok');
+  const overall = summary.error > 0 ? 'error' : (actionableWarn > 0 ? 'warn' : 'ok');
   const workerUrl = resolveBugReportWorkerUrl(cfg);
 
   return {
@@ -746,6 +951,7 @@ export async function runSelfDiagnostics(opts = {}) {
     elapsedMs: Date.now() - t0,
     overall,
     summary,
+    autoHeal,
     env: {
       product: hostSource === 'agy' && agyOk ? 'antigravity-features+crossmem' : 'crossmem',
       crossmemVersion: String(getCurrentCrossmemVersion() || 'unknown'),

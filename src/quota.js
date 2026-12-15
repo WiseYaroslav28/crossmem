@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverSourceLocations, loadConfig, resolveCodexHome } from './config.js';
 import { readOpencodeContextUsage } from './parsers/opencode.js';
+import { resolveCodexCliExecutable } from './setup.js';
 
 function formatCountdown(resetsAtSec, nowMs = Date.now()) {
   const tsMs = Number(resetsAtSec || 0) > 1e12 ? Number(resetsAtSec) : Number(resetsAtSec || 0) * 1000;
@@ -19,7 +21,7 @@ function formatCountdown(resetsAtSec, nowMs = Date.now()) {
 
 function normalizeRateWindow(win, nowMs = Date.now()) {
   if (!win || typeof win !== 'object') return null;
-  const windowMinutes = Math.max(0, Number(win.window_minutes || win.windowMinutes || 0));
+  const windowMinutes = Math.max(0, Number(win.window_minutes || win.windowMinutes || win.windowDurationMins || 0));
   const usedPercent = Math.max(0, Math.min(100, Math.round(Number(win.used_percent ?? win.usedPercent ?? 0))));
   const remainingPercent = Math.max(0, 100 - usedPercent);
   const resetsAtRaw = Number(win.resets_at ?? win.resetsAt ?? 0);
@@ -57,7 +59,230 @@ function normalizeRateWindow(win, nowMs = Date.now()) {
 }
 
 let _codexQuotaCache = { home: '', ts: 0, val: null };
+const _codexRpcCache = new Map();
+const _codexRpcInFlight = new Map();
+const RPC_TTL_MS = 180_000;
+const RPC_FORCE_COOLDOWN_MS = 12_000;
+const RPC_FAIL_BACKOFF_MS = 45_000;
 const quotaFileLimit = 40;
+
+export function resetCodexQuotaCacheForTests() {
+  _codexQuotaCache = { home: '', ts: 0, val: null };
+  _codexRpcCache.clear();
+  _codexRpcInFlight.clear();
+}
+
+function emptyCodexQuota() {
+  return {
+    ok: false,
+    available: false,
+    source: 'codex',
+    planType: '',
+    windows: [],
+    primary: null,
+    secondary: null,
+    fiveHour: null,
+    weekly: null,
+    credits: null,
+    updatedAt: '',
+  };
+}
+
+function buildCodexQuotaSnapshot(rl, nowMs, updatedIso, quotaSource = 'rollout') {
+  if (!rl || typeof rl !== 'object') return emptyCodexQuota();
+  const primary = normalizeRateWindow(rl.primary, nowMs);
+  const secondary = normalizeRateWindow(rl.secondary, nowMs);
+  const windows = [primary, secondary].filter(Boolean);
+  if (!windows.length) return emptyCodexQuota();
+  const fiveHour = windows.find((w) => w.kind === '5h') || null;
+  const weekly = windows.find((w) => w.kind === '1w') || null;
+  const rawCredits = rl.credits && typeof rl.credits === 'object' ? rl.credits : null;
+  return {
+    ok: true,
+    available: true,
+    source: 'codex',
+    quotaSource,
+    limitId: String(rl.limit_id || rl.limitId || 'codex'),
+    planType: String(rl.plan_type || rl.planType || ''),
+    windows,
+    primary,
+    secondary,
+    fiveHour,
+    weekly,
+    credits: rawCredits
+      ? {
+          hasCredits: Boolean(rawCredits.has_credits ?? rawCredits.hasCredits),
+          unlimited: Boolean(rawCredits.unlimited),
+          balance: String(rawCredits.balance ?? '0'),
+        }
+      : null,
+    updatedAt: updatedIso || new Date(nowMs).toISOString(),
+  };
+}
+
+function extractRpcRateLimits(result) {
+  if (!result || typeof result !== 'object') return null;
+  const direct = result.rateLimits || result.rate_limits;
+  if (direct && typeof direct === 'object' && (direct.primary || direct.secondary)) return direct;
+  const byId = result.rateLimitsByLimitId || result.rate_limits_by_limit_id;
+  if (byId && typeof byId === 'object') {
+    if (byId.codex && (byId.codex.primary || byId.codex.secondary)) return byId.codex;
+    for (const item of Object.values(byId)) {
+      if (item && typeof item === 'object' && (item.primary || item.secondary)) return item;
+    }
+  }
+  return null;
+}
+
+function pickFresherCodexQuota(rolloutVal, rpcEntry, nowMs = Date.now()) {
+  if (!rpcEntry?.rl) return rolloutVal;
+  const rpcVal = buildCodexQuotaSnapshot(rpcEntry.rl, nowMs, new Date(rpcEntry.fetchedAtMs).toISOString(), 'live_rpc');
+  if (!rpcVal.available) return rolloutVal;
+  if (!rolloutVal?.available) return rpcVal;
+  const rolloutTs = Date.parse(rolloutVal.updatedAt || '') || 0;
+  const rpcTs = Number(rpcEntry.fetchedAtMs || 0);
+  // Live RPC is queried directly from Codex's backend after the last chat message,
+  // so it reflects weekly/5h resets and plan changes immediately before sending a prompt.
+  // Once the user sends a newer prompt, rolloutTs > rpcTs wins automatically.
+  return rpcTs >= rolloutTs ? rpcVal : rolloutVal;
+}
+
+function canRunCodexQuotaRpc(codexHome, opts = {}) {
+  if (typeof opts.rpcProbe === 'function') return true;
+  if (opts.allowLiveRpc === false || process.env.CROSSMEM_DISABLE_CODEX_QUOTA_RPC === '1') return false;
+  if (!codexHome) return false;
+  return fs.existsSync(path.join(codexHome, 'auth.json')) || fs.existsSync(path.join(codexHome, 'config.toml'));
+}
+
+async function queryCodexRateLimitsRpc(codexBinInfo, codexHome, timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    let result, killTimer, closeTimer;
+    let child = null;
+    const complete = () => {
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      clearTimeout(closeTimer);
+      resolve(result);
+    };
+    const finish = (val) => {
+      if (result) return;
+      result = val;
+      clearTimeout(timer);
+      if (!child) return complete();
+      killTimer = setTimeout(() => {
+        closeTimer = setTimeout(() => {
+          for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe?.destroy();
+          child.unref?.();
+          complete();
+        }, 500);
+        if (child.exitCode == null && child.signalCode == null && !child.killed) {
+          try { child.kill('SIGKILL'); } catch {}
+        }
+      }, 200);
+      try { child.stdin?.end(); } catch {}
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout', rl: null }), Math.max(1000, timeoutMs));
+    try {
+      const env = {
+        ...process.env,
+        CROSSMEM_INTERNAL_CALL: '1',
+        CROSSMEM_CLI_CHILD: '1',
+        CROSSMEM_NO_AUTO_SYNC: '1',
+        CROSSMEM_NO_DAEMON: '1',
+      };
+      if (codexHome) env.CODEX_HOME = codexHome;
+      const args = [...(codexBinInfo.prefixArgs || []), 'app-server'];
+      const isCmd = process.platform === 'win32' && /\.cmd$/i.test(codexBinInfo.bin);
+      child = spawn(codexBinInfo.bin, args, {
+        env,
+        windowsHide: true,
+        shell: isCmd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let buf = '';
+      let initializedSent = false;
+      child.on('error', (err) => finish({ ok: false, error: err?.message || String(err), rl: null }));
+      child.stdin.on('error', () => finish({ ok: false, error: 'stdin-error', rl: null }));
+      child.stdout.on('error', () => finish({ ok: false, error: 'stdout-error', rl: null }));
+      child.stderr.on('error', () => finish({ ok: false, error: 'stderr-error', rl: null }));
+      child.once('close', () => {
+        result ??= { ok: false, error: 'closed', rl: null };
+        complete();
+      });
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        if (result) return;
+        if (buf.length + chunk.length > 2 * 1024 * 1024) return finish({ ok: false, error: 'too-large', rl: null });
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const ln = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!ln) continue;
+          try {
+            const msg = JSON.parse(ln);
+            if (msg.id === 1 && !initializedSent) {
+              initializedSent = true;
+              child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n');
+              child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} }) + '\n');
+            } else if (msg.id === 2) {
+              const rl = extractRpcRateLimits(msg.result);
+              finish({ ok: Boolean(rl), rl, error: msg.error?.message || '' });
+              return;
+            }
+          } catch {}
+        }
+      });
+      child.stdin.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { clientInfo: { name: 'crossmem-quota', version: '1.0' }, capabilities: { experimentalApi: true } },
+      }) + '\n');
+    } catch (err) {
+      finish({ ok: false, error: err?.message || String(err), rl: null });
+    }
+  });
+}
+
+async function fetchCodexRateLimitsRpc(codexHome, opts = {}) {
+  const existing = _codexRpcInFlight.get(codexHome);
+  if (existing) return existing;
+  const run = (async () => {
+    try {
+      let rpc;
+      if (typeof opts.rpcProbe === 'function') {
+        rpc = await opts.rpcProbe(codexHome);
+      } else {
+        const bin = resolveCodexCliExecutable(opts.codexBin || '');
+        if (!bin?.found || !bin.bin) {
+          const prev = _codexRpcCache.get(codexHome);
+          _codexRpcCache.set(codexHome, { ...(prev || {}), failTs: Date.now() });
+          return null;
+        }
+        rpc = await queryCodexRateLimitsRpc(bin, codexHome, Number(opts.timeoutMs || 4500));
+      }
+      const rl = rpc?.rl ? rpc.rl : extractRpcRateLimits(rpc?.result || rpc);
+      if (rl && (rl.primary || rl.secondary)) {
+        const fetchedAtMs = Date.now();
+        const entry = { rl, fetchedAtMs, failTs: 0 };
+        _codexRpcCache.set(codexHome, entry);
+        return entry;
+      }
+      const prev = _codexRpcCache.get(codexHome);
+      _codexRpcCache.set(codexHome, { ...(prev || {}), failTs: Date.now() });
+      return null;
+    } catch {
+      const prev = _codexRpcCache.get(codexHome);
+      _codexRpcCache.set(codexHome, { ...(prev || {}), failTs: Date.now() });
+      return null;
+    } finally {
+      _codexRpcInFlight.delete(codexHome);
+    }
+  })();
+  _codexRpcInFlight.set(codexHome, run);
+  return run;
+}
 
 // Use the native time index as a candidate list, never as the actual quota.
 // The active thread can still carry yesterday's updated_at while it streams.
@@ -196,25 +421,14 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
   const codexHome = path.resolve(opts.codexHome || resolveCodexHome(cfg || loadConfig()));
   const sessionsDir = path.join(codexHome, 'sessions');
 
-  const empty = {
-    ok: false,
-    available: false,
-    source: 'codex',
-    planType: '',
-    windows: [],
-    primary: null,
-    secondary: null,
-    fiveHour: null,
-    weekly: null,
-    credits: null,
-    updatedAt: '',
-  };
-
-  if (!fs.existsSync(sessionsDir)) return empty;
+  const empty = emptyCodexQuota();
   const nowMs = Date.now();
+  const rpcEntry = _codexRpcCache.get(codexHome);
+
+  if (!fs.existsSync(sessionsDir)) return pickFresherCodexQuota(empty, rpcEntry, nowMs);
   if (!opts.force && _codexQuotaCache.home === codexHome && _codexQuotaCache.sessionUid === opts.sessionUid
       && (nowMs - _codexQuotaCache.ts) < 4000 && _codexQuotaCache.val) {
-    return _codexQuotaCache.val;
+    return pickFresherCodexQuota(_codexQuotaCache.val, rpcEntry, nowMs);
   }
 
   // Retain only extracted rate-limit records for the current candidate set.
@@ -258,34 +472,59 @@ export function readCodexLiveQuota(cfg = null, opts = {}) {
   }
 
   if (best) {
-    const fiveHour = best.windows.find((w) => w.kind === '5h') || null;
-    const weekly = best.windows.find((w) => w.kind === '1w') || null;
-    const val = {
-      ok: true,
-      available: best.windows.length > 0,
-      source: 'codex',
-      limitId: String(best.rl.limit_id || 'codex'),
-      planType: String(best.rl.plan_type || ''),
-      windows: best.windows,
-      primary: best.primary,
-      secondary: best.secondary,
-      fiveHour,
-      weekly,
-      credits: best.rl.credits && typeof best.rl.credits === 'object'
-        ? {
-            hasCredits: Boolean(best.rl.credits.has_credits),
-            unlimited: Boolean(best.rl.credits.unlimited),
-            balance: String(best.rl.credits.balance ?? '0'),
-          }
-        : null,
-      updatedAt: best.updatedIso,
-    };
+    const val = buildCodexQuotaSnapshot(best.rl, nowMs, best.updatedIso, 'rollout');
     _codexQuotaCache = { home: codexHome, sessionUid: opts.sessionUid, winner: best.fp, tails, ts: nowMs, val };
-    return val;
+    return pickFresherCodexQuota(val, rpcEntry, nowMs);
   }
 
   _codexQuotaCache = { home: codexHome, sessionUid: opts.sessionUid, tails, ts: nowMs, val: empty };
-  return empty;
+  return pickFresherCodexQuota(empty, rpcEntry, nowMs);
+}
+
+/**
+ * Triggers a non-blocking background `account/rateLimits/read` RPC refresh via `codex app-server`
+ * when the cached live snapshot is missing or older than RPC_TTL_MS.
+ * Calls `opts.onUpdate(freshQuota)` when a newer snapshot arrives so desktop overlays can push updates immediately.
+ */
+export function scheduleCodexQuotaRpcRefresh(cfg = null, opts = {}) {
+  const codexHome = path.resolve(opts.codexHome || resolveCodexHome(cfg || loadConfig()));
+  if (!canRunCodexQuotaRpc(codexHome, opts)) return false;
+  if (_codexRpcInFlight.has(codexHome)) return false;
+  const nowMs = Date.now();
+  const cached = _codexRpcCache.get(codexHome);
+  if (!opts.force) {
+    if (cached?.rl && (nowMs - Number(cached.fetchedAtMs || 0)) < RPC_TTL_MS) return false;
+    if (cached?.failTs && (nowMs - Number(cached.failTs || 0)) < RPC_FAIL_BACKOFF_MS) return false;
+  }
+  void fetchCodexRateLimitsRpc(codexHome, opts).then((entry) => {
+    if (entry?.rl && typeof opts.onUpdate === 'function') {
+      const fresh = buildCodexQuotaSnapshot(entry.rl, Date.now(), new Date(entry.fetchedAtMs).toISOString(), 'live_rpc');
+      if (fresh.available) opts.onUpdate(fresh);
+    }
+  }).catch(() => {});
+  return true;
+}
+
+/**
+ * Async live Codex quota reader: combines fast local rollout JSONL telemetry with
+ * Codex's official `account/rateLimits/read` app-server RPC so limits update immediately
+ * after resets or plan changes even before sending a chat message.
+ */
+export async function readCodexLiveQuotaAsync(cfg = null, opts = {}) {
+  const codexHome = path.resolve(opts.codexHome || resolveCodexHome(cfg || loadConfig()));
+  const rolloutVal = readCodexLiveQuota(cfg, opts);
+  if (!canRunCodexQuotaRpc(codexHome, opts)) return rolloutVal;
+  const nowMs = Date.now();
+  const cached = _codexRpcCache.get(codexHome);
+  const ageMs = cached?.rl ? (nowMs - Number(cached.fetchedAtMs || 0)) : Infinity;
+  const failAgeMs = cached?.failTs ? (nowMs - Number(cached.failTs || 0)) : Infinity;
+  const shouldFetch = opts.force
+    ? (opts.bypassCooldown === true || ageMs >= RPC_FORCE_COOLDOWN_MS)
+    : (ageMs >= RPC_TTL_MS && failAgeMs >= RPC_FAIL_BACKOFF_MS);
+  if (shouldFetch) {
+    await fetchCodexRateLimitsRpc(codexHome, opts);
+  }
+  return pickFresherCodexQuota(rolloutVal, _codexRpcCache.get(codexHome), Date.now());
 }
 
 let _opencodeSvcCache = { ts: 0, val: null };

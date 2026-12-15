@@ -59,6 +59,42 @@
   color: light-dark(white, #09201e);
 }
 .cm-settings .cm-settings-pending .cm-btn:hover { background: color-mix(in srgb, var(--settings-mint) 85%, var(--cm-fg)); }
+.cm-settings .cm-settings-diag-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--settings-amber) 32%, transparent);
+  background: color-mix(in srgb, var(--settings-amber) 10%, var(--cm-surface));
+  flex-shrink: 0;
+}
+.cm-settings .cm-settings-diag-alert.is-error {
+  border-color: color-mix(in srgb, var(--cm-danger) 36%, transparent);
+  background: color-mix(in srgb, var(--cm-danger) 10%, var(--cm-surface));
+}
+.cm-settings .cm-settings-diag-alert-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+.cm-settings .cm-settings-diag-alert-head > .cm-svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--settings-amber);
+}
+.cm-settings .cm-settings-diag-alert.is-error .cm-settings-diag-alert-head > .cm-svg {
+  color: var(--cm-danger);
+}
+.cm-settings .cm-settings-diag-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cm-settings .cm-settings-diag-alert-actions .cm-btn {
+  min-height: 30px;
+}
 .cm-settings .cm-settings-group { gap: 1px; flex-shrink: 0; }
 .cm-settings .cm-settings-group + .cm-settings-group {
   border-top: 1px solid var(--cm-border);

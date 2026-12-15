@@ -404,7 +404,53 @@ test('All 12 locales ship the entire shared dictionary without fallback or blank
     for (const key of ['autoEnable', 'autoConfirm', 'autoWorking', 'autoFallback', 'autoUnavailable']) {
       assert.doesNotMatch(strings[code][key], /hooks\.json|every_turn|\bMCP\b|\/hooks/i);
     }
+    assert.equal(strings[code].wrappedBtn, 'Wrapped {y}', code + '.wrappedBtn must stay uniform Wrapped {y}');
   }
+});
+
+test('Settings home shows top diagnostic alert banner on error/warn with 1-click fix and hides on ok', async (t) => {
+  let repaired = 0;
+  let diagPayload = {
+    ok: true,
+    overall: 'error',
+    checks: [
+      { id: 'sqlite', status: 'error', summary: 'SQLite WAL error', detail: 'large WAL', fixable: true, actionKind: 'repair' },
+      { id: 'ide_integration', status: 'ok', summary: 'Connected', detail: '' },
+    ],
+    autoHeal: { attempted: false, actions: [], resolvedIds: [] },
+  };
+  const { root } = await mount(t, 'agy', {
+    getDiagnostics: async () => structuredClone(diagPayload),
+    repairDiagnostics: async () => {
+      repaired++;
+      diagPayload = { ok: true, overall: 'ok', checks: [{ id: 'sqlite', status: 'ok', summary: 'SQLite OK', detail: '' }], autoHeal: { attempted: false, actions: [], resolvedIds: [] } };
+      return { ok: true, diagnostics: structuredClone(diagPayload) };
+    },
+  }, { initialView: 'settings', lang: 'ru' });
+  await settle();
+  const banner = root.withAttr('data-diag-alert-banner', 'sqlite')[0];
+  assert.ok(banner, 'Error diagnostic banner must appear on settings home');
+  const fixBtn = banner.withAttr('data-action', 'diag-banner-fix')[0];
+  assert.ok(fixBtn, '1-click fix button must be present');
+  assert.ok(banner.withAttr('data-action', 'diag-banner-recheck')[0], 'Re-check button must be present');
+  fixBtn.click();
+  await settle();
+  assert.equal(repaired, 1);
+  assert.equal(root.withAttr('data-diag-alert-banner').length, 0, 'Banner must disappear once diagnostics are ok');
+
+  // Unfixable error shows re-check + send report actions
+  const { root: root2 } = await mount(t, 'agy', {
+    getDiagnostics: async () => ({
+      ok: true,
+      overall: 'error',
+      checks: [{ id: 'recent_logs', status: 'error', summary: '3 errors in log', detail: 'boom', fixable: false, actionKind: 'recheck_report' }],
+      autoHeal: { attempted: true, actions: [], resolvedIds: [] },
+    }),
+  }, { initialView: 'settings', lang: 'ru' });
+  await settle();
+  const banner2 = root2.withAttr('data-diag-alert-banner', 'recent_logs')[0];
+  assert.ok(banner2, 'Unfixable error banner must appear');
+  assert.ok(banner2.withAttr('data-action', 'diag-banner-report')[0], 'Send report shortcut must be present');
 });
 
 for (const host of ['codex', 'agy', 'opencode']) {

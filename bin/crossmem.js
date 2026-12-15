@@ -1039,7 +1039,7 @@ Usage:
             checkpointDiffUsed: Boolean(optsMeta.checkpointDiffUsed),
             turnCounter: Number(optsMeta.turnCounter ?? prevMeta.turnCounter ?? 0),
             afterStop: false,
-            lastUserMark: optsMeta.userMark !== undefined ? String(optsMeta.userMark) : String(prevMeta.lastUserMark || ''),
+            lastUserMark: optsMeta.userMark ? String(optsMeta.userMark) : String(prevMeta.lastUserMark || ''),
           };
           const missing = new Set(scObj?.coverage?.omitted || []);
           const related = [...(scObj?._deltaSource?.plane2 || []), ...(scObj?._deltaSource?.plane3 || [])]
@@ -1102,10 +1102,11 @@ Usage:
       };
 
       const readTranscriptLiveMeta = (sUid, explicitPath = '') => {
-        if (!sUid && !explicitPath) return { checkpointSig: '', checkpointText: '', liveContextTokens: 0, liveUserMark: '' };
+        if (!sUid && !explicitPath) return { checkpointSig: '', checkpointText: '', checkpointTsMs: 0, liveContextTokens: 0, liveUserMark: '' };
         let dbMax = 0;
         let liveTailMark = '';
         let checkpointText = '';
+        let checkpointTsMs = 0;
         let liveContextTokens = 0;
         let liveUserMark = '';
         try {
@@ -1133,43 +1134,64 @@ Usage:
           }
           if (tPath && fs.existsSync(tPath)) {
             const st = fs.statSync(tPath);
-            const readLen = Math.min(st.size, 131_072);
-            if (readLen > 0) {
+            if (st.size > 0) {
               const fd = fs.openSync(tPath, 'r');
               try {
-                const buf = Buffer.alloc(readLen);
-                fs.readSync(fd, buf, 0, readLen, st.size - readLen);
-                const lines = buf.toString('utf8').split(/\r?\n/);
-                for (let i = lines.length - 1; i >= 0; i--) {
-                  const ln = lines[i];
-                  if (!ln) continue;
-                  if (!liveUserMark && ln.includes('"USER_INPUT"')) {
-                    try {
-                      const obj = JSON.parse(ln);
-                      if (obj?.type === 'USER_INPUT') {
-                        liveUserMark = String(obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? `line:${i}`);
-                      }
-                    } catch {}
+                // Scan tail in backward chunks (128 KB fast path, up to 2 MB) so long multi-tool
+                // turns never lose track of the latest USER_INPUT step_index.
+                const maxScanBytes = Math.min(st.size, 2 * 1024 * 1024);
+                let endPos = st.size;
+                let scanned = 0;
+                let firstChunk = true;
+                let carry = '';
+                while (endPos > 0 && scanned < maxScanBytes && !(liveContextTokens && liveTailMark && liveUserMark)) {
+                  const chunkSize = Math.min(endPos, firstChunk ? 131_072 : 262_144, maxScanBytes - scanned);
+                  firstChunk = false;
+                  const startPos = endPos - chunkSize;
+                  const buf = Buffer.alloc(chunkSize);
+                  fs.readSync(fd, buf, 0, chunkSize, startPos);
+                  const lines = (buf.toString('utf8') + carry).split(/\r?\n/);
+                  carry = startPos > 0 ? lines[0] : '';
+                  const minIdx = startPos > 0 ? 1 : 0;
+                  for (let i = lines.length - 1; i >= minIdx; i--) {
+                    const ln = lines[i];
+                    if (!ln) continue;
+                    if (!liveUserMark && ln.includes('"USER_INPUT"')) {
+                      try {
+                        const obj = JSON.parse(ln);
+                        if (obj?.type === 'USER_INPUT') {
+                          liveUserMark = String(obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? `pos:${startPos}:${i}`);
+                        }
+                      } catch {}
+                    }
+                    if (!liveContextTokens && ln.includes('"input_tokens"')) {
+                      try {
+                        const obj = JSON.parse(ln);
+                        const inTok = Number(obj?.input_tokens || 0);
+                        if (inTok > 0) liveContextTokens = inTok;
+                      } catch {}
+                    }
+                    if (!liveTailMark && ln.includes('"CHECKPOINT"')) {
+                      try {
+                        const obj = JSON.parse(ln);
+                        if (obj?.type === 'CHECKPOINT') {
+                          const mark = obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? '';
+                          if (mark !== '') liveTailMark = String(mark);
+                          const cpTsRaw = obj.timestamp || obj.created_at || '';
+                          const cpTsParsed = cpTsRaw ? Date.parse(cpTsRaw) : 0;
+                          if (Number.isFinite(cpTsParsed) && cpTsParsed > 0) checkpointTsMs = cpTsParsed;
+                          const cpBody = String(obj.content || obj.text || obj.summary || '').trim();
+                          if (cpBody) checkpointText = cpBody.slice(0, 6000);
+                        }
+                      } catch {}
+                    }
+                    if (liveContextTokens && liveTailMark && liveUserMark) break;
                   }
-                  if (!liveContextTokens && ln.includes('"input_tokens"')) {
-                    try {
-                      const obj = JSON.parse(ln);
-                      const inTok = Number(obj?.input_tokens || 0);
-                      if (inTok > 0) liveContextTokens = inTok;
-                    } catch {}
-                  }
-                  if (!liveTailMark && ln.includes('"CHECKPOINT"')) {
-                    try {
-                      const obj = JSON.parse(ln);
-                      if (obj?.type === 'CHECKPOINT') {
-                        const mark = obj.step_index ?? obj.step ?? obj.timestamp ?? obj.created_at ?? '';
-                        if (mark !== '') liveTailMark = String(mark);
-                        const cpBody = String(obj.content || obj.text || obj.summary || '').trim();
-                        if (cpBody) checkpointText = cpBody.slice(0, 6000);
-                      }
-                    } catch {}
-                  }
-                  if (liveContextTokens && liveTailMark && liveUserMark) break;
+                  endPos = startPos;
+                  scanned += chunkSize;
+                  // Once we have liveUserMark (the key turn dedup anchor) and already scanned >= 256 KB,
+                  // don't keep scanning megabytes just looking for a CHECKPOINT that may not exist.
+                  if (liveUserMark && liveContextTokens && scanned >= 262_144) break;
                 }
               } finally {
                 fs.closeSync(fd);
@@ -1177,7 +1199,7 @@ Usage:
             }
           }
         } catch {}
-        return { checkpointSig: `${dbMax}|${liveTailMark}`, checkpointText, liveContextTokens, liveUserMark };
+        return { checkpointSig: `${dbMax}|${liveTailMark}`, checkpointText, checkpointTsMs, liveContextTokens, liveUserMark };
       };
       const getSessionCheckpointSig = (sUid) => readTranscriptLiveMeta(sUid, payload.transcriptPath || '').checkpointSig;
 
@@ -1380,20 +1402,26 @@ Usage:
           emitHookEmpty(hookHost);
           return;
         }
+        const sameLiveUserStep = Boolean(
+          hookHost === 'agy'
+          && earlyLiveMeta?.liveUserMark
+          && prev?.lastUserMark
+          && earlyLiveMeta.liveUserMark === String(prev.lastUserMark)
+        );
         if (
           event === 'PreInvocation'
           && hookHost === 'agy'
-          && invNum > 1
           && queryHash
           && prev
           && prev.lastQueryHash === queryHash
-          && !prev.afterStop
+          && (sameLiveUserStep || (invNum > 1 && !prev.afterStop))
           && !isCompactTrigger
           && !payload.compacted
           && !payload.isPostCompaction
-          && (!earlyLiveMeta?.liveUserMark || !prev.lastUserMark || earlyLiveMeta.liveUserMark === String(prev.lastUserMark))
+          && !earlyCheckpointAdvanced
+          && (!earlyLiveMeta?.liveUserMark || !prev.lastUserMark || sameLiveUserStep)
         ) {
-          emitHookEmpty(hookHost, 'same_invocation');
+          emitHookEmpty(hookHost, sameLiveUserStep && prev.afterStop ? 'same_user_step_wakeup' : 'same_invocation');
           return;
         }
 
@@ -1547,7 +1575,15 @@ Usage:
           )
         );
         const periodicRefreshDue = Number(prev?.turnsSinceFullBaseline || 0) >= 25;
-        const nextTurnCounter = Number(prev?.turnCounter || 0) + 1;
+        const isSameAgStep = Boolean(
+          hookHost === 'agy'
+          && liveMeta.liveUserMark
+          && prev?.lastUserMark
+          && liveMeta.liveUserMark === String(prev.lastUserMark)
+        );
+        const nextTurnCounter = isSameAgStep
+          ? Math.max(1, Number(prev?.turnCounter || 1))
+          : (Number(prev?.turnCounter || 0) + 1);
 
         // Post-/compact Smart Checkpoint Diff: avoid duplicating cards already in the fresh /compact summary,
         // and surface explicit freshness corrections for any outdated claim in the checkpoint!
@@ -1587,6 +1623,7 @@ Usage:
           [HOOK_PLAN]: planOutline,
           priorityIds: radarInfo?.activated || [],
           checkpointDiff,
+          checkpointTsMs: liveMeta.checkpointTsMs || 0,
         };
         let sc = buildChronicleShowcase(db, cfg, upsScOpts);
         if (rawIsPostCompact && hookHost === 'codex') {
@@ -1673,6 +1710,11 @@ Usage:
         let coverage = sc.coverage;
         let nextVers = sc.injectedVersions || {};
         let nextMeta = {};
+        for (const [tid, hash] of Object.entries(sc.pointerVersions || {})) {
+          if (!nextVers[tid]) {
+            nextMeta[tid] = { hash, pointerOnly: true, atContextTokens: liveMeta.liveContextTokens, atTurn: nextTurnCounter };
+          }
+        }
         for (const [tid, hash] of Object.entries(nextVers)) {
           nextMeta[tid] = { hash, atContextTokens: liveMeta.liveContextTokens, atTurn: nextTurnCounter };
         }

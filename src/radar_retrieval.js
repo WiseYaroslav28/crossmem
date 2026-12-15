@@ -3,7 +3,7 @@ import { CLOSED_STATES } from './chronicle.js';
 import { IDE_IDS } from './ide_registry.js';
 
 // The optional local encoder runs in Core. Ranking sees only allowed rows.
-const COMMON = new Set(('мне нас его мой том моя мои был была были было какое какая такой такая такого таком такую почему поэтому потому вообще кажется вроде знаешь знаю скажи ничего просто теперь твой твоем никак случилось произошло пришлось полностью весь каждый каждая каждом раз два итого туда снова после ' +
+const COMMON = new Set(('мне нас его мой том моя мои был была были было какое какая такой такая такого таком такую почему поэтому потому вообще кажется вроде знаешь знаю скажи ничего просто теперь твой твоем никак случилось произошло пришлось полностью весь каждый каждая каждом раз два итого туда снова после между стоит пробуй попробуй реально прямо кстати именно каким образом может быть сделаем будем нужен нужна нужны хочешь хочу можешь сейчас вместо используются используется ' +
   'как что это для или при без про над надо можно нужно будет есть если тоже еще там тут вот все они она оно просто чтобы потом когда уже пока очень здесь также эту эти этого этот него того тот всем так тебя меня тебе давай теперь сделай сделал делай делаем правильно хорошо ладно согласен чини чени почини исправь подготовь подготовить проверь посмотри помоги какой какие какой где чем ' +
   'the and for with that this from have not are was were will can just also about then when did you your yours our ours his her hers they their theirs them its let what how where which should has all please check review update show only these those proceed continue yes done').split(' '));
 const FOCUS_PHRASE = /(?<!\p{L})перв(?:ый|ом|ого|ому)\s+план(?:а|е|у)?(?!\p{L})/giu;
@@ -228,7 +228,7 @@ export function rankLocalFallback(db, {
     for (const token of matched) {
       const df = freq.get(token);
       const specificity = Math.log2((docs.length + 1) / df);
-      const distinctive = df === 1 || df * 3 <= docs.length;
+      const distinctive = df === 1 || (docs.length >= 40 ? df * 5 <= docs.length : df * 3 <= docs.length);
       const inHeading = title.has(token);
       if (query.has(token)) {
         hit++;
@@ -269,7 +269,9 @@ export function rankLocalFallback(db, {
       (strong >= 2 && hit * 2 >= query.size);
     const lexical = coherent && (!hosts.length || subjectHit) && (strong > 0 || uniqueHeading || (phrase && headHits >= 2)) && hit >= 2 &&
       (!hosts.length || hostHit || (headHits >= 2 && strong >= 2));
-    const hostTopic = !isClosed && !wantsPlan && hostTitle && subjectHit && (query.size <= 6 || coherent);
+    const subjectHeadHit = Boolean(hosts.length && !hostOverview && subject.some(t => !overviewWords.has(t) && title.has(t)));
+    const hostTopic = !isClosed && !wantsPlan && hostTitle && subjectHit &&
+      (coherent || (query.size <= 6 && (strong > 0 || subjectHeadHit)));
     const topical = !isClosed && !wantsPlan && ((hostTitle && hostOverview) ||
       (rareHead && (query.size <= 3 || parallel) && (!hosts.length || hostHit)));
     const priorPlan = wantsPlan && ((plan && inChat && turn === lastPlanTurn) ||
@@ -287,22 +289,30 @@ export function rankLocalFallback(db, {
     }
     const similarity = vectors?.scores.get(id) ?? -1;
     const close = profile && similarity >= Math.max(profile.minCosine, highest - profile.maxGapFromTop);
-    // An archived UI fix sharing one phrase with a long question about
-    // several subsystems is not evidence about the present implementation.
-    // A vector nearest neighbour alone cannot revive a closed topic.
-    if (!explicit && isClosed && !historyQuery &&
-        (!lexical || (query.size > 7 && hit <= 2))) continue;
     const related = close && query.size > 0 && similarity >= floor &&
       (hit || similarity >= profile.strongCosine + profile.maxGapFromTop / 3) &&
       (!wantsPlan || plan || priorPlan) && (!hosts.length || (hostHit && (hostOverview || subjectHit))) &&
       (!isClosed || subjectHit);
+    // An archived UI fix sharing one phrase with a long question about
+    // several subsystems is not evidence about the present implementation.
+    // A vector nearest neighbour alone cannot revive a closed topic, nor can
+    // incidental body-text word overlap without a heading hit or vector match.
+    const closedMatch = (lexical && (headHits >= 1 || related)) || (related && headHits >= 1 && hit >= 2);
+    if (!explicit && isClosed && !historyQuery &&
+        (!closedMatch || (query.size > 7 && hit <= 2))) continue;
     if (!explicit && focusQuestion && !matched.has('фокус') && !(related && similarity === highest)) continue;
     if (!explicit && hosts.length && !hostOverview && !subjectHit && !continuation) continue;
+    // When local vectors are active, drop uncorroborated body-only lexical noise
+    // that the semantic encoder ranks far below the top matches for this question.
+    if (!explicit && !continuation && !headHits && profile && Number.isFinite(similarity) && !close) continue;
     if (focusQuestion && title.has('фокус')) score += 18;
     if (wantsPlan && plan && inChat) score += 24;
     if (!explicit && !lexical && !hostTopic && !topical && !continuation && !related) continue;
-    const rank = explicit ? 0 : continuation && priorPlan ? 1 : isClosed && !historyQuery ? 5 :
-      (related || lexical || hostTopic) ? 2 : continuation ? 3 : 4;
+    const strongClosed = isClosed && (historyQuery || (related && headHits >= 1) || (headHits >= 2 && strong >= 1));
+    const rank = explicit ? 0 : continuation && priorPlan ? 1
+      : (strongClosed || (!isClosed && (related || headHits >= 1 || hostTopic))) ? 2
+      : (!isClosed && (lexical || continuation)) ? 3
+      : isClosed ? 5 : 4;
     score += (phrase ? 10 : 0) + (hostTitle ? 10 : hostHit ? 3 : 0) + (subjectPair ? 4 : 0)
       + Number(previous.has(id)) + Number(inChat) + (localScores.get(id) || 0) / 10
       + (close ? 40 * similarity : 0);

@@ -4,7 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { readCodexLiveQuota } from '../src/quota.js';
+import {
+  readCodexLiveQuota,
+  readCodexLiveQuotaAsync,
+  scheduleCodexQuotaRpcRefresh,
+  resetCodexQuotaCacheForTests,
+} from '../src/quota.js';
 
 function fixture(t, order = 'updated_at_ms') {
   const home = fs.mkdtempSync(path.join(process.env.HOME, 'quota-'));
@@ -104,4 +109,101 @@ test('missing, foreign and expired SQLite entries fall back to local files only'
     insert.run('index', file, now);
     assert.equal(read().fiveHour.usedPercent, 21, kind);
   }
+});
+
+test('live account/rateLimits/read RPC overrides stale 100%-used rollout before any message is sent, and yields to newer chat turns', async t => {
+  resetCodexQuotaCacheForTests();
+  t.after(() => resetCodexQuotaCacheForTests());
+  const { home, sessions, cfg, now, append, insert } = fixture(t);
+  // Stale rollout from 1 hour ago shows 100% used weekly limit
+  const staleFile = append(path.join(sessions, '2026', '12', '14', 'stale.jsonl'), 100, 3_600_000);
+  insert.run('stale', staleFile, now - 3_600_000);
+  assert.equal(readCodexLiveQuota(cfg).fiveHour.usedPercent, 100);
+
+  let probeCalls = 0;
+  const rpcProbe = async () => {
+    probeCalls++;
+    await new Promise((r) => setTimeout(r, 20));
+    return {
+      result: {
+        rateLimits: {
+          limitId: 'codex',
+          planType: 'prolite',
+          primary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 604800 },
+          secondary: null,
+          credits: { hasCredits: false, unlimited: false, balance: '0' },
+        },
+      },
+    };
+  };
+
+  // Concurrent calls deduplicate into a single RPC probe and return fresh 100% remaining
+  const [live1, live2] = await Promise.all([
+    readCodexLiveQuotaAsync(cfg, { force: true, rpcProbe }),
+    readCodexLiveQuotaAsync(cfg, { force: true, rpcProbe }),
+  ]);
+  assert.equal(probeCalls, 1, 'concurrent RPC requests must share one in-flight probe');
+  assert.equal(live1.quotaSource, 'live_rpc');
+  assert.equal(live1.planType, 'prolite');
+  assert.equal(live1.weekly.usedPercent, 0);
+  assert.equal(live1.weekly.remainingPercent, 100);
+  assert.deepEqual(live2.weekly, live1.weekly);
+
+  // Sync readCodexLiveQuota now also serves the fresh live RPC snapshot immediately
+  const syncAfter = readCodexLiveQuota(cfg);
+  assert.equal(syncAfter.quotaSource, 'live_rpc');
+  assert.equal(syncAfter.weekly.remainingPercent, 100);
+
+  // Once the user sends a brand-new message after the RPC, the fresher rollout wins automatically
+  const newerTs = Date.now() + 5000;
+  const clock = t.mock.method(Date, 'now', () => newerTs);
+  fs.appendFileSync(staleFile, JSON.stringify({
+    timestamp: new Date(newerTs).toISOString(),
+    payload: {
+      type: 'token_count',
+      rate_limits: {
+        limit_id: 'codex',
+        plan_type: 'prolite',
+        primary: { used_percent: 12, window_minutes: 10080, resets_at: Math.floor(newerTs / 1000) + 600000 },
+      },
+    },
+  }) + '\n');
+  const afterMsg = readCodexLiveQuota(cfg, { force: true });
+  assert.equal(afterMsg.quotaSource, 'rollout');
+  assert.equal(afterMsg.weekly.usedPercent, 12);
+  assert.equal(afterMsg.weekly.remainingPercent, 88);
+  clock.mock.restore();
+});
+
+test('scheduleCodexQuotaRpcRefresh notifies on update and offline RPC falls back cleanly to rollout', async t => {
+  resetCodexQuotaCacheForTests();
+  t.after(() => resetCodexQuotaCacheForTests());
+  const { sessions, cfg, now, append, insert } = fixture(t);
+  const f = append(path.join(sessions, '2026', '12', '14', 'roll.jsonl'), 77, 120_000);
+  insert.run('roll', f, now - 120_000);
+
+  // Failing RPC falls back cleanly to rollout without throwing
+  const fallback = await readCodexLiveQuotaAsync(cfg, {
+    force: true,
+    rpcProbe: async () => { throw new Error('offline'); },
+  });
+  assert.equal(fallback.available, true);
+  assert.equal(fallback.fiveHour.usedPercent, 77);
+
+  // Background refresh notifies caller when fresh RPC arrives
+  resetCodexQuotaCacheForTests();
+  let notified = null;
+  const started = scheduleCodexQuotaRpcRefresh(cfg, {
+    rpcProbe: async () => ({
+      rateLimits: {
+        limitId: 'codex',
+        planType: 'plus',
+        primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 18000 },
+      },
+    }),
+    onUpdate: (q) => { notified = q; },
+  });
+  assert.equal(started, true);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(notified && notified.fiveHour?.usedPercent === 5);
 });

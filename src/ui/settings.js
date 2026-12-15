@@ -383,6 +383,86 @@
         upd.updateAvailable && !state.updateCheck?.pendingCheck ? t('updateAvail', { v: upd.latestVersion })
           : t('prefChannelHint'), channel === 'beta' ? t('prefBetaTag') : t('prefStableTag'));
       if (home) {
+        if (!state.diagData && !state.diagLoading && !state.settingsDiagRequested && typeof adapter.getDiagnostics === 'function') {
+          state.settingsDiagRequested = true;
+          void loadDiagnostics(true);
+        }
+        const renderDiagAlertBanner = () => {
+          const diag = state.diagData;
+          if (!diag || (diag.overall !== 'error' && diag.overall !== 'warn')) return null;
+          const checks = Array.isArray(diag.checks) ? diag.checks : [];
+          const primary = checks.find(c => c.status === 'error') || checks.find(c => c.status === 'warn' && !c.secondaryOnly);
+          if (!primary) return null;
+          const isErr = primary.status === 'error' || diag.overall === 'error';
+          const lblKey = `diagCheck_${primary.id}`;
+          const partLabel = t(lblKey) !== lblKey ? t(lblKey) : primary.id;
+          const sumTxt = primary.summaryKey && t(primary.summaryKey) !== primary.summaryKey
+            ? t(primary.summaryKey) : String(primary.summary || t('diagAlertBanner'));
+          const autoTried = Boolean(diag.autoHeal?.attempted && !diag.autoHeal?.resolvedIds?.includes(primary.id));
+          const kind = primary.actionKind || (primary.fixable ? 'repair' : 'recheck_report');
+          const canRepair = typeof adapter.repairDiagnostics === 'function';
+          const actions = [];
+          if (kind === 'repair' && canRepair) {
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-fix',
+              disabled: state.diagRepairing || state.diagLoading,
+              onclick: () => { void runDiagnosticsRepair(); },
+            }, svgIcon('wrench'), el('span', { text: state.diagRepairing ? t('diagRepairing') : t('diagBannerFixNow') })));
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm ghost', 'data-action': 'diag-banner-recheck',
+              disabled: state.diagRepairing || state.diagLoading || typeof adapter.getDiagnostics !== 'function',
+              text: state.diagLoading ? t('diagRunning') : t('diagRunBtn'),
+              onclick: () => { void loadDiagnostics(false); },
+            }));
+          } else if (kind === 'open_models') {
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-models',
+              text: t('diagBannerOpenModels'),
+              onclick: () => navigate('models'),
+            }));
+          } else if (kind === 'open_connections') {
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-connections',
+              text: t('diagBannerOpenConnections'),
+              onclick: () => navigate('connections'),
+            }));
+          } else {
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-recheck',
+              disabled: state.diagLoading || typeof adapter.getDiagnostics !== 'function',
+              text: state.diagLoading ? t('diagRunning') : t('diagRunBtn'),
+              onclick: () => { void loadDiagnostics(false); },
+            }));
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm ghost', 'data-action': 'diag-banner-report',
+              text: t('diagBannerReport'),
+              onclick: async () => {
+                navigate('feedback');
+                state.diagReportOpen = true;
+                state.diagSendResult = null;
+                render();
+                await prepareBugReportBundle();
+                render();
+              },
+            }));
+          }
+          return el('div', {
+            class: 'cm-settings-diag-alert ' + (isErr ? 'is-error' : 'is-warn'),
+            role: 'alert',
+            'data-diag-alert-banner': primary.id,
+            'data-diag-alert-level': isErr ? 'error' : 'warn',
+          },
+            el('div', { class: 'cm-settings-diag-alert-head' },
+              svgIcon('alertTriangle'),
+              el('div', { class: 'cm-settings-copy' },
+                el('strong', { text: t(isErr ? 'diagBannerTitleErr' : 'diagBannerTitleWarn', { part: partLabel }) }),
+                el('span', { class: 'cm-muted', text: sumTxt }),
+                autoTried ? el('span', { class: 'cm-muted', text: t('diagAutoTriedHint') }) : null,
+              ),
+            ),
+            el('div', { class: 'cm-settings-diag-alert-actions' }, ...actions),
+          );
+        };
         const codexReview = activeHostKey === 'codex' && state.codexHookVerify?.wantAutoInject;
         const setupPending = needsMemorySetup();
         const connected = activeHostKey === 'codex'
@@ -390,6 +470,8 @@
           : ideNames[activeHostKey] && ['every_turn', 'session_start'].includes(cfgCh.injectMode)
             && (!ov.hookStatus || ov.hookStatus.injectEnabled);
         const showMcp = agyPresent && (activeHostKey === 'agy' || !ideNames[activeHostKey]) && (mcpWarning || mcpMissing);
+        const diagAlert = renderDiagAlertBanner();
+        if (diagAlert) panel.append(diagAlert);
         if (desktopOnly) panel.append(note('Claude Desktop · ' + t('prefRequestHint')));
         else if (showMcp) panel.append(mcpNotice());
         else if (!connected && (!setupPending || codexReview) && ideNames[activeHostKey]) panel.append(renderAutoMemory(activeHostKey));

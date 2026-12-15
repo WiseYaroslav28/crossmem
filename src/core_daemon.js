@@ -41,7 +41,7 @@ import { getHotCliPoolStatus, startHotCliBroker, stopHotCliBroker, relieveIdleCl
 import { warmRunners } from './memory_policy.js';
 import { getPaths, loadConfig, resolveEffectiveConfig, systemMemoryPressure } from './config.js';
 import { startKnowledgeFolderWatcher } from './knowledge.js';
-import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
+import { readCodexLiveQuotaAsync, readOpenCodeLiveQuota } from './quota.js';
 import { detectAntigravityFeaturesInstalled, syncBundledCrossmemSkills } from './setup.js';
 import {
   applyCrossmemUpdate,
@@ -1214,7 +1214,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       const src = (urlObj.searchParams.get('source') || 'codex').toLowerCase();
       const force = urlObj.searchParams.get('force') === '1';
       if (src === 'codex') {
-        sendJson(res, 200, readCodexLiveQuota(loadConfig(), { force }));
+        sendJson(res, 200, await readCodexLiveQuotaAsync(loadConfig(), { force }));
         return true;
       }
       if (src === 'opencode') {

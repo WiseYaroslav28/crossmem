@@ -1905,7 +1905,7 @@
 
       // Live Codex Quota HUD in bottom composer bar (1-in-1 AntiGravity 5h/1w dual-track bars!)
       const quotaVisible = up.overlayEnabled !== false && up.quotaEnabled !== false && mod.quotaEnabled !== false;
-      const q = liveQuota || controller.state?.overview?.quota || null;
+      const q = pickNewestQuota(liveQuota, controller.state?.overview?.quota);
       const ordered = quotaWindows(q);
       if (quotaVisible && q?.available && ordered.length) {
 
@@ -2041,6 +2041,14 @@
       });
     }
 
+    function pickNewestQuota(a, b) {
+      if (!a?.available) return b?.available ? b : (a || b || null);
+      if (!b?.available) return a;
+      const ta = Date.parse(a.updatedAt || '') || 0;
+      const tb = Date.parse(b.updatedAt || '') || 0;
+      return tb > ta ? b : a;
+    }
+
     function quotaWindows(q) {
       // Aliases only exist for 5h and weekly. Never drop a reported daily,
       // monthly or custom window when it is paired with a familiar one.
@@ -2050,7 +2058,7 @@
 
     function renderQuotaSubPop() {
       const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
-      const q = liveQuota || controller.state?.overview?.quota || null;
+      const q = pickNewestQuota(liveQuota, controller.state?.overview?.quota);
       const isOc = hostSource === 'opencode';
       const hint = isOc && q?.limitMode === 'context_limit'
         ? (isRu ? 'Провайдер передаёт только размер контекста.' : 'The provider only reports context usage.') : '';
@@ -3381,6 +3389,19 @@
     });
     const onPopState = () => syncLiveRoute(true);
     window.addEventListener('popstate', onPopState);
+    let lastQuotaFocusRefreshAt = 0;
+    const onQuotaFocusRefresh = () => {
+      if (bmDisposed || document.hidden) return;
+      const now = Date.now();
+      if ((now - lastQuotaFocusRefreshAt) < 60_000) return;
+      lastQuotaFocusRefreshAt = now;
+      void refreshQuota(false);
+    };
+    window.addEventListener('focus', onQuotaFocusRefresh);
+    document.addEventListener('visibilitychange', onQuotaFocusRefresh);
+    const quotaPollTimer = setInterval(() => {
+      if (!bmDisposed && !document.hidden) void refreshQuota(false);
+    }, 180_000);
 
     // Initial data load (detect active Codex chat FIRST so initial render matches the open chat immediately!)
     const initTimer = setTimeout(() => {
@@ -3401,7 +3422,8 @@
       void controller.init(null).then(() => {
         if (bmDisposed) return;
         syncNativeLocale();
-        if (!controller.state.overview?.quota) void refreshQuota(false);
+        lastQuotaFocusRefreshAt = Date.now();
+        void refreshQuota(false);
         if (!initRoute.threadId && initRoute.key === lastRouteKey) void refreshBookmarks();
         scheduleInlineBmSync();
       });
@@ -3423,6 +3445,9 @@
       quotaResize?.disconnect();
       if (quotaFrame) cancelAnimationFrame(quotaFrame);
       clearTimeout(quotaChangeTimer);
+      clearInterval(quotaPollTimer);
+      window.removeEventListener('focus', onQuotaFocusRefresh);
+      document.removeEventListener('visibilitychange', onQuotaFocusRefresh);
       if (bmSyncRaf) cancelAnimationFrame(bmSyncRaf);
       if (bmHoverHideTimer) { clearTimeout(bmHoverHideTimer); bmHoverHideTimer = null; }
       if (boundScroller) { try { boundScroller.removeEventListener('scroll', scheduleInlineBmSync); } catch {} }

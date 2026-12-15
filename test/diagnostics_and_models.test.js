@@ -7,6 +7,7 @@ import test from 'node:test';
 import { openDatabase } from '../src/db.js';
 import {
   buildAnonymizedBugReport,
+  resetDiagnosticsAutoHealState,
   runSelfDiagnostics,
   runSelfRepair,
   sanitizeForBugReport,
@@ -214,4 +215,67 @@ test('an old quota failure stays in history without marking a recovered service 
   assert.equal(active.status,'warn');
   assert.match(active.detail,/crash in the worker/);
   assert.equal((await inspect([recent+' 1',recent+' 2',recent+' 3',old])).status,'error');
+});
+
+test('neighbor-only IDE warning sets secondaryOnly without failing overall health', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const d = await runSelfDiagnostics({
+    db, dbPath: ':memory:', hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: false,
+    apps: {
+      agy: { detected: true, mcpConfigured: true, featuresDetected: false, configReadMode: 'modern' },
+      claude: { detected: true, mcpConfigured: false },
+    },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.8' }) }),
+  });
+  const ide = d.checks.find((c) => c.id === 'ide_integration');
+  assert.equal(ide.status, 'warn');
+  assert.equal(ide.secondaryOnly, true);
+  assert.equal(d.overall, 'ok');
+});
+
+test('safe auto-heal removes stale dead boot lock, preserves live PID lock, and obeys cooldown', async t => {
+  resetDiagnosticsAutoHealState();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-autoheal-'));
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = dir;
+  const db = openDatabase(':memory:');
+  t.after(() => {
+    db.close();
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    resetDiagnosticsAutoHealState();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const locksDir = path.join(dir, 'locks');
+  fs.mkdirSync(locksDir, { recursive: true });
+  const bootLock = path.join(locksDir, 'core.boot.lock');
+  const writeAgedLock = (pid) => {
+    fs.writeFileSync(bootLock, JSON.stringify({ pid, ts: Date.now() - 120_000 }));
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(bootLock, past, past);
+  };
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.8' }) });
+  writeAgedLock(999999);
+  const first = await runSelfDiagnostics({ db, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
+  assert.equal(fs.existsSync(bootLock), false, 'stale dead boot lock must be removed');
+  assert.ok(first.autoHeal?.actions?.some((a) => a.includes('stale lockfile')));
+  // Live PID lock must never be deleted even when aged
+  writeAgedLock(process.pid);
+  await runSelfDiagnostics({ db, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
+  assert.equal(fs.existsSync(bootLock), true, 'live PID boot lock must never be deleted');
+  fs.unlinkSync(bootLock);
+  // Broken FTS5 auto-rebuild runs up to 2 attempts in window, then rate-limits the 3rd
+  let rebuilds = 0;
+  const fakeDb = {
+    prepare: (sql) => {
+      if (sql.includes('messages_fts')) return { get: () => { throw new Error('database disk image is malformed'); } };
+      return { get: () => ({ c: 0, quick_check: 'ok' }) };
+    },
+    exec: (sql) => { if (sql.includes('rebuild')) rebuilds++; },
+  };
+  await runSelfDiagnostics({ db: fakeDb, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
+  await runSelfDiagnostics({ db: fakeDb, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
+  await runSelfDiagnostics({ db: fakeDb, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
+  assert.equal(rebuilds, 2, 'third FTS5 auto-heal within 10m window must be rate-limited');
 });

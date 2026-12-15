@@ -2248,11 +2248,16 @@ export function buildLocalPreTurnRadar(db, cfg, opts = {}) {
     if (queryIdHit) score += 6.0;
     if (queryExactTitleHit) score += 4.0;
     const files = safeJsonParse(r.linked_files_json, []);
-    for (const f of files) {
-      const base = String(f || '').split('/').pop()?.toLowerCase() || '';
-      if (base.length >= 4 && queryLow.includes(base)) {
-        score += 4.5;
-        queryFileHit = true;
+    const isSupersededOrRejected = r.state === 'superseded_archived' || r.state === 'rejected_obsolete';
+    if (!isSupersededOrRejected) {
+      for (const f of files) {
+        const norm = String(f || '').replace(/\\/g, '/').toLowerCase();
+        const base = norm.split('/').pop() || '';
+        const isRealFile = /\.[a-z0-9]{1,8}$/i.test(base) || /^(?:dockerfile|makefile|procfile)$/.test(base);
+        if (isRealFile && base.length >= 4 && queryLow.includes(base)) {
+          score += 4.5;
+          queryFileHit = true;
+        }
       }
     }
     const isExactRef = queryIdHit || queryFileHit || queryExactTitleHit;
@@ -3613,10 +3618,20 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     (preset === 'balanced' && !params.radarOverride));
   const chatHandoff = h => Boolean(params.stablePrefix && params.transportHost && policy.sessionUid &&
     h.lastSessionUid === policy.sessionUid);
-  const ownsCheckpoint = allHandoffs.some(h => chatHandoff(h) && h.layer3.checkpoint);
+  const cpTsMs = Number(params.checkpointTsMs || 0);
+  const isStaleCheckpointHandoff = (card) => Boolean(
+    cpTsMs > 0
+    && card?.layer3?.checkpoint
+    && !card.pinned
+    && card.updatedAt
+    && Number.isFinite(Date.parse(card.updatedAt))
+    && (cpTsMs - Date.parse(card.updatedAt)) > 15 * 60_000
+  );
+  const activeHandoffs = allHandoffs.filter((card) => !isStaleCheckpointHandoff(card));
+  const ownsCheckpoint = activeHandoffs.some(h => chatHandoff(h) && h.layer3.checkpoint);
   // A later "continue" must not inject a sibling's task just because its
   // checkpoint was (correctly) absent from the restore receipt.
-  const eligibleHandoffs = !restoring && !ownsCheckpoint ? allHandoffs : allHandoffs.filter(card =>
+  const eligibleHandoffs = !restoring && !ownsCheckpoint ? activeHandoffs : activeHandoffs.filter(card =>
     chatHandoff(card) || card.pinned || !card.layer3.checkpoint || (!restoring && selection?.has(card.topicId)));
   const handoffs = eligibleHandoffs.filter(card => selected(card, ''));
   const plane1 = classifiedPlanes.plane1.filter(({card,revived}) => selected(card,revived));
@@ -3906,6 +3921,16 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
       injectedVersions[card.topicId] = buildCardMaterialHash(card);
   }
 
+  const pointerVersions = {};
+  const pointerSet = new Set([...(coverage?.summary || []), ...(coverage?.reference || [])]);
+  if (pointerSet.size) {
+    for (const c of [...allHandoffs, ...classifiedPlanes.plane1.map(x => x.card), ...classifiedPlanes.plane2.map(x => x.card), ...classifiedPlanes.plane3.map(x => x.card)]) {
+      if (pointerSet.has(c.topicId) && !injectedVersions[c.topicId]) {
+        pointerVersions[c.topicId] = buildCardMaterialHash(c);
+      }
+    }
+  }
+
   return {
     ok: true,
     mode: 'showcase',
@@ -3928,6 +3953,7 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     rendered,
     approxTokens: estimateTokens(rendered),
     injectedVersions,
+    pointerVersions,
     tocMap,
     _deltaSource: { planNote, handoffs: eligibleHandoffs, plane1: classifiedPlanes.plane1, plane2: classifiedPlanes.plane2,
       plane3: classifiedPlanes.plane3, selection, exact, cpContradictionSet, titleMap, radarExcluded, priority, transportHost: params.transportHost },
@@ -3961,6 +3987,8 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   const bgTokenDecay = Number(opts.bgTokenDecay || 90_000);
   const focusTurnDecay = Number(opts.focusTurnDecay || 10);
   const bgTurnDecay = Number(opts.bgTurnDecay || 25);
+  const minFocusDecayTurns = Number(opts.minFocusDecayTurns ?? 3);
+  const minBgDecayTurns = Number(opts.minBgDecayTurns ?? 6);
   const writeInProgress = Boolean(opts.writeInProgress);
   const radarFocusSet = new Set(Array.isArray(opts.radarFocusIds) ? opts.radarFocusIds : []);
   // Older callers provide just a TOC. On those calls an unchanged baseline
@@ -3972,11 +4000,15 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     if (!m || typeof m !== 'object') return false;
     const prevTok = Number(m.atContextTokens || 0);
     const prevT = Number(m.atTurn || 0);
+    const hasTurnDelta = curTurn > 0 && prevT > 0 && curTurn >= prevT;
+    const turnDelta = hasTurnDelta ? (curTurn - prevT) : null;
     if (curCtxTok > 0 && prevTok > 0 && curCtxTok >= prevTok) {
+      const minTurns = isFocusNow ? minFocusDecayTurns : minBgDecayTurns;
+      if (turnDelta !== null && turnDelta < minTurns) return false;
       return (curCtxTok - prevTok) >= (isFocusNow ? focusTokenDecay : bgTokenDecay);
     }
-    if (curTurn > 0 && prevT > 0 && curTurn >= prevT) {
-      return (curTurn - prevT) >= (isFocusNow ? focusTurnDecay : bgTurnDecay);
+    if (hasTurnDelta) {
+      return turnDelta >= (isFocusNow ? focusTurnDecay : bgTurnDecay);
     }
     return false;
   };

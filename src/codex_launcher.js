@@ -112,7 +112,7 @@ import {
   readSessionContextUsage,
 } from './updater.js';
 import { desktopBookmarkRequest, listBookmarks } from './bookmarks.js';
-import { readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
+import { readCodexLiveQuota, readCodexLiveQuotaAsync, scheduleCodexQuotaRpcRefresh, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -240,6 +240,19 @@ export function createCrossmemHostBridge(opts = {}) {
         let hostQuota = null;
         if (host === 'codex') {
           hostQuota = readCodexLiveQuota(cfg, { sessionUid: activeSession?.sessionUid });
+          scheduleCodexQuotaRpcRefresh(cfg, {
+            sessionUid: activeSession?.sessionUid,
+            onUpdate: (fresh) => {
+              if (closed || !notify) return;
+              const changed = !hostQuota?.available
+                || fresh.planType !== hostQuota.planType
+                || fresh.primary?.usedPercent !== hostQuota.primary?.usedPercent
+                || fresh.primary?.resetsAtMs !== hostQuota.primary?.resetsAtMs
+                || fresh.secondary?.usedPercent !== hostQuota.secondary?.usedPercent
+                || fresh.secondary?.resetsAtMs !== hostQuota.secondary?.resetsAtMs;
+              if (changed) notify(activeSession?.sessionUid || '');
+            },
+          });
         } else if (host === 'opencode') {
           const ocSid = String(activeSession?.sessionUid || '').replace(/^opencode:/, '');
           hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
@@ -794,7 +807,7 @@ export function createCrossmemHostBridge(opts = {}) {
 
       case 'getQuota': {
         const src = String(p.source || host || 'codex').toLowerCase();
-        if (src === 'codex') return readCodexLiveQuota(cfg, { force: Boolean(p.force), sessionUid: p.sessionUid });
+        if (src === 'codex') return readCodexLiveQuotaAsync(cfg, { force: Boolean(p.force), sessionUid: p.sessionUid });
         if (src === 'opencode') {
           const active = await resolveActive(p.sessionUid || '', 'opencode');
           const ocSid = String(active?.sessionUid || '').replace(/^opencode:/, '');

@@ -11046,3 +11046,26 @@ for (const [locale, row] of Object.entries({
 })) {
   row.split('|').forEach((label, i) => { UI_STRINGS[locale][onboardingAndStarKeys[i]] = label; });
 }
+
+const diagBannerAndWrappedKeys = [
+  'wrappedBtn', 'diagBannerTitleErr', 'diagBannerTitleWarn', 'diagBannerFixNow',
+  'diagBannerOpenModels', 'diagBannerOpenConnections', 'diagBannerReport', 'diagAutoTriedHint',
+];
+for (const [locale, row] of Object.entries({
+  en: 'Wrapped {y}|Issue detected: {part}|Attention needed: {part}|Fix now|Open models & keys|Open connections|Send report|Automatic recovery tried, manual action needed.',
+  ru: 'Wrapped {y}|Сбой: {part}|Требует внимания: {part}|Починить|Модели и ключи|Подключения|Отправить отчёт|Автовосстановление уже пробовало исправить, нужен ваш шаг.',
+  uk: 'Wrapped {y}|Збій: {part}|Потребує уваги: {part}|Полагодити|Моделі та ключі|Підключення|Надіслати звіт|Автовідновлення вже намагалося виправити, потрібен ваш крок.',
+  de: 'Wrapped {y}|Fehler erkannt: {part}|Achtung nötig: {part}|Jetzt reparieren|Modelle & Schlüssel|Verbindungen|Bericht senden|Auto-Reparatur versucht, manueller Schritt nötig.',
+  es: 'Wrapped {y}|Fallo detectado: {part}|Requiere atención: {part}|Reparar ahora|Modelos y claves|Conexiones|Enviar informe|La recuperación automática ya lo intentó, requiere acción manual.',
+  fr: 'Wrapped {y}|Erreur détectée : {part}|Attention requise : {part}|Réparer|Modèles et clés|Connexions|Envoyer un rapport|La récupération auto a déjà essayé, action manuelle requise.',
+  'pt-BR': 'Wrapped {y}|Falha detectada: {part}|Atenção necessária: {part}|Corrigir agora|Modelos e chaves|Conexões|Enviar relatório|A recuperação automática já tentou, ação manual necessária.',
+  tr: 'Wrapped {y}|Arıza algılandı: {part}|Dikkat gerekli: {part}|Şimdi onar|Modeller ve anahtarlar|Bağlantılar|Rapor gönder|Otomatik onarım denendi, manuel işlem gerekiyor.',
+  'zh-CN': 'Wrapped {y}|检测到故障：{part}|需要注意：{part}|立即修复|模型与密钥|连接设置|发送报告|已尝试自动修复，需要手动处理。',
+  'zh-TW': 'Wrapped {y}|偵測到故障：{part}|需要注意：{part}|立即修復|模型與金鑰|連線設定|傳送報告|已嘗試自動修復，需要手動處理。',
+  ja: 'Wrapped {y}|障害を検出：{part}|確認が必要：{part}|今すぐ修復|モデルとキー|接続設定|レポート送信|自動修復を試行しましたが手動対応が必要です。',
+  ko: 'Wrapped {y}|오류 감지: {part}|확인 필요: {part}|지금 복구|모델 및 키|연결 설정|리포트 보내기|자동 복구를 시도했지만 수동 조치가 필요합니다.',
+})) {
+  row.split('|').forEach((label, i) => { UI_STRINGS[locale][diagBannerAndWrappedKeys[i]] = label; });
+}
+UI_STRINGS.ru.wrappedSub = `Моя статистика за год (${WRAPPED_IDES_LABEL}) · PNG`;
+UI_STRINGS.ru.diagAlertBanner = 'Обнаружен сбой подсистемы. Нажмите «Починить» или отправьте отчёт.';
