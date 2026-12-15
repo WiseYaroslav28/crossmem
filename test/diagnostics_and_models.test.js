@@ -365,6 +365,13 @@ test('undated stack leftovers expire via later timestamps or subsequent auto_pat
     `[${oldIso}] [Index] Heartbeat ok`,
   ]);
   assert.equal(r2.check.status, 'ok');
+
+  // 3) Transient background AutoUpdater network timeout behind proxy/VPN stays in history only (Issue #29)
+  const r3 = await inspect([
+    `[${nowIso}] [Index] [AutoUpdater] Check/update error: Timeout fetching https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/version.json`,
+  ]);
+  assert.equal(r3.check.status, 'ok');
+  assert.ok(r3.history.some((l) => l.includes('Timeout fetching')), 'network timeout stays in diagnostic history');
 });
 
 test('two-way bug report tracking: local save, status poll, unread badge, seen clear, and HMAC follow-up', async (t) => {

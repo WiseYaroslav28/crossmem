@@ -268,6 +268,9 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       );
       // Non-fatal optional quota notice from older agy CLI builds without the `agy usage` subcommand (Issue #25)
       const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?)/i.test(line);
+      // Issue #29: transient background AutoUpdater network timeout/DNS failure behind VPN/proxy/offline
+      // is non-fatal (local memory, search, and hooks keep working); retain in history without raising active warn.
+      const optionalUpdaterNetworkNotice = /\[AutoUpdater\]\s+Check\/update\s+error:.*(?:Timeout\s+fetching|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|socket\s+hang\s+up)/i.test(line);
       // Use the same window for warnings and critical errors. Preserve older
       // evidence in the diagnostic report. Undated lines stay actionable unless a
       // subsequent dated line in the same append-only log proves they are >30m old.
@@ -275,7 +278,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       const ownTs = tsMatch ? Date.parse(tsMatch[1]) : NaN;
       const effectiveTs = Number.isFinite(ownTs) ? ownTs : nextDatedTsAfter[idx];
       const tagged = '[' + c.tag + '] ' + clean;
-      if (!resolvedSyncFailure && !resolvedPatcherFailure && !optionalUnsupportedQuota && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
+      if (!resolvedSyncFailure && !resolvedPatcherFailure && !optionalUnsupportedQuota && !optionalUpdaterNetworkNotice && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
         active.add(tagged);
         if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
       }
