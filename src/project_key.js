@@ -34,6 +34,15 @@ function normalizeFsPath(p) {
   // On Windows normalize drive letter & case so C:\Foo and c:/foo merge cleanly
   if (process.platform === 'win32' || /^[a-z]:\//i.test(clean)) {
     clean = clean.toLowerCase();
+  } else if (process.platform === 'darwin' && clean.startsWith('/')) {
+    // On macOS /var, /tmp, /etc are symlinks to /private/*; child processes report
+    // process.cwd() under /private/* while IDEs/os.tmpdir() may pass /var/*.
+    try {
+      if (fs.existsSync(clean)) clean = fs.realpathSync.native(clean).replace(/\/+$/, '');
+      else clean = clean.replace(/^\/(var|tmp|etc)(?=\/|$)/, '/private/$1');
+    } catch {
+      clean = clean.replace(/^\/(var|tmp|etc)(?=\/|$)/, '/private/$1');
+    }
   }
   return clean;
 }

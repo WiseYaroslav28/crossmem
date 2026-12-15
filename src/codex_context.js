@@ -80,7 +80,17 @@ function createSource(home, sessionUid) {
   let timer;
   let failures = 0;
   let resolveAgain = true;
+  let forceRead = false;
+  let lastFileStat = '';
   let recovery;
+
+  function fileStatSig(p) {
+    if (!p) return '';
+    try {
+      const st = fs.statSync(p);
+      return `${st.ino}:${st.size}:${st.mtimeMs}`;
+    } catch { return ''; }
+  }
 
   function syncRecovery(detail) {
     if (recovery && (recovery.file !== file || detail?.xray || detail?.hasExactTokens === false)) {
@@ -97,7 +107,7 @@ function createSource(home, sessionUid) {
       recovery = null;
       // Only a changed cache or a new filesystem event can begin another
       // read. No polling or retries in a loop on an inaccessible log.
-      if (restored) schedule(false, 0);
+      if (restored) schedule(false, 0, true);
       else refresh(false);
     }, () => {
       if (job !== recovery) return;
@@ -107,8 +117,9 @@ function createSource(home, sessionUid) {
     });
   }
 
-  function schedule(probe = false, delay = 110) {
+  function schedule(probe = false, delay = 110, force = false) {
     resolveAgain ||= probe;
+    forceRead ||= force;
     // Finite coalescing window: continuous writes cannot starve a new value.
     if (timer || !listeners.size) return;
     timer = setTimeout(refresh, delay);
@@ -125,18 +136,32 @@ function createSource(home, sessionUid) {
     if (file) wanted.push(watchPoint(path.dirname(file), path.basename(file)));
     // New threads can be mounted before the SQLite row or rollout exists.
     // Ignore -shm writes (including those from opening a read-only handle).
-    if (!file || !fs.existsSync(file)) wanted.push(watchPoint(home));
+    if (!file || !fs.existsSync(file)) {
+      wanted.push(watchPoint(home));
+      // On macOS, directory fs.watch can miss pwrite() frames appended to an already-open
+      // SQLite WAL file descriptor; attach a direct inode watch to existing state_*.sqlite-wal
+      // files while waiting for the new thread row (dropped immediately once file is found).
+      if (process.platform === 'darwin' && fs.existsSync(home)) {
+        try {
+          for (const entry of fs.readdirSync(home)) {
+            if (/^state_\d+\.sqlite-wal$/.test(entry)) {
+              wanted.push({ dir: path.join(path.resolve(home), entry), name: '', isDirectWal: true });
+            }
+          }
+        } catch {}
+      }
+    }
     const keys = new Set();
     let changed = false;
-    for (const { dir, name } of wanted) {
-      const key = JSON.stringify([dir, name]);
+    for (const { dir, name, isDirectWal } of wanted) {
+      const key = JSON.stringify([dir, name, Boolean(isDirectWal)]);
       keys.add(key);
       if (watchers.has(key)) continue;
       try {
         const watcher = fs.watch(dir, { persistent: false }, (event, changedName) => {
           if (watchers.get(key) !== watcher) return;
-          if (changedName && (name ? changedName !== name : !/^state_\d+\.sqlite(?:-wal)?$/.test(changedName))) return;
-          schedule(!name || event === 'rename' || !file || watchers.size > 1 || path.dirname(file) !== dir);
+          if (!isDirectWal && changedName && (name ? changedName !== name : !/^state_\d+\.sqlite(?:-wal)?$/.test(changedName))) return;
+          schedule(isDirectWal || !name || event === 'rename' || !file || watchers.size > 1 || path.dirname(file) !== dir);
         });
         watchers.set(key, watcher);
         changed = true;
@@ -167,6 +192,12 @@ function createSource(home, sessionUid) {
   function refresh(allowRecovery = true) {
     if (allowRecovery) timer = null;
     if (!listeners.size) return;
+    const mustRead = forceRead;
+    forceRead = false;
+    if (!resolveAgain && !mustRead && allowRecovery && file) {
+      const sig = fileStatSig(file);
+      if (sig && sig === lastFileStat) return;
+    }
     counters.reads++;
     try {
       let detail;
@@ -188,8 +219,10 @@ function createSource(home, sessionUid) {
           if (file) detail = readCodexRolloutUsage(file);
           if (!file || watchers.size > 1) schedule(true);
         }
+        if (file) lastFileStat = fileStatSig(file);
       } else {
         detail = readCodexRolloutUsage(file);
+        lastFileStat = fileStatSig(file);
         if (!detail && !fs.existsSync(file)) schedule(true);
       }
       if (allowRecovery) syncRecovery(detail);

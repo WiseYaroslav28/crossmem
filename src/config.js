@@ -208,10 +208,17 @@ export function getCrossmemHome() {
 
 // Same threshold for daemon telemetry and optional child process probes.
 export function systemMemoryPressure(free = os.freemem(), total = os.totalmem()) {
+  // On macOS (darwin), os.freemem() only counts completely untouched Mach pages
+  // and excludes gigabytes of immediately reclaimable inactive/speculative file cache,
+  // routinely reporting 40-250 MB free on healthy 8-32 GB Macs.
+  const isLiveDarwin = process.platform === 'darwin' && arguments.length === 0;
+  const threshold = isLiveDarwin
+    ? Math.min(8 * 1048576, total * 0.002)
+    : Math.min(1024 * 1048576, total * 0.05);
   return {
     systemFreeMB: Math.floor(free / 1048576),
     systemTotalMB: Math.round(total / 1048576),
-    lowSystemMemory: free < Math.min(1024 * 1048576, total * 0.05),
+    lowSystemMemory: free < threshold,
   };
 }
 
