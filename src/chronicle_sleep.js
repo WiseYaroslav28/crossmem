@@ -6,9 +6,47 @@ import { OPEN_STATES } from './chronicle.js';
 import { resolveCardVectorSpec } from './card_vectors.js';
 import { getPaths } from './config.js';
 import { getLinkedProjectGroupKeys } from './projects.js';
-import { callJsonLlm } from './providers.js';
+import { assessOllamaModelQuality, callJsonLlm, resolveTaskEngineChain } from './providers.js';
 
 const DEFAULT_IDLE_INTERVAL_MS = 6 * 3600_000;
+const MIN_STARTUP_GRACE_MS = 5 * 60_000;
+const MIN_IDLE_PHASE1_MS = 10 * 60_000;
+const MIN_IDLE_DEEP_MS = 20 * 60_000;
+const MIN_DEEP_INTERVAL_MS = 4 * 3600_000;
+const MIN_CHANGED_CARDS_PHASE1 = 5;
+const MIN_CHANGED_CARDS_DEEP = 8;
+
+function readSleepStateFile(locksDir = getPaths().locksDir) {
+  try {
+    const file = path.join(locksDir, 'sleep-consolidation.json');
+    if (!fs.existsSync(file)) return {};
+    const j = JSON.parse(fs.readFileSync(file, 'utf8') || '{}');
+    return j && typeof j === 'object' ? j : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSleepStateFile(locksDir = getPaths().locksDir, patch = {}) {
+  try {
+    fs.mkdirSync(locksDir, { recursive: true });
+    const prev = readSleepStateFile(locksDir);
+    const next = { ...prev, ...patch };
+    if (patch.auditedTopics && prev.auditedTopics) {
+      next.auditedTopics = { ...prev.auditedTopics, ...patch.auditedTopics };
+      // Cap cursor map at 1000 newest entries
+      const entries = Object.entries(next.auditedTopics);
+      if (entries.length > 1000) {
+        entries.sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0));
+        next.auditedTopics = Object.fromEntries(entries.slice(0, 1000));
+      }
+    }
+    const file = path.join(locksDir, 'sleep-consolidation.json');
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch {}
+}
 
 function safeJson(raw, fallback) {
   try {
@@ -74,12 +112,17 @@ function hasPlanSignal(row, l3) {
 function ensureBaselineRevision(db, row, runId, nowIso) {
   try {
     const ver = Number(row.version || 1);
-    const exists = db.prepare('SELECT 1 FROM chronicle_revisions WHERE topic_id = ? AND version = ? LIMIT 1').get(row.topic_id, ver);
+    const reason = `pre_sleep:${runId}`;
+    const exists = db.prepare(
+      'SELECT 1 FROM chronicle_revisions WHERE topic_id = ? AND change_reason = ? LIMIT 1'
+    ).get(row.topic_id, reason);
     if (!exists) {
+      // ALWAYS capture the exact live row before Sleep modifies it (even if cooling changed
+      // state in-place without bumping version, so 1-click Undo restores 100% identically!).
       db.prepare(`
         INSERT INTO chronicle_revisions(topic_id, version, snapshot_json, change_reason, actor, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
-      `).run(row.topic_id, ver, JSON.stringify(row), `pre_sleep:${runId}`, 'sleep_consolidation', nowIso);
+      `).run(row.topic_id, ver, JSON.stringify(row), reason, 'sleep_consolidation', nowIso);
     }
   } catch {}
 }
@@ -616,6 +659,10 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
   let deepUsed = false;
   let llmReason = deepRequested ? '' : 'deterministic_only';
   let llmModel = '';
+  let batchesRun = 0;
+  const auditedTopicIds = new Set();
+  let remainingUnaudited = 0;
+  let totalOpenForAudit = 0;
 
   if (deepRequested) {
     const where = [];
@@ -633,8 +680,26 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
     `).all(...params);
     const rowById = new Map(allRows.map((r) => [r.topic_id, r]));
     const openRows = allRows.filter((r) => OPEN_STATES.has(r.state) && r.kind !== 'handoff' && !claimedTopicIds.has(r.topic_id));
+    totalOpenForAudit = openRows.length;
 
-    // 1. Collect semantic near-duplicate pairs (lexical + local vector cosine)
+    // Rotating audit cursor: prioritize cards never audited or updated since last audit
+    const sleepState = opts.locksDir ? readSleepStateFile(opts.locksDir) : readSleepStateFile();
+    const auditedMap = sleepState.auditedTopics && typeof sleepState.auditedTopics === 'object' ? sleepState.auditedTopics : {};
+    const needsAudit = (r) => {
+      const lastAud = Number(auditedMap[r.topic_id] || 0);
+      const updMs = Date.parse(r.updated_at || '') || 0;
+      return !lastAud || updMs > lastAud;
+    };
+    const prioritizedOpen = [...openRows].sort((a, b) => {
+      const na = needsAudit(a) ? 0 : 1;
+      const nb = needsAudit(b) ? 0 : 1;
+      if (na !== nb) return na - nb;
+      const ma = String(a.module_tag || '').localeCompare(String(b.module_tag || ''));
+      if (ma !== 0) return ma;
+      return (Date.parse(b.updated_at || '') || 0) - (Date.parse(a.updated_at || '') || 0);
+    });
+
+    // 1. Full-graph local vector near-duplicate scan across up to 400 open cards (<15ms CPU)
     const pairMap = new Map();
     const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
     for (const p of det.nearDuplicates || []) {
@@ -646,51 +711,50 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
     try {
       const embSpec = resolveCardVectorSpec(cfg);
       const vectorsDbPath = opts.vectorsDbPath || getPaths().vectorsDbPath;
-      const vecPairs = findVectorNearDuplicates(vectorsDbPath, openRows.slice(0, 120), embSpec?.modelKey || '', {
+      const vecPairs = findVectorNearDuplicates(vectorsDbPath, openRows.slice(0, 400), embSpec?.modelKey || '', {
         minCosine: Number(opts.vectorMinCosine ?? 0.78),
-        limit: 12,
+        limit: 24,
       });
       for (const vp of vecPairs) {
         const k = pairKey(vp.topicA, vp.topicB);
         if (!pairMap.has(k)) pairMap.set(k, vp);
       }
     } catch {}
-    const semanticPairCandidates = [...pairMap.values()].slice(0, 10);
+    const allSemanticPairs = [...pairMap.values()];
 
-    // 2. Collect open unpinned [ПЛАН] / active defect cards (skip top 3 freshest updated within last 10 min)
+    // 2. Collect open unpinned [ПЛАН] / active defect cards across the ENTIRE open set (grouped by module, unaudited first)
     const freshCutoffMs = Date.now() - 10 * 60_000;
-    const planCandidates = [];
-    for (const r of openRows) {
+    const allPlanCandidates = [];
+    for (const r of prioritizedOpen) {
       if (Number(r.pinned || 0) === 1) continue;
       const updMs = Date.parse(r.updated_at || '') || 0;
       if (updMs > freshCutoffMs && opts.includeVeryFresh !== true) continue;
       const l3 = safeJson(r.layer3_json, {});
       if (hasPlanSignal(r, l3)) {
-        planCandidates.push({
+        allPlanCandidates.push({
           topicId: r.topic_id,
           kind: r.kind,
           state: r.state,
           moduleTag: r.module_tag || '',
           title: r.title,
           updatedAt: r.updated_at,
-          summary: String(r.layer2_summary || '').slice(0, 260),
-          facts: extractCanonFactTexts(l3).slice(0, 6).map((f) => f.slice(0, 160)),
+          summary: String(r.layer2_summary || '').slice(0, 240),
+          facts: extractCanonFactTexts(l3).slice(0, 5).map((f) => f.slice(0, 150)),
           openDefects: (Array.isArray(l3.defects) ? l3.defects : [])
             .filter((d) => !['resolved', 'closed', 'wontfix'].includes(String(d?.status || 'open').toLowerCase()))
-            .slice(0, 4)
-            .map((d) => String(d?.text || d?.summary || d || '').slice(0, 140)),
+            .slice(0, 3)
+            .map((d) => String(d?.text || d?.summary || d || '').slice(0, 130)),
         });
       }
-      if (planCandidates.length >= 16) break;
     }
 
-    // Recent completed/newer cards & recent sessions as factual evidence for checking plan completion
+    // Coarse Evidence Map: compact milestones + real recent sessions (using last_activity_at!)
     const evidenceCards = allRows.slice(0, 24).map((r) => ({
       topicId: r.topic_id,
       state: r.state,
       title: r.title,
       updatedAt: r.updated_at,
-      summary: String(r.layer2_summary || '').slice(0, 200),
+      summary: String(r.layer2_summary || '').slice(0, 180),
     }));
     let recentSessions = [];
     try {
@@ -702,17 +766,17 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
         sParams.push(...keys);
       }
       recentSessions = db.prepare(`
-        SELECT session_uid, title, updated_at
+        SELECT session_uid, title, last_activity_at
         FROM sessions
         ${sWhere.length ? 'WHERE ' + sWhere.join(' AND ') : ''}
-        ORDER BY updated_at DESC
-        LIMIT 10
-      `).all(...sParams).map((s) => ({ title: String(s.title || '').slice(0, 140), updatedAt: s.updated_at }));
+        ORDER BY last_activity_at DESC
+        LIMIT 12
+      `).all(...sParams).map((s) => ({ title: String(s.title || '').slice(0, 140), lastActivityAt: s.last_activity_at }));
     } catch {}
 
-    // 3. Collect bloated or missing L1/L2 summary candidates (unpinned only)
-    const distillCandidates = [];
-    for (const r of openRows) {
+    // 3. Collect bloated or missing L1/L2 summary candidates (unpinned only, unaudited first)
+    const allDistillCandidates = [];
+    for (const r of prioritizedOpen) {
       if (Number(r.pinned || 0) === 1) continue;
       const sum = String(r.layer2_summary || '').trim();
       const l3 = safeJson(r.layer3_json, {});
@@ -720,24 +784,37 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
       const bloated = sum.length > 260;
       const missingSummary = sum.length < 24 && (facts.length >= 2 || String(l3.fullText || '').length > 120);
       if (bloated || missingSummary) {
-        distillCandidates.push({
+        allDistillCandidates.push({
           topicId: r.topic_id,
           title: r.title,
-          currentSummary: sum.slice(0, 520),
-          facts: facts.slice(0, 6).map((f) => f.slice(0, 180)),
-          goal: String(l3.goal || '').slice(0, 180),
+          currentSummary: sum.slice(0, 480),
+          facts: facts.slice(0, 5).map((f) => f.slice(0, 160)),
+          goal: String(l3.goal || '').slice(0, 160),
         });
       }
-      if (distillCandidates.length >= 10) break;
     }
 
-    const hasCandidates = planCandidates.length > 0 || semanticPairCandidates.length > 0 || distillCandidates.length > 0;
+    const hasCandidates = allPlanCandidates.length > 0 || allSemanticPairs.length > 0 || allDistillCandidates.length > 0;
     if (!hasCandidates) {
       llmReason = 'no_deep_candidates';
     } else {
+      // Coarse-to-fine micro-batching: keep every single LLM call compact (~8-12K tokens) to avoid
+      // "lost in the middle" degradation while sweeping across the full DB over batches/cycles!
+      const PLAN_PER_BATCH = 10;
+      const PAIRS_PER_BATCH = 6;
+      const DISTILL_PER_BATCH = 8;
+      const maxBatches = Math.max(1, Math.min(8, Number(opts.maxBatches ?? (opts.full ? 6 : 2))));
+      const totalNeededBatches = Math.max(
+        Math.ceil(allPlanCandidates.length / PLAN_PER_BATCH),
+        Math.ceil(allSemanticPairs.length / PAIRS_PER_BATCH),
+        Math.ceil(allDistillCandidates.length / DISTILL_PER_BATCH),
+        1
+      );
+      const numBatches = Math.min(maxBatches, totalNeededBatches);
+
       const systemPrompt = [
         'You are the CrossMem Sleep Memory Consolidator.',
-        'Audit the project memory candidates conservatively and return STRICT JSON ONLY:',
+        'Audit this focused batch of project memory candidates conservatively and return STRICT JSON ONLY:',
         '{',
         '  "completedPlans": [{ "topicId": "...", "supersededBy": "... or null", "reason": "short concrete evidence in same language as card" }],',
         '  "semanticMerges": [{ "survivorId": "...", "duplicateId": "...", "reason": "why these two are the same topic" }],',
@@ -750,125 +827,143 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
         '- For summaryDistills, write in the exact language of the card, preserve key decisions/numbers/names, remove fluff, max 210 chars. Never drop L3 details (L3 stays untouched).',
       ].join('\n');
 
-      const pairPayload = semanticPairCandidates.map((p) => {
-        const ra = rowById.get(p.topicA), rb = rowById.get(p.topicB);
-        return {
-          pairScore: p.cosine ?? p.titleOverlap ?? 0,
-          a: { topicId: ra.topic_id, pinned: Boolean(ra.pinned), title: ra.title, updatedAt: ra.updated_at, summary: String(ra.layer2_summary || '').slice(0, 220), factsCount: extractCanonFactTexts(safeJson(ra.layer3_json, {})).length },
-          b: { topicId: rb.topic_id, pinned: Boolean(rb.pinned), title: rb.title, updatedAt: rb.updated_at, summary: String(rb.layer2_summary || '').slice(0, 220), factsCount: extractCanonFactTexts(safeJson(rb.layer3_json, {})).length },
-        };
-      });
-
-      const userPrompt = JSON.stringify({
-        planCandidates,
-        evidenceCards,
-        recentSessions,
-        semanticPairCandidates: pairPayload,
-        distillCandidates,
-      });
-
       const llmRunner = typeof opts.llmFn === 'function'
         ? opts.llmFn
         : (sp, up) => callJsonLlm(cfg, sp, up, Number(opts.timeoutMs || 35_000), { task: 'chronicle', cascadeKind: 'background' });
 
-      try {
-        const res = await llmRunner(systemPrompt, userPrompt);
-        if (res?.ok && res.json && typeof res.json === 'object') {
-          deepUsed = true;
-          llmModel = String(res.model || res.provider || '');
-          const data = res.json;
+      for (let b = 0; b < numBatches; b++) {
+        const planSlice = allPlanCandidates.slice(b * PLAN_PER_BATCH, (b + 1) * PLAN_PER_BATCH);
+        const pairSlice = allSemanticPairs.slice(b * PAIRS_PER_BATCH, (b + 1) * PAIRS_PER_BATCH);
+        const distillSlice = allDistillCandidates.slice(b * DISTILL_PER_BATCH, (b + 1) * DISTILL_PER_BATCH);
+        if (!planSlice.length && !pairSlice.length && !distillSlice.length) break;
 
-          // Validate completedPlans
-          const planAllowed = new Set(planCandidates.map((c) => c.topicId));
-          for (const item of Array.isArray(data.completedPlans) ? data.completedPlans : []) {
-            const tid = String(item?.topicId || '').trim();
-            if (!tid || !planAllowed.has(tid) || claimedTopicIds.has(tid)) continue;
-            const row = rowById.get(tid);
-            if (!row || !OPEN_STATES.has(row.state) || Number(row.pinned || 0) === 1) continue;
-            const supId = item?.supersededBy && rowById.has(String(item.supersededBy)) && String(item.supersededBy) !== tid
-              ? String(item.supersededBy)
-              : null;
-            const reason = String(item?.reason || '').trim().slice(0, 220);
-            if (!reason) continue;
-            claimedTopicIds.add(tid);
-            proposals.push({
-              actionId: nextId(),
-              phase: 'llm',
-              pass: 'archive_completed',
-              topicId: tid,
-              title: row.title,
-              supersededBy: supId,
-              supersededByTitle: supId ? rowById.get(supId)?.title || '' : '',
-              reason,
-              before: row.state,
-              after: supId ? 'superseded_archived' : 'completed_archived',
-              selected: true,
-            });
-          }
+        const pairPayload = pairSlice.map((p) => {
+          const ra = rowById.get(p.topicA), rb = rowById.get(p.topicB);
+          return {
+            pairScore: p.cosine ?? p.titleOverlap ?? 0,
+            a: { topicId: ra.topic_id, pinned: Boolean(ra.pinned), title: ra.title, updatedAt: ra.updated_at, summary: String(ra.layer2_summary || '').slice(0, 220), factsCount: extractCanonFactTexts(safeJson(ra.layer3_json, {})).length },
+            b: { topicId: rb.topic_id, pinned: Boolean(rb.pinned), title: rb.title, updatedAt: rb.updated_at, summary: String(rb.layer2_summary || '').slice(0, 220), factsCount: extractCanonFactTexts(safeJson(rb.layer3_json, {})).length },
+          };
+        });
 
-          // Validate semanticMerges
-          const allowedPairKeys = new Set(semanticPairCandidates.map((p) => pairKey(p.topicA, p.topicB)));
-          for (const item of Array.isArray(data.semanticMerges) ? data.semanticMerges : []) {
-            const survId = String(item?.survivorId || '').trim();
-            const dupId = String(item?.duplicateId || '').trim();
-            if (!survId || !dupId || survId === dupId) continue;
-            if (!allowedPairKeys.has(pairKey(survId, dupId))) continue;
-            if (claimedTopicIds.has(dupId) || claimedTopicIds.has(survId)) continue;
-            const surv = rowById.get(survId), dup = rowById.get(dupId);
-            if (!surv || !dup || !OPEN_STATES.has(surv.state) || !OPEN_STATES.has(dup.state)) continue;
-            if (Number(dup.pinned || 0) === 1) continue;
-            if (surv.project_key !== dup.project_key || String(surv.scope_session_uid || '') !== String(dup.scope_session_uid || '')) continue;
-            const reason = String(item?.reason || '').trim().slice(0, 220);
-            if (!reason) continue;
-            claimedTopicIds.add(dupId);
-            proposals.push({
-              actionId: nextId(),
-              phase: 'llm',
-              pass: 'merge_semantic_duplicate',
-              topicId: dupId,
-              title: surv.title,
-              duplicateTitle: dup.title,
-              supersededBy: survId,
-              supersededByTitle: surv.title,
-              reason,
-              before: dup.title,
-              after: surv.title,
-              selected: true,
-            });
-          }
+        const userPrompt = JSON.stringify({
+          batch: `${b + 1}/${numBatches}`,
+          planCandidates: planSlice,
+          evidenceCards,
+          recentSessions,
+          semanticPairCandidates: pairPayload,
+          distillCandidates: distillSlice,
+        });
 
-          // Validate summaryDistills
-          const distillAllowed = new Set(distillCandidates.map((c) => c.topicId));
-          for (const item of Array.isArray(data.summaryDistills) ? data.summaryDistills : []) {
-            const tid = String(item?.topicId || '').trim();
-            const newSum = String(item?.newSummary || '').replace(/\s+/g, ' ').trim().slice(0, 240);
-            if (!tid || !distillAllowed.has(tid) || claimedTopicIds.has(tid)) continue;
-            if (newSum.length < 20) continue;
-            const row = rowById.get(tid);
-            if (!row || !OPEN_STATES.has(row.state) || Number(row.pinned || 0) === 1) continue;
-            const curSum = String(row.layer2_summary || '').trim();
-            if (curSum === newSum) continue;
-            // Require meaningful shortening when card already had a long summary
-            if (curSum.length > 260 && newSum.length >= curSum.length - 20) continue;
-            proposals.push({
-              actionId: nextId(),
-              phase: 'llm',
-              pass: 'distill_summary',
-              topicId: tid,
-              title: row.title,
-              reason: curSum.length < 24 ? 'fill_missing_l2_summary' : 'tighten_l2_summary',
-              before: curSum,
-              after: newSum,
-              newSummary: newSum,
-              selected: true,
-            });
+        try {
+          const res = await llmRunner(systemPrompt, userPrompt);
+          if (res?.ok && res.json && typeof res.json === 'object') {
+            deepUsed = true;
+            batchesRun++;
+            llmModel = String(res.model || res.provider || llmModel || '');
+            for (const c of planSlice) auditedTopicIds.add(c.topicId);
+            for (const c of distillSlice) auditedTopicIds.add(c.topicId);
+            for (const p of pairSlice) { auditedTopicIds.add(p.topicA); auditedTopicIds.add(p.topicB); }
+            const data = res.json;
+
+            // Validate completedPlans
+            const planAllowed = new Set(planSlice.map((c) => c.topicId));
+            for (const item of Array.isArray(data.completedPlans) ? data.completedPlans : []) {
+              const tid = String(item?.topicId || '').trim();
+              if (!tid || !planAllowed.has(tid) || claimedTopicIds.has(tid)) continue;
+              const row = rowById.get(tid);
+              if (!row || !OPEN_STATES.has(row.state) || Number(row.pinned || 0) === 1) continue;
+              const supId = item?.supersededBy && rowById.has(String(item.supersededBy)) && String(item.supersededBy) !== tid
+                ? String(item.supersededBy)
+                : null;
+              const reason = String(item?.reason || '').trim().slice(0, 220);
+              if (!reason) continue;
+              claimedTopicIds.add(tid);
+              proposals.push({
+                actionId: nextId(),
+                phase: 'llm',
+                pass: 'archive_completed',
+                topicId: tid,
+                title: row.title,
+                supersededBy: supId,
+                supersededByTitle: supId ? rowById.get(supId)?.title || '' : '',
+                reason,
+                before: row.state,
+                after: supId ? 'superseded_archived' : 'completed_archived',
+                selected: true,
+              });
+            }
+
+            // Validate semanticMerges
+            const allowedPairKeys = new Set(pairSlice.map((p) => pairKey(p.topicA, p.topicB)));
+            for (const item of Array.isArray(data.semanticMerges) ? data.semanticMerges : []) {
+              const survId = String(item?.survivorId || '').trim();
+              const dupId = String(item?.duplicateId || '').trim();
+              if (!survId || !dupId || survId === dupId) continue;
+              if (!allowedPairKeys.has(pairKey(survId, dupId))) continue;
+              if (claimedTopicIds.has(dupId) || claimedTopicIds.has(survId)) continue;
+              const surv = rowById.get(survId), dup = rowById.get(dupId);
+              if (!surv || !dup || !OPEN_STATES.has(surv.state) || !OPEN_STATES.has(dup.state)) continue;
+              if (Number(dup.pinned || 0) === 1) continue;
+              if (surv.project_key !== dup.project_key || String(surv.scope_session_uid || '') !== String(dup.scope_session_uid || '')) continue;
+              const reason = String(item?.reason || '').trim().slice(0, 220);
+              if (!reason) continue;
+              claimedTopicIds.add(dupId);
+              proposals.push({
+                actionId: nextId(),
+                phase: 'llm',
+                pass: 'merge_semantic_duplicate',
+                topicId: dupId,
+                title: surv.title,
+                duplicateTitle: dup.title,
+                supersededBy: survId,
+                supersededByTitle: surv.title,
+                reason,
+                before: dup.title,
+                after: surv.title,
+                selected: true,
+              });
+            }
+
+            // Validate summaryDistills
+            const distillAllowed = new Set(distillSlice.map((c) => c.topicId));
+            for (const item of Array.isArray(data.summaryDistills) ? data.summaryDistills : []) {
+              const tid = String(item?.topicId || '').trim();
+              const newSum = String(item?.newSummary || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+              if (!tid || !distillAllowed.has(tid) || claimedTopicIds.has(tid)) continue;
+              if (newSum.length < 20) continue;
+              const row = rowById.get(tid);
+              if (!row || !OPEN_STATES.has(row.state) || Number(row.pinned || 0) === 1) continue;
+              const curSum = String(row.layer2_summary || '').trim();
+              if (curSum === newSum) continue;
+              if (curSum.length > 260 && newSum.length >= curSum.length - 20) continue;
+              proposals.push({
+                actionId: nextId(),
+                phase: 'llm',
+                pass: 'distill_summary',
+                topicId: tid,
+                title: row.title,
+                reason: curSum.length < 24 ? 'fill_missing_l2_summary' : 'tighten_l2_summary',
+                before: curSum,
+                after: newSum,
+                newSummary: newSum,
+                selected: true,
+              });
+            }
+          } else {
+            if (!deepUsed) llmReason = String(res?.reason || res?.detail || 'llm_unavailable');
+            break;
           }
-        } else {
-          llmReason = String(res?.reason || res?.detail || 'llm_unavailable');
+        } catch (err) {
+          if (!deepUsed) llmReason = String(err?.message || 'llm_error');
+          break;
         }
-      } catch (err) {
-        llmReason = String(err?.message || 'llm_error');
       }
+
+      const remainingPlans = Math.max(0, allPlanCandidates.length - batchesRun * PLAN_PER_BATCH);
+      const remainingPairs = Math.max(0, allSemanticPairs.length - batchesRun * PAIRS_PER_BATCH);
+      const remainingDistills = Math.max(0, allDistillCandidates.length - batchesRun * DISTILL_PER_BATCH);
+      remainingUnaudited = remainingPlans + remainingPairs + remainingDistills;
     }
   }
 
@@ -883,6 +978,13 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
     llmModel,
     llmReason,
     elapsedMs: Date.now() - t0,
+    coverage: {
+      totalOpen: totalOpenForAudit,
+      batchesRun,
+      auditedThisRun: auditedTopicIds.size,
+      remainingUnaudited,
+    },
+    auditedTopicIds: [...auditedTopicIds],
     stats: {
       ...det.stats,
       proposedTotal: proposals.length,
@@ -993,6 +1095,14 @@ export function applyConsolidationPlan(db, cfg = null, opts = {}) {
         updateSurvivor.run(merged.layer3Json, merged.linkedFilesJson, merged.sourceAnchorsJson, nowIso, survId);
         markState.run('superseded_archived', survId, row.layer3_json, nowIso, tid);
         insertSupersedesLink.run(survId, tid);
+        // Re-link graph edges from merged duplicate onto surviving card so knowledge graph remains connected
+        try {
+          const outLinks = db.prepare(`SELECT to_topic_id, relation FROM chronicle_links WHERE from_topic_id = ? AND relation != 'supersedes'`).all(tid);
+          const inLinks = db.prepare(`SELECT from_topic_id, relation FROM chronicle_links WHERE to_topic_id = ? AND relation != 'supersedes'`).all(tid);
+          const copyLink = db.prepare(`INSERT OR IGNORE INTO chronicle_links(from_topic_id, to_topic_id, relation) VALUES (?, ?, ?)`);
+          for (const lk of outLinks) if (lk.to_topic_id !== survId) copyLink.run(survId, lk.to_topic_id, lk.relation);
+          for (const lk of inLinks) if (lk.from_topic_id !== survId) copyLink.run(lk.from_topic_id, survId, lk.relation);
+        } catch {}
         recordSleepRevision(db, survId, runId, `${pass}_survivor`, nowIso);
         recordSleepRevision(db, tid, runId, pass, nowIso);
         applied.push({ actionId: act.actionId, pass, topicId: tid, supersededBy: survId, addedFacts: merged.addedFacts });
@@ -1054,8 +1164,11 @@ export function undoChronicleConsolidation(db, runId, opts = {}) {
   }
 
   const getCurrent = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?');
+  const getPreSleepRev = db.prepare(
+    `SELECT * FROM chronicle_revisions WHERE topic_id = ? AND change_reason = ? ORDER BY id DESC LIMIT 1`
+  );
   const getPrevRev = db.prepare(
-    `SELECT * FROM chronicle_revisions WHERE topic_id = ? AND version < ? ORDER BY version DESC LIMIT 1`
+    `SELECT * FROM chronicle_revisions WHERE topic_id = ? AND version < ? ORDER BY version DESC, id DESC LIMIT 1`
   );
   const restoreStmt = db.prepare(`
     UPDATE chronicle_topics SET
@@ -1088,7 +1201,8 @@ export function undoChronicleConsolidation(db, runId, opts = {}) {
         skippedCount++;
         continue;
       }
-      const prevRev = getPrevRev.get(entry.topic_id, Number(entry.first_ver));
+      const prevRev = getPreSleepRev.get(entry.topic_id, `pre_sleep:${cleanRunId}`)
+        || getPrevRev.get(entry.topic_id, Number(entry.first_ver));
       if (!prevRev) { skippedCount++; continue; }
       const snap = safeJson(prevRev.snapshot_json, null);
       if (!snap || snap.topic_id !== entry.topic_id) { skippedCount++; continue; }
@@ -1130,9 +1244,7 @@ export function undoChronicleConsolidation(db, runId, opts = {}) {
 
 export function shouldRunIdleConsolidation(locksDir = getPaths().locksDir, intervalMs = DEFAULT_IDLE_INTERVAL_MS, nowMs = Date.now()) {
   try {
-    const file = path.join(locksDir, 'sleep-consolidation.json');
-    if (!fs.existsSync(file)) return true;
-    const j = JSON.parse(fs.readFileSync(file, 'utf8') || '{}');
+    const j = readSleepStateFile(locksDir);
     const last = Number(j?.lastRunAt || 0);
     return !Number.isFinite(last) || (nowMs - last) >= intervalMs;
   } catch {
@@ -1140,19 +1252,131 @@ export function shouldRunIdleConsolidation(locksDir = getPaths().locksDir, inter
   }
 }
 
-export function recordConsolidationRun(locksDir = getPaths().locksDir, report = {}) {
+/**
+ * Smart activity + idle + model-quality gate for background Sleep Consolidation.
+ * Prevents cold-start spikes, empty-DB churn, silent CLI quota burn, and weak (<7B) Ollama memory degradation.
+ */
+export function evaluateIdleConsolidation(db, cfg, opts = {}) {
+  const nowMs = Number(opts.nowMs || Date.now());
+  const locksDir = opts.locksDir || getPaths().locksDir;
+  const daemonStartedAt = Number(opts.daemonStartedAt || 0);
+  const lastActivityAt = Number(opts.lastActivityAt || 0);
+  const state = readSleepStateFile(locksDir);
+
+  const uptimeMs = daemonStartedAt > 0 ? Math.max(0, nowMs - daemonStartedAt) : MIN_STARTUP_GRACE_MS * 3;
+  const idleMs = lastActivityAt > 0 ? Math.max(0, nowMs - lastActivityAt) : MIN_IDLE_DEEP_MS * 2;
+  if (uptimeMs < Number(opts.minStartupGraceMs ?? MIN_STARTUP_GRACE_MS)) {
+    return { runPhase1: false, runDeep: false, reason: 'startup_grace' };
+  }
+  if (idleMs < Number(opts.minIdlePhase1Ms ?? MIN_IDLE_PHASE1_MS)) {
+    return { runPhase1: false, runDeep: false, reason: 'user_active' };
+  }
+
+  let changedSincePhase1 = 0;
+  let changedSinceDeep = 0;
+  let openCards = 0;
   try {
-    fs.mkdirSync(locksDir, { recursive: true });
-    const file = path.join(locksDir, 'sleep-consolidation.json');
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({
-      lastRunAt: Date.now(),
-      lastRunIso: new Date().toISOString(),
-      runId: report?.runId || null,
-      stats: report?.stats || {},
-    }, null, 2), 'utf8');
-    fs.renameSync(tmp, file);
+    const lastP1Iso = String(state.lastRunIso || '');
+    const lastDeepIso = String(state.lastDeepRunIso || '');
+    openCards = Number(db.prepare(
+      `SELECT COUNT(*) AS c FROM chronicle_topics WHERE state IN ('foreground_active','active_defect_subtask','parked_needs_return','deferred_backlog')`
+    ).get()?.c || 0);
+    changedSincePhase1 = lastP1Iso
+      ? Number(db.prepare(`SELECT COUNT(*) AS c FROM chronicle_topics WHERE updated_at > ?`).get(lastP1Iso)?.c || 0)
+      : openCards;
+    changedSinceDeep = lastDeepIso
+      ? Number(db.prepare(`SELECT COUNT(*) AS c FROM chronicle_topics WHERE updated_at > ?`).get(lastDeepIso)?.c || 0)
+      : openCards;
   } catch {}
+
+  const sincePhase1Ms = nowMs - Number(state.lastRunAt || 0);
+  const runPhase1 = sincePhase1Ms >= 30 * 60_000
+    && (changedSincePhase1 >= Number(opts.minChangedPhase1 ?? MIN_CHANGED_CARDS_PHASE1)
+      || (!state.lastRunAt && openCards >= 10));
+
+  let runDeep = false;
+  let deepSkipReason = 'opt_in_disabled';
+  if (cfg?.chronicle?.autoSleepDeep === true) {
+    const sinceDeepMs = nowMs - Number(state.lastDeepRunAt || 0);
+    if (uptimeMs < 10 * 60_000) deepSkipReason = 'startup_grace';
+    else if (idleMs < Number(opts.minIdleDeepMs ?? MIN_IDLE_DEEP_MS)) deepSkipReason = 'user_recently_active';
+    else if (sinceDeepMs < Number(opts.minDeepIntervalMs ?? MIN_DEEP_INTERVAL_MS)) deepSkipReason = 'deep_cooldown';
+    else if (changedSinceDeep < Number(opts.minChangedDeep ?? MIN_CHANGED_CARDS_DEEP)) deepSkipReason = 'below_card_threshold';
+    else {
+      const { chain } = resolveTaskEngineChain(cfg, 'chronicle');
+      const primary = String(chain?.[0] || cfg?.chronicle?.provider || 'off').toLowerCase();
+      if (!primary || primary === 'off') {
+        deepSkipReason = 'provider_off';
+      } else if (primary.startsWith('cli:') && cfg?.chronicle?.autoSleepAllowCli !== true) {
+        deepSkipReason = 'cli_quota_protected';
+      } else if (primary === 'ollama') {
+        const oModel = String(cfg?.chronicle?.backgroundModel || cfg?.chronicle?.model || '').trim();
+        const qual = assessOllamaModelQuality(oModel);
+        if (qual.tooSmall) deepSkipReason = 'ollama_model_too_small';
+        else { runDeep = true; deepSkipReason = ''; }
+      } else {
+        runDeep = true;
+        deepSkipReason = '';
+      }
+    }
+  }
+
+  return {
+    runPhase1,
+    runDeep,
+    deepSkipReason,
+    changedSincePhase1,
+    changedSinceDeep,
+    openCards,
+    idleMs,
+    uptimeMs,
+  };
+}
+
+export function getTidySuggestionStatus(db, projectKey = '', locksDir = getPaths().locksDir) {
+  try {
+    const state = readSleepStateFile(locksDir);
+    const lastIso = String(state.lastDeepRunIso || state.lastRunIso || '');
+    const where = [];
+    const params = [];
+    if (projectKey) {
+      const keys = getLinkedProjectGroupKeys(db, projectKey);
+      where.push(`project_key IN (${keys.map(() => '?').join(',')})`);
+      params.push(...keys);
+    }
+    const baseWhere = where.length ? `${where.join(' AND ')} AND ` : '';
+    const changedSinceTidy = lastIso
+      ? Number(db.prepare(`SELECT COUNT(*) AS c FROM chronicle_topics WHERE ${baseWhere}updated_at > ?`).get(...params, lastIso)?.c || 0)
+      : Number(db.prepare(`SELECT COUNT(*) AS c FROM chronicle_topics WHERE ${baseWhere}state IN ('foreground_active','active_defect_subtask','parked_needs_return','deferred_backlog')`).get(...params)?.c || 0);
+    return {
+      suggested: changedSinceTidy >= 15,
+      changedSinceTidy,
+      lastDeepRunIso: state.lastDeepRunIso || '',
+    };
+  } catch {
+    return { suggested: false, changedSinceTidy: 0, lastDeepRunIso: '' };
+  }
+}
+
+export function recordConsolidationRun(locksDir = getPaths().locksDir, report = {}, opts = {}) {
+  const now = Date.now();
+  const iso = new Date(now).toISOString();
+  const patch = {
+    lastRunAt: now,
+    lastRunIso: iso,
+    runId: report?.runId || null,
+    stats: report?.stats || {},
+  };
+  if (opts.deep || report?.mode === 'deep') {
+    patch.lastDeepRunAt = now;
+    patch.lastDeepRunIso = iso;
+  }
+  if (Array.isArray(report?.auditedTopicIds) && report.auditedTopicIds.length) {
+    const auditedTopics = {};
+    for (const id of report.auditedTopicIds) auditedTopics[id] = now;
+    patch.auditedTopics = auditedTopics;
+  }
+  writeSleepStateFile(locksDir, patch);
 }
 
 /**
@@ -1189,7 +1413,7 @@ export async function consolidateMemoryAction(db, cfg, data = {}, onChange = nul
       runId: data?.runId,
     });
     if (r?.ok && r.appliedCount > 0) {
-      recordConsolidationRun(getPaths().locksDir, r);
+      recordConsolidationRun(getPaths().locksDir, { ...r, auditedTopicIds: data?.auditedTopicIds }, { deep: Boolean(data?.deep !== false) });
       if (typeof onChange === 'function') {
         try { onChange(r); } catch {}
       }
@@ -1197,12 +1421,21 @@ export async function consolidateMemoryAction(db, cfg, data = {}, onChange = nul
     return { ...r, recentUndoRuns: listConsolidationRuns(db, projectKey, 3) };
   }
 
-  // Default: preview (deterministic + optional deep LLM audit)
-  return planDeepConsolidation(db, cfg, {
+  // Default: preview (deterministic + optional multi-batch deep LLM audit)
+  const plan = await planDeepConsolidation(db, cfg, {
     projectKey,
     deep: data?.deep !== false,
+    full: Boolean(data?.full),
+    maxBatches: data?.maxBatches,
     staleHandoffHours: data?.staleHandoffHours,
     maxMerges: data?.maxMerges,
     timeoutMs: data?.timeoutMs,
   });
+  if (plan?.ok && plan.deepUsed && Array.isArray(plan.auditedTopicIds) && plan.auditedTopicIds.length) {
+    // Persist cursor so next preview/sweep moves forward to unaudited cards instead of repeating the same slice
+    writeSleepStateFile(getPaths().locksDir, {
+      auditedTopics: Object.fromEntries(plan.auditedTopicIds.map((id) => [id, Date.now()])),
+    });
+  }
+  return plan;
 }

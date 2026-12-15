@@ -553,14 +553,15 @@ Usage:
         return;
       }
       if (deep) {
-        const plan = await planDeepConsolidation(db, cfg, { projectKey: project, deep: true, staleHandoffHours: staleHours });
+        const full = hasFlag('--full');
+        const plan = await planDeepConsolidation(db, cfg, { projectKey: project, deep: true, full, staleHandoffHours: staleHours });
         if (dryRun) {
           console.log(JSON.stringify(plan, null, 2));
           return;
         }
         const applied = applyConsolidationPlan(db, cfg, { actions: plan.actions });
-        if (applied.appliedCount > 0) recordConsolidationRun(getPaths().locksDir, applied);
-        console.log(JSON.stringify({ ...applied, mode: plan.mode, llmModel: plan.llmModel, missingFiles: plan.missingFiles }, null, 2));
+        if (applied.appliedCount > 0) recordConsolidationRun(getPaths().locksDir, { ...applied, auditedTopicIds: plan.auditedTopicIds, stats: plan.stats }, { deep: true });
+        console.log(JSON.stringify({ ...applied, mode: plan.mode, llmModel: plan.llmModel, coverage: plan.coverage, missingFiles: plan.missingFiles }, null, 2));
         return;
       }
       const report = runChronicleConsolidation(db, cfg, {

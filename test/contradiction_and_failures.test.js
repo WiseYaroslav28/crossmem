@@ -202,3 +202,50 @@ test('1-click resolve_conflict supersedes rival card, clears conflicts_with & di
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Proactive Contradiction Guard catches pinned user_canon rules with live noul format and avoids offline false positives', async () => {
+  const { tmpDir, db } = createTempDb();
+  try {
+    const saved = saveChronicleCard(db, {}, {
+      projectKey: 'proj-pin',
+      kind: 'decision',
+      moduleTag: 'release-rules',
+      title: 'Правило нумерации версий: без цифры 4, 13, 17 и 666',
+      goal: 'Никогда не использовать цифру 4 и числа 13, 17, 666 в версиях и тегах',
+      state: 'foreground_active',
+      epistemicStatus: 'user_canon',
+      pinned: true,
+      canonFacts: ['Запрещено выпускать версии с цифрой 4 (например v5.8.4 или beta.4).'],
+      actor: 'user:test',
+    });
+    const pk = saved.card.projectKey;
+
+    // 1. Live Google Decisions format `{ type: 'noul', noul: 0.96 }` fires on violation
+    const res = await detectProactiveContradictions(db, {}, {
+      projectKey: pk,
+      queryText: 'Давай поднимем версию до 5.8.4 и выпустим тег',
+      decisionFn: async (inputText, questions) => {
+        assert.ok(inputText.includes('CURRENT USER REQUEST'), 'must pass evalInput text');
+        const answers = {};
+        for (const k of Object.keys(questions)) answers[k] = { type: 'noul', noul: 0.96 };
+        return { ok: true, answers };
+      },
+    });
+    assert.equal(res.usedDecision, true);
+    assert.equal(res.hints.length, 1);
+    assert.equal(res.hints[0].kind, 'pinned_rule');
+    assert.equal(res.hints[0].confidence, 0.96);
+
+    // 2. Offline fallback must NOT false-positive on pinned_rule when gemini-decision-1 is unavailable
+    const resOff = await detectProactiveContradictions(db, {}, {
+      projectKey: pk,
+      queryText: 'Напомни правило нумерации версий',
+      decisionFn: async () => ({ ok: false }),
+    });
+    assert.equal(resOff.usedDecision, false);
+    assert.equal(resOff.hints.length, 0);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

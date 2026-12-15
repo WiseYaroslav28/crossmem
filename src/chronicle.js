@@ -4123,7 +4123,10 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     const hintLines = params.proactiveHints.slice(0, 4).map((h) => {
       const mod = h.moduleTag ? `в модуле \`${h.moduleTag}\`` : 'в проекте';
       const rev = h.revisitWhen ? ` (условие пересмотра: ${h.revisitWhen})` : '';
-      return `- **[${h.topicId}]** «${h.approach}» — ${h.reason}${rev}. Перед тем как выполнять, мягко уточни у пользователя: «Раньше ${mod} мы отказались от «${h.approach}» из-за: ${h.reason}. Обстоятельства изменились (обновить память) или идём по старому решению?»`;
+      if (h.kind === 'pinned_rule') {
+        return `- **[${h.topicId}]** (закреплённое правило): «${h.approach}». Причина: ${h.reason}. Перед выполнением мягко уточни у пользователя: «${mod} закреплено правило «${h.approach}». Хочешь сделать исключение (обновить правило) или следуем ему?»`;
+      }
+      return `- **[${h.topicId}]** «${h.approach}»: ${h.reason}${rev}. Перед тем как выполнять, мягко уточни у пользователя: «Раньше ${mod} мы отказались от «${h.approach}» из-за: ${h.reason}. Обстоятельства изменились (обновить память) или идём по старому решению?»`;
     });
     pushSection('## ⚠ Proactive Contradiction & Failure Guard', hintLines);
   }

@@ -115,6 +115,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     },
     autoIndexMediaText: true,
     autoEnrichMedia: true,
+    autoSleepDeep: false,                  // opt-in idle Deep LLM consolidation (never burns subscription CLI unless autoSleepAllowCli=true)
+    autoSleepAllowCli: false,              // explicit opt-in to allow idle auto-sleep to spend subscription CLI quota (cli:agy/codex/claude)
     defaultScope: 'project',               // 'project' | 'chat'
     includeExternalSources: true,          // cross-IDE project memory toggle (ignored in 'chat' scope)
     externalSources: null,                 // null = all non-host IDEs enabled; or array of preferred IDEs

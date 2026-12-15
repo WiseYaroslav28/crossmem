@@ -1508,13 +1508,14 @@
 
   function tagLabelAndClass(tag, lang) {
     const k = String(tag || 'note').toLowerCase();
-    const isRu = lang === 'ru' || lang === 'uk';
-    if (k === 'active') return [isRu ? 'Активно' : 'Active', 'active'];
-    if (k === 'decision') return [isRu ? 'Решение' : 'Decision', 'decision'];
-    if (k === 'rule') return [isRu ? 'Правило' : 'Rule', 'rule'];
-    if (k === 'todo' || k === 'bug') return [isRu ? 'Задача' : 'Todo', 'todo'];
-    if (k === 'done') return [isRu ? 'Готово' : 'Done', 'done'];
-    if (k === 'dead_end') return [isRu ? 'Устарело' : 'Obsolete', 'done'];
+    const stringsMap = globalScope.CROSSMEM_I18N?.strings || {};
+    const dict = stringsMap[lang] || stringsMap.en || {};
+    if (k === 'active') return [dict.badgeActive || 'Active', 'active'];
+    if (k === 'decision') return [dict.badgeDecision || 'Decision', 'decision'];
+    if (k === 'rule') return [dict.badgeRule || 'Rule', 'rule'];
+    if (k === 'todo' || k === 'bug') return [dict.badgeTodo || 'Todo', 'todo'];
+    if (k === 'done') return [dict.badgeDone || 'Done', 'done'];
+    if (k === 'dead_end') return [dict.badgeObsolete || 'Obsolete', 'done'];
     return [k, 'done'];
   }
 
@@ -2958,6 +2959,25 @@
             ctxAlertCompact: t('ctxAlertCompact'),
             scCodexBusy: t('scCodexBusy'),
             ctxAlertDismiss: t('ctxAlertDismiss'),
+            close: t('close'),
+            later: t('prefLater'),
+            ttUpdatingChatMem: t('ttUpdatingChatMem'),
+            ttUpdatingBookmarks: t('ttUpdatingBookmarks'),
+            ttLoadingContext: t('ttLoadingContext'),
+            ttLoadingProjectMem: t('ttLoadingProjectMem'),
+            noteAnalyzing: t('noteAnalyzing'),
+            quotaCodexTitle: t('quotaCodexTitle'),
+            quotaOpencodeTitle: t('quotaOpencodeTitle'),
+            quotaContextOnlyNote: t('quotaContextOnlyNote'),
+            quotaRefreshBtn: t('quotaRefreshBtn'),
+            bmOpenChatFirst: t('bmOpenChatFirst'),
+            scEmptyPromptErr: t('scEmptyPromptErr'),
+            scConfirmChatErr: t('scConfirmChatErr'),
+            scSentCodex: t('scSentCodex'),
+            scCopied: t('scCopied'),
+            scEmptyHandoffErr: t('scEmptyHandoffErr'),
+            scHandoffCopied: t('scHandoffCopied'),
+            scHandoffPasteNew: t('scHandoffPasteNew'),
           },
           starPromptDue: Boolean(state.showStarPrompt),
           starBothRepos: Boolean(state.hostSource === 'agy' && (ov.usageValue?.bothRepos ?? true)),

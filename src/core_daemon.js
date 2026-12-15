@@ -12,7 +12,14 @@ import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import { fileURLToPath } from 'node:url';
 import { deleteBookmark, listBookmarks, saveBookmark, runBookmarkWrite } from './bookmarks.js';
 import { createChronicleWatcher } from './chronicle_watcher.js';
-import { consolidateMemoryAction, recordConsolidationRun, runChronicleConsolidation, shouldRunIdleConsolidation } from './chronicle_sleep.js';
+import {
+  applyConsolidationPlan,
+  consolidateMemoryAction,
+  evaluateIdleConsolidation,
+  planDeepConsolidation,
+  recordConsolidationRun,
+  runChronicleConsolidation,
+} from './chronicle_sleep.js';
 import { normalizeIdeId } from './ide_registry.js';
 import {
   attachCodexCdpTopbar,
@@ -1571,23 +1578,57 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     bgUpdateTimer.unref?.();
   }
 
-  // Background idle "Sleep / Auto-Dream" memory consolidation (runs at most once every 6 hours while idle)
+  // Smart Activity + Idle + Model-Quality "Sleep / Auto-Dream" memory consolidation.
+  // Checks every 5 min, NEVER runs on cold start or while actively working, runs fast CPU Phase 1 (~140ms, 0 tokens)
+  // only after >=5 changed cards & >=10m idle, and runs opt-in Deep LLM only when autoSleepDeep=true, >=8 changed cards,
+  // >=20m idle, and the active engine passes quality & CLI-quota guardrails.
   let sleepConsolidationTimer = null;
+  let sleepRunning = false;
   if (opts.disableSleepConsolidation !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && !opts.dbPath) {
-    sleepConsolidationTimer = setInterval(() => {
-      if (closing || hasActiveCompactJobs() || hasPendingCliWork()) return;
+    sleepConsolidationTimer = setInterval(async () => {
+      if (closing || sleepRunning || hasActiveCompactJobs() || hasPendingCliWork()) return;
       const locksDir = getPaths().locksDir;
-      if (!shouldRunIdleConsolidation(locksDir)) return;
+      const lastHttpAt = typeof webuiHandle?.getLastHttpActivityAt === 'function' ? webuiHandle.getLastHttpActivityAt() : 0;
+      const effectiveLastActiveAt = Math.max(lastActiveAt, lastHttpAt);
+      const cfg = loadConfig();
+      const gate = evaluateIdleConsolidation(webuiHandle.db, cfg, {
+        locksDir,
+        daemonStartedAt: startedAt,
+        lastActivityAt: effectiveLastActiveAt,
+      });
+      if (!gate.runPhase1 && !gate.runDeep) return;
+      sleepRunning = true;
       try {
-        const report = runChronicleConsolidation(webuiHandle.db, loadConfig(), { dryRun: false });
-        recordConsolidationRun(locksDir, report);
-        if (report.changed) {
-          try { cardVectors?.schedule(); } catch {}
-          try { webuiHandle?.broadcastEvent?.('chronicle_change', { source: 'sleep_consolidation' }); } catch {}
-          log(`[CrossMem Core] Sleep consolidation: archived ${report.stats.archivedStaleHandoffs} stale handoffs, reconciled ${report.stats.reconciledSuperseded} superseded, merged ${report.stats.mergedExactDuplicates} exact duplicates.`);
+        if (gate.runDeep) {
+          const plan = await planDeepConsolidation(webuiHandle.db, cfg, {
+            deep: true,
+            maxBatches: 1,
+            locksDir,
+          });
+          if (plan?.ok && plan.deepUsed && Array.isArray(plan.actions) && plan.actions.length > 0) {
+            const applied = applyConsolidationPlan(webuiHandle.db, cfg, { actions: plan.actions });
+            recordConsolidationRun(locksDir, { ...applied, auditedTopicIds: plan.auditedTopicIds, stats: plan.stats }, { deep: true });
+            if (applied.appliedCount > 0) {
+              try { cardVectors?.schedule(); } catch {}
+              try { webuiHandle?.broadcastEvent?.('chronicle_change', { source: 'sleep_consolidation' }); } catch {}
+              log(`[CrossMem Core] Idle Deep Sleep (${plan.llmModel || 'llm'}): applied ${applied.appliedCount} cleanups (run ${applied.runId}, undoable).`);
+            }
+          } else {
+            recordConsolidationRun(locksDir, plan || {}, { deep: Boolean(plan?.deepUsed) });
+          }
+        } else if (gate.runPhase1) {
+          const report = runChronicleConsolidation(webuiHandle.db, cfg, { dryRun: false });
+          recordConsolidationRun(locksDir, report);
+          if (report.changed) {
+            try { cardVectors?.schedule(); } catch {}
+            try { webuiHandle?.broadcastEvent?.('chronicle_change', { source: 'sleep_consolidation' }); } catch {}
+            log(`[CrossMem Core] Sleep consolidation: archived ${report.stats.archivedStaleHandoffs} stale handoffs, reconciled ${report.stats.reconciledSuperseded} superseded, merged ${report.stats.mergedExactDuplicates} exact duplicates.`);
+          }
         }
-      } catch {}
-    }, 30 * 60_000);
+      } catch {} finally {
+        sleepRunning = false;
+      }
+    }, 5 * 60_000);
     sleepConsolidationTimer.unref?.();
   }
 

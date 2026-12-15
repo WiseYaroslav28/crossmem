@@ -279,6 +279,7 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
         id: 'sqlite',
         status: 'error',
         summary: 'SQLite database handle unavailable',
+        summaryKey: 'diagSumSqlNoHandle',
         detail: 'CrossMem memory.db is not open in this process.',
         fixable: true,
         repairAction: 'restart_daemon',
@@ -309,6 +310,8 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
         id: 'sqlite',
         status: 'error',
         summary: `SQLite integrity check failed (${qcVal})`,
+        summaryKey: 'diagSumSqlCorrupt',
+        summaryParams: { qc: qcVal },
         detail: `memory.db=${dbMb}MB, wal=${walMb}MB`,
         fixable: true,
         repairAction: 'wal_checkpoint',
@@ -320,6 +323,8 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
         id: 'sqlite',
         status: 'warn',
         summary: `SQLite OK · large WAL (${walMb} MB)`,
+        summaryKey: 'diagSumSqlLargeWal',
+        summaryParams: { walMb },
         detail: `${sessCount} chats · ${topicCount} cards · ${settingsCount} settings · memory.db ${dbMb} MB`,
         fixable: true,
         repairAction: 'wal_checkpoint',
@@ -335,6 +340,8 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
       summary: vecEnabled && !vecExists
         ? `SQLite OK (${dbMb} MB) · vectors.db not built yet`
         : `SQLite OK (${dbMb} MB · ${sessCount} chats · ${topicCount} cards)`,
+      summaryKey: vecEnabled && !vecExists ? 'diagSumSqlNoVec' : 'diagSumSqlOk',
+      summaryParams: { dbMb, chats: sessCount, cards: topicCount },
       detail: `quick_check=ok · wal=${walMb}MB · settings=${settingsCount}`,
       fixable: walMb >= 16,
       repairAction: walMb >= 16 ? 'wal_checkpoint' : '',
@@ -345,6 +352,7 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
       id: 'sqlite',
       status: 'error',
       summary: 'SQLite check error',
+      summaryKey: 'diagSumSqlErr',
       detail: sanitizeForBugReport(String(err?.message || err), { maxLen: 180 }),
       fixable: true,
       repairAction: 'wal_checkpoint',
@@ -356,7 +364,7 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
 function checkSearchIndexHealth(db, cfg) {
   try {
     if (!db || typeof db.prepare !== 'function') {
-      return { id: 'search_index', status: 'error', summary: 'Index unavailable', detail: 'No DB connection', fixable: true, repairAction: 'reindex' };
+      return { id: 'search_index', status: 'error', summary: 'Index unavailable', summaryKey: 'diagSumIdxNoDb', detail: 'No DB connection', fixable: true, repairAction: 'reindex' };
     }
     // Verify FTS5 virtual table is readable without full-table scan (<2ms)
     db.prepare('SELECT rowid FROM messages_fts LIMIT 1').get();
@@ -374,6 +382,8 @@ function checkSearchIndexHealth(db, cfg) {
         id: 'search_index',
         status: 'warn',
         summary: `FTS5 OK (${ftsCount} msgs) · vector warning`,
+        summaryKey: 'diagSumIdxVecWarn',
+        summaryParams: { msgs: ftsCount },
         detail: sanitizeForBugReport(String(vecSt.lastError), { maxLen: 160 }),
         fixable: false,
         repairAction: '',
@@ -383,6 +393,8 @@ function checkSearchIndexHealth(db, cfg) {
       id: 'search_index',
       status: 'ok',
       summary: `FTS5+ OK (${ftsCount} msgs${vecOn ? ` · ${vecSt?.phase || 'idle'}` : ''})`,
+      summaryKey: 'diagSumIdxOk',
+      summaryParams: { msgs: ftsCount, vecPart: vecOn ? ` · ${vecSt?.phase || 'idle'}` : '' },
       detail: vecOn ? `vector=${vecSt?.phase || 'idle'} (${vecSt?.indexedDocs || 0} chunks)` : 'Local <50ms FTS5+ ready',
       fixable: false,
       repairAction: '',
@@ -392,6 +404,7 @@ function checkSearchIndexHealth(db, cfg) {
       id: 'search_index',
       status: 'error',
       summary: 'FTS5 search index error',
+      summaryKey: 'diagSumIdxErr',
       detail: sanitizeForBugReport(String(err?.message || err), { maxLen: 180 }),
       fixable: true,
       repairAction: 'reindex',
@@ -412,6 +425,7 @@ function checkAiProvidersHealth(cfg) {
         id: 'ai_providers',
         status: 'ok',
         summary: 'Offline mode (FTS5+ · 0 API keys)',
+        summaryKey: 'diagSumProvOffline',
         detail: 'Smart Compact & Chronicle AI are off; local search works offline.',
         fixable: false,
         repairAction: '',
@@ -458,6 +472,8 @@ function checkAiProvidersHealth(cfg) {
       summary: hasWarn
         ? issues.map((i) => i.text).join(' · ')
         : `Active route: ${[...primary].join(' · ')}${notes.length ? ` (${notes[0]})` : ''}`,
+      summaryKey: hasWarn ? '' : 'diagSumProvRoute',
+      summaryParams: hasWarn ? {} : { route: [...primary].join(' · '), note: notes.length ? ` (${notes[0]})` : '' },
       detail: `compact=[${compact.join(' → ')}] · chronicle=[${record.join(' → ')}]${notes.length ? ` · ${notes.join('; ')}` : ''}`,
       fixable: false,
       repairAction: '',
@@ -468,6 +484,7 @@ function checkAiProvidersHealth(cfg) {
       id: 'ai_providers',
       status: 'warn',
       summary: 'Provider check warning',
+      summaryKey: 'diagSumProvWarn',
       detail: sanitizeForBugReport(String(err?.message || err), { maxLen: 160 }),
       fixable: false,
       repairAction: '',
@@ -645,6 +662,10 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
         : (activeIssues.length > 0
           ? `${connected.join(', ') || 'IDE'} · ${activeIssues[0]}`
           : (connected.length ? `Connected: ${connected.join(', ')}` : 'No desktop IDEs detected yet')),
+      summaryKey: errors.length === 0 && activeIssues.length === 0
+        ? (connected.length ? 'diagSumIdeConnected' : 'diagSumIdeNone')
+        : '',
+      summaryParams: { ides: connected.join(', ') },
       detail: [agy?.detected ? 'AntiGravity CrossMem MCP=' + agyMcp : '', 'Hooks: ' + hookSummary, ...notes].filter(Boolean).join(' · '),
       fixable: !agyManual && !awaitingCodexTrust && (errors.length > 0 || warnings.length > 0),
       repairAction: canConnectAgy ? 'connect_agy_mcp' : (agyManual || awaitingCodexTrust) ? '' : 'resync_hooks',
@@ -659,6 +680,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       id: 'ide_integration',
       status: 'warn',
       summary: 'IDE integration check warning',
+      summaryKey: 'diagSumIdeWarn',
       detail: sanitizeForBugReport(String(err?.message || err), { maxLen: 160 }),
       fixable: true,
       repairAction: 'resync_hooks',
@@ -811,6 +833,8 @@ async function runSafeAutoHealPass({
         id: 'daemons',
         status: 'ok',
         summary: `Daemons OK (Core :${corePort} · AGY :${agyPort})`,
+        summaryKey: 'diagSumDaemonAllOk',
+        summaryParams: { corePort, agyPort },
         detail: `core=${coreProbe?.elapsedMs ?? 0}ms · agy=${started.elapsedMs ?? 0}ms (auto-started)`,
         fixable: false,
         repairAction: '',
@@ -942,6 +966,8 @@ export async function runSelfDiagnostics(opts = {}) {
       id: 'daemons',
       status: 'error',
       summary: `CrossMem daemon (:${corePort}) unreachable`,
+      summaryKey: 'diagSumDaemonCoreErr',
+      summaryParams: { corePort },
       detail: `core=${coreProbe.error || `HTTP ${coreProbe.status}`} · agy(:${agyPort})=${agyOk ? 'ok' : 'offline'}`,
       fixable: true,
       repairAction: 'restart_daemon',
@@ -952,6 +978,8 @@ export async function runSelfDiagnostics(opts = {}) {
       id: 'daemons',
       status: 'error',
       summary: `AntiGravity Features daemon (:${agyPort}) offline`,
+      summaryKey: 'diagSumDaemonAgyOff',
+      summaryParams: { agyPort },
       detail: `core(:${corePort})=ok (${coreProbe.elapsedMs}ms) · agy(:${agyPort})=${agyFailure} · ${canStartAgy ? 'Click Fix to start the Features daemon' : 'Restart AntiGravity and check the Features server'}`,
       fixable: canStartAgy,
       repairAction: canStartAgy ? 'start_agy_daemon' : '',
@@ -962,6 +990,8 @@ export async function runSelfDiagnostics(opts = {}) {
       id: 'daemons',
       status: 'ok',
       summary: `CrossMem Core (:${corePort}) OK · AGY standby`,
+      summaryKey: 'diagSumDaemonCoreStandby',
+      summaryParams: { corePort },
       detail: `core(:${corePort})=ok (${coreProbe.elapsedMs}ms) · AntiGravity IDE not active`,
       fixable: false,
       repairAction: '',
@@ -973,6 +1003,8 @@ export async function runSelfDiagnostics(opts = {}) {
       summary: agyOk
         ? `Daemons OK (Core :${corePort} · AGY :${agyPort})`
         : `CrossMem Core (:${corePort}) OK`,
+      summaryKey: agyOk ? 'diagSumDaemonAllOk' : 'diagSumDaemonCoreOk',
+      summaryParams: { corePort, agyPort },
       detail: `core=${coreProbe.elapsedMs}ms${agyOk ? ` · agy=${agyProbe.elapsedMs}ms` : ''}`,
       fixable: false,
       repairAction: '',
@@ -1044,6 +1076,8 @@ export async function runSelfDiagnostics(opts = {}) {
     summary: logScan.active.length
       ? logScan.active.length + ' recent or undated error line(s) in logs'
       : 'No errors in the last 30 minutes',
+    summaryKey: logScan.active.length ? 'diagSumLogsWarn' : 'diagSumLogsClean',
+    summaryParams: { n: logScan.active.length },
     detail: logScan.active.at(-1) || (logScan.historicalCount
       ? logScan.historicalCount + ' older error line(s) retained in the diagnostic history.'
       : 'Logs clean (secrets & paths auto-redacted).'),

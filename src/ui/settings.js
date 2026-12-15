@@ -398,8 +398,8 @@
           const isErr = primary.status === 'error' || diag.overall === 'error';
           const lblKey = `diagCheck_${primary.id}`;
           const partLabel = t(lblKey) !== lblKey ? t(lblKey) : primary.id;
-          const sumTxt = primary.summaryKey && t(primary.summaryKey) !== primary.summaryKey
-            ? t(primary.summaryKey) : String(primary.summary || t('diagAlertBanner'));
+          const sumTxt = primary.summaryKey && t(primary.summaryKey, primary.summaryParams || {}) !== primary.summaryKey
+            ? t(primary.summaryKey, primary.summaryParams || {}) : String(primary.summary || t('diagAlertBanner'));
           const alertSig = `${primary.id}:${primary.status}:${sumTxt}`;
           if (state.diagDismissedSig && state.diagDismissedSig === alertSig) return null;
           const autoTried = Boolean(diag.autoHeal?.attempted && !diag.autoHeal?.resolvedIds?.includes(primary.id));
@@ -1123,14 +1123,26 @@
             class: 'cm-input', type: 'password', placeholder: t('apiKeyPh'), value: draft.apiKey || '',
             oninput: (e) => { draft.apiKey = e.target.value; },
           });
+          const looksSmallModel = (m) => {
+            const raw = String(m || '').trim().toLowerCase();
+            if (!raw) return false;
+            const bm = raw.match(/(?:^|[:\-_/])(\d+(?:\.\d+)?)b(?:[^a-z]|$)/i);
+            if (bm && Number(bm[1]) < 7) return true;
+            if (/(?:^|[:\-_/])\d+(?:\.\d+)?m(?:[^a-z]|$)/i.test(raw)) return true;
+            return /(?:tinyllama|smollm|phi3:mini|gemma2?:2b|orca-mini)/i.test(raw);
+          };
           const mo = el('input', {
             class: 'cm-input', placeholder: t('modelLbl'), value: draft.model || '',
-            oninput: (e) => { draft.model = e.target.value; },
+            oninput: (e) => {
+              const prevSmall = looksSmallModel(draft.model);
+              draft.model = e.target.value;
+              if (prevSmall !== looksSmallModel(draft.model)) render();
+            },
           });
           const presetBar = state.connFormProto === 'openai-compat'
             ? el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap' },
                 ...[
-                  { title: 'Ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b', hint: '' },
+                  { title: 'Ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:14b', hint: t('ollamaQualityHint') },
                   { title: 'OpenRouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash', hint: '' },
                   { title: 'NVIDIA NIM (~40 RPM)', label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/llama-3.3-nemotron-super-49b-v1', hint: t('nvidiaNimHint') },
                 ].map((pr) => el('button', {
@@ -1142,10 +1154,12 @@
                 })),
               )
             : null;
+          const isSmallOllama = looksSmallModel(draft.model) && (/11434|ollama/i.test(draft.baseUrl || '') || /ollama/i.test(draft.label || ''));
           connectCard.append(
             el('div', { class: 'cm-drawer-box' },
               presetBar,
               draft.presetHint ? el('div', { class: 'cm-muted', style: 'font-size:11.5px', text: draft.presetHint }) : null,
+              isSmallOllama ? el('div', { class: 'cm-pm-notice', role: 'alert', style: 'font-size:11.5px;color:var(--cm-amber)', text: t('ollamaTooSmallWarn') }) : null,
               lb, bu, ak, mo,
               el('div', { class: 'cm-row' },
                 el('button', {
@@ -2019,7 +2033,7 @@
             ? [el('div', { class: 'cm-diag-list' }, ...diagChecks.map((c) => {
                 const lblKey = `diagCheck_${c.id}`;
                 const chkTitle = t(lblKey) !== lblKey ? t(lblKey) : c.id;
-                const summary = c.summaryKey && t(c.summaryKey);
+                const summary = c.summaryKey && t(c.summaryKey, c.summaryParams || {});
                 const template = c.detailKey && t(c.detailKey);
                 const detail = typeof template === 'string' && template !== c.detailKey
                     && [...template.matchAll(/\{(\w+)\}/g)].every(([, key]) => c.metrics?.codexOverview?.[key] != null)

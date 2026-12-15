@@ -4987,26 +4987,63 @@ export async function diffCheckpointAgainstChronicle(db, cfg, opts = {}) {
   return { ok: true, usedDecision: true, coveredIds, contradictionIds, evaluatedCount: cards.length, elapsedMs: Date.now() - startedAt };
 }
 
-const CONTRADICTION_ACTION_RE = /(?:^|[\s,.;:!?])(?:давай|сделай|сделаем|добавь|верни|вернём|попробуй|попробуем|переключи|переключим|включи|перепиши|используй|поставим|заменим|use|switch|try|enable|add|bring back|revert|replace|implement|build|migrate)(?:[\s,.;:!?]|$)/iu;
+const CONTRADICTION_ACTION_RE = /(?:^|[\s,.;:!?])(?:давай|сделай|сделаем|добавь|верни|вернём|попробуй|попробуем|переключи|переключим|включи|перепиши|используй|поставим|заменим|залей|зальём|запушь|выпустим|поднимем|тегни|use|switch|try|enable|add|bring back|revert|replace|implement|build|migrate|push|release|bump)(?:[\s,.;:!?]|$)/iu;
+const CANON_RULE_PROHIBITION_RE = /(?:запрет|запрещ|никогда|нельзя|без\s+цифр|только\s+в|не\s+трога|не\s+пуш|не\s+оставля|правил|never|forbid|must\s+not|do\s+not|prohibit|strictly|only\s+to|without\s+4)/iu;
+
+/**
+ * Assess whether a local Ollama model is strong enough for Chronicle memory / Smart Compact / Sleep Consolidation.
+ * Models below 7B (e.g. 0.5B–4B) struggle with structured JSON extraction & factual nuance and risk degrading memory.
+ */
+export function assessOllamaModelQuality(modelName = '') {
+  const raw = String(modelName || '').trim().toLowerCase();
+  const recommendedExamples = ['qwen3:14b', 'gemma4:12b', 'qwen2.5:14b', 'llama3.1:8b'];
+  if (!raw) {
+    return { tier: 'unknown', paramB: null, tooSmall: false, visionCapable: false, recommendedExamples };
+  }
+  const visionCapable = /(?:llava|vision|-vl\b|vl:|qwen2\.5vl|qwen3-vl|gemma3|gemma4|minicpm-v|pixtral|bakllava|moondream)/i.test(raw);
+  // Match explicit parameter sizes like :3b, -1.5b, :0.5b, :4b-q4, :14b, :32b, :70b, 270m
+  const mMatch = raw.match(/(?:^|[:\-_/])(\d+(?:\.\d+)?)m(?:[^a-z]|$)/i);
+  if (mMatch) {
+    const paramB = Number((Number(mMatch[1]) / 1000).toFixed(3));
+    return { tier: 'too_small', paramB, tooSmall: true, visionCapable, recommendedExamples };
+  }
+  const bMatch = raw.match(/(?:^|[:\-_/])(\d+(?:\.\d+)?)b(?:[^a-z]|$)/i);
+  if (bMatch) {
+    const paramB = Number(bMatch[1]);
+    if (paramB < 7) return { tier: 'too_small', paramB, tooSmall: true, visionCapable, recommendedExamples };
+    if (paramB >= 12) return { tier: 'recommended', paramB, tooSmall: false, visionCapable, recommendedExamples };
+    return { tier: 'ok', paramB, tooSmall: false, visionCapable, recommendedExamples };
+  }
+  if (/(?:tinyllama|smollm|phi3:mini|phi-3-mini|gemma:2b|gemma2:2b|orca-mini|qwen:0\.5|qwen:1\.8|qwen:4)/i.test(raw)) {
+    return { tier: 'too_small', paramB: 3, tooSmall: true, visionCapable, recommendedExamples };
+  }
+  return { tier: 'ok', paramB: null, tooSmall: false, visionCapable, recommendedExamples };
+}
 
 function extractHintTokens(raw) {
-  return new Set(
-    String(raw || '')
-      .toLowerCase()
-      .replace(/ё/g, 'е')
-      .match(/[\p{L}\d]{4,}/gu) || []
-  );
+  const out = new Set();
+  const words = String(raw || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .match(/[\p{L}\d]{4,}/gu) || [];
+  for (const w of words) {
+    out.add(w);
+    // Light stem prefix for Russian/inflected words >= 6 chars so "ветку"/"ветке", "версию"/"версий" overlap cleanly
+    if (w.length >= 6 && /[а-я]/.test(w)) out.add(w.slice(0, w.length - 2));
+    else if (w.length >= 5 && /[а-я]/.test(w)) out.add(w.slice(0, w.length - 1));
+  }
+  return out;
 }
 
 /**
  * Proactive Contradiction & Scoped Failure Guard (v5.1 Roadmap #1 & #2).
- * Fast 0ms lexical pre-filter first; only calls `gemini-decision-1` (threshold >= 0.78)
- * when the user's message actually overlaps a rejected directive or an active module-scoped failure!
+ * Fast 0ms lexical pre-filter first; only calls `gemini-decision-1` (0 output tokens, threshold >= 0.78)
+ * when the user's message overlaps a rejected directive, an active module-scoped failure, or a pinned/user_canon rule!
  */
 export async function detectProactiveContradictions(db, cfg, opts = {}) {
   const {
     projectKey = '', sessionUid = '', queryText = '',
-    candidateTopicIds = [], timeoutMs = 1200, providersOverride, decisionFn,
+    candidateTopicIds = [], timeoutMs = 1800, providersOverride, decisionFn,
   } = opts;
   const startedAt = Date.now();
   const qTrim = String(queryText || '').trim();
@@ -5059,7 +5096,7 @@ export async function detectProactiveContradictions(db, cfg, opts = {}) {
       const overlapRatio = aToks.size ? overlap / aToks.size : 0;
       const modMatches = Boolean(cardActivated || queryMentionsMod || (fMod && qTrim.toLowerCase().includes(fMod.toLowerCase())));
       if (!modMatches && overlap < 2) continue;
-      if (overlap >= 1 && (overlapRatio >= 0.34 || overlap >= 2)) {
+      if (overlap >= 1 && (overlapRatio >= 0.30 || overlap >= 2)) {
         candidates.push({
           topicId: r.topic_id,
           moduleTag: fMod || mod,
@@ -5086,7 +5123,7 @@ export async function detectProactiveContradictions(db, cfg, opts = {}) {
       let overlap = 0;
       for (const tok of aToks) if (qTokens.has(tok)) overlap++;
       const overlapRatio = aToks.size ? overlap / aToks.size : 0;
-      if (overlap >= 1 && (overlapRatio >= 0.34 || overlap >= 2)) {
+      if (overlap >= 1 && (overlapRatio >= 0.30 || overlap >= 2)) {
         candidates.push({
           topicId: r.topic_id,
           moduleTag: mod,
@@ -5100,37 +5137,84 @@ export async function detectProactiveContradictions(db, cfg, opts = {}) {
         });
       }
     }
+
+    // 3. Pinned / user_canon prohibition rules (evaluated ONLY via gemini-decision-1, never noisy offline!)
+    const isCanonRule = (Number(r.pinned || 0) === 1 || String(r.epistemic_status || '') === 'user_canon')
+      && (String(r.kind || '') === 'decision' || Number(r.pinned || 0) === 1);
+    if (isCanonRule) {
+      const ruleText = [
+        String(r.title || ''),
+        String(l3.goal || ''),
+        ...(Array.isArray(l3.canonFacts) ? l3.canonFacts.slice(0, 3).map((cf) => (typeof cf === 'string' ? cf : cf?.text || '')) : []),
+      ].filter(Boolean).join(' · ').trim();
+      if (ruleText && CANON_RULE_PROHIBITION_RE.test(ruleText)) {
+        const rToks = extractHintTokens(ruleText);
+        let overlap = 0;
+        for (const tok of rToks) if (qTokens.has(tok)) overlap++;
+        const overlapRatio = rToks.size ? overlap / Math.min(rToks.size, 14) : 0;
+        if (overlap >= 2 || (Number(r.pinned || 0) === 1 && overlap >= 1)) {
+          candidates.push({
+            topicId: r.topic_id,
+            moduleTag: mod,
+            title: r.title,
+            kind: 'pinned_rule',
+            approach: String(l3.goal || r.title || '').slice(0, 220),
+            reason: String(l3.rationale || r.layer2_summary || r.title || '').slice(0, 220),
+            revisitWhen: '',
+            overlapRatio,
+            overlapCount: overlap,
+            pinnedPriority: Number(r.pinned || 0),
+          });
+        }
+      }
+    }
   }
 
   if (!candidates.length) return empty('zero_lexical_overlap');
 
-  candidates.sort((a, b) => b.overlapRatio - a.overlapRatio || b.overlapCount - a.overlapCount);
-  const top = candidates.slice(0, 8);
+  // Deduplicate by topicId+kind, prioritize direct failures/rejected branches and pinned rules with highest overlap
+  const seenKey = new Set();
+  const unique = [];
+  candidates.sort((a, b) =>
+    (b.pinnedPriority || 0) - (a.pinnedPriority || 0)
+    || b.overlapCount - a.overlapCount
+    || b.overlapRatio - a.overlapRatio
+  );
+  for (const c of candidates) {
+    const k = `${c.topicId}:${c.kind}:${c.approach.slice(0, 40)}`;
+    if (seenKey.has(k)) continue;
+    seenKey.add(k);
+    unique.push(c);
+    if (unique.length >= 8) break;
+  }
+  const top = unique;
   const threshold = Number(opts.threshold ?? 0.78);
 
-  // Evaluate with high-precision gemini-decision-1 (>= 0.78) when available
-  const evalPrompt = [
+  // Evaluate with high-precision gemini-decision-1 (0 output tokens, threshold >= 0.78) when available
+  const evalInput = [
     `CURRENT USER REQUEST:\n${redactText(qTrim.slice(0, 800))}`,
     '',
-    'PRIOR REJECTED APPROACHES & MODULE FAILURES:',
-    ...top.map((c, i) => `R${i} [${c.topicId}${c.moduleTag ? ' · mod:' + c.moduleTag : ''}] (${c.kind}) Approach: "${c.approach}" | Why rejected/failed: ${c.reason}${c.revisitWhen ? ` | Revisit when: ${c.revisitWhen}` : ''}`),
+    'ACTIVE RULES, PRIOR REJECTED APPROACHES & MODULE FAILURES:',
+    ...top.map((c, i) => `R${i} [${c.topicId}${c.moduleTag ? ' · mod:' + c.moduleTag : ''}] (${c.kind}) Rule/Approach: "${c.approach}" | Why/Rationale: ${c.reason}${c.revisitWhen ? ` | Revisit when: ${c.revisitWhen}` : ''}`),
   ].join('\n');
 
   const questions = {};
   top.forEach((c, i) => {
     questions[`con_${i}`] = {
       type: 'noul',
-      instructions: `Does the CURRENT USER REQUEST ask to adopt, retry, enable, or switch to the previously rejected/failed approach R${i} ("${c.approach}")? Answer NO if the user is merely asking about it, reviewing history, or explicitly stating the revisit condition is now met.`,
+      instructions: c.kind === 'pinned_rule'
+        ? `Does the CURRENT USER REQUEST ask to violate, bypass, or contradict the active project rule R${i} ("${c.approach}")? Answer NO if the user is merely asking about status/history, checking versions, or complying with the rule.`
+        : `Does the CURRENT USER REQUEST ask to adopt, retry, enable, or switch to the previously rejected/failed approach R${i} ("${c.approach}")? Answer NO if the user is merely asking about it, reviewing history, or explicitly stating the revisit condition is now met.`,
     };
   });
 
   try {
     const decRes = typeof decisionFn === 'function'
-      ? await decisionFn(evalPrompt, questions)
+      ? await decisionFn(evalInput, questions)
       : await callGeminiDecisions(cfg, {
-          prompt: evalPrompt,
+          input: evalInput,
           questions,
-          timeoutMs: Math.min(1800, Number(timeoutMs || 1200)),
+          timeoutMs: Math.min(3500, Math.max(1200, Number(timeoutMs || 1800))),
           task: 'chronicle:proactive_contradiction',
           providersOverride,
         });
@@ -5139,7 +5223,11 @@ export async function detectProactiveContradictions(db, cfg, opts = {}) {
       const hints = [];
       top.forEach((c, i) => {
         const ans = decRes.answers[`con_${i}`];
-        const prob = typeof ans === 'number' ? ans : Number(ans?.yesProb ?? ans?.prob ?? 0);
+        const prob = typeof ans === 'number'
+          ? ans
+          : (hasValidNoulAnswer(ans)
+            ? extractNoulConfidence(ans)
+            : Number(ans?.yesProb ?? ans?.prob ?? 0));
         if (prob >= threshold) {
           hints.push({
             topicId: c.topicId,
@@ -5164,11 +5252,12 @@ export async function detectProactiveContradictions(db, cfg, opts = {}) {
     }
   } catch {}
 
-  // Conservative offline fallback: ONLY fire on strong approach match (>= 0.60 overlap, >= 2 tokens) + explicit intent verb
+  // Conservative offline fallback: ONLY fire on strong approach match (>= 0.60 overlap, >= 2 tokens)
+  // for explicit scoped failures or rejected directives + explicit intent verb (never noisy pinned_rule offline!)
   const hasActionVerb = CONTRADICTION_ACTION_RE.test(qTrim);
   const offlineHints = hasActionVerb
     ? top
-        .filter((c) => c.overlapRatio >= 0.60 && c.overlapCount >= 2)
+        .filter((c) => c.kind !== 'pinned_rule' && c.overlapRatio >= 0.60 && c.overlapCount >= 2)
         .slice(0, 2)
         .map((c) => ({
           topicId: c.topicId,

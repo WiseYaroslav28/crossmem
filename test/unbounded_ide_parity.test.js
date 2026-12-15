@@ -18,7 +18,7 @@ const hosts = ['agy', 'codex', 'claude', 'opencode', 'kiro'];
 const projectKey = 'unbounded-test';
 
 function fixture(t, source) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-coverage-'));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cm-coverage-')));
   const previous = process.env.CROSSMEM_HOME;
   process.env.CROSSMEM_HOME = path.join(tmp, 'cm');
   let db;

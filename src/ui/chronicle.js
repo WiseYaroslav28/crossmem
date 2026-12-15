@@ -765,7 +765,20 @@
           const actions = Array.isArray(plan.actions) ? plan.actions : [];
           const selected = pm.tidySelected instanceof Set ? pm.tidySelected : (pm.tidySelected = new Set(actions.map(a => a.actionId)));
           const modeNote = plan.deepUsed ? t('pmTidyModeDeep') + (plan.llmModel ? ' · ' + plan.llmModel : '') : t('pmTidyModeFast');
-          box.append(el('div', { class: 'cm-muted', role: 'status', text: `${modeNote} · ${plan.stats?.openCards ?? 0} / ${plan.stats?.scannedCards ?? 0}` }));
+          const covNote = plan.coverage?.batchesRun > 0
+            ? ' · ' + t('pmTidyCoverage', { a: plan.coverage.auditedThisRun || 0, t: plan.coverage.totalOpen || 0, b: plan.coverage.batchesRun })
+            : '';
+          box.append(el('div', { class: 'cm-muted', role: 'status', text: `${modeNote} · ${plan.stats?.openCards ?? 0} / ${plan.stats?.scannedCards ?? 0}${covNote}` }));
+          if (plan.deepRequested && !plan.deepUsed && plan.llmReason === 'provider_off') {
+            box.append(el('div', { class: 'cm-muted', style: 'font-size:11.2px', text: t('pmTidyNeedLlm') }));
+          }
+          if (plan.coverage?.remainingUnaudited > 0) {
+            box.append(el('div', { class: 'cm-row' },
+              action('consolidate-next-batch', t('pmTidyNextBatch', { n: plan.coverage.remainingUnaudited }), () => void runTidyPreview(true), {
+                class: 'cm-btn sm', disabled: pm.tidyBusy || pm.busy,
+              }),
+            ));
+          }
 
           if (!actions.length) {
             box.append(el('div', { class: 'cm-empty', text: t('pmTidyClean') }));
@@ -775,7 +788,7 @@
               if (!selectedIds.length || pm.busy || pm.tidyBusy) return;
               void mutate(() => adapter.consolidateMemory({
                 mode: 'apply', projectKey: activePk, hostSource: host,
-                actions, selectedIds,
+                actions, selectedIds, auditedTopicIds: plan.auditedTopicIds, deep: plan.deepUsed,
               }), r => {
                 pm.tidyPlan = null;
                 pm.tidySelected = null;
@@ -825,6 +838,24 @@
             );
             box.append(detMissing);
           }
+        }
+        if (typeof adapter.saveConfig === 'function') {
+          const autoIdleOn = Boolean(state.overview?.config?.chronicle?.autoSleepDeep);
+          const autoId = 'cm-slp-auto-idle';
+          box.append(el('div', { class: 'cm-switch-row', style: 'margin-top:6px;padding-top:6px;border-top:1px solid var(--cm-border)' },
+            el('label', { for: autoId, class: 'cm-grow', style: 'cursor:pointer' },
+              el('div', { style: 'font-weight:600;font-size:11.8px', text: t('pmTidyAutoIdleLbl') }),
+              el('div', { class: 'cm-muted', style: 'font-size:10.8px', text: t('pmTidyAutoIdleSub') }),
+            ),
+            el('input', {
+              id: autoId, type: 'checkbox', checked: autoIdleOn, disabled: pm.busy || pm.tidyBusy,
+              onchange: async (e) => {
+                const v = Boolean(e.target.checked);
+                if (state.overview?.config?.chronicle) state.overview.config.chronicle.autoSleepDeep = v;
+                try { await adapter.saveConfig({ chronicle: { autoSleepDeep: v } }); } catch {}
+              },
+            }),
+          ));
         }
         panel.append(box);
         return panel;

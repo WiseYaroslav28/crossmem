@@ -1841,27 +1841,27 @@
 
       if (isSwitching) {
         btnChr.className = 'cm-chr is-loading';
-        btnChr.title = isRu ? 'Обновление памяти чата…' : 'Updating chat memory…';
+        btnChr.title = lbl.ttUpdatingChatMem || 'Updating chat memory…';
         btnChr.setAttribute('aria-label', btnChr.title);
         btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
         chrCountEl.style.display = '';
         chrCountEl.textContent = '…';
 
         btnBm.className = 'cm-bm is-loading';
-        btnBm.title = isRu ? 'Обновление закладок…' : 'Updating bookmarks…';
+        btnBm.title = lbl.ttUpdatingBookmarks || 'Updating bookmarks…';
         btnBm.setAttribute('aria-label', btnBm.title);
         btnBm.setAttribute('aria-pressed', String(activeSubPop === 'bookmarks'));
         bmCountEl.textContent = '';
         bmCountEl.style.display = 'none';
 
-        desktop.paintMeter(btnCtx, { loading:true, title:isRu ? 'Загрузка контекста чата…' : 'Loading chat context…' });
+        desktop.paintMeter(btnCtx, { loading:true, title:lbl.ttLoadingContext || 'Loading chat context…' });
         btnCtx.setAttribute('aria-pressed', String(popoverOpen && (s.view === 'context' || s.view === 'compact')));
         bmStageHost.style.display = 'none';
       } else {
         const chrPending = Boolean(s.chronicleLoading && !s.hasChronicle);
         if (chrPending) {
           btnChr.className = 'cm-chr is-loading';
-          btnChr.title = isRu ? 'Загрузка памяти проекта…' : 'Loading project memory…';
+          btnChr.title = lbl.ttLoadingProjectMem || 'Loading project memory…';
           btnChr.setAttribute('aria-label', btnChr.title);
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
           chrCountEl.textContent = '…';
@@ -1874,10 +1874,10 @@
             busy: isBusy,
             hookTs: s.lastHookInjectionTs,
             setupNeeded,
-            setupLabel: lbl.setupShortBadge || (isRu ? 'Настроить' : 'Set up'),
+            setupLabel: lbl.setupShortBadge || 'Set up',
           });
-          const busyNote = isBusy ? (isRu ? ' · идёт разбор…' : ' · analyzing…') : '';
-          const setupNote = setupNeeded ? ` · ${lbl.setupPending || (isRu ? 'Настройка не завершена' : 'Setup incomplete')}` : '';
+          const busyNote = isBusy ? (lbl.noteAnalyzing || ' · analyzing…') : '';
+          const setupNote = setupNeeded ? ` · ${lbl.setupPending || 'Setup incomplete'}` : '';
           btnChr.title = `${lbl.navMemory || 'Project Memory'}${s.projLabel ? ` · ${s.projLabel}` : ''}${busyNote}${setupNote}`;
           btnChr.setAttribute('aria-label', btnChr.title);
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
@@ -1914,8 +1914,8 @@
         btnQuota.setAttribute('aria-pressed', String(activeSubPop === 'quota'));
         desktop.quotaPill(btnQuota, ordered);
         const hostTitle = hostSource === 'opencode'
-          ? (isRu ? 'Лимиты OpenCode' : 'OpenCode limits')
-          : (isRu ? 'Лимиты Codex' : 'Codex limits');
+          ? (lbl.quotaOpencodeTitle || 'OpenCode limits')
+          : (lbl.quotaCodexTitle || 'Codex limits');
         btnQuota.title = [hostTitle, ...ordered.map(w => {
           const { name, left, reset } = desktop.quotaLabels(w, isRu);
           return [name, left, reset].filter(Boolean).join(' · ');
@@ -2033,9 +2033,7 @@
       const messages = !loading && items.length ? collectCodexChatMessages(selectedSidePane).items : [];
       bp.render({
         scope, loading,
-        empty: scope ? undefined : (/^(ru|uk)$/.test(lastSnap.lang)
-          ? 'Откройте диалог с сообщениями, чтобы сохранять закладки.'
-          : 'Open a chat with messages to save bookmarks.'),
+        empty: scope ? undefined : (lastSnap.labels?.bmOpenChatFirst || 'Open a chat with messages to save bookmarks.'),
         items: loading ? [] : items.map(item => ({
           ...item, preview: cleanCodexMsgText(item.anchorText), orphan: !bookmarkMessage(item, messages),
         })),
@@ -2059,17 +2057,18 @@
 
     function renderQuotaSubPop() {
       const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      const lbl = lastSnap.labels || {};
       const q = pickNewestQuota(liveQuota, controller.state?.overview?.quota);
       const isOc = hostSource === 'opencode';
       const hint = isOc && q?.limitMode === 'context_limit'
-        ? (isRu ? 'Провайдер передаёт только размер контекста.' : 'The provider only reports context usage.') : '';
+        ? (lbl.quotaContextOnlyNote || 'The provider only reports context usage.') : '';
       const plan = String(q?.planType || '').trim();
       desktop.quotaPanel(quotaPop, {
-        title: isOc ? (isRu ? 'Лимиты OpenCode' : 'OpenCode limits') : (isRu ? 'Лимиты Codex' : 'Codex limits'),
+        title: isOc ? (lbl.quotaOpencodeTitle || 'OpenCode limits') : (lbl.quotaCodexTitle || 'Codex limits'),
         badge: plan.toLowerCase() === hostSource ? '' : plan.slice(0,26).toUpperCase(), isRu, hint,
         groups: [{ windows:quotaWindows(q) }],
-        refresh: { label: isRu ? 'Обновить' : 'Refresh', run:() => refreshQuota(true) },
-        close: { label: lastSnap.labels?.close || 'Close', run: closeSubPop },
+        refresh: { label: lbl.quotaRefreshBtn || 'Refresh', run:() => refreshQuota(true) },
+        close: { label: lbl.close || 'Close', run: closeSubPop },
       });
     }
 
@@ -2172,9 +2171,9 @@
         });
       } : undefined,
       async sendToChat(promptText, meta = {}) {
-        const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+        const lbl = lastSnap.labels || {};
         const txt = String(promptText || '').trim();
-        if (!txt) return { ok: false, message: isRu ? 'Пустая инструкция сжатия.' : 'Empty compact prompt.' };
+        if (!txt) return { ok: false, message: lbl.scEmptyPromptErr || 'Empty compact prompt.' };
 
         if (hostSource === 'codex') {
           const route = currentRoute();
@@ -2184,9 +2183,7 @@
           const sameChat = () => !bmDisposed && !chatSwitching && !!route.threadId && target === 'codex:' + route.threadId
             && currentRoute().key === route.key && (!pane || pane === selectedSidePane);
           const isCurrent = () => sameChat() && !!editor && compactEditor(pane) === editor;
-          const changed = { ok: false, triggered: false, message: isRu
-            ? 'Не удалось подтвердить активный чат. Проверьте состояние чата в Codex.'
-            : 'Could not verify the active chat. Check its status in Codex.' };
+          const changed = { ok: false, triggered: false, message: lbl.scConfirmChatErr || 'Could not verify the active chat. Check its status in Codex.' };
           if (!isCurrent()) return changed;
           if (compactComposerBusy(editor, route.threadId)) return { ok: false, busy: true, triggered: false };
           const inputIssue = compactInputIssueFor(editor);
@@ -2198,25 +2195,25 @@
           return {
             ok: true,
             ...res,
-            message: isRu ? 'Команда /compact передана Codex.' : 'Sent /compact to Codex.',
+            message: lbl.scSentCodex || 'Sent /compact to Codex.',
           };
         }
 
         // No reliable OpenCode turn signal. Do not touch a live composer.
         await navigator.clipboard.writeText(txt);
-        return { ok: true, message: isRu ? 'Инструкция /compact скопирована.' : '/compact copied.' };
+        return { ok: true, message: lbl.scCopied || '/compact copied.' };
       },
       async moveToNewChat(handoffText) {
-        const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+        const lbl = lastSnap.labels || {};
         const txt = String(handoffText || '').trim();
-        if (!txt) return { ok: false, message: isRu ? 'Пустой конспект.' : 'Empty handoff brief.' };
+        if (!txt) return { ok: false, message: lbl.scEmptyHandoffErr || 'Empty handoff brief.' };
         const origin = currentRoute();
         const uid = lastSnap.sessionUid;
         await navigator.clipboard.writeText(txt);
         // A brand new thread has no verifiable ID or idle signal. Leave its
         // composer untouched. Never paste into the previous editor on a delay.
         if (bmDisposed || chatSwitching || !uid || origin.key !== currentRoute().key || compactGuard(uid) !== 'idle') {
-          return { ok: true, inserted: false, message: isRu ? 'Конспект скопирован.' : 'Handoff copied.' };
+          return { ok: true, inserted: false, message: lbl.scHandoffCopied || 'Handoff copied.' };
         }
         const newChatRe = /^(?:Новый чат|Новая тема|Новый поток|New chat|New thread)$/i;
         const newChatBtn = [...document.querySelectorAll('button, a')].find((b) => {
@@ -2231,7 +2228,7 @@
         return {
           ok: true,
           inserted: false,
-          message: isRu ? 'Конспект скопирован. Вставьте его в новый чат.' : 'Handoff copied. Paste it in the new chat.',
+          message: lbl.scHandoffPasteNew || 'Handoff copied. Paste it in the new chat.',
         };
       },
     };
@@ -2275,8 +2272,8 @@
       wltTitleTxt.textContent = lbl.welcomeTitle || 'Welcome to CrossMem';
       wltBody.textContent = lbl.welcomeBody || 'Local EmbeddingGemma 2 semantic search is preparing in the background. Connect a free Gemini API key or IDE CLI for automatic Project Memory.';
       wltStartBtn.textContent = lbl.welcomeStartBtn || 'Set up (30s)';
-      wltLaterBtn.textContent = lbl.later || (lastSnap.lang === 'ru' ? 'Позже' : 'Later');
-      wltX.setAttribute('aria-label', lbl.close || (lastSnap.lang === 'ru' ? 'Закрыть' : 'Close'));
+      wltLaterBtn.textContent = lbl.later || lbl.prefLater || 'Later';
+      wltX.setAttribute('aria-label', lbl.close || 'Close');
       welcomeToastEl.classList.add('open');
     };
     wltX.addEventListener('click', (e) => { e.stopPropagation(); dismissWelcomeToast(true); });

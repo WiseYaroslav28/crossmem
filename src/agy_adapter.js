@@ -538,14 +538,12 @@ function mountAgyCrossmemPanel(native) {
                 const wasOpen = !host.hidden;
                 if (wasOpen) close();
                 if (toolkit.insertTextIntoActiveComposer(text, { asSlashCompact: true, autoSend })) {
-                    const lang = String(getSavedLanguage() || '').toLowerCase();
-                    const ru = lang.startsWith('ru') || lang.startsWith('uk');
                     return {
                         ok: true,
                         inserted: !autoSend,
                         triggered: autoSend,
                         message: autoSend
-                            ? (ru ? 'Чекпоинт сохранён в памяти, команда /compact отправлена.' : 'Checkpoint saved to memory, /compact sent.')
+                            ? (strings().compactSentNotice || 'Checkpoint saved to memory, /compact sent.')
                             : undefined,
                     };
                 }

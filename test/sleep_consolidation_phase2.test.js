@@ -8,12 +8,14 @@ import { openCardIndex, storeVector } from '../src/card_vectors.js';
 import {
   applyConsolidationPlan,
   consolidateMemoryAction,
+  evaluateIdleConsolidation,
   findVectorNearDuplicates,
   listConsolidationRuns,
   planDeepConsolidation,
   runChronicleConsolidation,
   undoChronicleConsolidation,
 } from '../src/chronicle_sleep.js';
+import { assessOllamaModelQuality } from '../src/providers.js';
 
 function seedTopic(db, row) {
   const now = row.updated_at || new Date().toISOString();
@@ -284,6 +286,81 @@ test('Phase 1 deterministic runChronicleConsolidation records revisions and supp
     assert.equal(undo.ok, true);
     assert.equal(undo.restoredCount, 1);
     assert.equal(db.prepare('SELECT state FROM chronicle_topics WHERE topic_id = ?').get('HND-STALE1').state, 'foreground_active');
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('1-click Undo restores exact pre-sleep state even after in-place cooling without version bump, and idle gate respects startup, CLI quota & Ollama >= 7B', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-sleep-idle-'));
+  const dbPath = path.join(tmpDir, 'memory.db');
+  const locksDir = path.join(tmpDir, 'locks');
+  const db = openDatabase(dbPath);
+  try {
+    // Seed card at version 1 with existing v1 revision in foreground_active, then cool state in-place (NO version bump!)
+    seedTopic(db, { topic_id: 'EXP-COOLED1', title: 'Остывшая карточка', state: 'foreground_active', layer2_summary: 'Очень длинная сводка. '.repeat(18) });
+    const v1Row = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get('EXP-COOLED1');
+    db.prepare(`INSERT INTO chronicle_revisions(topic_id, version, snapshot_json, change_reason, actor, created_at) VALUES (?, 1, ?, 'init', 'crystallizer:cli:agy', ?)`)
+      .run('EXP-COOLED1', JSON.stringify(v1Row), v1Row.updated_at);
+    // Simulate cooling in-place without changing version (version stays 1, state becomes parked_needs_return)
+    db.prepare(`UPDATE chronicle_topics SET state = 'parked_needs_return' WHERE topic_id = 'EXP-COOLED1'`).run();
+
+    const applied = applyConsolidationPlan(db, {}, {
+      actions: [{
+        actionId: 'slp_1', pass: 'distill_summary', topicId: 'EXP-COOLED1',
+        newSummary: 'Короткая ёмкая сводка карточки после очистки сна.', selected: true,
+      }],
+    });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.appliedCount, 1);
+
+    const undone = undoChronicleConsolidation(db, applied.runId);
+    assert.equal(undone.ok, true);
+    assert.equal(undone.restoredCount, 1);
+    assert.equal(db.prepare('SELECT state FROM chronicle_topics WHERE topic_id = ?').get('EXP-COOLED1').state, 'parked_needs_return', 'Undo MUST preserve parked_needs_return from pre_sleep snapshot instead of stale v1 foreground_active');
+
+    // Seed 9 more cards to satisfy thresholds
+    for (let i = 0; i < 9; i++) {
+      seedTopic(db, { topic_id: `TOP-G${i}`, title: `Карточка #${i}`, state: 'foreground_active' });
+    }
+    const now = Date.now();
+    // 1. Startup grace blocks even if idle
+    assert.equal(evaluateIdleConsolidation(db, { chronicle: { provider: 'byok-gemini', autoSleepDeep: true } }, {
+      locksDir, nowMs: now, daemonStartedAt: now - 60_000, lastActivityAt: now - 30 * 60_000,
+    }).reason, 'startup_grace');
+
+    // 2. Active user blocks
+    assert.equal(evaluateIdleConsolidation(db, { chronicle: { provider: 'byok-gemini', autoSleepDeep: true } }, {
+      locksDir, nowMs: now, daemonStartedAt: now - 60 * 60_000, lastActivityAt: now - 2 * 60_000,
+    }).reason, 'user_active');
+
+    // 3. Subscription CLI quota protected by default unless autoSleepAllowCli=true
+    const cliGate = evaluateIdleConsolidation(db, { chronicle: { provider: 'cli:agy', autoSleepDeep: true, autoSleepAllowCli: false } }, {
+      locksDir, nowMs: now, daemonStartedAt: now - 60 * 60_000, lastActivityAt: now - 25 * 60_000,
+    });
+    assert.equal(cliGate.runPhase1, true);
+    assert.equal(cliGate.runDeep, false);
+    assert.equal(cliGate.deepSkipReason, 'cli_quota_protected');
+
+    // 4. Weak Ollama (<7B) blocked from background auto-deep
+    const smallOlGate = evaluateIdleConsolidation(db, { chronicle: { provider: 'ollama', model: 'qwen2.5:3b', autoSleepDeep: true } }, {
+      locksDir, nowMs: now, daemonStartedAt: now - 60 * 60_000, lastActivityAt: now - 25 * 60_000,
+    });
+    assert.equal(smallOlGate.runDeep, false);
+    assert.equal(smallOlGate.deepSkipReason, 'ollama_model_too_small');
+
+    // 5. Strong Ollama (>=12B) or free BYOK Gemini passes idle deep gate
+    const strongOlGate = evaluateIdleConsolidation(db, { chronicle: { provider: 'ollama', model: 'qwen3:14b', autoSleepDeep: true } }, {
+      locksDir, nowMs: now, daemonStartedAt: now - 60 * 60_000, lastActivityAt: now - 25 * 60_000,
+    });
+    assert.equal(strongOlGate.runDeep, true);
+
+    assert.equal(assessOllamaModelQuality('gemma3:1b').tooSmall, true);
+    assert.equal(assessOllamaModelQuality('qwen2.5:3b').tooSmall, true);
+    assert.equal(assessOllamaModelQuality('llama3.1:8b').tooSmall, false);
+    assert.equal(assessOllamaModelQuality('gemma4:12b').tier, 'recommended');
+    assert.equal(assessOllamaModelQuality('gemma4:12b').visionCapable, true);
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
