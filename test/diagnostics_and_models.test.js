@@ -334,6 +334,39 @@ test('older agy CLI unsupported usage subcommand does not trigger false recent_l
   assert.ok(dOk.recentErrors.some((l) => l.includes('unexpected argument "usage"')), 'line stays in historical diagnostic evidence');
 });
 
+test('undated stack leftovers expire via later timestamps or subsequent auto_patcher recovery (Issue #28)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-issue28-'));
+  const logFile = path.join(dir, 'features_v2.log');
+  const db = openDatabase(':memory:');
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.12' }) });
+  const inspect = async (lines) => {
+    fs.writeFileSync(logFile, lines.join('\n'), 'utf8');
+    const d = await runSelfDiagnostics({
+      db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+      hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+    });
+    return { check: d.checks.find((c) => c.id === 'recent_logs'), history: d.recentErrors };
+  };
+
+  // 1) Undated ENOENT leftover from v5.8.3 followed by successful v5.8.5 auto_patcher build -> OK
+  const nowIso = new Date().toISOString();
+  const r1 = await inspect([
+    "Error: ENOENT: no such file or directory, open 'C:\\Users\\u\\AppData\\Local\\Programs\\Antigravity\\resources\\app.asar.unpacked\\node_modules\\chrome-devtools-mcp\\skills\\troubleshooting\\SKILL.md'",
+    `[${nowIso}] [Index] Auto-patcher built app.asar.patched safely (--build-only, activeAsarPatched=true, uiConnected=true)!`,
+  ]);
+  assert.equal(r1.check.status, 'ok');
+  assert.ok(r1.history.some((l) => l.includes('troubleshooting')), 'resolved error stays in history');
+
+  // 2) Undated error line followed by a dated log line older than 30 min -> proven expired (>30m)
+  const oldIso = new Date(Date.now() - 45 * 60_000).toISOString();
+  const r2 = await inspect([
+    'Error: some undated multiline continuation from earlier boot',
+    `[${oldIso}] [Index] Heartbeat ok`,
+  ]);
+  assert.equal(r2.check.status, 'ok');
+});
+
 test('two-way bug report tracking: local save, status poll, unread badge, seen clear, and HMAC follow-up', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-reports-track-'));
   const reportsPath = path.join(dir, 'submitted-reports.json');

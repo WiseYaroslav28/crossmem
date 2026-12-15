@@ -221,12 +221,26 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
     seenFiles.add(resolved);
     const tail = readTailLines(resolved, 48 * 1024, 120);
     const nowMs = Date.now();
-    // Track the latest successful CrossMemSync line index per version so transient pre-reload EPERM
-    // errors from an older updater process do not raise false warnings once the target version synced.
+    // Track recovery milestones and later timestamps so already-resolved errors or
+    // undated stack continuations from an older crash do not linger forever (Issue #28).
     const syncedIdxByVer = new Map();
+    let latestPatcherOkIdx = -1;
+    const nextDatedTsAfter = new Array(tail.length).fill(NaN);
+    let seenLaterTs = NaN;
+    for (let idx = tail.length - 1; idx >= 0; idx--) {
+      nextDatedTsAfter[idx] = seenLaterTs;
+      const mTs = tail[idx].match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
+      if (mTs) {
+        const parsed = Date.parse(mTs[1]);
+        if (Number.isFinite(parsed)) seenLaterTs = parsed;
+      }
+    }
     for (let idx = 0; idx < tail.length; idx++) {
       const sm = tail[idx].match(/\[CrossMemSync\]\s+Synced\s+CrossMem\s+v(\d+\.\d+\.\d+)/i);
       if (sm) syncedIdxByVer.set(sm[1], idx);
+      if (/Auto-patcher\s+built\s+app\.asar\.patched\s+safely|Directly\s+applied\s+app\.asar\.patched/i.test(tail[idx])) {
+        latestPatcherOkIdx = idx;
+      }
     }
     for (let idx = 0; idx < tail.length; idx++) {
       const line = tail[idx];
@@ -246,14 +260,22 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
           || (currentCrossmemVer && compareSemverTuple(currentCrossmemVer, syncFailMatch[1]) >= 0)
         )
       );
+      // Issue #28: once auto_patcher.cjs builds app.asar.patched cleanly later in the same log,
+      // older pre-update extraction / app.asar.unpacked ENOENT stack lines stay in history only.
+      const resolvedPatcherFailure = Boolean(
+        latestPatcherOkIdx > idx
+        && /(?:Auto-patcher\s+error|Unable\s+to\s+extract\s+some\s+files|app\.asar\.unpacked)/i.test(line)
+      );
       // Non-fatal optional quota notice from older agy CLI builds without the `agy usage` subcommand (Issue #25)
       const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?)/i.test(line);
       // Use the same window for warnings and critical errors. Preserve older
-      // evidence in the diagnostic report. Undated lines stay actionable.
+      // evidence in the diagnostic report. Undated lines stay actionable unless a
+      // subsequent dated line in the same append-only log proves they are >30m old.
       const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
-      const ts = tsMatch ? Date.parse(tsMatch[1]) : NaN;
+      const ownTs = tsMatch ? Date.parse(tsMatch[1]) : NaN;
+      const effectiveTs = Number.isFinite(ownTs) ? ownTs : nextDatedTsAfter[idx];
       const tagged = '[' + c.tag + '] ' + clean;
-      if (!resolvedSyncFailure && !optionalUnsupportedQuota && (!Number.isFinite(ts) || nowMs - ts <= 30 * 60_000)) {
+      if (!resolvedSyncFailure && !resolvedPatcherFailure && !optionalUnsupportedQuota && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
         active.add(tagged);
         if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
       }
