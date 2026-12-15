@@ -45,6 +45,8 @@ async function fixture(t, {
   t.mock.method(os,'freemem',()=>memory.freeMB*1048576);
   const counts = { launches:0, stops:0, prompts:0 };
   const launches = [];
+  const activeTimers = new Set();
+  t.after(() => { for (const id of activeTimers) clearInterval(id); activeTimers.clear(); });
   t.mock.method(childProcess,'spawn', (_bin,args,options) => {
     counts.launches++;
     const profile = args[args.indexOf('--app-data-dir')+1];
@@ -117,6 +119,28 @@ async function fixture(t, {
             gate.entered.resolve(sessionId);
             await gate.release.promise;
           }
+          if (label === 'slow-stream') {
+            for (let k = 0; k < 5; k++) {
+              await wait(65);
+              chunk(sessionId, k === 0 ? '' : '');
+              write({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking-' + k } } } });
+            }
+            chunk(sessionId, sessionId + '"}');
+            return write({ id, result: {} });
+          }
+          if (label === 'zombie-stream') {
+            const huge = 'x'.repeat(70 * 1024);
+            for (let k = 0; k < 9; k++) chunk(sessionId, huge);
+            return;
+          }
+          if (label === 'endless-stream') {
+            const iv = setInterval(() => {
+              if (proc.exitCode != null) { clearInterval(iv); activeTimers.delete(iv); return; }
+              chunk(sessionId, 'a');
+            }, 35);
+            activeTimers.add(iv);
+            return;
+          }
           if (label === 'reject-prompt') return write({id,error:{code:-32001,message:'Prompt rejected'}});
         } else {
           trace.prompts.push({threadId,label,effort:params.effort,model:params.model});
@@ -130,6 +154,28 @@ async function fixture(t, {
           if (gate) {
             gate.entered.resolve(threadId);
             await gate.release.promise;
+          }
+          if (label === 'slow-stream') {
+            for (let k = 0; k < 5; k++) {
+              await wait(65);
+              write({ method: 'item/reasoning/summaryTextDelta', params: { threadId, turnId, delta: 'step-' + k } });
+            }
+            delta(threadId, turnId, threadId + '"}');
+            write({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } });
+            return;
+          }
+          if (label === 'zombie-stream') {
+            const huge = 'x'.repeat(70 * 1024);
+            for (let k = 0; k < 9; k++) delta(threadId, turnId, huge);
+            return;
+          }
+          if (label === 'endless-stream') {
+            const iv = setInterval(() => {
+              if (proc.exitCode != null) { clearInterval(iv); activeTimers.delete(iv); return; }
+              delta(threadId, turnId, 'a');
+            }, 35);
+            activeTimers.add(iv);
+            return;
           }
         }
         if (counts.prompts === 1) { started.resolve(); await hold.promise; }
@@ -678,3 +724,41 @@ test('an unavailable shared broker never starts a competing local AGY worker or 
   assert.equal(calls,1);
   assert.equal(counts.launches,0);
 });
+
+for (const runner of ['agy', 'codex']) {
+  test(runner + ' activity watchdog keeps live streaming alive past idle timeout while enforcing hard cap, deadlineMs, and output cap', { timeout: 8000 }, async t => {
+    const { hold, counts, trace } = await fixture(t, { parallel: true });
+    hold.resolve();
+
+    // 1) Streaming updates every 65ms (~325ms total) survive a 140ms idle budget!
+    const live = await callCliJson({ runner, userPrompt: 'slow-stream', timeoutMs: 140 });
+    assert.equal(live.ok, true);
+    assert.equal(live.viaBroker, true);
+    assert.ok(live.generationMs >= 260, `expected generationMs >= 260, got ${live.generationMs}`);
+    assert.match(live.json.answer, /^[st]1$/);
+
+    // 2) Explicit radar deadlineMs is NEVER extended even when chunks arrive every 35ms
+    const radar = await callCliJson({ runner, userPrompt: 'endless-stream', timeoutMs: 1000, deadlineMs: Date.now() + 180 });
+    assert.equal(radar.ok, false);
+    assert.match(radar.reason, /(?:cli_timeout|RPC timeout|turn\/completed timeout)/);
+
+    // 3) Endless stream without deadlineMs is still bounded by the hard safety ceiling (4x idle budget)
+    const hardCapped = await callCliJson({ runner, userPrompt: 'endless-stream', timeoutMs: 110 });
+    assert.equal(hardCapped.ok, false);
+    assert.match(hardCapped.reason, /(?:RPC timeout|turn\/completed timeout)/);
+    assert.ok(hardCapped.generationMs >= 380, `expected hardCapMs >= 380ms, got ${hardCapped.generationMs}`);
+
+    // 4) Live zombie exceeding 512 KB output cap is aborted cleanly without killing the warm worker
+    const zombie = await callCliJson({ runner, userPrompt: 'zombie-stream', timeoutMs: 2000 });
+    assert.equal(zombie.ok, false);
+    assert.match(zombie.reason, /output limit exceeded/);
+    assert.ok(trace.cancelled.length >= 3);
+
+    // 5) Warm worker recovers cleanly for the next normal call
+    const recovered = await callCliJson({ runner, userPrompt: 'after-guards' });
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.warm, true);
+    assert.equal(counts.launches, 1);
+    assert.equal(counts.stops, 0);
+  });
+}

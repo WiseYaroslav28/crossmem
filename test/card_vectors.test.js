@@ -373,3 +373,88 @@ test('primary native hook formats consume an authenticated local match and retai
   }
   assert.deepEqual(calls,radarHosts);
 });
+
+test('search queries pause timeout while queued, support 64-item cap, and drop aborted waiters before dispatch', async t => {
+  const { cfg } = fixture(t);
+  const children = [];
+  const dispatched = [];
+  const spawn = () => {
+    const child = new EventEmitter();
+    Object.assign(child, {
+      pid: 77,
+      connected: true,
+      send(msg) { if (msg?.type === 'query') dispatched.push(msg); },
+      kill() { child.connected = false; child.emit('exit', 0); },
+    });
+    children.push(child);
+    return child;
+  };
+  const service = createCardVectorService({
+    spawn,
+    config: () => cfg,
+    runtime: () => '.',
+    installed: () => true,
+    pressure: () => false,
+    paths: () => ({ vectorsDbPath: 'memory' }),
+  });
+  t.after(() => service.stop());
+  service.schedule();
+  await wait(260);
+  children[0].emit('message', { phase: 'ready', indexed: 10, total: 10 });
+
+  // 1) Default cap accepts >16 simultaneous search callers (e.g., 24-subagent burst)
+  const burst = [];
+  for (let i = 0; i < 24; i++) {
+    burst.push(service.query({ host: 'mcp', purpose: 'search', text: 'burst-' + i, model, budgetMs: 800 }));
+  }
+  assert.equal(service.health().querying, true);
+  assert.equal(service.health().queued, 23);
+  for (let i = 0; i < 24; i++) {
+    assert.equal(dispatched.length, i + 1);
+    children[0].emit('message', { id: dispatched[i].id, vector: [1, 0, 0] });
+    await Promise.resolve();
+  }
+  const burstRes = await Promise.all(burst);
+  assert.equal(burstRes.filter((r) => r?.model === model).length, 24);
+  assert.equal(service.health().queued, 0);
+
+  // 2) Queued search query keeps its full execution budget after waiting longer than its budgetMs,
+  //    while an aborted queued query is removed cleanly and never dispatched,
+  //    and an interactive radar hook still expires on its tight wall-clock deadline.
+  const baseCount = dispatched.length;
+  const qFirst = service.query({ host: 'mcp', purpose: 'search', text: 'holder', model, budgetMs: 1200 });
+  const abortCtrl = new AbortController();
+  const qAborted = service.query({ host: 'mcp', purpose: 'search', text: 'aborted-in-queue', model, budgetMs: 400, signal: abortCtrl.signal });
+  const qRadar = service.query({ host: 'codex', purpose: 'radar', text: 'radar-deadline', model, budgetMs: 400 });
+  const qPatient = service.query({ host: 'mcp', purpose: 'search', text: 'patient-search', model, budgetMs: 400 });
+  assert.equal(service.health().queued, 3);
+
+  abortCtrl.abort();
+  assert.equal(await qAborted, null);
+  assert.equal(service.health().queued, 2);
+
+  // Wait 560ms (> 400ms budget of both qRadar and qPatient) while holder occupies the worker
+  await wait(560);
+  assert.equal(await qRadar, null);
+  assert.equal(service.health().queued, 1);
+
+  // Finish holder: patient-search now dispatches with a FRESH 400ms execution deadline and succeeds
+  children[0].emit('message', { id: dispatched[baseCount].id, vector: [0.5, 0.5, 0] });
+  assert.deepEqual(await qFirst, { model, vector: [0.5, 0.5, 0] });
+  assert.equal(dispatched.length, baseCount + 2);
+  assert.equal(dispatched[baseCount + 1].text, 'patient-search');
+  assert.ok(dispatched[baseCount + 1].until - Date.now() >= 250);
+  children[0].emit('message', { id: dispatched[baseCount + 1].id, vector: [0, 0, 1] });
+  assert.deepEqual(await qPatient, { model, vector: [0, 0, 1] });
+  assert.equal(dispatched.some((m) => m.text === 'aborted-in-queue'), false);
+
+  // 3) Once dispatched, a hung worker query still times out cleanly after execMs and advances the queue
+  const hangStart = dispatched.length;
+  const qHung = service.query({ host: 'mcp', purpose: 'search', text: 'hung-exec', model, budgetMs: 400 });
+  const qAfter = service.query({ host: 'mcp', purpose: 'search', text: 'after-hung', model, budgetMs: 800 });
+  assert.equal(await qHung, null);
+  assert.equal(dispatched.length, hangStart + 2);
+  assert.equal(dispatched[hangStart + 1].text, 'after-hung');
+  children[0].emit('message', { id: dispatched[hangStart + 1].id, vector: [0, 1, 0] });
+  assert.deepEqual(await qAfter, { model, vector: [0, 1, 0] });
+});

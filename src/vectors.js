@@ -1305,12 +1305,17 @@ async function tryEmbedQueryViaDaemon(query, embSpec, opts = {}) {
     const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
     if (!lock?.cardVectors || !lock?.token || !Number.isInteger(lock?.port) || lock.port <= 0) return null;
     if (Number.isInteger(lock.pid) && lock.pid > 0 && !isPidAliveSafe(lock.pid)) return null;
-    const budgetMs = Math.max(500, Math.min(4000, Number(opts.brokerTimeoutMs || 2200)));
+    const execBudgetMs = Math.max(500, Math.min(10_000, Number(opts.brokerTimeoutMs || 2500)));
+    const httpWaitMs = opts.brokerTimeoutMs
+      ? Math.max(500, Number(opts.brokerTimeoutMs))
+      : Math.max(execBudgetMs * 4, 15_000);
+    const timeoutSignal = AbortSignal.timeout(httpWaitMs);
+    const reqSignal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
     const fetchFn = opts.fetchImpl || globalThis.fetch;
     const res = await fetchFn(`http://127.0.0.1:${lock.port}/api/daemon/card-query`, {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(budgetMs),
+      signal: reqSignal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${lock.token}`,
@@ -1321,7 +1326,7 @@ async function tryEmbedQueryViaDaemon(query, embSpec, opts = {}) {
         text: query,
         model: embSpec.modelKey,
         provider: 'onnx',
-        budgetMs,
+        budgetMs: execBudgetMs,
       }),
     });
     if (!res.ok) return null;

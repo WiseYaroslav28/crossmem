@@ -180,7 +180,7 @@ async function serve({runtimeDir,provider = 'onnx',model,ollamaEmbedModel,dbPath
     try {
       if (m.type === 'refresh') { await refresh(); await drain(); }
       if (m.type === 'query') {
-        if (queryQueue.length >= 16) return send({id:m.id});
+        if (queryQueue.length >= 64) return send({id:m.id});
         queryQueue.push(m);
         if (!refreshing) {
           await drain();

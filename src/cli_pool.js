@@ -67,15 +67,26 @@ const INIT_MS = 15_000;
 const SESSION_MS = 20_000;
 const MODEL_MS = 8000;
 const TRANSPORT_GRACE_MS = 2000;
+const STREAM_EXTENSION_MULTIPLIER = 4;
+const MAX_STREAM_HARD_CAP_MS = 240_000;
+const MAX_STREAM_CHARS = 512_000;
 // Admission reserves memory per in-flight context, never one OS process per chat.
 // Keep the existing low-memory guard for a cold start and throttle bursts before it kicks in.
 const SESSION_HEADROOM = 512 * 1024 * 1024;
 const CLOSE_MS = 2000;
+// Streaming generation uses an inactivity watchdog reset on every live chunk,
+// bounded by a hard safety ceiling (and never extended past an explicit radar deadline).
+function streamHardCapMs(timeoutMs, deadlineMs = 0) {
+  const base = Math.max(1, Number(timeoutMs || 1));
+  if (deadlineMs) return base;
+  return Math.min(MAX_STREAM_HARD_CAP_MS, Math.max(base, base * STREAM_EXTENSION_MULTIPLIER));
+}
 // A conservative bound for one serialized request, including a possible
-// cold start. A prompt's generation timeout starts only when it is sent.
+// cold start and live streaming extension. A prompt's idle timeout starts only when it is sent.
 function rpcBudgetMs(runner, timeoutMs) {
   if (runner !== 'agy' && runner !== 'codex') return timeoutMs;
-  return INIT_MS + Math.min(timeoutMs, SESSION_MS) + (runner === 'agy' ? MODEL_MS + CLOSE_MS : 2 * CLOSE_MS) + timeoutMs;
+  const genCap = streamHardCapMs(timeoutMs);
+  return INIT_MS + Math.min(timeoutMs, SESSION_MS) + (runner === 'agy' ? MODEL_MS + CLOSE_MS : 2 * CLOSE_MS) + genCap;
 }
 
 // ACP separates cached reads from fresh input. Codex includes them in its
@@ -545,7 +556,7 @@ class WarmJsonRpcWorker {
     }
   }
 
-  sendRpc(method, params, timeoutMs = 25_000, signal) {
+  sendRpc(method, params, timeoutMs = 25_000, signal, opts = null) {
     return new Promise((resolve, reject) => {
       if (!this.proc || !this.proc.stdin || this.proc.exitCode !== null) {
         reject(new Error(`${this.runner} daemon stdin closed`));
@@ -553,20 +564,40 @@ class WarmJsonRpcWorker {
       }
       if (signal?.aborted) return reject(new Error('cli_cancelled'));
       const id = this.reqId++;
+      let timer = null;
+      let hardTimer = null;
       const settle = (fn, value) => {
         if (!this.pending.delete(id)) return;
         clearTimeout(timer);
+        clearTimeout(hardTimer);
         signal?.removeEventListener('abort', abort);
         fn(value);
       };
+      const armIdle = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          settle(reject, new Error(`${this.runner} RPC timeout on ${method}`));
+        }, timeoutMs);
+      };
+      const hardCapMs = Number(opts?.hardCapMs || 0);
+      const canExtend = hardCapMs > timeoutMs;
+      if (canExtend) {
+        hardTimer = setTimeout(() => {
+          settle(reject, new Error(`${this.runner} RPC timeout on ${method}`));
+        }, hardCapMs);
+      }
       const abort = () => settle(reject, new Error('cli_cancelled'));
-      const timer = setTimeout(() => {
-        settle(reject, new Error(`${this.runner} RPC timeout on ${method}`));
-      }, timeoutMs);
-      this.pending.set(id, {
+      armIdle();
+      const entry = {
         resolve: value => settle(resolve, value),
         reject: error => settle(reject, error),
-      });
+        touch: () => {
+          if (canExtend && this.pending.has(id)) armIdle();
+        },
+        fail: error => settle(reject, error instanceof Error ? error : new Error(String(error || 'rpc_failed'))),
+      };
+      this.pending.set(id, entry);
+      opts?.onAttach?.({ touch: entry.touch, fail: entry.fail });
       signal?.addEventListener('abort', abort, { once: true });
       try {
         this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
@@ -652,8 +683,14 @@ class WarmJsonRpcWorker {
         if (msg.method !== 'session/update') return;
         const session = this.sessions.get(msg.params?.sessionId);
         if (!session) return;
+        session.touch?.();
         const u = msg.params?.update || msg.params;
         if (u?.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') {
+          session.chars += u.content.text.length;
+          if (session.chars > session.maxChars) {
+            session.fail?.(new Error('agy output limit exceeded'));
+            return;
+          }
           session.chunks.push(u.content.text);
         } else if (u?.sessionUpdate === 'usage_update') {
           session.usage = tokenUsage(u._meta?.antigravity?.turnUsage) ?? session.usage;
@@ -733,19 +770,23 @@ class WarmJsonRpcWorker {
         throw new Error('agy did not return a unique sessionId');
       }
       sid = sess.sessionId;
-      const session = { chunks: [] };
+      const session = { chunks: [], chars: 0, maxChars: MAX_STREAM_CHARS, touch: null, fail: null };
       this.sessions.set(sid, session);
       if (effectiveModel) {
         await this.sendRpc('session/set_model', { sessionId: sid, modelId: effectiveModel }, remaining(MODEL_MS));
       }
       if (this.proc !== child || !this.ready) throw new Error('agy session lost');
       const budget = remaining(timeoutMs);
+      const hardCapMs = streamHardCapMs(budget, job.deadlineMs);
       timing.generating = Date.now();
       const response = await this.sendRpc('session/prompt', {
         sessionId: sid, model: effectiveModel || undefined,
         effort: /-(none|low|medium|high|xhigh|max)$/i.exec(effectiveModel)?.[1].toLowerCase(),
         prompt: [{ type: 'text', text: promptText }],
-      }, budget, signal);
+      }, budget, signal, {
+        hardCapMs,
+        onAttach: ({ touch, fail }) => { session.touch = touch; session.fail = fail; },
+      });
       finished = true;
       timing.usage = tokenUsage(response?.usage) ?? session.usage;
       if (response?.stopReason && response.stopReason !== 'end_turn') {
@@ -823,29 +864,56 @@ class WarmJsonRpcWorker {
       threadId = id;
       if (!thread.thread?.ephemeral) throw new Error('codex_thread_not_ephemeral');
       const budget = remaining(timeoutMs);
+      const hardCapMs = streamHardCapMs(budget, job.deadlineMs);
+      const canExtend = hardCapMs > budget;
       const done = Promise.withResolvers();
       const chunks = [];
+      let totalChars = 0;
+      let exceeded = false;
+      let idleTimer = null;
+      let hardTimer = null;
+      const armIdle = () => {
+        if (completed || exceeded) return;
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => done.reject(new Error('codex turn/completed timeout')), budget);
+      };
       // Notifications can race the turn/start reply. Keep only response
       // events for this thread, then bind to the server-confirmed turn.
       const early = [];
       const notify = (method, params) => {
-        if (completed) return;
+        if (completed || exceeded) return;
         const id = params.turnId ?? params.turn?.id;
         if (!id || (turnId && id !== turnId)) return;
         if (!turnId) {
           if (method === 'item/agentMessage/delta' || method === 'item/completed' ||
-              method === 'thread/tokenUsage/updated' || method === 'turn/completed') {
+              method === 'thread/tokenUsage/updated' || method === 'turn/completed' ||
+              method === 'item/reasoning/textDelta' || method === 'item/reasoning/summaryTextDelta') {
             early.push([method, params]);
           }
           return;
         }
+        if (canExtend) armIdle();
         if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+          totalChars += params.delta.length;
+          if (totalChars > MAX_STREAM_CHARS) {
+            exceeded = true;
+            done.reject(new Error('codex output limit exceeded'));
+            return;
+          }
           chunks.push(params.delta);
         } else if (method === 'item/completed' && params.item?.type === 'agentMessage' &&
                    typeof params.item.text === 'string') {
           // app-server can stream a commentary item before the final JSON.
           chunks.length = 0;
-          if (params.item.phase !== 'commentary') chunks.push(params.item.text);
+          if (params.item.phase !== 'commentary') {
+            totalChars = Math.max(totalChars, params.item.text.length);
+            if (totalChars > MAX_STREAM_CHARS) {
+              exceeded = true;
+              done.reject(new Error('codex output limit exceeded'));
+              return;
+            }
+            chunks.push(params.item.text);
+          }
         } else if (method === 'thread/tokenUsage/updated') {
           // Each ephemeral thread has exactly one turn, possibly several model responses.
           timing.usage = tokenUsage(params.tokenUsage?.total ?? params.tokenUsage?.last, true) ?? timing.usage;
@@ -861,7 +929,10 @@ class WarmJsonRpcWorker {
       };
       this.turns.set(threadId, { notify, reject: done.reject });
       const abort = () => done.reject(new Error('cli_cancelled'));
-      const timer = setTimeout(() => done.reject(new Error('codex turn/completed timeout')), budget);
+      armIdle();
+      if (hardCapMs > budget) {
+        hardTimer = setTimeout(() => done.reject(new Error('codex turn/completed timeout')), hardCapMs);
+      }
       signal?.addEventListener('abort', abort, { once: true });
       timing.generating = Date.now();
       try {
@@ -877,7 +948,8 @@ class WarmJsonRpcWorker {
         });
         await Promise.all([start, done.promise]);
       } finally {
-        clearTimeout(timer);
+        clearTimeout(idleTimer);
+        clearTimeout(hardTimer);
         signal?.removeEventListener('abort', abort);
       }
       this.turnsServed++;
@@ -1341,6 +1413,7 @@ async function openBroker(epoch) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
+  server.requestTimeout = 0;
   const addr = server.address();
   const port = Number(addr?.port || 0);
   if (epoch !== brokerEpoch) {

@@ -7,13 +7,15 @@ import {acceptsCardVectors, radarHosts, resolveCardVectorSpec} from './card_vect
 // Single owner. SQLite rows survive restarts. Inference does not block the UI
 // bridge and no request can launch its own model, daemon or MCP client.
 // Concurrent requests from multiple IDEs / MCP servers are serialized through
-// a bounded FIFO queue with per-request deadlines instead of dropping to null.
+// a bounded FIFO queue. For search queries, the execution budget starts only
+// when dispatched to the worker (never while queued); radar hooks keep a tight
+// wall-clock deadline, and caller aborts immediately dequeue waiting items.
 export function createCardVectorService({dbPath, spawn = fork, config = loadConfig,
   paths = getPaths, runtime = () => resolveVectorRuntimeDir().runtimeDir,
   installed = (dir, model) => isVectorRuntimeInstalled(dir) && isModelCachedLocally(dir, model),
   pressure = () => systemMemoryPressure().lowSystemMemory,
-  maxQueue = 16} = {}) {
-  const queueCap = Math.max(1, Math.min(64, Number(maxQueue || 16)));
+  maxQueue = 64} = {}) {
+  const queueCap = Math.max(1, Math.min(256, Number(maxQueue || 64)));
   let child, status = {phase:'off'}, stopped = false, changing = false, wakeTimer, retryTimer;
   let seq = 0, pending = null, lastFailure = 0, model = '', provider = 'onnx', watchdog;
   const queue = [];
@@ -21,6 +23,7 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     if (!item || item.settled) return;
     item.settled = true;
     clearTimeout(item.timer);
+    item.unwatch?.();
     item.resolve(data);
   };
   const clearQueue = () => {
@@ -30,11 +33,28 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     while (!pending && queue.length && !stopped && !changing && child?.connected) {
       const nextItem = queue.shift();
       if (!nextItem || nextItem.settled) continue;
-      if (nextItem.until - Date.now() <= 20) {
-        finishItem(nextItem, null);
-        continue;
+      const now = Date.now();
+      let until;
+      let runMs;
+      if (nextItem.deadline) {
+        runMs = nextItem.deadline - now;
+        if (runMs <= 20) {
+          finishItem(nextItem, null);
+          continue;
+        }
+        until = nextItem.deadline;
+      } else {
+        runMs = nextItem.execMs;
+        until = now + runMs;
       }
+      nextItem.payload.until = until;
       pending = nextItem;
+      if (!nextItem.deadline) {
+        nextItem.timer = setTimeout(() => {
+          if (pending?.id === nextItem.id) reply(null);
+        }, runMs + 80);
+        nextItem.timer.unref?.();
+      }
       if (!dispatch(nextItem.payload)) {
         const failed = pending;
         pending = null;
@@ -166,7 +186,8 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     }
     return false;
   }
-  async function query({host,purpose = 'radar',text,texts,model:requested,budgetMs}) {
+  async function query({host,purpose = 'radar',text,texts,model:requested,budgetMs,signal}) {
+    if (signal?.aborted) return null;
     const batch = Array.isArray(texts) ? texts.map(t => String(t || '').trim()).filter(Boolean).slice(0, 16) : null;
     const hasSingle = typeof text === 'string' && Boolean(text.trim());
     if (stopped || changing || (provider === 'onnx' && pressure()) || (!hasSingle && !batch?.length)) return null;
@@ -183,21 +204,38 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     }
     if (pending && queue.length >= queueCap) return null;
     const id = ++seq;
-    const limitMs = Math.max(400, Math.min(4000, Number(budgetMs || 1800)));
-    const until = Date.now() + limitMs;
-    const payload = batch?.length ? {type:'query',id,texts:batch,until} : {type:'query',id,text,until};
+    const execMs = isSearch
+      ? Math.max(400, Math.min(10_000, Number(budgetMs || 2500)))
+      : Math.max(400, Math.min(4000, Number(budgetMs || 1800)));
+    const deadline = isSearch ? 0 : Date.now() + execMs;
+    const payload = batch?.length ? {type:'query',id,texts:batch,until:0} : {type:'query',id,text,until:0};
     return new Promise(resolve => {
-      const item = { id, payload, until, resolve, settled: false, timer: null };
-      item.timer = setTimeout(() => {
-        if (pending?.id === id) {
-          reply(null);
-        } else {
-          const idx = queue.indexOf(item);
-          if (idx >= 0) queue.splice(idx, 1);
-          finishItem(item, null);
-        }
-      }, limitMs + 80);
-      item.timer.unref?.();
+      const item = { id, payload, execMs, deadline, resolve, settled: false, timer: null, unwatch: null };
+      if (deadline) {
+        item.timer = setTimeout(() => {
+          if (pending?.id === id) {
+            reply(null);
+          } else {
+            const idx = queue.indexOf(item);
+            if (idx >= 0) queue.splice(idx, 1);
+            finishItem(item, null);
+          }
+        }, execMs + 80);
+        item.timer.unref?.();
+      }
+      if (signal) {
+        const onAbort = () => {
+          if (pending?.id === id) {
+            reply(null);
+          } else {
+            const idx = queue.indexOf(item);
+            if (idx >= 0) queue.splice(idx, 1);
+            finishItem(item, null);
+          }
+        };
+        item.unwatch = () => signal.removeEventListener('abort', onAbort);
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
       queue.push(item);
       pumpQueue();
     });

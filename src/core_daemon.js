@@ -1041,8 +1041,17 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         return true;
       }
       const input = await readJsonBody(req);
-      const result = await cardVectors.query(input || {}).catch(() => null);
-      sendJson(res, 200, result || {ok:false});
+      const controller = new AbortController();
+      const onClose = () => { if (!res.writableEnded) controller.abort(); };
+      res.once('close', onClose);
+      try {
+        const result = await cardVectors.query({ ...(input || {}), signal: controller.signal }).catch(() => null);
+        res.off('close', onClose);
+        if (!res.writableEnded && !res.destroyed) sendJson(res, 200, result || {ok:false});
+      } catch {
+        res.off('close', onClose);
+        if (!res.writableEnded && !res.destroyed) sendJson(res, 200, {ok:false});
+      }
       return true;
     }
     if (method === 'GET' && pathname === '/api/daemon/health') {
