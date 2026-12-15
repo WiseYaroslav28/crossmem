@@ -1,4 +1,4 @@
-﻿# CrossMem Installer for Windows (PowerShell)
+# CrossMem Installer for Windows (PowerShell)
 # Usage:
 #   irm https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/install.ps1 | iex
 
@@ -167,13 +167,13 @@ Write-Host '  2) Fast cross-IDE search (< 50 ms) & shared Bookmarks work immedia
 Write-Host '  3) Optional AI Memory & Smart /compact: connect a Subscription CLI (agy/Codex/Gemini/Claude) or free Gemini API key.' -ForegroundColor White
 if ($codexShortcutCreated) {
   Write-Host ''
-  Write-Host '  [Codex Desktop detected — Separate "Codex (CrossMem)" shortcut created]' -ForegroundColor Cyan
-  Write-Host '    • Launch "Codex (CrossMem)" (Desktop / Start Menu) -> your official Codex (same chats & account)' -ForegroundColor White
+  Write-Host '  [Codex Desktop detected - Separate "Codex (CrossMem)" shortcut created]' -ForegroundColor Cyan
+  Write-Host '    - Launch "Codex (CrossMem)" (Desktop / Start Menu) -> your official Codex (same chats & account)' -ForegroundColor White
   Write-Host '      with the 1-in-1 CrossMem topbar ([Search][Memory][Bookmarks][Context%][i]) + 5h/1w Quota HUD!' -ForegroundColor White
-  Write-Host '    • Your original Codex shortcut was NOT modified — launching regular Codex keeps pure vanilla UI' -ForegroundColor DarkGray
+  Write-Host '    - Your original Codex shortcut was NOT modified - launching regular Codex keeps pure vanilla UI' -ForegroundColor DarkGray
   Write-Host '      while MCP memory, search & the $crossmem panel still work normally.' -ForegroundColor DarkGray
   if ($codexPpDetected) {
-    Write-Host '    • Codex++ detected! Want to run CrossMem as a Codex++ extension too? Run:' -ForegroundColor Yellow
+    Write-Host '    - Codex++ detected! Want to run CrossMem as a Codex++ extension too? Run:' -ForegroundColor Yellow
     Write-Host "        node `"$AppDir\bin\crossmem.js`" setup --codexpp" -ForegroundColor DarkGray
   }
 }
@@ -183,12 +183,12 @@ if ($agyTip -like 'AGY_FEATURES:*') {
   Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
 } elseif ($agyTip -eq 'AGY_PLAIN') {
   Write-Host ''
-  Write-Host '  [Google AntiGravity detected — Unified Full UI Integration available]' -ForegroundColor Cyan
+  Write-Host '  [Google AntiGravity detected - Unified Full UI Integration available]' -ForegroundColor Cyan
   Write-Host '    CrossMem installed the zero-patch side panel (Overview -> Plugins -> CrossMem).' -ForegroundColor White
   Write-Host '    Enable full native AntiGravity UI (AntiGravity Features) for:' -ForegroundColor White
-  Write-Host '      • Native topbar buttons (Search, Chronicle Memory, Bookmarks, Context % & Settings)' -ForegroundColor White
-  Write-Host '      • 12-language UI translation (10,000+ strings), 5h/1w quota gauges & Multi-IDE Wrapped' -ForegroundColor White
-  Write-Host '      • Shared ~/.crossmem/memory.db across AntiGravity, Codex & OpenCode' -ForegroundColor White
+  Write-Host '      - Native topbar buttons (Search, Chronicle Memory, Bookmarks, Context % & Settings)' -ForegroundColor White
+  Write-Host '      - 12-language UI translation (10,000+ strings), 5h/1w quota gauges & Multi-IDE Wrapped' -ForegroundColor White
+  Write-Host '      - Shared ~/.crossmem/memory.db across AntiGravity, Codex & OpenCode' -ForegroundColor White
   Write-Host '    (Modifies AntiGravity UI bundle; answer "n" to keep zero-patch side panel only.)' -ForegroundColor DarkGray
   $shouldInstallAgy = $false
   if ($env:CROSSMEM_INSTALL_AGY_UI -eq '1') {
@@ -197,7 +197,7 @@ if ($agyTip -like 'AGY_FEATURES:*') {
     $shouldInstallAgy = $false
   } elseif ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI -and -not $env:CROSSMEM_NON_INTERACTIVE) {
     $agyAns = Read-Host '  Enable full native AntiGravity UI now? [Y/n]'
-    if ([string]::IsNullOrWhiteSpace($agyAns) -or ($agyAns.Trim() -notmatch '^(n|no|н|нет)$')) {
+    if ([string]::IsNullOrWhiteSpace($agyAns) -or ($agyAns.Trim() -notmatch '^(n|no|\u043d|\u043d\u0435\u0442)$')) {
       $shouldInstallAgy = $true
     }
   } else {

@@ -11,7 +11,7 @@
           || (typeof raw.vecPart === 'string' ? raw.vecPart.replace(/^[ ·]+/, '').trim().toLowerCase() : '');
         if (phaseRaw && key === 'diagSumIdxOk') {
           const mapKey = phaseRaw === 'ready' ? 'diagVecReady'
-            : (phaseRaw === 'indexing' || phaseRaw === 'downloading' || phaseRaw === 'loading' ? 'diagVecIndexing'
+            : (phaseRaw === 'indexing' || phaseRaw.startsWith('downloading') || phaseRaw === 'loading' ? 'diagVecIndexing'
               : (phaseRaw === 'idle' ? 'diagVecIdle' : ''));
           if (mapKey && t(mapKey) !== mapKey) raw.vecPart = ` · ${t(mapKey)}`;
         }
