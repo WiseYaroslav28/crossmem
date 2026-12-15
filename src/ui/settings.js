@@ -1114,8 +1114,8 @@
                   type: 'button', class: 'cm-btn sm primary', text: t('addKey'),
                   onclick: async () => {
                     if (!addKeyVal.value.trim()) return;
-                    const r = await adapter.manageKey({ action: 'add', label: addKeyLbl.value.trim() || 'Primary', keyValue: addKeyVal.value.trim() });
-                    showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
+                    const r = await adapter.manageKey({ action: 'add', label: addKeyLbl.value.trim() || 'Primary', keyValue: addKeyVal.value.trim(), targetIde: state.hostSource || undefined });
+                    showToast(r?.ok ? (r.autoActivated ? t('qsAutoActivatedToast') : t('saved')) : (r?.error || 'Error'), !r?.ok);
                     if (r?.ok) {
                       state.showAddGeminiKey = false;
                       state.geminiKeyDraft = { label: '', key: '' };
@@ -1536,8 +1536,8 @@
               type: 'button', class: 'cm-btn sm primary', text: t('addKey'),
               onclick: async () => {
                 if (!kVal.value.trim()) return;
-                const r = await adapter.manageKey({ action: 'add', label: kLbl.value.trim() || 'Primary', keyValue: kVal.value.trim() });
-                showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
+                const r = await adapter.manageKey({ action: 'add', label: kLbl.value.trim() || 'Primary', keyValue: kVal.value.trim(), targetIde: state.hostSource || undefined });
+                showToast(r?.ok ? (r.autoActivated ? t('qsAutoActivatedToast') : t('saved')) : (r?.error || 'Error'), !r?.ok);
                 if (r?.ok) { kLbl.value = ''; kVal.value = ''; await loadOverview(true); }
               },
             }),

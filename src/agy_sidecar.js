@@ -30,7 +30,7 @@ import {
   stopHotCliBroker,
 } from './cli_pool.js';
 import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
-import { getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { getRecordingProfiles, hasCompactProvider, manageGeminiKey, profileTarget, saveUiProfile } from './profile_api.js';
 import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
 import { resolveActiveSession } from './session_api.js';
 import {
@@ -435,39 +435,7 @@ export function createSidecarHandlers(opts = {}) {
     },
 
     manageKeys(data = {}) {
-      const action = String(data.action || '').toLowerCase();
-      const p = loadProvidersSafe();
-      if (!Array.isArray(p.geminiKeys)) p.geminiKeys = [];
-      if (action === 'add') {
-        const raw = String(data.keyValue || data.apiKey || '').trim();
-        if (raw.length < 10) return { ok: false, error: 'Ключ слишком короткий.' };
-        if (!p.geminiKeys.some((k) => String(k?.key || '').trim() === raw)) {
-          p.geminiKeys.push({
-            id: `k_${Date.now().toString(36)}`,
-            label: String(data.label || `Key #${p.geminiKeys.length + 1}`).trim().slice(0, 32),
-            key: raw,
-            disabled: false,
-            usageDay: getPacificDateKey(),
-            rpdUsed: 0,
-            addedAt: Date.now(),
-          });
-          saveProviders(p);
-        }
-        return { ok: true, keys: listMaskedKeys() };
-      }
-      if (action === 'toggle') {
-        const hit = p.geminiKeys.find((k) => String(k?.id) === String(data.id || ''));
-        if (!hit) return { ok: false, error: 'Key not found' };
-        hit.disabled = !hit.disabled;
-        saveProviders(p);
-        return { ok: true, keys: listMaskedKeys() };
-      }
-      if (action === 'delete' || action === 'remove') {
-        p.geminiKeys = p.geminiKeys.filter((k) => String(k?.id) !== String(data.id || ''));
-        saveProviders(p);
-        return { ok: true, keys: listMaskedKeys() };
-      }
-      return { ok: false, error: 'Unknown key action' };
+      return manageGeminiKey(data, { host: 'agy' });
     },
 
     setupIde(data = {}) {

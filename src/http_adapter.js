@@ -93,7 +93,16 @@ function createCrossmemHttpAdapter(api, origin = '') {
     testProvider: (d) => api('/api/providers/test', 'POST', d),
     manageKey: (d) => {
       const act = d.action === 'delete' ? 'remove' : d.action;
-      return api('/api/keys', 'POST', { action: act, id: d.id, label: d.label, apiKey: d.keyValue });
+      return api('/api/keys', 'POST', {
+        action: act,
+        id: d.id,
+        label: d.label,
+        apiKey: d.keyValue,
+        ...(d.targetIde ? { targetIde: d.targetIde } : {}),
+        ...(typeof d.autoActivate === 'boolean' ? { autoActivate: d.autoActivate } : {}),
+        ...(typeof d.fromWizard === 'boolean' ? { fromWizard: d.fromWizard } : {}),
+        ...(typeof d.markWizardCompleted === 'boolean' ? { markWizardCompleted: d.markWizardCompleted } : {}),
+      });
     },
     setupIde: (target) => api('/api/setup', 'POST', { targets: [target] }),
     reindex: () => api('/api/index', 'POST', {}),

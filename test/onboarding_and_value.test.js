@@ -6,9 +6,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { setImmediate as settle } from 'node:timers/promises';
 import uiBundle from '../src/ui_bundle.cjs';
-import { DEFAULT_CONFIG, loadConfig } from '../src/config.js';
-import { openDatabase } from '../src/db.js';
-import { saveUiProfile } from '../src/profile_api.js';
+import { DEFAULT_CONFIG, loadConfig, patchIdeProfile, resolveEffectiveConfig } from '../src/config.js';
+import { openDatabase, upsertProject } from '../src/db.js';
+import { scanProjectHistoryForSync } from '../src/history_sync.js';
+import { computeOnboardingState, manageGeminiKey, saveUiProfile } from '../src/profile_api.js';
 import { evaluateStarPromptEligibility, isGlobalStarPromptDone, readUsageValueStats, recordUsageEvent } from '../src/usage_value.js';
 import { abortVectorInstall, getVectorStatus, maybeAutoBootstrapDefaultOnnxVectors, normalizeVectorProfile, VECTOR_PROFILES } from '../src/vectors.js';
 import { renderBrowserI18nScript, UI_LANGS, UI_STRINGS } from '../src/ui_i18n.js';
@@ -681,6 +682,212 @@ test('Wizard basic widgets mode keeps CPU semantic search intact, clears yellow 
   assert.equal(sentReplies.length, 1);
   assert.equal(sentReplies[0].reportId, '2e785087');
   assert.equal(sentReplies[0].message, 'Спасибо, после обновления всё чисто!');
+
+  controller.dispose();
+});
+
+test('Unified manageGeminiKey auto-activates every_turn + decision rerank while respecting manual on_demand and fromWizard', () => {
+  const tmp = makeTmpDir('cm-manage-key-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  const prevSkip = process.env.CROSSMEM_SKIP_HOOK_SYNC;
+  process.env.CROSSMEM_HOME = tmp;
+  process.env.CROSSMEM_SKIP_HOOK_SYNC = '1';
+  try {
+    // 1. Fresh user adds first Gemini key outside wizard -> auto-enables byok-gemini, every_turn, decision rerank, wizardCompleted
+    const r1 = manageGeminiKey({ action: 'add', label: 'Main', keyValue: 'AIzaSyTestAutoActivateKey0001' }, { host: 'agy', syncHooks: false });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.autoActivated, true);
+    assert.equal(r1.keys.length, 1);
+    const effAgy = resolveEffectiveConfig(loadConfig(), 'agy');
+    assert.equal(effAgy.chronicle.provider, 'byok-gemini');
+    assert.equal(effAgy.chronicle.injectMode, 'every_turn');
+    assert.equal(effAgy.chronicle.decisionGate, true);
+    assert.equal(effAgy.search.rerankEnabled, true);
+    assert.equal(effAgy.search.rerankEngine, 'decision');
+    assert.equal(effAgy.ui.wizardCompleted, true);
+
+    // 2. Manual on_demand opt-out (injectModeExplicit=true) on codex must NOT be overridden when adding a second key
+    patchIdeProfile('codex', { chronicle: { provider: 'off', injectMode: 'on_demand', injectModeExplicit: true } });
+    const r2 = manageGeminiKey({ action: 'add', label: 'Backup', keyValue: 'AIzaSyTestAutoActivateKey0002', targetIde: 'codex' }, { host: 'codex', syncHooks: false });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.autoActivated, false);
+    const effCodex = resolveEffectiveConfig(loadConfig(), 'codex');
+    assert.equal(effCodex.chronicle.provider, 'byok-gemini');
+    assert.equal(effCodex.chronicle.injectMode, 'on_demand', 'Manual on_demand choice must be preserved');
+
+    // 3. Adding key from inside Wizard (fromWizard: true) does not prematurely set wizardCompleted
+    patchIdeProfile('opencode', { chronicle: { provider: 'off', injectMode: 'on_demand', injectModeExplicit: false }, ui: { wizardCompleted: false } });
+    const r3 = manageGeminiKey({ action: 'add', label: 'WizKey', keyValue: 'AIzaSyTestAutoActivateKey0003', targetIde: 'opencode', fromWizard: true }, { host: 'opencode', syncHooks: false });
+    assert.equal(r3.ok, true);
+    assert.equal(r3.autoActivated, true);
+    const effOc = resolveEffectiveConfig(loadConfig(), 'opencode');
+    assert.equal(effOc.ui.wizardCompleted, false);
+  } finally {
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME; else process.env.CROSSMEM_HOME = prevHome;
+    if (prevSkip === undefined) delete process.env.CROSSMEM_SKIP_HOOK_SYNC; else process.env.CROSSMEM_SKIP_HOOK_SYNC = prevSkip;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Unified computeOnboardingState never hides setupPending when key exists but injectMode is still on_demand', () => {
+  // Key exists (hasAnyConfiguredProvider=true), but injectMode is still on_demand and wizard not completed -> MUST stay setupPending=true!
+  const staleKey = computeOnboardingState({
+    cfg: { ui: { wizardCompleted: false, wizardDeferred: false, welcomeDismissed: false }, modules: { projectMemoryEnabled: true }, chronicle: { provider: 'byok-gemini', recordEnabled: true, injectMode: 'on_demand' } },
+    rawCfg: { profiles: {} },
+    hostSource: 'agy',
+    providerSettings: { hasAnyConfiguredProvider: true },
+    hookStatus: { injectEnabled: false, hasStop: false },
+  });
+  assert.equal(staleKey.hasConfiguredAi, true);
+  assert.equal(staleKey.autoMemoryActive, false);
+  assert.equal(staleKey.setupPending, true, 'Having a key with injectMode=on_demand must still show setupPending');
+  assert.equal(staleKey.welcomeDue, true);
+
+  // Once every_turn + healthy hooks are active -> setupPending and welcomeDue clear automatically
+  const active = computeOnboardingState({
+    cfg: { ui: { wizardCompleted: false, wizardDeferred: false, welcomeDismissed: false }, modules: { projectMemoryEnabled: true }, chronicle: { provider: 'byok-gemini', recordEnabled: true, injectMode: 'every_turn' } },
+    rawCfg: { profiles: {} },
+    hostSource: 'agy',
+    providerSettings: { hasAnyConfiguredProvider: true },
+    hookStatus: { injectEnabled: true, hasStop: true, needsMigration: false },
+  });
+  assert.equal(active.autoMemoryActive, true);
+  assert.equal(active.setupPending, false);
+  assert.equal(active.welcomeDue, false);
+
+  // Search-only user who completed wizard in on_demand -> clean, no nag
+  const searchOnly = computeOnboardingState({
+    cfg: { ui: { wizardCompleted: true }, modules: { projectMemoryEnabled: true }, chronicle: { provider: 'off', injectMode: 'on_demand' } },
+    rawCfg: { profiles: {} },
+    hostSource: 'agy',
+    providerSettings: { hasAnyConfiguredProvider: false },
+  });
+  assert.equal(searchOnly.setupPending, false);
+});
+
+test('Empty Chronicle quick-start card, 5-chat warmup button, maxSessions scan limit, and all 11 quickStart12LangKeys across 12 languages', async () => {
+  const qsKeys = [
+    'qsPausedTitle', 'qsPausedSub', 'qsPausedSubEmpty', 'qsEnableGeminiBtn',
+    'qsUseCliBtn', 'qsUseCliNote', 'qsSearchOnlyBtn',
+    'qsWarmupTitle', 'qsWarmupSub', 'qsWarmupBtn', 'qsAutoActivatedToast',
+  ];
+  for (const lang of UI_LANGS) {
+    const dict = UI_STRINGS[lang.code];
+    for (const k of qsKeys) {
+      assert.ok(typeof dict[k] === 'string' && dict[k].trim().length > 0, `Missing ${lang.code}.${k}`);
+      if (lang.code === 'ru') {
+        assert.ok(!dict[k].includes('—') && !dict[k].includes('–') && !dict[k].includes(' - '), `RU ${k} must have no dashes: ${dict[k]}`);
+      }
+    }
+  }
+
+  // Verify maxSessions=5 keeps only the 5 most recently active chats in chronological order
+  const tmp = makeTmpDir('cm-max-sessions-');
+  const db = openDatabase(path.join(tmp, 'memory.db'));
+  try {
+    upsertProject(db, { projectKey: 'proj:demo', label: 'Demo' });
+    const insSess = db.prepare('INSERT INTO sessions (session_uid, source, native_id, title, project_key, file_path, turn_count, started_at, last_activity_at, is_subagent) VALUES (?, ?, ?, ?, ?, ?, 2, ?, ?, 0)');
+    const insMsg = db.prepare('INSERT INTO messages (session_uid, turn_index, role, text, created_at) VALUES (?, ?, ?, ?, ?)');
+    for (let i = 1; i <= 8; i++) {
+      const uid = `agy:s${i}`;
+      const ts = `2026-12-0${i}T12:00:00.000Z`;
+      insSess.run(uid, 'agy', `s${i}`, `Chat ${i}`, 'proj:demo', `/tmp/s${i}.jsonl`, ts, ts);
+      insMsg.run(uid, 0, 'user', `Question ${i}`, ts);
+      insMsg.run(uid, 1, 'assistant', `Answer ${i}`, ts);
+    }
+    const scan5 = scanProjectHistoryForSync(db, DEFAULT_CONFIG, { projectKey: 'proj:demo', hostSource: 'agy', maxSessions: 5 });
+    assert.equal(scan5.ok, true);
+    assert.equal(scan5.sessionCount, 5, 'maxSessions=5 must cap scan to 5 most recent chats');
+  } finally {
+    try { db.close(); } catch {}
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Verify empty Chronicle renders quick-start card when AI is off, and warmup 5-chat card once AI is connected
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    head: new MiniEl('head'),
+    body: new MiniEl('body'),
+    createElement: (tag) => new MiniEl(tag),
+    createElementNS: (_, tag) => new MiniEl(tag),
+    createTextNode: (t) => Object.assign(new MiniEl('text'), { textContent: t }),
+    createDocumentFragment: () => new MiniEl('fragment'),
+  });
+  vm.runInNewContext(`${renderBrowserI18nScript()}\n${uiBundle.unifiedSource()}`, {
+    window,
+    document,
+    navigator: { language: 'ru' },
+    AbortController,
+    URL,
+    URLSearchParams,
+    Intl,
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    structuredClone,
+  });
+
+  const root = new MiniEl('root');
+  const historyCalls = [];
+  let ovState = {
+    ok: true,
+    hostSource: 'agy',
+    hasAiProvider: false,
+    provider: { mode: 'off', geminiKeyCount: 0 },
+    cliTools: { agy: { installed: true } },
+    stats: { sessions: 41 },
+    projects: [{ projectKey: 'proj:demo', label: 'Demo', sessionCount: 12, cardCount: 0 }],
+    config: {
+      ui: { lang: 'ru', wizardCompleted: false, wizardDeferred: false },
+      chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: true, routing: { enabled: false, cliEnabled: [] } },
+      profiles: { agy: { ui: { wizardCompleted: false }, chronicle: { provider: 'off', injectMode: 'on_demand' } } },
+    },
+    uiPrefs: { lang: 'ru', wizardCompleted: false, wizardDeferred: false },
+  };
+  const emptyChronicle = {
+    ok: true, activeProjectKey: 'proj:demo', activeProjectLabel: 'Demo', siblingChatsCount: 12,
+    plane1: [], plane2: [], plane3: [], archive: [], counts: { plane1: 0, plane2: 0, plane3: 0, archive: 0 },
+    viewTotals: { project: 0, chat: 0 },
+    projects: [{ projectKey: 'proj:demo', label: 'Demo', sessionCount: 12, cardCount: 0 }],
+  };
+  const controller = window.mountCrossmemUnifiedUi({
+    getOverview: async () => structuredClone(ovState),
+    getChronicle: async () => structuredClone(emptyChronicle),
+    manageKey: async () => ({ ok: true, keyId: 'k1', autoActivated: true }),
+    testProvider: async () => ({ ok: true }),
+    saveConfig: async () => ({ ok: true }),
+    saveUiPrefs: async () => ({ ok: true }),
+    historySync: async (p) => {
+      historyCalls.push(p);
+      return { ok: true, sessionCount: 5, providerReady: true, state: { jobId: 'j1', status: 'running', percent: 10, totalChunks: 2, completedChunks: 0, projectKey: 'proj:demo' } };
+    },
+  }, { root, hostSource: 'agy', initialView: 'chronicle', hideTopbar: false });
+
+  await controller.init(structuredClone(ovState));
+  await settle();
+  assert.equal(root.withAttr('data-panel', 'chronicle-quickstart').length, 1, 'Expected quick-start activation card on empty Chronicle when AI is off');
+  assert.equal(root.withAttr('data-action', 'qs-gemini-save').length, 1);
+  assert.equal(root.withAttr('data-action', 'qs-enable-cli').length, 1);
+  assert.equal(root.withAttr('data-action', 'qs-search-only').length, 1);
+
+  // Now flip to configured AI with 0 cards -> should render 1-click 5-chat Warmup card!
+  ovState.hasAiProvider = true;
+  ovState.provider.mode = 'byok-gemini';
+  ovState.config.chronicle.provider = 'byok-gemini';
+  ovState.config.chronicle.injectMode = 'every_turn';
+  ovState.config.profiles.agy.chronicle.provider = 'byok-gemini';
+  ovState.config.profiles.agy.chronicle.injectMode = 'every_turn';
+  ovState.config.profiles.agy.ui.wizardCompleted = true;
+  ovState.uiPrefs.wizardCompleted = true;
+  await controller.init(structuredClone(ovState));
+  await settle();
+  assert.equal(root.withAttr('data-panel', 'chronicle-warmup').length, 1, 'Expected 5-chat Warmup card when AI is ready and project has 0 cards');
+  root.withAttr('data-action', 'qs-warmup-5')[0].click();
+  await settle();
+  await settle();
+  assert.ok(historyCalls.some((c) => c.op === 'scan' && c.maxSessions === 5), 'Warmup button must scan with maxSessions=5');
+  assert.ok(historyCalls.some((c) => c.op === 'start' && c.maxSessions === 5), 'Warmup button must auto-start 5-chat sync');
 
   controller.dispose();
 });

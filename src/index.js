@@ -250,6 +250,7 @@ export { createCrossmemServer, CROSSMEM_APP_MIME, CROSSMEM_APP_URI, CROSSMEM_VER
 export { createWebUiServer, DEFAULT_WEBUI_PORT, startWebUiServer } from './webui.js';
 export { createHudServer, DEFAULT_HUD_PORT, getHudStatus, readLiveCodexActiveRoute, readLiveCodexThreads, readRolloutLastTokenUsage, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from './hud.js';
 export { evaluateStarPromptEligibility, isGlobalStarPromptDone, readUsageValueStats, recordUsageEvent } from './usage_value.js';
+export { computeOnboardingState, listMaskedGeminiKeys, manageGeminiKey } from './profile_api.js';
 export {
   checkSubmittedBugReportsStatus,
   getSubmittedBugReportsSummary,

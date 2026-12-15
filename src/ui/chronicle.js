@@ -1511,7 +1511,166 @@
         panel.append(el('div', { class: 'cm-empty' }, el('strong', { text: t('noActiveChatTitle') }),
           el('div', { text: t('noActiveChatDesc') })));
       } else if (!list.length) {
-        panel.append(el('div', { class: 'cm-empty', text: loading ? t('loading') : t('noCards') }));
+        const totalProjectCards = Number(totals.project || 0) + Number(totals.chat || 0);
+        const prefsHost = wizardPreferences(host);
+        const projList = Array.isArray(ch.projects) && ch.projects.length ? ch.projects : (ov.projects || []);
+        const curProjObj = Array.isArray(projList) ? projList.find((p) => p.projectKey === activePk) : null;
+        const totalProjectChats = Math.max(
+          Number(curProjObj?.sessionCount || 0),
+          Number(ch.siblingChatsCount || 0),
+          session ? 1 : 0,
+        );
+        const allIndexedChats = Number(ov.stats?.sessions || totalProjectChats || 0);
+        const hasAiEngine = Boolean(
+          ov.hasAiProvider
+          || (provMode && provMode !== 'off')
+          || (Array.isArray(cfgCh.routing?.cliEnabled) && cfgCh.routing.cliEnabled.length > 0)
+          || ov.recordingProfiles?.[host]?.engine
+        );
+        const isSearchOnlyChoice = Boolean(prefsHost?.wizardCompleted && (!hasAiEngine || injMode === 'on_demand'));
+        const showQuickStart = !loading && !filtered && totalProjectCards === 0 && (!hasAiEngine || (injMode === 'on_demand' && !cfgCh.injectModeExplicit)) && !isSearchOnlyChoice;
+        const showWarmup = !loading && !filtered && !showQuickStart && totalProjectCards === 0 && hasAiEngine && !isProjectless && activePk && activePk !== 'all' && totalProjectChats >= 1 && typeof adapter.historySync === 'function';
+
+        if (showQuickStart) {
+          const qsCard = el('div', { class: 'cm-card', 'data-panel': 'chronicle-quickstart', style: 'gap:8px;padding:12px;' },
+            el('strong', { style: 'font-size:12.6px;color:var(--cm-fg);', text: t('qsPausedTitle') }),
+            el('div', {
+              class: 'cm-muted',
+              style: 'font-size:11.4px;line-height:1.45;',
+              text: allIndexedChats > 0 ? t('qsPausedSub', { n: allIndexedChats }) : t('qsPausedSubEmpty'),
+            }),
+          );
+          if (typeof adapter.manageKey === 'function') {
+            const qsKeyInp = el('input', {
+              type: 'password',
+              class: 'cm-input',
+              placeholder: t('wizS2KeyPh'),
+              'data-action': 'qs-gemini-input',
+              style: 'flex:1;min-width:140px;',
+              disabled: pm.busy,
+            });
+            qsCard.append(
+              el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap;' },
+                qsKeyInp,
+                el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm primary',
+                  'data-action': 'qs-gemini-save',
+                  disabled: pm.busy,
+                  text: t('qsEnableGeminiBtn'),
+                  onclick: async () => {
+                    const kv = qsKeyInp.value.trim();
+                    if (!kv) { showToast(t('wizS2KeyPh'), true); return; }
+                    pm.busy = true; render();
+                    try {
+                      const r = await adapter.manageKey({ action: 'add', label: 'Primary', keyValue: kv, targetIde: host, markWizardCompleted: true });
+                      if (!r?.ok) { showToast(r?.error || t('prefSaveError'), true); return; }
+                      qsKeyInp.value = '';
+                      showToast(r.autoActivated ? t('qsAutoActivatedToast') : t('saved'));
+                      await loadOverview(true);
+                      await loadChronicle(true);
+                    } finally {
+                      pm.busy = false; render();
+                    }
+                  },
+                }),
+                el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm ghost',
+                  text: t('wizGetKeyBtn'),
+                  onclick: () => openExternal('https://aistudio.google.com/apikey'),
+                }),
+              ),
+            );
+          }
+          const cliMap = (ov.cliTools && typeof ov.cliTools === 'object') ? ov.cliTools : (ov.provider?.cliTools || {});
+          const cliOrder = [host, 'agy', 'codex', 'claude', 'gemini'].filter((v, i, a) => a.indexOf(v) === i);
+          const cliLabels = { agy: 'AntiGravity CLI (agy)', codex: 'Codex CLI', claude: 'Claude CLI', gemini: 'Gemini CLI' };
+          const bestCliId = cliOrder.find((id) => cliLabels[id] && cliMap[id]?.installed) || '';
+          if (bestCliId && typeof adapter.saveConfig === 'function') {
+            qsCard.append(
+              el('div', { style: 'display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:1px solid var(--cm-border);' },
+                el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm',
+                  'data-action': 'qs-enable-cli',
+                  disabled: pm.busy,
+                  text: t('qsUseCliBtn', { cli: cliLabels[bestCliId] }),
+                  onclick: async () => {
+                    pm.busy = true; render();
+                    try {
+                      if (typeof adapter.testProvider === 'function') {
+                        const probe = await adapter.testProvider({ provider: 'cli:' + bestCliId, targetIde: host });
+                        if (probe && !probe.ok) { showToast(probe.error || t('prefSaveError'), true); return; }
+                      }
+                      const res = await adapter.saveConfig({
+                        targetIde: host,
+                        provider: 'cli:' + bestCliId,
+                        recordEnabled: true,
+                        injectMode: 'every_turn',
+                      });
+                      if (!res?.ok) { showToast(res?.error || t('prefSaveError'), true); return; }
+                      if (typeof adapter.saveUiPrefs === 'function') {
+                        await adapter.saveUiPrefs({ targetIde: host, wizardCompleted: true, wizardDeferred: false, welcomeDismissed: true });
+                      }
+                      showToast(t('saved'));
+                      await loadOverview(true);
+                      await loadChronicle(true);
+                    } finally {
+                      pm.busy = false; render();
+                    }
+                  },
+                }),
+                el('div', { class: 'cm-muted', style: 'font-size:10.8px;line-height:1.4;', text: t('qsUseCliNote') }),
+              ),
+            );
+          }
+          if (typeof adapter.saveUiPrefs === 'function') {
+            qsCard.append(
+              el('div', { class: 'cm-row', style: 'padding-top:4px;justify-content:flex-end;' },
+                el('button', {
+                  type: 'button',
+                  class: 'cm-link-btn muted',
+                  'data-action': 'qs-search-only',
+                  disabled: pm.busy,
+                  text: t('qsSearchOnlyBtn'),
+                  onclick: async () => {
+                    pm.busy = true; render();
+                    try {
+                      await adapter.saveUiPrefs({ targetIde: host, wizardCompleted: true, wizardDeferred: false, welcomeDismissed: true });
+                      if (typeof adapter.saveConfig === 'function') {
+                        await adapter.saveConfig({ targetIde: host, injectMode: 'on_demand' });
+                      }
+                      await loadOverview(true);
+                    } finally {
+                      pm.busy = false; render();
+                    }
+                  },
+                }),
+              ),
+            );
+          }
+          panel.append(qsCard);
+        } else if (showWarmup) {
+          panel.append(
+            el('div', { class: 'cm-card', 'data-panel': 'chronicle-warmup', style: 'gap:8px;padding:12px;' },
+              el('strong', { style: 'font-size:12.6px;color:var(--cm-fg);', text: t('qsWarmupTitle') }),
+              el('div', { class: 'cm-muted', style: 'font-size:11.4px;line-height:1.45;', text: t('qsWarmupSub', { n: totalProjectChats }) }),
+              el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap;' },
+                el('button', {
+                  type: 'button',
+                  class: 'cm-btn sm primary',
+                  'data-action': 'qs-warmup-5',
+                  disabled: pm.busy || state.switchingChat,
+                  text: t('qsWarmupBtn'),
+                  onclick: () => { void startQuickHistorySync(ch, session, activePk, 5); },
+                }),
+              ),
+            ),
+          );
+        } else {
+          panel.append(el('div', { class: 'cm-empty', text: loading ? t('loading') : t('noCards') }));
+        }
       } else {
         const cards = el('div', { 'aria-busy': String(loading) });
         for (const c of list) {

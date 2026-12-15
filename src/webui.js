@@ -24,7 +24,7 @@ import {
 import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
 import { streamCompactAnalysis } from './compact_bridge.js';
 import { listRecentSessions, resolveActiveSession, sessionSource } from './session_api.js';
-import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, manageGeminiKey, profileTarget, saveUiProfile } from './profile_api.js';
 import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
 import { applyProfileToAllIdes, discoverSourceLocations, getPaths, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveConfig, saveProviders, setChronicleMemoryPolicy } from './config.js';
 import { getDatabaseStats, openDatabase } from './db.js';
@@ -1377,50 +1377,13 @@ export function createWebUiServer(opts = {}) {
       if (method === 'POST' && pathname === '/api/keys') {
         const body = await readJsonBody(req);
         const action = String(body.action || '').toLowerCase();
+        if (['add', 'remove', 'delete', 'toggle'].includes(action)) {
+          const out = manageGeminiKey(body, { host: body.targetIde || '' });
+          const code = out.ok ? 200 : Number(out.statusCode || 400);
+          return sendJson(res, code, out);
+        }
         const providers = loadProvidersSafe();
         if (!Array.isArray(providers.geminiKeys)) providers.geminiKeys = [];
-
-        if (action === 'add') {
-          const rawKey = String(body.apiKey || '').trim();
-          if (rawKey.length < 16) return sendJson(res, 400, { ok: false, error: 'Key looks too short.' });
-          const label = String(body.label || `Key #${providers.geminiKeys.length + 1}`).trim().slice(0, 32);
-          let existing = providers.geminiKeys.find((k) => k.key === rawKey);
-          let keyId = existing ? String(existing.id || '') : '';
-          if (!existing) {
-            keyId = `k_${Date.now().toString(36)}`;
-            providers.geminiKeys.push({
-              id: keyId,
-              label,
-              key: rawKey,
-              disabled: false,
-              usageDay: getPacificDateKey(),
-              rpdUsed: 0,
-              addedAt: Date.now(),
-              source: 'manual',
-            });
-            saveProviders(providers);
-          }
-          const curCfg = loadConfig();
-          const hadAiBefore = String(curCfg.chronicle?.provider || 'off') !== 'off' || Boolean(curCfg.chronicle?.routing?.enabled);
-          if (!hadAiBefore) {
-            patchConfig({ chronicle: { provider: 'byok-gemini' } });
-          }
-          return sendJson(res, 200, { ok: true, keyId, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
-        }
-        if (action === 'remove') {
-          const id = String(body.id || '').trim();
-          providers.geminiKeys = providers.geminiKeys.filter((k) => String(k.id) !== id);
-          saveProviders(providers);
-          return sendJson(res, 200, { ok: true, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
-        }
-        if (action === 'toggle') {
-          const id = String(body.id || '').trim();
-          const hit = providers.geminiKeys.find((k) => String(k.id) === id);
-          if (!hit) return sendJson(res, 404, { ok: false, error: 'Key not found' });
-          hit.disabled = !hit.disabled;
-          saveProviders(providers);
-          return sendJson(res, 200, { ok: true, keys: listMaskedGeminiKeys(), provider: getProviderStatus(getCfg()) });
-        }
         if (action === 'import-toolkit') {
           const src = String(body.sourcePath || detectToolkitSecretsCandidates()[0] || '').trim();
           if (!src) return sendJson(res, 404, { ok: false, error: 'AntiGravity Features byok-secrets.json not found.' });

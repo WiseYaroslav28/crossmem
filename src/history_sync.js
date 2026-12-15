@@ -229,9 +229,11 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
     includeExternal: opts.includeExternal,
     externalSources: opts.externalSources,
   });
+  const rawMaxSessions = Number(opts.maxSessions || 0);
+  const maxSessions = Number.isFinite(rawMaxSessions) && rawMaxSessions > 0 ? Math.min(50, Math.trunc(rawMaxSessions)) : 0;
   // Filter before reading a single message or resolving attachments. A public
   // project can also contain individually isolated conversations.
-  const sessions = db.prepare(`
+  let sessions = db.prepare(`
     SELECT session_uid, source, title, git_branch, turn_count, started_at, last_activity_at
     FROM sessions
     WHERE project_key = ? AND coalesce(is_subagent, 0) = 0 AND source != 'knowledge'
@@ -246,6 +248,16 @@ export function scanProjectHistoryForSync(db, cfg, opts = {}) {
       projectKey, sessionUid: s.session_uid, hostSource: s.source,
     }).isChatIsolated;
   });
+  if (maxSessions > 0 && sessions.length > maxSessions) {
+    // Keep the N most recently active sessions, preserving chronological order.
+    const recentSet = new Set(
+      [...sessions]
+        .sort((a, b) => String(b.last_activity_at || b.started_at || '').localeCompare(String(a.last_activity_at || a.started_at || '')))
+        .slice(0, maxSessions)
+        .map((s) => s.session_uid),
+    );
+    sessions = sessions.filter((s) => recentSet.has(s.session_uid));
+  }
 
   const bySource = {};
   const mediaRows = db.prepare(`
@@ -697,6 +709,7 @@ export async function historySyncAction(db, cfg, data = {}, hostSource, onChange
   const opts = {
     projectKey, sessionUid, hostSource, policy, stateKey, mode: 'merge',
     period: data.resume ? st?.period : data.period, lang: data.lang,
+    maxSessions: data.resume ? st?.maxSessions : (Number(data.maxSessions || 0) || 0),
     onChange, useDecisionHybrid: data.useDecisionHybrid === true,
     enrichMedia: data.enrichMedia === true,
   };
@@ -853,6 +866,7 @@ export async function startProjectHistorySyncJob(opts = {}) {
         allowedSources: [...syncPolicy.allowedSources],
         status: 'running',
         period: scan.period,
+        maxSessions: Number(opts.maxSessions || 0) || 0,
         mode: opts.mode === 'rebuild' ? 'rebuild' : 'merge',
         protocol: resolved.protocol,
         connectionId: resolved.connectionId,

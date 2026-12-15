@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { IDE_APP_KEYS, IDE_IDS, normalizeIdeId } from './ide_registry.js';
-import { loadConfig, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig } from './config.js';
-import { getCustomProviderSettings, getProviderStatus, normalizeRoutingConfig, resolveTaskEngineChain } from './providers.js';
+import { loadConfig, loadProvidersSafe, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveEffectiveConfig, saveProviders } from './config.js';
+import { getCustomProviderSettings, getPacificDateKey, getProviderStatus, maskApiKey, normalizeRoutingConfig, resolveTaskEngineChain } from './providers.js';
+import { syncAllIdeHooksForProfile } from './profile_hooks.js';
 import { getSetting, setSetting } from './settings_store.js';
 import { getCachedUpdateState } from './updater.js';
 
@@ -161,4 +163,232 @@ export function chronicleProfilePatch(input = {}, previous = {}) {
     patch.injectModeExplicit = true;
   }
   return patch;
+}
+
+export function listMaskedGeminiKeys(providersOverride = null) {
+  const p = providersOverride || loadProvidersSafe();
+  const keys = Array.isArray(p.geminiKeys) ? p.geminiKeys : [];
+  const today = getPacificDateKey();
+  return keys.map((k, idx) => ({
+    id: String(k?.id || `k_${idx}`),
+    label: String(k?.label || `Key #${idx + 1}`),
+    masked: maskApiKey(k?.key),
+    disabled: Boolean(k?.disabled),
+    rpdUsed: k?.usageDay === today ? Number(k?.rpdUsed || 0) : 0,
+    addedAt: Number(k?.addedAt || 0) || 0,
+    source: String(k?.source || 'manual'),
+  }));
+}
+
+/**
+ * Single source of truth for adding, toggling, or removing BYOK Gemini keys across
+ * WebUI, Codex, AntiGravity Features, and the AntiGravity zero-patch sidecar.
+ * When adding a first key and the user has NOT explicitly locked on_demand mode,
+ * immediately activates byok-gemini + every_turn auto-memory + decision rerank + hooks.
+ */
+export function manageGeminiKey(input = {}, opts = {}) {
+  const action = String(input.action || '').trim().toLowerCase();
+  const providers = loadProvidersSafe();
+  if (!Array.isArray(providers.geminiKeys)) providers.geminiKeys = [];
+  const host = String(opts.host || '').trim().toLowerCase();
+  const target = profileTarget(input.targetIde, host);
+
+  if (action === 'add') {
+    const rawKey = String(input.keyValue ?? input.apiKey ?? '').trim();
+    if (rawKey.length < 16) return { ok: false, statusCode: 400, error: 'Key looks too short.' };
+    const label = String(input.label || `Key #${providers.geminiKeys.length + 1}`).trim().slice(0, 40);
+    const existing = providers.geminiKeys.find((k) => String(k?.key || '').trim() === rawKey);
+    let keyId = existing ? String(existing.id || '') : '';
+    if (!existing) {
+      keyId = `k_${crypto.randomBytes(4).toString('hex')}`;
+      providers.geminiKeys.push({
+        id: keyId,
+        label,
+        key: rawKey,
+        disabled: false,
+        usageDay: getPacificDateKey(),
+        rpdUsed: 0,
+        addedAt: Date.now(),
+        source: String(input.source || 'manual'),
+      });
+      saveProviders(providers);
+    }
+
+    const curCfg = loadConfig();
+    const effCfg = target && target !== 'all' ? resolveEffectiveConfig(curCfg, target) : curCfg;
+    const effCh = effCfg.chronicle || {};
+    const hadAiBefore = String(effCh.provider || 'off') !== 'off' || Boolean(effCh.routing?.enabled);
+    const shouldAutoEnableMemory = input.autoActivate !== false
+      && !effCh.injectModeExplicit
+      && (!effCh.injectMode || effCh.injectMode === 'on_demand');
+
+    const chPatch = {};
+    if (!hadAiBefore) {
+      chPatch.provider = 'byok-gemini';
+      chPatch.decisionGate = true;
+      chPatch.recordEnabled = true;
+    }
+    if (shouldAutoEnableMemory) {
+      chPatch.injectMode = 'every_turn';
+      chPatch.recordEnabled = true;
+      chPatch.decisionGate = true;
+    }
+    const searchPatch = {};
+    if (!effCfg.search?.rerankEnabled && !hadAiBefore) {
+      searchPatch.rerankEnabled = true;
+      searchPatch.rerankEngine = 'decision';
+    }
+    const uiPatch = {};
+    if (input.markWizardCompleted === true || (shouldAutoEnableMemory && input.markWizardCompleted !== false && input.fromWizard !== true)) {
+      uiPatch.wizardCompleted = true;
+      uiPatch.wizardDeferred = false;
+      uiPatch.welcomeDismissed = true;
+    }
+
+    let savedCfg = curCfg;
+    let autoActivated = false;
+    let hookWarning = null;
+    if (Object.keys(chPatch).length || Object.keys(searchPatch).length || Object.keys(uiPatch).length) {
+      const cfgDelta = {
+        ...(Object.keys(chPatch).length ? { chronicle: chPatch } : {}),
+        ...(Object.keys(searchPatch).length ? { search: searchPatch } : {}),
+        ...(Object.keys(uiPatch).length ? { ui: uiPatch } : {}),
+      };
+      if (target === 'all') {
+        savedCfg = patchAllIdeProfiles(cfgDelta);
+      } else if (target) {
+        if (!hadAiBefore && String(curCfg.chronicle?.provider || 'off') === 'off') {
+          patchConfig({ chronicle: { provider: 'byok-gemini', decisionGate: true } });
+        }
+        savedCfg = patchIdeProfile(target, cfgDelta);
+      } else {
+        savedCfg = patchConfig(cfgDelta);
+      }
+      autoActivated = Boolean(chPatch.injectMode === 'every_turn');
+      if (autoActivated && opts.syncHooks !== false && !process.env.CROSSMEM_SKIP_HOOK_SYNC) {
+        try {
+          const fail = syncAllIdeHooksForProfile(savedCfg, target || 'all', chPatch);
+          if (fail) hookWarning = fail.error || 'hooks-not-synced';
+        } catch {}
+      }
+    }
+    const latestCfg = target && target !== 'all' ? resolveEffectiveConfig(savedCfg, target) : savedCfg;
+    return {
+      ok: true,
+      keyId,
+      autoActivated,
+      ...(hookWarning ? { hookWarning } : {}),
+      keys: listMaskedGeminiKeys(providers),
+      provider: getProviderStatus(latestCfg),
+    };
+  }
+
+  if (action === 'remove' || action === 'delete') {
+    const id = String(input.id || '').trim();
+    providers.geminiKeys = providers.geminiKeys.filter((k) => String(k?.id) !== id);
+    saveProviders(providers);
+    return { ok: true, keys: listMaskedGeminiKeys(providers), provider: getProviderStatus(loadConfig()) };
+  }
+
+  if (action === 'toggle') {
+    const id = String(input.id || '').trim();
+    const hit = providers.geminiKeys.find((k) => String(k?.id) === id);
+    if (!hit) return { ok: false, statusCode: 404, error: 'Key not found' };
+    hit.disabled = !hit.disabled;
+    saveProviders(providers);
+    return { ok: true, keys: listMaskedGeminiKeys(providers), provider: getProviderStatus(loadConfig()) };
+  }
+
+  return { ok: false, statusCode: 400, error: 'Unknown key action' };
+}
+
+/**
+ * Single source of truth for onboarding / setupPending / welcomeDue flags across
+ * AntiGravity Features bridge and CrossMem core.
+ * Never prematurely clears setupPending just because a key exists if injectMode is still
+ * on_demand or hooks are missing, and clears it immediately once autoMemoryActive is true.
+ */
+export function computeOnboardingState({
+  cfg = null,
+  rawCfg = null,
+  hostSource = 'agy',
+  providerSettings = null,
+  recordingProfiles = null,
+  hookStatus = null,
+} = {}) {
+  const ide = normalizeIdeId(hostSource) || '';
+  const baseRaw = rawCfg || loadConfig();
+  const effCfg = cfg || (ide ? resolveEffectiveConfig(baseRaw, ide) : baseRaw);
+  const ui = effCfg?.ui || {};
+  const profUi = (ide && baseRaw?.profiles?.[ide]?.ui) ? baseRaw.profiles[ide].ui : {};
+  const modules = effCfg?.modules || {};
+  const ch = effCfg?.chronicle || {};
+
+  const overlayDisabled = (profUi.overlayEnabled ?? ui.overlayEnabled) === false;
+  const memoryHiddenOrOff = overlayDisabled
+    || (profUi.showMemoryButton ?? ui.showMemoryButton) === false
+    || modules.projectMemoryEnabled === false;
+
+  const cliActiveCount = Array.isArray(ch.routing?.cliEnabled)
+    ? ch.routing.cliEnabled.length
+    : (Array.isArray(providerSettings?.routing?.cliEnabled) ? providerSettings.routing.cliEnabled.length : 0);
+  const rec = ide ? recordingProfiles?.[ide] : null;
+  const hasConfiguredAi = Boolean(
+    rec?.engine
+    || providerSettings?.hasAnyConfiguredProvider
+    || (ch.provider && ch.provider !== 'off')
+    || cliActiveCount > 0
+  );
+
+  const injectMode = String(ch.injectMode || 'on_demand');
+  const recordEnabled = ch.recordEnabled !== false && rec?.recordEnabled !== false;
+  const sourceEnabled = rec?.sourceEnabled !== false;
+  const hooksHealthy = !hookStatus || (
+    hookStatus.injectEnabled !== false
+    && hookStatus.hasStop !== false
+    && !hookStatus.needsMigration
+  );
+  const autoMemoryActive = Boolean(
+    hasConfiguredAi
+    && recordEnabled
+    && sourceEnabled
+    && injectMode !== 'on_demand'
+    && hooksHealthy
+  );
+
+  const wizardCompleted = Boolean(profUi.wizardCompleted ?? ui.wizardCompleted);
+  const wizardDeferred = Boolean(profUi.wizardDeferred ?? ui.wizardDeferred);
+  const welcomeDismissed = Boolean(profUi.welcomeDismissed ?? ui.welcomeDismissed);
+
+  if (memoryHiddenOrOff) {
+    return {
+      setupPending: false,
+      welcomeDue: false,
+      hasConfiguredAi,
+      autoMemoryActive,
+      wizardCompleted,
+    };
+  }
+
+  let setupPending = false;
+  if (wizardCompleted) {
+    setupPending = injectMode !== 'on_demand' && !autoMemoryActive;
+  } else {
+    setupPending = !autoMemoryActive;
+  }
+
+  const welcomeDue = Boolean(
+    setupPending
+    && !wizardCompleted
+    && !wizardDeferred
+    && !welcomeDismissed
+  );
+
+  return {
+    setupPending,
+    welcomeDue,
+    hasConfiguredAi,
+    autoMemoryActive,
+    wizardCompleted,
+  };
 }

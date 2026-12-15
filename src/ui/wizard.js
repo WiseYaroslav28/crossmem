@@ -490,7 +490,7 @@
                   action('wiz-inline-gemini-save', t('wizS2AddKey'), () => stayOrSave(async () => {
                     const kv = inlineKeyInput.value.trim();
                     if (!kv) return { ok: false, error: t('wizS2KeyPh') };
-                    const added = await adapter.manageKey({ action: 'add', label: 'Primary', keyValue: kv });
+                    const added = await adapter.manageKey({ action: 'add', label: 'Primary', keyValue: kv, targetIde, fromWizard: true });
                     if (!added?.ok) return added;
                     if (typeof adapter.testProvider === 'function') {
                       const probe = await adapter.testProvider({ provider: 'byok-gemini', targetIde, keyId: added.keyId });

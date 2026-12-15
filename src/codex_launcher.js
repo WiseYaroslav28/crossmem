@@ -32,7 +32,7 @@ import {
 } from './cli_pool.js';
 import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
 import { listRecentSessions, resolveActiveSession } from './session_api.js';
-import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, manageGeminiKey, profileTarget, saveUiProfile } from './profile_api.js';
 import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
 import { findCodexRollout } from './context_breakdown.js';
 import { codexMeterSession, subscribeCodexContext } from './codex_context.js';
@@ -634,41 +634,7 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'manageKey': {
-        const prov = loadProvidersSafe();
-        prov.geminiKeys = Array.isArray(prov.geminiKeys) ? prov.geminiKeys : [];
-        if (p.action === 'add') {
-          const val = String(p.keyValue || '').trim();
-          if (!val || val.length < 16) return { ok: false, error: 'Invalid API key' };
-          const keyId = `k_${crypto.randomBytes(4).toString('hex')}`;
-          prov.geminiKeys.push({
-            id: keyId,
-            label: String(p.label || `Key #${prov.geminiKeys.length + 1}`).trim().slice(0, 40),
-            key: val,
-            disabled: false,
-            usageDay: '',
-            rpdUsed: 0,
-            addedAt: Date.now(),
-            source: 'manual',
-          });
-          saveProviders(prov);
-          if (!cfg.chronicle?.provider || cfg.chronicle.provider === 'off') {
-            patchConfig({ chronicle: { provider: 'byok-gemini' } });
-          }
-          return { ok: true, keyId, keys: listMaskedGeminiKeysSafe() };
-        }
-        if (p.action === 'toggle') {
-          const item = prov.geminiKeys.find((k) => k?.id === p.id);
-          if (!item) return { ok: false, error: 'Key not found' };
-          item.disabled = !item.disabled;
-          saveProviders(prov);
-          return { ok: true, keys: listMaskedGeminiKeysSafe() };
-        }
-        if (p.action === 'remove' || p.action === 'delete') {
-          prov.geminiKeys = prov.geminiKeys.filter((k) => k?.id !== p.id);
-          saveProviders(prov);
-          return { ok: true, keys: listMaskedGeminiKeysSafe() };
-        }
-        return { ok: false, error: 'Unsupported key action' };
+        return manageGeminiKey(p, { host });
       }
 
       case 'setupIde': {

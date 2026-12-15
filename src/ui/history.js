@@ -8,13 +8,28 @@
         onclick: () => {
           state.chrDrawer = 'history';
           const h = state.pm.history ||= {
-            session, projectKey, period: 'all', decisions: Object.create(null),
+            session, projectKey, period: 'all', maxSessions: 0, decisions: Object.create(null),
             hostSource: ch.memoryPolicy?.hostSource || state.hostSource || 'agy',
           };
+          h.maxSessions = 0;
           if (h.busy) { render(); return; }
           void historyCall(h, h.job?.jobId && h.job.status !== 'applied' ? 'status' : 'scan');
         },
       });
+    }
+
+    async function startQuickHistorySync(ch, session, projectKey, maxSessions = 5) {
+      if (!adapter.historySync || !projectKey || projectKey === 'global-unassigned' || projectKey === 'all') return;
+      state.chrDrawer = 'history';
+      const h = state.pm.history = {
+        session, projectKey, period: 'all', maxSessions: Math.max(1, Number(maxSessions) || 5),
+        decisions: Object.create(null),
+        hostSource: ch.memoryPolicy?.hostSource || state.hostSource || 'agy',
+      };
+      await historyCall(h, 'scan');
+      if (state.pm?.history === h && h.scan?.ok && h.scan.sessionCount > 0 && h.scan.providerReady && !h.job) {
+        await historyCall(h, 'start');
+      }
     }
 
     async function historyCall(h, op, extra = {}) {
@@ -30,6 +45,7 @@
         const result = await adapter.historySync({
           op, sessionUid: uid, hostSource: h.hostSource, projectKey: h.projectKey,
           period: h.period, mode: 'merge',
+          ...(h.maxSessions > 0 ? { maxSessions: h.maxSessions } : {}),
           ...(op !== 'scan' && h.job?.jobId ? { jobId: h.job.jobId } : {}),
           ...(op === 'start' ? { model: h.scan?.model || h.job?.model, connectionId: h.scan?.connectionId, lang: state.lang } : {}),
           ...extra,
