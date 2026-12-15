@@ -658,6 +658,78 @@ export function normalizeKnownDefects(prevDefects = [], incomingDefects = [], cu
   return order.map((k, idx) => ({ ...map.get(k), id: map.get(k).id || `DEF-${idx + 1}` }));
 }
 
+function normalizeFailureStatus(raw) {
+  const s = String(raw || 'active').toLowerCase().trim();
+  if (s === 'revisit_met' || s === 'met' || s === 'resolved' || s === 'cleared') return 'revisit_met';
+  if (s === 'retired' || s === 'obsolete' || s === 'archived') return 'retired';
+  return 'active';
+}
+
+/**
+ * Normalizes module-scoped failure memories (`{ id, module, approach, whyFailed, revisitWhen, evidenceStep, status }`).
+ * Warnings fire ONLY in the matching module while `status === 'active'` so failures from unrelated modules never cause noise.
+ */
+export function normalizeScopedFailures(prevFailures = [], incomingFailures = [], defaultModule = '', curStep = 0) {
+  const toNorm = (f, idx) => {
+    if (!f) return null;
+    if (typeof f === 'string') {
+      const txt = redactText(f.replace(/\s+/g, ' ').trim());
+      if (!txt) return null;
+      return {
+        id: `FAIL-${idx + 1}`,
+        module: String(defaultModule || '').trim(),
+        approach: txt.slice(0, 140),
+        whyFailed: txt,
+        revisitWhen: '',
+        evidenceStep: curStep || 0,
+        status: 'active',
+      };
+    }
+    const approach = redactText(String(f.approach || f.title || f.name || '').replace(/\s+/g, ' ').trim()).slice(0, 160);
+    const whyFailed = redactText(String(f.whyFailed ?? f.why_failed ?? f.reason ?? '').replace(/\s+/g, ' ').trim()).slice(0, 280);
+    const revisitWhen = redactText(String(f.revisitWhen ?? f.revisit_when ?? '').replace(/\s+/g, ' ').trim()).slice(0, 220);
+    if (!approach && !whyFailed) return null;
+    const mod = String(f.module || f.moduleTag || defaultModule || '').trim().slice(0, 64);
+    return {
+      id: String(f.id || '').trim() || `FAIL-${idx + 1}`,
+      module: mod,
+      approach: approach || whyFailed.slice(0, 120),
+      whyFailed: whyFailed || approach,
+      revisitWhen,
+      evidenceStep: Number(f.evidenceStep ?? f.evidence_step ?? curStep ?? 0) || 0,
+      status: normalizeFailureStatus(f.status),
+    };
+  };
+
+  const map = new Map();
+  const order = [];
+  const ingest = (list) => {
+    for (let i = 0; i < (Array.isArray(list) ? list.length : 0); i++) {
+      const n = toNorm(list[i], order.length);
+      if (!n) continue;
+      const key = `${n.module.toLowerCase()}|${n.approach.normalize('NFC').toLowerCase()}`;
+      if (map.has(key)) {
+        const old = map.get(key);
+        map.set(key, {
+          ...old,
+          ...n,
+          id: old.id || n.id,
+          whyFailed: n.whyFailed || old.whyFailed,
+          revisitWhen: n.revisitWhen || old.revisitWhen,
+          evidenceStep: old.evidenceStep || n.evidenceStep || curStep,
+        });
+      } else {
+        map.set(key, n);
+        order.push(key);
+      }
+    }
+  };
+
+  ingest(prevFailures);
+  ingest(incomingFailures);
+  return order.map((k, idx) => ({ ...map.get(k), id: map.get(k).id || `FAIL-${idx + 1}` }));
+}
+
 export function countOpenDefects(cardOrDefects) {
   const list = Array.isArray(cardOrDefects) ? cardOrDefects : (cardOrDefects?.layer3?.knownDefects || []);
   return list.filter((d) => {
@@ -925,6 +997,7 @@ function rowToCard(row) {
   const canonFacts = normalizeCanonFacts(l3.canonFacts || [], 0);
   const optionBranches = normalizeOptionBranches(l3.optionBranches || [], [], canonFacts, 0);
   const knownDefects = normalizeKnownDefects(l3.knownDefects || [], [], 0);
+  const scopedFailures = normalizeScopedFailures(l3.scopedFailures || [], [], row.module_tag || '', 0);
   const adoptedBranch = optionBranches.find((b) => b.status === 'adopted') || null;
   const rejectedAlternatives = optionBranches.filter((b) => isRejectedBranchStatus(b.status));
   const rawFiles = safeJsonParse(row.linked_files_json, []);
@@ -965,6 +1038,7 @@ function rowToCard(row) {
       nextSteps: Array.isArray(l3.nextSteps) ? l3.nextSteps : [],
       optionBranches,
       knownDefects,
+      scopedFailures,
       disputedPositions: Array.isArray(l3.disputedPositions) ? l3.disputedPositions : [],
       sycophancyFlip: l3.sycophancyFlip || null,
       transformationLineage: Array.isArray(l3.transformationLineage) ? l3.transformationLineage : [],
@@ -1208,6 +1282,87 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
     const updated = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
     saveRevision(db, updated, `defect ${hit.id} -> ${nextStatus}`, actor);
     return { ok: true, action, card: rowToCard(updated) };
+  }
+
+  if (action === 'set_failure_status') {
+    const tid = String(params.topicId || '').trim();
+    const failId = String(params.failureId || '').trim();
+    const failApproach = String(params.failureApproach || '').trim().toLowerCase();
+    const row = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
+    if (!row) return { ok: false, error: `Topic not found: ${tid}` };
+    const l3 = safeJsonParse(row.layer3_json, {});
+    const fails = normalizeScopedFailures(l3.scopedFailures || [], [], row.module_tag || '', Number(row.last_touched_turn || 0));
+    const hit = fails.find((f) => (failId && f.id === failId) || (failApproach && f.approach.toLowerCase() === failApproach));
+    if (!hit) return { ok: false, error: `Failure memory not found on ${tid}` };
+    const nextStatus = normalizeFailureStatus(params.failureStatus || params.status || 'revisit_met');
+    hit.status = nextStatus;
+    l3.scopedFailures = fails;
+    const nextVer = Number(row.version || 1) + 1;
+    const turnSeq = nextProjectTurnSeq(db, row.project_key);
+    const lineage = Array.isArray(l3.transformationLineage) ? l3.transformationLineage : [];
+    lineage.push(formatLineageEntry(nextVer, turnSeq, `Память ошибки «${hit.approach.slice(0, 52)}» → ${nextStatus}`));
+    l3.transformationLineage = lineage.slice(-24);
+    db.prepare('UPDATE chronicle_topics SET layer3_json = ?, version = ?, updated_at = ? WHERE topic_id = ?')
+      .run(JSON.stringify(l3), nextVer, now, tid);
+    const updated = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(tid);
+    saveRevision(db, updated, `failure ${hit.id} -> ${nextStatus}`, actor);
+    return { ok: true, action, card: rowToCard(updated) };
+  }
+
+  if (action === 'resolve_conflict') {
+    const winnerId = String(params.topicId || '').trim();
+    const loserId = String(params.loserTopicId || '').trim();
+    const winner = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(winnerId);
+    if (!winner) return { ok: false, error: `Topic not found: ${winnerId}` };
+    const loser = loserId && loserId !== winnerId
+      ? db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(loserId)
+      : null;
+    if (loser && loser.pinned === 1 && (isAutomated || params.actor === 'agent')) {
+      return { ok: false, blocked: 'pinned', error: `Conflicting topic ${loserId} is pinned.` };
+    }
+    const turnSeq = nextProjectTurnSeq(db, winner.project_key);
+    const wL3 = safeJsonParse(winner.layer3_json, {});
+    wL3.sycophancyFlip = null;
+    wL3.disputedPositions = [];
+    const wNextState = winner.state === 'disputed_awaiting_proof' ? 'foreground_active' : winner.state;
+    const wNextVer = Number(winner.version || 1) + 1;
+    const wLineage = Array.isArray(wL3.transformationLineage) ? wL3.transformationLineage : [];
+    wLineage.push(formatLineageEntry(wNextVer, turnSeq, loser
+      ? `Конфликт решён: принята эта версия (заменена ${loser.topic_id})`
+      : 'Конфликт/спорный статус снят пользователем'));
+    wL3.transformationLineage = wLineage.slice(-24);
+    db.prepare(`
+      UPDATE chronicle_topics
+      SET state = ?, epistemic_status = CASE WHEN ? = 1 THEN 'user_canon' ELSE epistemic_status END,
+          layer3_json = ?, version = ?, updated_at = ?
+      WHERE topic_id = ?
+    `).run(wNextState, (actor === 'user' || actor.startsWith('user:')) ? 1 : 0, JSON.stringify(wL3), wNextVer, now, winnerId);
+
+    if (loser) {
+      db.prepare(`
+        DELETE FROM chronicle_links
+        WHERE relation IN ('conflicts_with', 'contradicts')
+          AND ((from_topic_id = ? AND to_topic_id = ?) OR (from_topic_id = ? AND to_topic_id = ?))
+      `).run(winnerId, loserId, loserId, winnerId);
+      if (loser.pinned !== 1) {
+        const lNextVer = Number(loser.version || 1) + 1;
+        const lL3 = safeJsonParse(loser.layer3_json, {});
+        const lLineage = Array.isArray(lL3.transformationLineage) ? lL3.transformationLineage : [];
+        lLineage.push(formatLineageEntry(lNextVer, turnSeq, `Заменена при разрешении конфликта (${winnerId})`));
+        lL3.transformationLineage = lLineage.slice(-24);
+        db.prepare(`
+          UPDATE chronicle_topics
+          SET state = 'superseded_archived', superseded_by = ?, layer3_json = ?, version = ?, updated_at = ?
+          WHERE topic_id = ?
+        `).run(winnerId, JSON.stringify(lL3), lNextVer, now, loserId);
+        upsertChronicleLink(db, winnerId, loserId, 'supersedes');
+        const loserAfter = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(loserId);
+        saveRevision(db, loserAfter, `Superseded by ${winnerId} (conflict resolved)`, actor);
+      }
+    }
+    const winnerAfter = db.prepare('SELECT * FROM chronicle_topics WHERE topic_id = ?').get(winnerId);
+    saveRevision(db, winnerAfter, loser ? `Resolved conflict vs ${loserId}` : 'Cleared disputed status', actor);
+    return { ok: true, action, card: rowToCard(winnerAfter), supersededTopicId: loser && loser.pinned !== 1 ? loserId : null };
   }
 
   if (action === 'set_state') {
@@ -1457,6 +1612,14 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
     : prevDefects;
   const defectChanged = JSON.stringify(nextDefects) !== JSON.stringify(prevDefects);
 
+  // Module-scoped failure memory ({ module, approach, whyFailed, revisitWhen, evidenceStep, status })
+  const incomingFailures = Array.isArray(params.scopedFailures) ? params.scopedFailures : [];
+  const prevFailures = normalizeScopedFailures(prevL3.scopedFailures || [], [], existing?.module_tag || moduleTag, 0);
+  const nextFailures = incomingFailures.length
+    ? normalizeScopedFailures(prevFailures, incomingFailures, moduleTag || existing?.module_tag || '', turnSeq)
+    : prevFailures;
+  const failureChanged = JSON.stringify(nextFailures) !== JSON.stringify(prevFailures);
+
   // Epistemic proof gate (M05 v1.30):
   // 1) Block automated closing (`completed_archived` / `rejected_obsolete`) while open defects remain!
   const openDefAfter = countOpenDefects(nextDefects);
@@ -1516,7 +1679,7 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
     CLOSED_STATES.has(existing.state)
     || ((existing.epistemic_status === 'user_canon' || existing.epistemic_status === 'verified') && countOpenDefects(prevDefects) === 0)
   ));
-  const substantiveChange = !existing || factChanged || branchChanged || defectChanged || hasSycophancyFlip
+  const substantiveChange = !existing || factChanged || branchChanged || defectChanged || failureChanged || hasSycophancyFlip
     || Boolean(params.isDecisionPivot)
     || (params.state && params.state !== existing.state)
     || (epistemic !== existing.epistemic_status)
@@ -1552,6 +1715,7 @@ function mutateChronicleCard(db, cfg, params, action, actor) {
     nextSteps,
     optionBranches: nextBranches,
     knownDefects: nextDefects,
+    ...(nextFailures.length ? { scopedFailures: nextFailures } : {}),
     disputedPositions,
     ...(sycophancyFlip ? { sycophancyFlip } : {}),
     transformationLineage: lineage.slice(-24),
@@ -2934,6 +3098,15 @@ function formatL3Block(c, revivedTag = '', titleMap = null, formatOpts = null) {
       lines.push(`  - Отвергнуто: «${r.title}»${flaw}${why}`);
     }
   }
+  const activeFailures = (c.layer3.scopedFailures || []).filter((f) => f && f.status === 'active');
+  if (activeFailures.length) {
+    lines.push('Scoped failure memory (module-bound — do NOT repeat until revisit condition is met):');
+    for (const f of activeFailures) {
+      const mod = f.module ? `[mod:${f.module}] ` : '';
+      const rev = f.revisitWhen ? ` | revisit when: ${f.revisitWhen}` : '';
+      lines.push(`  - ${mod}«${f.approach}» — why failed: ${f.whyFailed}${rev}`);
+    }
+  }
   if (c.layer3.sycophancyFlip) {
     const sf = c.layer3.sycophancyFlip;
     lines.push(`⚠ DISPUTED 180° FLIP (verify with physical proof!): was "${sf.originalClaim}" -> flipped to "${sf.flippedClaim}"`);
@@ -3944,6 +4117,15 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
       return record(h, detail);
     });
     pushSection('## Active Cross-IDE Handoffs', hBlocks);
+  }
+
+  if (Array.isArray(params.proactiveHints) && params.proactiveHints.length) {
+    const hintLines = params.proactiveHints.slice(0, 4).map((h) => {
+      const mod = h.moduleTag ? `в модуле \`${h.moduleTag}\`` : 'в проекте';
+      const rev = h.revisitWhen ? ` (условие пересмотра: ${h.revisitWhen})` : '';
+      return `- **[${h.topicId}]** «${h.approach}» — ${h.reason}${rev}. Перед тем как выполнять, мягко уточни у пользователя: «Раньше ${mod} мы отказались от «${h.approach}» из-за: ${h.reason}. Обстоятельства изменились (обновить память) или идём по старому решению?»`;
+    });
+    pushSection('## ⚠ Proactive Contradiction & Failure Guard', hintLines);
   }
 
   if (cpContradictionSet.size) {

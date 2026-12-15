@@ -1985,7 +1985,7 @@
         if (root.querySelector('input:focus, textarea:focus, select:focus, [contenteditable="true"]:focus')) return true;
         if (root.querySelector('.cm-tip-pop:popover-open')) return true;
       } catch {}
-      return Boolean(state.langMenuOpen || state.connFormProto || state.showAddGeminiKey);
+      return Boolean(state.langMenuOpen || state.connFormProto || state.showAddGeminiKey || state.chrDrawer === 'consolidate');
     }
 
     function loadOverview(silent = false, { join = false, background = false } = {}) {

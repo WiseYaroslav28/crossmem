@@ -4,18 +4,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { isPathExcluded, loadConfig } from './config.js';
 import { upsertProject } from './db.js';
+import { DOC_EXTRACTABLE_EXTS, extractDocumentToMarkdown } from './doc_extractor.js';
 import { extractSignalsFromText, upsertSessionSignals } from './graph.js';
 import { isEphemeralCodexScratchPath, listCleanProjects } from './projects.js';
 import { resolveProjectKey } from './project_key.js';
 import { redactText } from './redactor.js';
 
 export const MANAGED_KB_MARKER = '<!-- crossmem-managed-kb -->';
-const SUPPORTED_EXTS = new Set(['.md', '.mdx', '.markdown', '.txt']);
+const SUPPORTED_EXTS = new Set(['.md', '.mdx', '.markdown', '.txt', '.pdf', '.docx', '.xlsx', '.pptx', '.html', '.htm', '.csv', '.tsv']);
 const IGNORED_DIRS = new Set([
   '.git', '.hg', '.svn', 'node_modules', '.obsidian', '.trash', '.crossmem-kb',
   'dist', 'build', '.next', '.nuxt', '.venv', 'venv', '__pycache__', 'target', '.cache',
 ]);
 const MAX_FILE_BYTES = 512 * 1024;
+const MAX_OFFICE_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_WALK_DEPTH = 6;
 const MAX_FILES_PER_DIR = 1500;
 const CHUNK_TARGET_CHARS = 3200;
@@ -154,7 +156,8 @@ function walkKnowledgeFiles(rootDir, maxFiles = MAX_FILES_PER_DIR) {
   const rootSt = fs.statSync(absRoot);
   if (rootSt.isFile()) {
     const ext = path.extname(absRoot).toLowerCase();
-    if (SUPPORTED_EXTS.has(ext) && rootSt.size > 0 && rootSt.size <= MAX_FILE_BYTES) {
+    const maxBytes = DOC_EXTRACTABLE_EXTS.has(ext) ? MAX_OFFICE_FILE_BYTES : MAX_FILE_BYTES;
+    if (SUPPORTED_EXTS.has(ext) && rootSt.size > 0 && rootSt.size <= maxBytes) {
       out.push({ filePath: absRoot, relPath: path.basename(absRoot), size: rootSt.size, mtimeMs: Math.trunc(rootSt.mtimeMs) });
     }
     return out;
@@ -177,7 +180,8 @@ function walkKnowledgeFiles(rootDir, maxFiles = MAX_FILES_PER_DIR) {
         const fp = path.join(dir, name);
         try {
           const st = fs.statSync(fp);
-          if (st.size > 0 && st.size <= MAX_FILE_BYTES) {
+          const maxBytes = DOC_EXTRACTABLE_EXTS.has(ext) ? MAX_OFFICE_FILE_BYTES : MAX_FILE_BYTES;
+          if (st.size > 0 && st.size <= maxBytes) {
             out.push({
               filePath: fp,
               relPath: path.relative(absRoot, fp).replace(/\\/g, '/'),
@@ -301,8 +305,26 @@ export function indexKnowledgeDirs(db, cfg = loadConfig(), opts = {}) {
           stats.skipped++;
           continue;
         }
-        const raw = fs.readFileSync(f.filePath, 'utf8');
-        const parsed = parseMarkdownDocument(raw, path.basename(f.filePath, path.extname(f.filePath)));
+        const fileExt = path.extname(f.filePath).toLowerCase();
+        let parsed;
+        if (DOC_EXTRACTABLE_EXTS.has(fileExt)) {
+          const ex = extractDocumentToMarkdown(f.filePath);
+          if (!ex?.ok || ex.needsVision || !ex.markdown) {
+            stats.skipped++;
+            continue;
+          }
+          parsed = {
+            meta: { format: ex.format, provider: ex.provider },
+            title: (ex.headings?.[0]?.title || path.basename(f.filePath, fileExt)).slice(0, 160),
+            tags: [ex.format],
+            headings: (ex.headings || []).map((h) => ({ level: h.level, text: h.title })),
+            body: ex.markdown,
+            isManagedMirror: false,
+          };
+        } else {
+          const raw = fs.readFileSync(f.filePath, 'utf8');
+          parsed = parseMarkdownDocument(raw, path.basename(f.filePath, fileExt));
+        }
         if (parsed.isManagedMirror) {
           stats.skipped++;
           continue;

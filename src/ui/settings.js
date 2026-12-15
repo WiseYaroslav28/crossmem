@@ -1127,8 +1127,26 @@
             class: 'cm-input', placeholder: t('modelLbl'), value: draft.model || '',
             oninput: (e) => { draft.model = e.target.value; },
           });
+          const presetBar = state.connFormProto === 'openai-compat'
+            ? el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap' },
+                ...[
+                  { title: 'Ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b', hint: '' },
+                  { title: 'OpenRouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash', hint: '' },
+                  { title: 'NVIDIA NIM (~40 RPM)', label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', model: 'nvidia/llama-3.3-nemotron-super-49b-v1', hint: t('nvidiaNimHint') },
+                ].map((pr) => el('button', {
+                  type: 'button', class: 'cm-pill', text: pr.title,
+                  onclick: () => {
+                    draft.label = pr.label; draft.baseUrl = pr.baseUrl; draft.model = pr.model; draft.presetHint = pr.hint;
+                    render();
+                  },
+                })),
+              )
+            : null;
           connectCard.append(
-            el('div', { class: 'cm-drawer-box' }, lb, bu, ak, mo,
+            el('div', { class: 'cm-drawer-box' },
+              presetBar,
+              draft.presetHint ? el('div', { class: 'cm-muted', style: 'font-size:11.5px', text: draft.presetHint }) : null,
+              lb, bu, ak, mo,
               el('div', { class: 'cm-row' },
                 el('button', {
                   type: 'button', class: 'cm-btn sm', text: t('cancel'),

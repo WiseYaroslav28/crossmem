@@ -112,9 +112,21 @@ const adapter = {
   historySync: (history) => callTool('memory_app_settings', {
     action: 'history_sync', history, hostSource: history?.hostSource || detectedHostSource || 'agy',
   }),
+  consolidateMemory: (consolidate) => callTool('memory_app_settings', {
+    action: 'consolidate_memory', consolidate, hostSource: consolidate?.hostSource || detectedHostSource || 'agy',
+  }),
   extractChronicle: (d) => callTool('memory_app_settings', { action: 'extract_chronicle', ...d }),
   getTurnJobs: (d) => callTool('memory_app_state', { ...d, action: 'turn_jobs' }),
   getDiagnostics: (d) => callTool('memory_app_state', { ...d, action: 'diagnostics' }),
+  repairDiagnostics: (d) => callTool('memory_app_settings', { action: 'repair_diagnostics', ...(d || {}) }),
+  buildBugReport: (d) => callTool('memory_app_settings', { action: 'build_bug_report', userNote: d?.userNote || '' }),
+  submitBugReport: (d) => callTool('memory_app_settings', { action: 'submit_bug_report', userNote: d?.userNote || '' }),
+  getSubmittedBugReports: (d) => callTool('memory_app_state', { action: 'submitted_bug_reports', force: Boolean(d?.force) }),
+  markBugReportSeen: (d) => callTool('memory_app_settings', { action: 'mark_bug_report_seen', reportId: d?.reportId || '' }),
+  replyBugReport: (d) => callTool('memory_app_settings', { action: 'reply_bug_report', reportId: d?.reportId || '', message: d?.message || '' }),
+  getBookmarks: (d) => callTool('memory_app_state', { action: 'bookmarks', ...(d || {}) }),
+  saveBookmark: (d) => callTool('memory_app_settings', { action: 'save_bookmark', bookmark: d || {} }),
+  deleteBookmark: (d) => callTool('memory_app_settings', { action: 'delete_bookmark', bookmarkId: typeof d === 'string' ? d : (d?.id || '') }),
   retryTurnJob: (d) => callTool('memory_app_settings', { ...d, action: 'retry_turn_job' }),
   search: ({ query, source, sources, searchArea, sessionUid, projectKey, role, includeSubagents, limit }) => callTool('memory_app_state', {
     action: 'search',

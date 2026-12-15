@@ -31,7 +31,9 @@ function mountAgyCrossmemPanel(native) {
         'border-radius:15px; font:12.5px/1.42 var(--cm-font); box-shadow:0 14px 44px rgba(0,0,0,.24);',
         'overflow:hidden; -webkit-app-region:no-drag; }',
         ':host([hidden]) { display:none !important; }',
-        '#agy-crossmem-ssh { padding:9px 14px; color:var(--cm-amber); border-bottom:1px solid var(--cm-border); }',
+        '#agy-crossmem-ssh { padding:9px 14px; color:var(--cm-amber); border-bottom:1px solid var(--cm-border); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }',
+        '#agy-crossmem-ssh button { padding:4px 10px; border-radius:8px; border:1px solid var(--cm-border); background:var(--cm-card); color:var(--cm-fg); font:600 11.5px/1.3 var(--cm-font); cursor:pointer; }',
+        '#agy-crossmem-ssh button:hover { border-color:var(--cm-emerald); color:var(--cm-emerald); }',
         '#agy-crossmem-ssh:not([hidden]) + #agy-crossmem-root { max-height:calc(var(--cm-compact-height) - var(--agy-ssh-height)); }',
         ':host([data-view="context"]) { width:min(420px, calc(100vw - 24px)); }',
         '#agy-crossmem-root .agy-btw-strip { display:flex; flex-wrap:wrap; gap:6px; min-width:0; padding:8px; background:rgba(167,139,250,.06); border:1px solid rgba(167,139,250,.25); border-radius:10px; }',
@@ -54,7 +56,30 @@ function mountAgyCrossmemPanel(native) {
         if (!remoteSsh) return;
         sshNotice.hidden = !unreachable.size;
         if (sshNotice.hidden) return;
-        sshNotice.textContent = strings().agySshBridge;
+        const s = strings();
+        const noticeText = s.agySshBridgeTip || s.agySshBridge;
+        if (typeof sshNotice.replaceChildren === 'function' && typeof sshNotice.append === 'function') {
+            sshNotice.replaceChildren();
+            const txt = document.createElement('span');
+            txt.textContent = noticeText;
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.dataset.agySshOpen = '1';
+            openBtn.textContent = s.agySshOpenPaneBtn || 'Open via MCP';
+            openBtn.onclick = async () => {
+                const promptText = '/mcp:crossmem:crossmem';
+                try {
+                    if (typeof toolkit?.insertIntoChatInput === 'function' && await toolkit.insertIntoChatInput(promptText)) {
+                        close();
+                        return;
+                    }
+                } catch {}
+                try { await navigator.clipboard.writeText(promptText); openBtn.textContent = s.copied || 'Copied'; } catch {}
+            };
+            sshNotice.append(txt, openBtn);
+        } else {
+            sshNotice.textContent = noticeText;
+        }
         host.style.setProperty('--agy-ssh-height', sshNotice.offsetHeight + 'px');
     }
     function setReachable(origin, available) {

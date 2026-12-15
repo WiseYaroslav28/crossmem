@@ -1,5 +1,5 @@
 import { buildChronicleShowcase } from './chronicle.js';
-import { runChronicleConsolidation } from './chronicle_sleep.js';
+import { applyConsolidationPlan, planDeepConsolidation, runChronicleConsolidation, undoChronicleConsolidation } from './chronicle_sleep.js';
 import { findRelatedSessions } from './graph.js';
 import { searchMedia } from './media.js';
 import { readSessionTurns, resolveAllowedSources, resolveProjectFilter, searchMemory } from './search.js';
@@ -135,15 +135,31 @@ export async function executeMemoryPipeline(db, cfg, steps = [], opts = {}) {
       if (step.dropTurns) delete state.turns;
       trace.push({ step: i, op, fields });
     } else if (op === 'consolidate') {
-      const res = runChronicleConsolidation(db, cfg, {
-        projectKey: step.projectKey || step.workspace || '',
-        dryRun: step.dryRun !== false,
-        staleHandoffHours: step.staleHandoffHours,
-        maxMerges: step.maxMerges,
-        workspaceRoot: step.workspaceRoot || '',
-      });
+      let res;
+      if (step.mode === 'undo' && step.runId) {
+        res = undoChronicleConsolidation(db, step.runId);
+      } else if (step.deep) {
+        const plan = await planDeepConsolidation(db, cfg, {
+          projectKey: step.projectKey || step.workspace || '',
+          deep: true,
+          staleHandoffHours: step.staleHandoffHours,
+          maxMerges: step.maxMerges,
+          workspaceRoot: step.workspaceRoot || '',
+        });
+        res = step.dryRun === false
+          ? { ...applyConsolidationPlan(db, cfg, { actions: plan.actions }), mode: plan.mode, llmModel: plan.llmModel, missingFiles: plan.missingFiles }
+          : plan;
+      } else {
+        res = runChronicleConsolidation(db, cfg, {
+          projectKey: step.projectKey || step.workspace || '',
+          dryRun: step.dryRun !== false,
+          staleHandoffHours: step.staleHandoffHours,
+          maxMerges: step.maxMerges,
+          workspaceRoot: step.workspaceRoot || '',
+        });
+      }
       state.consolidation = res;
-      trace.push({ step: i, op, dryRun: res.dryRun, changed: res.changed, stats: res.stats });
+      trace.push({ step: i, op, dryRun: res.dryRun ?? false, changed: res.changed ?? (res.appliedCount > 0), stats: res.stats });
     }
   }
 

@@ -12,7 +12,7 @@ import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import { fileURLToPath } from 'node:url';
 import { deleteBookmark, listBookmarks, saveBookmark, runBookmarkWrite } from './bookmarks.js';
 import { createChronicleWatcher } from './chronicle_watcher.js';
-import { recordConsolidationRun, runChronicleConsolidation, shouldRunIdleConsolidation } from './chronicle_sleep.js';
+import { consolidateMemoryAction, recordConsolidationRun, runChronicleConsolidation, shouldRunIdleConsolidation } from './chronicle_sleep.js';
 import { normalizeIdeId } from './ide_registry.js';
 import {
   attachCodexCdpTopbar,
@@ -1362,6 +1362,15 @@ export async function startCrossmemCoreDaemon(opts = {}) {
 
     if (method === 'POST' && pathname === '/api/daemon/consolidate') {
       const body = await readJsonBody(req);
+      if (body?.mode || body?.deep || body?.action === 'undo') {
+        const cfg = resolveEffectiveConfig(loadConfig(), normalizeIdeId(body?.hostSource || 'agy') || 'agy');
+        const report = await consolidateMemoryAction(webuiHandle.db, cfg, body, () => {
+          try { cardVectors?.schedule(); } catch {}
+          try { webuiHandle?.broadcastEvent?.('chronicle_change', { source: 'sleep_consolidation' }); } catch {}
+        });
+        sendJson(res, report?.ok ? 200 : 400, report);
+        return true;
+      }
       const report = runChronicleConsolidation(webuiHandle.db, loadConfig(), {
         projectKey: String(body?.projectKey || ''),
         dryRun: Boolean(body?.dryRun),

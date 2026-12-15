@@ -30,6 +30,7 @@ function createCrossmemHttpAdapter(api, origin = '') {
     savePolicy: (patch) => api('/api/chronicle/policy', 'POST', patch),
     saveCard: (card) => api('/api/chronicle/save', 'POST', card),
     historySync: (data) => api('/api/chronicle/history-sync', 'POST', data),
+    consolidateMemory: (data) => api('/api/chronicle/consolidate', 'POST', data),
     extractChronicle: (d) => api('/api/chronicle/extract', 'POST', d),
     getTurnJobs: (d) => api('/api/chronicle/jobs?' + new URLSearchParams(d)),
     retryTurnJob: (d) => api('/api/chronicle/jobs', 'POST', d),

@@ -302,6 +302,34 @@ export function openDatabase(customDbPath) {
   ensureColumn('chronicle_jobs', 'verified_stop', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('chronicle_jobs', 'repair_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('chronicle_stop_queue', 'project_key', "TEXT NOT NULL DEFAULT ''");
+  const addedExtractedMd = ensureColumn('media_index', 'extracted_md', "TEXT NOT NULL DEFAULT ''");
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
+      file_name,
+      l0_summary,
+      extracted_md,
+      content='media_index',
+      content_rowid='rowid',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS media_ai AFTER INSERT ON media_index BEGIN
+      INSERT INTO media_fts(rowid, file_name, l0_summary, extracted_md)
+      VALUES (new.rowid, new.file_name, new.l0_summary, new.extracted_md);
+    END;
+    CREATE TRIGGER IF NOT EXISTS media_ad AFTER DELETE ON media_index BEGIN
+      INSERT INTO media_fts(media_fts, rowid, file_name, l0_summary, extracted_md)
+      VALUES ('delete', old.rowid, old.file_name, old.l0_summary, old.extracted_md);
+    END;
+    CREATE TRIGGER IF NOT EXISTS media_au AFTER UPDATE ON media_index BEGIN
+      INSERT INTO media_fts(media_fts, rowid, file_name, l0_summary, extracted_md)
+      VALUES ('delete', old.rowid, old.file_name, old.l0_summary, old.extracted_md);
+      INSERT INTO media_fts(rowid, file_name, l0_summary, extracted_md)
+      VALUES (new.rowid, new.file_name, new.l0_summary, new.extracted_md);
+    END;
+  `);
+  if (addedExtractedMd) {
+    try { db.exec(`INSERT INTO media_fts(media_fts) VALUES ('rebuild');`); } catch {}
+  }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_chronicle_jobs_due ON chronicle_jobs(retry_at, session_uid)
       WHERE status IN ('failed','pending','running');

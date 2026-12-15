@@ -15,6 +15,7 @@ import { processCompletedTurns } from './chronicle_turns.js';
 import { handleTurnJobs } from './turn_jobs_api.js';
 import { chronicleViewOptions } from './chronicle_view.js';
 import { historySyncAction } from './history_sync.js';
+import { consolidateMemoryAction } from './chronicle_sleep.js';
 import {
   linkProjectsManually,
   listCleanProjects,
@@ -979,6 +980,17 @@ export function createWebUiServer(opts = {}) {
         const cfg = resolveEffectiveConfig(getCfg(), host);
         const result = await historySyncAction(db, cfg, data, host, () => broadcastEvent('history_sync'));
         return sendJson(res, result.ok ? 200 : 400, result);
+      }
+
+      if (method === 'POST' && pathname === '/api/chronicle/consolidate') {
+        const data = await readJsonBody(req);
+        const host = normalizeIdeProfileKey(data.hostSource) || sessionSource(data.sessionUid) || 'agy';
+        const cfg = resolveEffectiveConfig(getCfg(), host);
+        const result = await consolidateMemoryAction(db, cfg, data, () => {
+          try { opts.onChronicleChanged?.(); } catch {}
+          broadcastEvent('chronicle_change', { source: 'sleep_consolidation' });
+        });
+        return sendJson(res, result?.ok ? 200 : 400, result || { ok: false, error: 'Consolidation failed' });
       }
 
       if (method === 'POST' && pathname === '/api/chronicle/save') {

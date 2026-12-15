@@ -20,6 +20,7 @@ import { processCompletedTurns } from './chronicle_turns.js';
 import { handleTurnJobs } from './turn_jobs_api.js';
 import { chronicleViewOptions } from './chronicle_view.js';
 import { historySyncAction } from './history_sync.js';
+import { consolidateMemoryAction } from './chronicle_sleep.js';
 import {
   CURATED_CLI_MODELS,
   DEFAULT_CLI_MODELS,
@@ -473,6 +474,10 @@ export function createCrossmemHostBridge(opts = {}) {
 
       case 'historySync': {
         return historySyncAction(db, cfg, p, host, notify);
+      }
+
+      case 'consolidateMemory': {
+        return consolidateMemoryAction(db, cfg, p, notify);
       }
 
       case 'getTurnJobs':
@@ -1673,6 +1678,7 @@ function composeCdpBundle(hostSource, bundleSig, corePayload) {
     savePolicy: (d) => callBridge('savePolicy', d),
     saveCard: (d) => callBridge('saveCard', d),
     historySync: (d) => callBridge('historySync', d),
+    consolidateMemory: (d) => callBridge('consolidateMemory', d),
     extractChronicle: (d) => callBridge('extractChronicle', d),
     getTurnJobs: (d) => callBridge('getTurnJobs', d),
     retryTurnJob: (d) => callBridge('retryTurnJob', d),
@@ -1870,6 +1876,7 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     savePolicy: (d) => callBridge('savePolicy', d),
     saveCard: (d) => callBridge('saveCard', d),
     historySync: (d) => callBridge('historySync', d),
+    consolidateMemory: (d) => callBridge('consolidateMemory', d),
     extractChronicle: (d) => callBridge('extractChronicle', d),
     getTurnJobs: (d) => callBridge('getTurnJobs', d),
     retryTurnJob: (d) => callBridge('retryTurnJob', d),

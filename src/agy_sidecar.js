@@ -14,6 +14,7 @@ import { processCompletedTurns } from './chronicle_turns.js';
 import { handleTurnJobs } from './turn_jobs_api.js';
 import { chronicleViewOptions } from './chronicle_view.js';
 import { historySyncAction } from './history_sync.js';
+import { consolidateMemoryAction } from './chronicle_sleep.js';
 import {
   linkProjectsManually,
   syncNativeProjectsAndAutoLinks,
@@ -304,6 +305,10 @@ export function createSidecarHandlers(opts = {}) {
       return withDb(db => historySyncAction(db, getCfg(), {
         ...data, sessionUid: normalizeSessionUid(data.sessionUid || data.conversationId || ''),
       }, 'agy'));
+    },
+
+    consolidateMemory(data = {}) {
+      return withDb(db => consolidateMemoryAction(db, getCfg(), data));
     },
 
     saveCard(data = {}) {
@@ -609,6 +614,7 @@ async function runAsSidecar() {
   app.api('/api/chronicle/migrate-project', (d) => h.migrateProject({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/chronicle/save', (d) => h.saveCard(d), 'POST');
   app.api('/api/chronicle/history-sync', (d) => h.historySync(d), 'POST');
+  app.api('/api/chronicle/consolidate', (d) => h.consolidateMemory(d), 'POST');
   app.api('/api/chronicle/extract', (d) => h.extractChronicle({ ...d, conversationId: convFrom(d) }), 'POST');
   app.api('/api/chronicle/jobs', (d) => h.turnJobs(d, false), 'GET');
   app.api('/api/chronicle/jobs', (d) => h.turnJobs(d, true), 'POST');

@@ -283,6 +283,15 @@ function patchCodexToml(configTomlPath, command, args, dryRun = false) {
 
 const CROSSMEM_SIDECAR_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3A3.5 3.5 0 0 0 6 6.5a3 3 0 0 0-2.5 3A3.5 3.5 0 0 0 5 15.8V17a3 3 0 0 0 3 3h1.5V3Z"/><path d="M14.5 3A3.5 3.5 0 0 1 18 6.5a3 3 0 0 1 2.5 3A3.5 3.5 0 0 1 19 15.8V17a3 3 0 0 1-3 3h-1.5V3Z"/><path d="M9.5 9h5"/><path d="M9.5 14h5"/></svg>\n`;
 
+export function isRemoteSshServerEnv(env = process.env, platform = process.platform) {
+  if (!env || typeof env !== 'object') return false;
+  if (env.CROSSMEM_REMOTE_SSH === '0' || env.ANTIGRAVITY_REMOTE_SSH === '0') return false;
+  if (env.CROSSMEM_REMOTE_SSH === '1' || env.ANTIGRAVITY_REMOTE_SSH === '1') return true;
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return true;
+  if (platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.CI && !env.NODE_TEST_CONTEXT) return true;
+  return false;
+}
+
 export function getAntigravitySidecarPluginDir(customHome = '') {
   const home = customHome || os.homedir();
   return path.join(home, '.gemini', 'config', 'plugins', 'crossmem-pane');
@@ -1020,13 +1029,15 @@ export function configureDesktopApps(opts = {}) {
       if (installSkills) {
         results.antigravity.skill = syncSkillFile(path.join(home, '.gemini', 'config', 'skills', 'crossmem', 'SKILL.md'), dryRun);
       }
-      // Install chat-bound AUX_PANE Sidecar ONLY when AntiGravity Features is NOT installed;
-      // remove any stale Sidecar when AntiGravity Features IS installed (zero duplicate UI!).
+      // Install chat-bound AUX_PANE Sidecar when AntiGravity Features is NOT installed OR on a Remote-SSH host
+      // (in Remote-SSH windows AntiGravity's remoteWindowSecurity.js blocks 127.0.0.1 from the topbar popover,
+      // whereas the official plugin:// sidecar & ui:// MCP App work natively over SSH!).
       if (opts.sidecar !== false) {
+        const keepForSsh = Boolean(opts.remoteSsh || isRemoteSshServerEnv());
         results.antigravity.sidecar = syncAntigravitySidecarPlugin({
           appRoot,
           dryRun,
-          remove: agyFeatures.installed,
+          remove: agyFeatures.installed && !keepForSsh,
         });
       }
     }

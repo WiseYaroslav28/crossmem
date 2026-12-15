@@ -11093,3 +11093,65 @@ for (const [locale, row] of Object.entries({
 })) {
   row.split('|').forEach((label, i) => { UI_STRINGS[locale][basicWizAndReportReplyKeys[i]] = label; });
 }
+
+const sleepTidyKeys = [
+  'pmTidyBtn', 'pmTidyTitle', 'pmTidySub', 'pmTidyScanning', 'pmTidyDeepBtn', 'pmTidyFastBtn',
+  'pmTidyClean', 'pmTidyApply', 'pmTidyApplied', 'pmTidyUndo', 'pmTidyUndone',
+  'pmTidyPassArchive', 'pmTidyPassMerge', 'pmTidyPassDistill', 'pmTidyPassStale',
+  'pmTidyMissingFiles', 'pmTidyModeDeep', 'pmTidyModeFast', 'pmTidyBefore', 'pmTidyAfter',
+];
+for (const [locale, row] of Object.entries({
+  en: 'Tidy memory|Tidy project memory|Preview completed plans, duplicate cards, and bloated summaries before applying. Pinned cards are never touched.|Scanning project memory…|Deep AI audit|Fast local scan|Memory is already clean. Nothing to archive or merge.|Apply selected ({n})|Applied {n} cleanup changes.|Undo cleanup|Restored {n} cards from backup.|Archive completed|Merge duplicate|Tighten summary|Stale link / snapshot|Missing files on disk ({n})|AI + local audit|Local scan only|Before|After',
+  ru: 'Навести порядок|Навести порядок в памяти|Предпросмотр выполненных планов, дублей и длинных сводок перед применением. Закреплённые карточки не затрагиваются.|Анализирую память проекта…|Глубокий ИИ-анализ|Быстрая проверка|В памяти уже порядок. Нечего архивировать или объединять.|Применить выбранное ({n})|Применено изменений: {n}.|Отменить очистку|Восстановлено карточек: {n}.|В архив (выполнено)|Объединить дубль|Сжать сводку|Устаревший снимок / связь|Пропавшие файлы на диске ({n})|ИИ + локальный аудит|Только локальная проверка|Было|Стало',
+  uk: 'Навести лад|Навести лад у пам’яті|Попередній перегляд виконаних планів, дублів і довгих описів перед застосуванням. Закріплені картки не змінюються.|Аналізую пам’ять проєкту…|Глибокий ШІ-аналіз|Швидка перевірка|У пам’яті вже лад. Нічого архівувати чи об’єднувати.|Застосувати вибране ({n})|Застосовано змін: {n}.|Скасувати очищення|Відновлено карток: {n}.|В архів (виконано)|Об’єднати дубль|Стиснути опис|Застарілий знімок / зв’язок|Відсутні файли на диску ({n})|ШІ + локальний аудит|Лише локальна перевірка|Було|Стало',
+  de: 'Speicher aufräumen|Projektspeicher aufräumen|Vorschau abgeschlossener Pläne, Duplikate und langer Zusammenfassungen vor dem Anwenden. Angepinnte Karten bleiben unberührt.|Prüfe Projektspeicher…|Tiefe KI-Prüfung|Schneller Scan|Der Speicher ist bereits sauber. Nichts zu archivieren oder zusammenzuführen.|Auswahl anwenden ({n})|{n} Änderungen angewendet.|Aufräumen rückgängig|Wiederhergestellte Karten: {n}.|Abgeschlossen archivieren|Duplikat zusammenführen|Zusammenfassung kürzen|Veralteter Snapshot / Link|Fehlende Dateien ({n})|KI + lokaler Audit|Nur lokaler Scan|Vorher|Nachher',
+  es: 'Ordenar memoria|Ordenar memoria del proyecto|Revisa planes completados, duplicados y resúmenes extensos antes de aplicar. Las tarjetas fijadas no se tocan.|Analizando memoria del proyecto…|Análisis profundo con IA|Escaneo local rápido|La memoria ya está limpia. Nada que archivar ni fusionar.|Aplicar selección ({n})|Cambios aplicados: {n}.|Deshacer limpieza|Tarjetas restauradas: {n}.|Archivar completado|Fusionar duplicado|Resumir mejor|Enlace o captura obsoleta|Archivos faltantes ({n})|IA + auditoría local|Solo escaneo local|Antes|Después',
+  fr: 'Ranger la mémoire|Ranger la mémoire du projet|Prévisualisez les plans terminés, doublons et résumés trop longs avant d’appliquer. Les cartes épinglées ne sont jamais modifiées.|Analyse de la mémoire du projet…|Audit IA approfondi|Scan local rapide|La mémoire est déjà propre. Rien à archiver ni fusionner.|Appliquer la sélection ({n})|{n} modifications appliquées.|Annuler le nettoyage|{n} cartes restaurées.|Archiver (terminé)|Fusionner doublon|Condenser le résumé|Lien ou instantané obsolète|Fichiers introuvables ({n})|Audit IA + local|Scan local seul|Avant|Après',
+  'pt-BR': 'Organizar memória|Organizar memória do projeto|Veja planos concluídos, duplicatas e resumos longos antes de aplicar. Cartões fixados nunca são alterados.|Analisando memória do projeto…|Auditoria profunda com IA|Verificação local rápida|A memória já está limpa. Nada para arquivar ou mesclar.|Aplicar selecionados ({n})|{n} alterações aplicadas.|Desfazer limpeza|{n} cartões restaurados.|Arquivar concluído|Mesclar duplicata|Enxugar resumo|Link ou snapshot antigo|Arquivos ausentes ({n})|IA + auditoria local|Apenas verificação local|Antes|Depois',
+  tr: 'Belleği düzenle|Proje belleğini düzenle|Uygulamadan önce tamamlanan planları, yinelenen kartları ve uzun özetleri inceleyin. Sabitlenen kartlara dokunulmaz.|Proje belleği taranıyor…|Derin YZ denetimi|Hızlı yerel tarama|Bellek zaten temiz. Arşivlenecek veya birleştirilecek öğe yok.|Seçilenleri uygula ({n})|{n} değişiklik uygulandı.|Temizliği geri al|{n} kart geri yüklendi.|Tamamlananı arşivle|Kopyayı birleştir|Özeti kısalt|Eski bağlantı / anlık görüntü|Eksik dosyalar ({n})|YZ + yerel denetim|Yalnızca yerel tarama|Önce|Sonra',
+  'zh-CN': '整理记忆|整理项目记忆|应用前先预览已完成的计划、重复卡片与冗长摘要。已置顶卡片不会被改动。|正在分析项目记忆…|深度 AI 审查|快速本地扫描|记忆已经很整洁，无需归档或合并。|应用所选 ({n})|已应用 {n} 项整理。|撤销整理|已恢复 {n} 张卡片。|归档已完成|合并重复|精简摘要|过期快照 / 链接|磁盘缺失文件 ({n})|AI + 本地审查|仅本地扫描|修改前|修改后',
+  'zh-TW': '整理記憶|整理專案記憶|套用前先預覽已完成計畫、重複卡片與冗長摘要。已釘選卡片絕不會被更動。|正在分析專案記憶…|深度 AI 審查|快速本機掃描|記憶已經很整潔，無需封存或合併。|套用所選 ({n})|已套用 {n} 項整理。|復原整理|已還原 {n} 張卡片。|封存已完成|合併重複|精簡摘要|過期快照 / 連結|磁碟缺失檔案 ({n})|AI + 本機審查|僅本機掃描|修改前|修改後',
+  ja: 'メモリを整理|プロジェクトメモリを整理|適用前に完了済みプラン、重複カード、長い要約をプレビューできます。ピン留めカードは変更されません。|プロジェクトメモリを分析中…|詳細 AI 監査|高速ローカルスキャン|メモリはすでに整っています。整理対象はありません。|選択を適用 ({n})|{n} 件の整理を適用しました。|整理を元に戻す|{n} 件のカードを復元しました。|完了をアーカイブ|重複を統合|要約を圧縮|古いリンク / スナップショット|見つからないファイル ({n})|AI + ローカル監査|ローカルスキャンのみ|変更前|変更後',
+  ko: '메모리 정리|프로젝트 메모리 정리|적용 전에 완료된 계획, 중복 카드, 긴 요약을 미리 확인하세요. 고정된 카드는 변경되지 않습니다.|프로젝트 메모리 분석 중…|심층 AI 점검|빠른 로컬 스캔|메모리가 이미 깔끔합니다. 정리할 항목이 없습니다.|선택 항목 적용 ({n})|{n}건의 정리를 적용했습니다.|정리 되돌리기|{n}개의 카드를 복원했습니다.|완료 항목 보관|중복 병합|요약 압축|오래된 스냅샷 / 링크|없는 파일 ({n})|AI + 로컬 점검|로컬 스캔만|변경 전|변경 후',
+})) {
+  row.split('|').forEach((label, i) => { UI_STRINGS[locale][sleepTidyKeys[i]] = label; });
+}
+
+const failureAndConflictKeys = [
+  'pmFailuresTitle', 'pmFailureRevisit', 'pmFailureMarkMet', 'pmFailureReactivate',
+  'pmConflictBoxTitle', 'pmConflictKeepThis', 'pmConflictClearDispute', 'pmConflictResolved',
+];
+for (const [locale, row] of Object.entries({
+  en: 'Scoped failure memory|Revisit when|Condition met|Mark active|Conflict detected|Keep this version|Confirm & clear dispute|Conflict resolved',
+  ru: 'Память неудачных решений|Вернуться при условии|Условие выполнено|Вернуть в активные|Обнаружен конфликт решений|Оставить эту версию|Подтвердить и снять спор|Конфликт устранён',
+  uk: 'Пам’ять невдалих рішень|Повернутися за умови|Умову виконано|Повернути в активні|Виявлено конфлікт рішень|Залишити цю версію|Підтвердити та зняти спір|Конфлікт усунуто',
+  de: 'Modulspezifische Fehler|Erneut prüfen wenn|Bedingung erfüllt|Wieder aktivieren|Konflikt erkannt|Diese Version behalten|Bestätigen & Streit lösen|Konflikt gelöst',
+  es: 'Memoria de fallos por módulo|Revisar cuando|Condición cumplida|Marcar activo|Conflicto detectado|Mantener esta versión|Confirmar y cerrar disputa|Conflicto resuelto',
+  fr: 'Mémoire des échecs par module|Réévaluer quand|Condition remplie|Réactiver|Conflit détecté|Garder cette version|Confirmer et lever le doute|Conflit résolu',
+  'pt-BR': 'Memória de falhas por módulo|Revisitar quando|Condição atendida|Reativar|Conflito detectado|Manter esta versão|Confirmar e encerrar disputa|Conflito resolvido',
+  tr: 'Modül hata belleği|Tekrar değerlendirme koşulu|Koşul sağlandı|Etkin yap|Çakışma algılandı|Bu sürümü koru|Onayla ve uyuşmazlığı kapat|Çakışma çözüldü',
+  'zh-CN': '模块失败记忆|重审条件|条件已满足|重新启用|检测到决策冲突|保留此版本|确认并解除争议|冲突已解决',
+  'zh-TW': '模組失敗記憶|重審條件|條件已滿足|重新啟用|偵測到決策衝突|保留此版本|確認並解除爭議|衝突已解決',
+  ja: 'モジュール失敗メモリ|再検討の条件|条件を満たした|有効に戻す|競合を検出|このバージョンを採用|確定して係争を解除|競合を解決しました',
+  ko: '모듈 실패 메모리|재검토 조건|조건 충족됨|다시 활성화|충돌 감지됨|이 버전 유지|확인 후 분쟁 해제|충돌이 해결되었습니다',
+})) {
+  row.split('|').forEach((label, i) => { UI_STRINGS[locale][failureAndConflictKeys[i]] = label; });
+}
+
+const sshBridgeExtraKeys = ['agySshBridgeTip', 'agySshOpenPaneBtn', 'nvidiaNimHint'];
+for (const [locale, row] of Object.entries({
+  en: 'Remote SSH: use the native CrossMem panel in the "+" side pane (runs directly over stdio MCP, no local port needed).|Open CrossMem panel|NVIDIA NIM free tier (~40 RPM, key from build.nvidia.com). Note: free tier requests may be logged by NVIDIA.',
+  ru: 'Remote SSH: откройте встроенную панель CrossMem в боковой панели («+»), она работает напрямую через stdio MCP без локальных портов.|Открыть панель CrossMem|Бесплатный тариф NVIDIA NIM (~40 запросов/мин, ключ с build.nvidia.com). Учтите: на бесплатном тарифе NVIDIA может логировать запросы.',
+  uk: 'Remote SSH: відкрийте вбудовану панель CrossMem у бічній панелі («+») — вона працює напряму через stdio MCP без локальних портів.|Відкрити панель CrossMem|Безкоштовний тариф NVIDIA NIM (~40 зап./хв, ключ із build.nvidia.com). Зважайте: на безкоштовному тарифі NVIDIA може логувати запити.',
+  de: 'Remote SSH: Öffne das native CrossMem-Panel im "+"-Seitenbereich (läuft direkt über stdio-MCP ohne lokale Ports).|CrossMem-Panel öffnen|NVIDIA NIM Free Tier (~40 RPM, Key von build.nvidia.com). Hinweis: Kostenlose Anfragen können von NVIDIA protokolliert werden.',
+  es: 'Remote SSH: abre el panel nativo de CrossMem en el menú "+" del panel lateral (funciona por stdio MCP sin puertos locales).|Abrir panel CrossMem|Plan gratuito NVIDIA NIM (~40 RPM, clave en build.nvidia.com). Aviso: el nivel gratuito puede registrar las peticiones.',
+  fr: 'Remote SSH : ouvrez le panneau natif CrossMem via le menu « + » du volet latéral (fonctionne directement en MCP stdio, sans port local).|Ouvrir le panneau CrossMem|Offre gratuite NVIDIA NIM (~40 RPM, clé sur build.nvidia.com). Note : NVIDIA peut journaliser les requêtes gratuites.',
+  'pt-BR': 'Remote SSH: abra o painel nativo do CrossMem no menu "+" da barra lateral (funciona direto via stdio MCP sem portas locais).|Abrir painel CrossMem|Plano gratuito NVIDIA NIM (~40 RPM, chave em build.nvidia.com). Aviso: o plano gratuito pode registrar requisições.',
+  tr: 'Remote SSH: Yan paneldeki "+" menüsünden yerleşik CrossMem panelini açın (yerel port gerekmeden doğrudan stdio MCP ile çalışır).|CrossMem panelini aç|NVIDIA NIM ücretsiz katman (~40 RPM, build.nvidia.com anahtarı). Not: Ücretsiz istekler NVIDIA tarafından günlüğe kaydedilebilir.',
+  'zh-CN': 'Remote SSH：请通过侧边栏「+」菜单打开原生 CrossMem 面板（直接走 stdio MCP，无需本地端口）。|打开 CrossMem 面板|NVIDIA NIM 免费额度（约 40 RPM，密钥来自 build.nvidia.com）。注意：免费层请求可能被 NVIDIA 记录。',
+  'zh-TW': 'Remote SSH：請透過側邊欄「+」選單開啟原生 CrossMem 面板（直接走 stdio MCP，無需本機連接埠）。|開啟 CrossMem 面板|NVIDIA NIM 免費額度（約 40 RPM，金鑰來自 build.nvidia.com）。注意：免費層請求可能被 NVIDIA 記錄。',
+  ja: 'Remote SSH：サイドパネルの「+」メニューから公式 CrossMem パネルを開いてください（ローカルポート不要・stdio MCP で直接動作）。|CrossMem パネルを開く|NVIDIA NIM 無料枠（約 40 RPM、build.nvidia.com でキー取得）。注意：無料枠のリクエストは NVIDIA に記録される場合があります。',
+  ko: 'Remote SSH: 측면 패널의 "+" 메뉴에서 기본 CrossMem 패널을 여세요 (로컬 포트 없이 stdio MCP로 직접 동작).|CrossMem 패널 열기|NVIDIA NIM 무료 티어(약 40 RPM, build.nvidia.com에서 키 발급). 참고: 무료 티어 요청은 NVIDIA에 기록될 수 있습니다.',
+})) {
+  row.split('|').forEach((label, i) => { UI_STRINGS[locale][sshBridgeExtraKeys[i]] = label; });
+}

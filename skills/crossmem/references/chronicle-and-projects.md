@@ -47,11 +47,14 @@ Read this reference when working with Chronicle project memory (`memory_showcase
     "resolutionNote": "Fixed via tokenized matchDuplicate signature in providers.js"
   }
   ```
+- **Scoped Failure Memory & Conflict Resolution:**
+  - Record module-scoped dead ends inside `memory_save` via `scopedFailures: [{ module, approach, whyFailed, revisitWhen, status: "active" }]`, toggle status via `{ "action": "set_failure_status", "topicId": "DEC-...", "failureId": "FAIL-...", "failureStatus": "resolved" }`.
+  - Resolve conflicting cards atomically via `{ "action": "resolve_conflict", "topicId": "DEC-WINNER", "loserTopicId": "DEC-LOSER", "changeReason": "..." }` (supersedes loser card and records `supersedes` edge).
 - **Card Linking, State Changes & Safe Undo:**
   - Link related cards: `{ "action": "link", "fromTopicId": "EXP-1", "toTopicId": "TOP-2", "relation": "subtopic_of" }` (`interacts | subtopic_of | depends_on | supersedes | contradicts`).
   - Close or park: `{ "action": "set_state", "topicId": "TOP-2", "state": "completed_archived" }` (`foreground_active | active_defect_subtask | parked_needs_return | deferred_backlog | disputed_awaiting_proof | completed_archived | superseded_archived | rejected_obsolete`).
   - Undo to previous or specific revision: `{ "action": "undo", "topicId": "TOP-2", "expectedVersion": 5, "restoreVersion": 3 }`.
-  - Pinned cards (`pinned = 1`) are user-owned canon and protected against automated overwrites.
+  - Pinned cards (`pinned = 1`) are user-owned canon and protected against automated overwrites and sleep consolidation.
 
 ## 3. Multi-IDE Projects, Isolated Chats & Local Knowledge Base
 - **5 IDEs + Local Knowledge (`sources`):** `agy` (AntiGravity), `codex` (Codex Desktop/CLI), `claude` (Claude Code/Desktop), `opencode` (OpenCode), `kiro` (Kiro IDE/CLI), and `knowledge` (local Markdown, `tasks/`, and Obsidian folders managed via UI or `crossmem kb add --dir <path> [--project <key>]`).

@@ -322,6 +322,13 @@
             const prev = pm.undo;
             void write(prev.card, { action: 'undo' }, () => { state.plane = prev.plane; });
           }) : null,
+          pm.undoConsolidationRunId && !pm.busy && !drawer && typeof adapter.consolidateMemory === 'function' ? action('consolidate-undo', t('pmTidyUndo'), () => {
+            const rid = pm.undoConsolidationRunId;
+            void mutate(() => adapter.consolidateMemory({ mode: 'undo', runId: rid, projectKey: activePk, hostSource: host }), r => {
+              pm.undoConsolidationRunId = r.recentUndoRuns?.[0]?.runId || '';
+              pm.notice = t('pmTidyUndone', { n: r.restoredCount || 0 });
+            });
+          }) : null,
         ));
       }
 
@@ -684,6 +691,142 @@
             el('summary', { text: t('pmHookOutput') }),
             el('pre', { class: 'cm-pre', text: last.rendered })) : null,
         ));
+        return panel;
+      }
+
+      // Drawer: Sleep Consolidation ("Tidy memory") — 2-phase preview, selection, apply & 1-click Undo
+      async function runTidyPreview(deep = true) {
+        if (!current() || typeof adapter.consolidateMemory !== 'function') return;
+        pm.tidyBusy = true;
+        pm.tidyError = '';
+        pm.tidyDeep = Boolean(deep);
+        render();
+        try {
+          const res = await adapter.consolidateMemory({ mode: 'preview', deep: Boolean(deep), projectKey: activePk, hostSource: host });
+          if (!current()) return;
+          if (!res?.ok) {
+            pm.tidyError = errText(res);
+          } else {
+            pm.tidyPlan = res;
+            pm.tidySelected = new Set((res.actions || []).filter(a => a.selected !== false).map(a => a.actionId));
+            if (res.lastUndoRun?.runId) pm.undoConsolidationRunId = res.lastUndoRun.runId;
+          }
+        } catch (err) {
+          if (current()) pm.tidyError = errText(err);
+        } finally {
+          pm.tidyBusy = false;
+          if (current()) render();
+        }
+      }
+
+      if (state.chrDrawer === 'consolidate') {
+        const box = el('div', { class: 'cm-drawer-box cm-pm-tidy', 'data-panel': 'chronicle-consolidate' });
+        const plan = pm.tidyPlan;
+        const passLabel = (p) => ({
+          archive_completed: t('pmTidyPassArchive'),
+          merge_semantic_duplicate: t('pmTidyPassMerge'),
+          merge_exact_duplicate: t('pmTidyPassMerge'),
+          distill_summary: t('pmTidyPassDistill'),
+        }[p] || t('pmTidyPassStale'));
+        box.append(
+          el('strong', { text: t('pmTidyTitle') }),
+          el('div', { class: 'cm-muted', text: t('pmTidySub') }),
+          el('div', { class: 'cm-row' },
+            action('consolidate-scan-deep', t('pmTidyDeepBtn'), () => void runTidyPreview(true), {
+              class: 'cm-btn sm' + (pm.tidyDeep !== false ? ' primary' : ''),
+              disabled: pm.tidyBusy || pm.busy,
+            }),
+            action('consolidate-scan-fast', t('pmTidyFastBtn'), () => void runTidyPreview(false), {
+              class: 'cm-btn sm' + (pm.tidyDeep === false ? ' primary' : ''),
+              disabled: pm.tidyBusy || pm.busy,
+            }),
+            (plan?.lastUndoRun?.runId || pm.undoConsolidationRunId) ? action('consolidate-undo', t('pmTidyUndo'), () => {
+              const rid = plan?.lastUndoRun?.runId || pm.undoConsolidationRunId;
+              void mutate(() => adapter.consolidateMemory({ mode: 'undo', runId: rid, projectKey: activePk, hostSource: host }), r => {
+                pm.tidyPlan = null;
+                pm.undoConsolidationRunId = r.recentUndoRuns?.[0]?.runId || '';
+                pm.notice = t('pmTidyUndone', { n: r.restoredCount || 0 });
+                state.chrDrawer = '';
+              });
+            }, { disabled: pm.tidyBusy || pm.busy }) : null,
+          ),
+        );
+
+        if (pm.tidyBusy) {
+          box.append(
+            el('div', { class: 'cm-pm-tidy-progress', 'aria-busy': 'true' },
+              el('progress', { class: 'cm-progress', 'aria-label': t('pmTidyScanning') }),
+              el('span', { class: 'cm-muted', text: t('pmTidyScanning') }),
+            ),
+          );
+        } else if (pm.tidyError) {
+          box.append(el('div', { class: 'cm-pm-notice', role: 'alert', text: pm.tidyError }));
+        } else if (plan) {
+          const actions = Array.isArray(plan.actions) ? plan.actions : [];
+          const selected = pm.tidySelected instanceof Set ? pm.tidySelected : (pm.tidySelected = new Set(actions.map(a => a.actionId)));
+          const modeNote = plan.deepUsed ? t('pmTidyModeDeep') + (plan.llmModel ? ' · ' + plan.llmModel : '') : t('pmTidyModeFast');
+          box.append(el('div', { class: 'cm-muted', role: 'status', text: `${modeNote} · ${plan.stats?.openCards ?? 0} / ${plan.stats?.scannedCards ?? 0}` }));
+
+          if (!actions.length) {
+            box.append(el('div', { class: 'cm-empty', text: t('pmTidyClean') }));
+          } else {
+            const applyBtn = action('consolidate-apply', t('pmTidyApply', { n: selected.size }), () => {
+              const selectedIds = [...selected];
+              if (!selectedIds.length || pm.busy || pm.tidyBusy) return;
+              void mutate(() => adapter.consolidateMemory({
+                mode: 'apply', projectKey: activePk, hostSource: host,
+                actions, selectedIds,
+              }), r => {
+                pm.tidyPlan = null;
+                pm.tidySelected = null;
+                pm.undoConsolidationRunId = r.runId || '';
+                pm.notice = t('pmTidyApplied', { n: r.appliedCount || 0 });
+                state.chrDrawer = '';
+              });
+            }, { class: 'cm-btn sm primary', disabled: !selected.size || pm.busy });
+
+            const itemsWrap = el('div', { class: 'cm-pm-tidy-list' });
+            for (const a of actions) {
+              const inputId = 'cm-slp-' + String(a.actionId || '').replace(/[^a-z0-9_-]/gi, '');
+              const cardBox = el('div', { class: 'cm-card cm-pm-tidy-item', 'data-tidy-pass': a.pass });
+              const chk = el('input', {
+                id: inputId, type: 'checkbox', checked: selected.has(a.actionId), disabled: pm.busy,
+                onchange: (e) => {
+                  if (e.target.checked) selected.add(a.actionId); else selected.delete(a.actionId);
+                  applyBtn.disabled = !selected.size || pm.busy;
+                  applyBtn.querySelector('span').textContent = t('pmTidyApply', { n: selected.size });
+                },
+              });
+              const head = el('div', { class: 'cm-pm-tidy-head' },
+                chk,
+                el('label', { for: inputId, class: 'cm-pm-tidy-lbl' },
+                  el('span', { class: 'cm-pm-tidy-badge', 'data-pass': a.pass, text: passLabel(a.pass) }),
+                  el('strong', { text: a.duplicateTitle ? `${a.duplicateTitle} → ${a.title}` : a.title }),
+                ),
+              );
+              cardBox.append(head);
+              if (a.reason && a.pass !== 'distill_summary') {
+                cardBox.append(el('div', { class: 'cm-muted', text: a.reason }));
+              }
+              if (a.pass === 'distill_summary') {
+                if (a.before) cardBox.append(el('div', { class: 'cm-pm-tidy-diff is-before' }, el('b', { text: t('pmTidyBefore') + ': ' }), a.before));
+                if (a.after) cardBox.append(el('div', { class: 'cm-pm-tidy-diff is-after' }, el('b', { text: t('pmTidyAfter') + ': ' }), a.after));
+              }
+              itemsWrap.append(cardBox);
+            }
+            box.append(itemsWrap);
+            box.append(el('div', { class: 'cm-row' }, action('cancel', t('cancel'), back, { disabled: pm.busy }), applyBtn));
+          }
+
+          if (Array.isArray(plan.missingFiles) && plan.missingFiles.length) {
+            const detMissing = el('details', { class: 'cm-pm-details' },
+              el('summary', { text: t('pmTidyMissingFiles', { n: plan.missingFiles.length }) }),
+              ...plan.missingFiles.slice(0, 12).map(mf => el('div', { class: 'cm-muted', text: `${mf.title}: ${(mf.missing || []).join(', ')}` })),
+            );
+            box.append(detMissing);
+          }
+        }
+        panel.append(box);
         return panel;
       }
 
@@ -1090,6 +1233,39 @@
           el('strong', { text: t('pmNext') }), el('ol', { class: 'cm-pm-steps' }, ...l3.nextSteps.map(text => el('li', { text })))));
         if (l3.adoptedBranch) detail(t('adopted'), [l3.adoptedBranch], branch);
         detail(t('rejected'), l3.rejectedAlternatives, branch);
+        detail(t('pmFailuresTitle'), l3.scopedFailures, fail => {
+          const active = (fail.status || 'active') === 'active';
+          return el('div', { class: 'cm-pm-bar' },
+            el('div', { class: 'cm-pm-grow' },
+              el('strong', { text: (fail.module ? `[${fail.module}] ` : '') + fail.approach }),
+              lines(fail.whyFailed, fail.revisitWhen ? t('pmFailureRevisit') + ': ' + fail.revisitWhen : '')),
+            btn(t(active ? 'pmFailureMarkMet' : 'pmFailureReactivate'), () => write(c, {
+              action: 'set_failure_status', failureId: fail.id, failureStatus: active ? 'revisit_met' : 'active',
+            }), { disabled: pm.busy }));
+        }, true);
+        const conflictLinks = (c.links || []).filter(l => l.relation === 'conflicts_with' || l.relation === 'contradicts');
+        if (conflictLinks.length || c.state === 'disputed_awaiting_proof' || l3.sycophancyFlip) {
+          const cfBox = el('div', { class: 'cm-card cm-pm-block', 'data-pm-conflict-resolver': '1' },
+            el('strong', { text: '⚠ ' + t('pmConflictBoxTitle') }),
+          );
+          if (l3.sycophancyFlip) {
+            cfBox.append(lines(l3.sycophancyFlip.originalClaim + ' → ' + l3.sycophancyFlip.flippedClaim));
+          }
+          if (conflictLinks.length) {
+            for (const cl of conflictLinks) {
+              cfBox.append(el('div', { class: 'cm-pm-bar' },
+                el('span', { class: 'cm-muted', text: cl.title || cl.topicId }),
+                action('resolve-conflict', t('pmConflictKeepThis'), () => write(c, {
+                  action: 'resolve_conflict', loserTopicId: cl.topicId,
+                }, () => { pm.notice = t('pmConflictResolved'); }), { class: 'cm-btn sm primary', disabled: pm.busy })));
+            }
+          } else {
+            cfBox.append(action('resolve-conflict', t('pmConflictClearDispute'), () => write(c, {
+              action: 'resolve_conflict',
+            }, () => { pm.notice = t('pmConflictResolved'); }), { class: 'cm-btn sm primary', disabled: pm.busy }));
+          }
+          panel.append(cfBox);
+        }
         detail(t('pmOptions'), l3.optionBranches?.filter(b => b.status !== 'adopted'
           && !l3.rejectedAlternatives?.some(r => r.id === b.id)), branch);
         const openDefects = l3.knownDefects?.filter(d => !resolvedDefect(d)).length;
@@ -1348,6 +1524,12 @@
           } finally { state.extractBusy = false; render(); }
         }, { title: t(canExtract ? 'extractChat' : 'refresh'), disabled: state.extractBusy || loading || pm.busy }),
         historyButton(ch, session, activePk),
+        typeof adapter.consolidateMemory === 'function' ? action('consolidate', t('pmTidyBtn'), () => {
+          pm.tidyPlan = null;
+          pm.tidyError = '';
+          navigate('consolidate');
+          void runTidyPreview(true);
+        }, { disabled: loading || pm.busy }) : null,
         !isProjectless && branchCardsCount > 0 ? btn(t('mergeBranch') + ' · ' + branchCardsCount, () => void openMergeDrawer(),
           { 'data-action': 'branch-merge', disabled: !session || loading || pm.busy }) : null,
       ));

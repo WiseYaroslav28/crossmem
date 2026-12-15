@@ -22,6 +22,8 @@ import { processCompletedTurns } from './chronicle_turns.js';
 import { handleTurnJobs } from './turn_jobs_api.js';
 import { chronicleViewOptions } from './chronicle_view.js';
 import { historySyncAction } from './history_sync.js';
+import { consolidateMemoryAction } from './chronicle_sleep.js';
+import { deleteBookmark, listBookmarks, saveBookmark } from './bookmarks.js';
 import {
   linkProjectsManually,
   listCleanProjects,
@@ -99,6 +101,7 @@ import {
   getAllIdeHookStatuses,
   getAntigravitySidecarPluginDir,
   getIdeHookStatus,
+  isRemoteSshServerEnv,
   inspectSessionHookSnapshot,
   getLastHookInjectionState,
   probeCodexHooksVerification,
@@ -415,7 +418,7 @@ export function createCrossmemServer(opts = {}) {
     'memory_save',
     'Create, surgically update ([F1]..[FN] factOperations), resolve defects, link, change state, or undo a versioned 3-layer Chronicle card (topic, decision, fact, cross-IDE handoff, or exploration). Supports optimistic version concurrency (expectedVersion) and automatic superseding of conflicting old decisions without deleting history.',
     {
-      action: z.enum(['upsert', 'set_state', 'resolve_defect', 'set_defect_status', 'link', 'undo']).optional().describe('Operation (default: upsert)'),
+      action: z.enum(['upsert', 'set_state', 'resolve_defect', 'set_defect_status', 'set_failure_status', 'resolve_conflict', 'link', 'undo']).optional().describe('Operation (default: upsert)'),
       kind: z.enum(TOPIC_KINDS).optional().describe('Card type: topic | decision | fact | handoff | exploration'),
       topicId: z.string().optional().describe('Existing unpinned card ID to update, resolve defect, link, change state, or undo'),
       expectedVersion: z.number().int().min(1).optional().describe('Optimistic concurrency guard: current card version so stale writes never overwrite newer revisions'),
@@ -448,6 +451,16 @@ export function createCrossmemServer(opts = {}) {
         title: z.string(),
         status: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional(),
       })).optional().describe('Known defects/blockers'),
+      scopedFailures: z.array(z.object({
+        module: z.string().optional(),
+        approach: z.string(),
+        whyFailed: z.string(),
+        revisitWhen: z.string().optional(),
+        status: z.enum(['active', 'revisit_met', 'retired']).optional(),
+      })).optional().describe('Module-scoped failure memories so past failures warn only inside the same module until revisitWhen is met'),
+      failureId: z.string().optional().describe('Failure ID for action="set_failure_status"'),
+      failureStatus: z.enum(['active', 'revisit_met', 'retired']).optional().describe('Target failure status for action="set_failure_status"'),
+      loserTopicId: z.string().optional().describe('Conflicting card ID to supersede for action="resolve_conflict"'),
       defectId: z.string().optional().describe('Defect ID for action="resolve_defect" or "set_defect_status"'),
       defectTitle: z.string().optional().describe('Defect title to match for action="resolve_defect" or "set_defect_status"'),
       defectStatus: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional().describe('Target defect status for action="set_defect_status"'),
@@ -947,11 +960,12 @@ export function createCrossmemServer(opts = {}) {
   const agySidecarExists = opts.detectAntigravityFeatures === false
     ? false
     : fs.existsSync(path.join(getAntigravitySidecarPluginDir(), 'plugin.json'));
+  const inRemoteSshHost = isRemoteSshServerEnv(opts.env || process.env, opts.platform || process.platform);
   const exposeAgyAuxEntrypoint = process.env.CROSSMEM_AGY_MCP_ENTRYPOINTS === '1'
     ? true
     : (process.env.CROSSMEM_AGY_MCP_ENTRYPOINTS === '0'
       ? false
-      : (!agyFeaturesInfo.installed && !agySidecarExists));
+      : (inRemoteSshHost || (!agyFeaturesInfo.installed && !agySidecarExists)));
 
   server.registerTool(
     'memory_app_open',
@@ -973,7 +987,7 @@ export function createCrossmemServer(opts = {}) {
           ? {
               'com.google.antigravity/ui': {
                 entrypoints: [
-                  { type: 'aux_pane', title: 'CrossMem' },
+                  { type: 'aux_pane', title: 'CrossMem', hideFloatingComposer: true },
                 ],
               },
             }
@@ -1074,7 +1088,7 @@ export function createCrossmemServer(opts = {}) {
       title: 'CrossMem App State',
       description: 'Internal MCP App state/query reader (app-only visibility).',
       inputSchema: {
-        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1', 'verify_codex_hooks', 'turn_jobs', 'diagnostics']),
+        action: z.enum(['overview', 'chronicle', 'context_preview', 'branch_merge_preview', 'cli_status', 'search', 'turns', 'media', 'media_l1', 'verify_codex_hooks', 'turn_jobs', 'diagnostics', 'bookmarks', 'submitted_bug_reports']),
         projectKey: z.string().optional(),
         query: z.string().optional(),
         source: z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro', 'knowledge']).optional(),
@@ -1111,7 +1125,20 @@ export function createCrossmemServer(opts = {}) {
         const report = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host });
         // The embedded app needs checks, not local logs or installation paths.
         return asAppResult({ ok: report.ok, checkedAt: report.checkedAt, overall: report.overall, summary: report.summary,
-          checks: report.checks.map(({ id, status, summary, readiness }) => ({ id, status, summary, readiness })) });
+          checks: report.checks.map(({ id, status, summary, readiness, fixable, repairAction }) => ({ id, status, summary, readiness, fixable, repairAction })) });
+      }
+      if (args.action === 'bookmarks') {
+        const sessUid = String(args.sessionUid || '').trim();
+        const items = listBookmarks(db, {
+          ...(sessUid ? { sessionUid: sessUid } : {}),
+          ...(args.projectKey ? { projectKey: args.projectKey } : {}),
+          limit: args.limit || 60,
+        });
+        return asAppResult({ ok: true, items });
+      }
+      if (args.action === 'submitted_bug_reports') {
+        const { checkSubmittedBugReportsStatus } = await import('./diagnostics.js');
+        return asAppResult(await checkSubmittedBugReportsStatus({ cfg: getCfg(), force: Boolean(args.force) }));
       }
       if (args.action === 'turn_jobs') {
         return asAppResult(await handleTurnJobs(db, cfg, detectMcpHostSource('') || host, args));
@@ -1264,7 +1291,8 @@ export function createCrossmemServer(opts = {}) {
         action: z.enum([
           'config', 'ui_prefs', 'apply_profile_all', 'add_key', 'toggle_key', 'delete_key', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
-          'save_card', 'history_sync', 'extract_chronicle', 'retry_turn_job', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
+          'save_card', 'history_sync', 'consolidate_memory', 'extract_chronicle', 'retry_turn_job', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
+          'save_bookmark', 'delete_bookmark', 'repair_diagnostics', 'build_bug_report', 'submit_bug_report', 'mark_bug_report_seen', 'reply_bug_report',
           'setup_ide', 'reindex', 'check_update', 'apply_update',
         ]),
         sections: z.array(z.enum(['ui', 'modules', 'chronicle', 'search'])).optional(),
@@ -1344,6 +1372,12 @@ export function createCrossmemServer(opts = {}) {
         externalSources: z.array(z.enum(['agy', 'codex', 'claude', 'opencode', 'kiro'])).optional(),
         card: z.record(z.string(), z.any()).optional(),
         history: z.record(z.string(), z.any()).optional(),
+        consolidate: z.record(z.string(), z.any()).optional(),
+        bookmark: z.record(z.string(), z.any()).optional(),
+        bookmarkId: z.string().optional(),
+        reportId: z.string().optional(),
+        userNote: z.string().optional(),
+        message: z.string().optional(),
         targetProjectKey: z.string().optional(),
         moveSessionCards: z.boolean().optional(),
         createManual: z.boolean().optional(),
@@ -1500,6 +1534,44 @@ export function createCrossmemServer(opts = {}) {
       if (args.action === 'history_sync') {
         const result = await historySyncAction(db, current, args.history || {}, host);
         return asAppResult(result, '', !result.ok);
+      }
+      if (args.action === 'consolidate_memory') {
+        const result = await consolidateMemoryAction(db, current, args.consolidate || {});
+        return asAppResult(result, '', !result?.ok);
+      }
+      if (args.action === 'save_bookmark') {
+        const b = args.bookmark && typeof args.bookmark === 'object' ? args.bookmark : {};
+        const r = saveBookmark(db, { ...b, source: b.source || host || 'agy' });
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'delete_bookmark') {
+        const r = deleteBookmark(db, String(args.bookmarkId || args.bookmark?.id || ''));
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'repair_diagnostics') {
+        const { runSelfRepair } = await import('./diagnostics.js');
+        const r = await runSelfRepair({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host || 'agy', reloadAgy: false });
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'build_bug_report') {
+        const { buildAnonymizedBugReport, runSelfDiagnostics } = await import('./diagnostics.js');
+        const diag = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host || 'agy' });
+        return asAppResult(buildAnonymizedBugReport(diag, { userNote: args.userNote || '' }));
+      }
+      if (args.action === 'submit_bug_report') {
+        const { runSelfDiagnostics, submitBugReportToWorker } = await import('./diagnostics.js');
+        const diag = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host || 'agy' });
+        const r = await submitBugReportToWorker(diag, { cfg: getCfg(), userNote: args.userNote || '' });
+        return asAppResult(r, '', !r?.ok);
+      }
+      if (args.action === 'mark_bug_report_seen') {
+        const { markBugReportSeen } = await import('./diagnostics.js');
+        return asAppResult(markBugReportSeen(String(args.reportId || '')));
+      }
+      if (args.action === 'reply_bug_report') {
+        const { sendBugReportFollowup } = await import('./diagnostics.js');
+        const r = await sendBugReportFollowup({ reportId: String(args.reportId || ''), message: String(args.message || '') }, { cfg: getCfg() });
+        return asAppResult(r, '', !r?.ok);
       }
       if (args.action === 'save_card') {
         const cardData = args.card && typeof args.card === 'object' ? args.card : {};

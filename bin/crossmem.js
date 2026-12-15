@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOOK_PLAN, buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, makeDeterministicHandoffId,
   sanitizePromptTags, setEphemeralRadarState } from '../src/chronicle.js';
-import { recordConsolidationRun, runChronicleConsolidation } from '../src/chronicle_sleep.js';
+import { applyConsolidationPlan, planDeepConsolidation, recordConsolidationRun, runChronicleConsolidation, undoChronicleConsolidation } from '../src/chronicle_sleep.js';
 import { userMessageContent } from '../src/chronicle_input.js';
 import { decomposeQueryClauses, hasRetrievalSubject, radarInputHash, rankLocalFallback, requestedPlan } from '../src/radar_retrieval.js';
 import { radarHosts, indexedMultiQuery } from '../src/card_vectors.js';
@@ -25,7 +25,7 @@ import { indexAllSources } from '../src/parsers/index.js';
 import { getLinkedProjectGroupKeys, loadCodexNativeProjects, normalizeFsPathSafe } from '../src/projects.js';
 import { lookupAntigravityLiveSessionMeta, lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
 import { stopHotCliBroker } from '../src/cli_pool.js';
-import { diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runPreTurnRadar } from '../src/providers.js';
+import { detectProactiveContradictions, diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
 import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar, maybeCreateCodexShortcutIfDetected } from '../src/codex_launcher.js';
@@ -543,8 +543,26 @@ Usage:
 
     if (cmd === 'sleep' || cmd === 'consolidate') {
       const dryRun = hasFlag('--dry-run');
+      const deep = hasFlag('--deep');
+      const undoId = getFlag('--undo');
       const project = getFlag('--project') || getFlag('--workspace') || '';
       const staleHours = getFlag('--stale-hours') ? Number(getFlag('--stale-hours')) : undefined;
+      if (undoId) {
+        const res = undoChronicleConsolidation(db, undoId);
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      if (deep) {
+        const plan = await planDeepConsolidation(db, cfg, { projectKey: project, deep: true, staleHandoffHours: staleHours });
+        if (dryRun) {
+          console.log(JSON.stringify(plan, null, 2));
+          return;
+        }
+        const applied = applyConsolidationPlan(db, cfg, { actions: plan.actions });
+        if (applied.appliedCount > 0) recordConsolidationRun(getPaths().locksDir, applied);
+        console.log(JSON.stringify({ ...applied, mode: plan.mode, llmModel: plan.llmModel, missingFiles: plan.missingFiles }, null, 2));
+        return;
+      }
       const report = runChronicleConsolidation(db, cfg, {
         projectKey: project,
         dryRun,
@@ -1629,6 +1647,30 @@ Usage:
           } catch {}
         }
 
+        // Proactive Contradiction & Scoped Failure Guard (0ms pre-filter; calls gemini-decision-1 >= 0.78 only on overlap)
+        let proactiveHints = [];
+        if (
+          queryText
+          && projectKey
+          && cfg.chronicle?.radarEnabled !== false
+          && process.env.CROSSMEM_SKIP_CONTRADICTION_HINTS !== '1'
+        ) {
+          try {
+            const conBudget = Math.max(400, Math.min(1200, semanticBudgetMs - hookTiming.semanticMs));
+            const conRes = await detectProactiveContradictions(db, cfg, {
+              projectKey,
+              sessionUid: effectiveSessionUid,
+              hostSource: hookHost,
+              queryText,
+              candidateTopicIds: radarInfo?.activated || [],
+              timeoutMs: conBudget,
+            });
+            if (conRes?.ok && Array.isArray(conRes.hints) && conRes.hints.length) {
+              proactiveHints = conRes.hints;
+            }
+          } catch {}
+        }
+
         const upsScOpts = {
           workspace: projectKey,
           sessionUid: effectiveSessionUid,
@@ -1642,6 +1684,7 @@ Usage:
           [HOOK_PLAN]: planOutline,
           priorityIds: radarInfo?.activated || [],
           checkpointDiff,
+          proactiveHints,
           checkpointTsMs: liveMeta.checkpointTsMs || 0,
           workspaceRoot: (wsPath && path.isAbsolute(wsPath)) ? wsPath : '',
           subQueryCount: Math.max(1, Number(radarInfo?.subQueryCount || 1)),

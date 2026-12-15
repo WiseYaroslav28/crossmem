@@ -3586,6 +3586,9 @@ Return ONLY strict JSON:
   "known_defects": [
     { "id": "DEF-1", "title": "short defect title", "description": "details", "status": "open | resolved | workaround | deferred", "resolution_note": "fix/patch note if resolved/workaround", "approved_by_operator": false }
   ],
+  "scoped_failures": [
+    { "module": "module_tag", "approach": "failed approach name", "why_failed": "concrete root cause", "revisit_when": "explicit condition when it becomes safe to revisit", "status": "active | revisit_met | retired" }
+  ],
   "next_steps": ["new concrete actions still pending"],
   "resolved_next_steps": ["exact existing step text only when the dialogue confirms completion, cancellation or replacement"],
   "linked_files": ["ONLY real repo file paths like src/hud.js — NO URLs, NO prose, NO objects!"],
@@ -4544,6 +4547,7 @@ export async function runAsyncCrystallizer(db, cfg, params = {}) {
           adoptedBranch: postMergedDup ? undefined : (pj.adopted_branch && typeof pj.adopted_branch === 'object' ? pj.adopted_branch : undefined),
           rejectedAlternatives: Array.isArray(pj.rejected_alternatives) ? pj.rejected_alternatives : undefined,
           knownDefects: Array.isArray(pj.known_defects) ? pj.known_defects : undefined,
+          scopedFailures: Array.isArray(pj.scoped_failures) ? pj.scoped_failures : undefined,
           nextSteps: Array.isArray(pj.next_steps) ? pj.next_steps.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()) : undefined,
           linkedFiles: groundedLinkedFiles,
           supersededTopicIds: safeSuperseded,
@@ -4981,4 +4985,209 @@ export async function diffCheckpointAgainstChronicle(db, cfg, opts = {}) {
     else if (covProb >= 0.75 && conProb < 0.45) coveredIds.push(idOf(card));
   });
   return { ok: true, usedDecision: true, coveredIds, contradictionIds, evaluatedCount: cards.length, elapsedMs: Date.now() - startedAt };
+}
+
+const CONTRADICTION_ACTION_RE = /(?:^|[\s,.;:!?])(?:давай|сделай|сделаем|добавь|верни|вернём|попробуй|попробуем|переключи|переключим|включи|перепиши|используй|поставим|заменим|use|switch|try|enable|add|bring back|revert|replace|implement|build|migrate)(?:[\s,.;:!?]|$)/iu;
+
+function extractHintTokens(raw) {
+  return new Set(
+    String(raw || '')
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .match(/[\p{L}\d]{4,}/gu) || []
+  );
+}
+
+/**
+ * Proactive Contradiction & Scoped Failure Guard (v5.1 Roadmap #1 & #2).
+ * Fast 0ms lexical pre-filter first; only calls `gemini-decision-1` (threshold >= 0.78)
+ * when the user's message actually overlaps a rejected directive or an active module-scoped failure!
+ */
+export async function detectProactiveContradictions(db, cfg, opts = {}) {
+  const {
+    projectKey = '', sessionUid = '', queryText = '',
+    candidateTopicIds = [], timeoutMs = 1200, providersOverride, decisionFn,
+  } = opts;
+  const startedAt = Date.now();
+  const qTrim = String(queryText || '').trim();
+  const empty = (reason = 'no_match') => ({ ok: true, usedDecision: false, hints: [], evaluatedCount: 0, elapsedMs: Date.now() - startedAt, reason });
+  if (!projectKey || qTrim.length < 12) return empty('short_query');
+
+  const qTokens = extractHintTokens(qTrim);
+  if (qTokens.size < 2) return empty('few_tokens');
+
+  const policy = opts.policy || resolveChronicleMemoryPolicy(cfg, { projectKey, sessionUid, hostSource: opts.hostSource });
+  const groupKeys = policy.isChatIsolated ? [projectKey] : getLinkedProjectGroupKeys(db, projectKey);
+  const ph = groupKeys.map(() => '?').join(',');
+  const scopeClause = policy.isChatIsolated
+    ? 'AND (scope_session_uid = ? OR scope_session_uid = \'\')'
+    : 'AND (scope_session_uid = \'\' OR scope_session_uid = ?)';
+  const rows = db.prepare(`
+    SELECT topic_id, project_key, kind, module_tag, title, state, epistemic_status, pinned, layer2_summary, layer3_json
+    FROM chronicle_topics
+    WHERE project_key IN (${ph})
+      AND state IN ('foreground_active','active_defect_subtask','parked_needs_return','disputed_awaiting_proof')
+      ${scopeClause}
+    ORDER BY pinned DESC, updated_at DESC
+    LIMIT 120
+  `).all(...groupKeys, sessionUid || '');
+
+  const activeSet = new Set(Array.isArray(candidateTopicIds) ? candidateTopicIds : []);
+  const candidates = [];
+  const parseJsonObj = (raw) => {
+    try { const j = JSON.parse(raw || '{}'); return j && typeof j === 'object' ? j : {}; } catch { return {}; }
+  };
+
+  for (const r of rows) {
+    const l3 = parseJsonObj(r.layer3_json);
+    const mod = String(r.module_tag || '').trim();
+    const modLower = mod.toLowerCase();
+    const queryMentionsMod = Boolean(modLower && modLower.length >= 3 && qTrim.toLowerCase().includes(modLower));
+    const cardActivated = activeSet.has(r.topic_id);
+
+    // 1. Active module-scoped failure memories (STRICT module scoping — never trigger from unrelated module!)
+    const failures = Array.isArray(l3.scopedFailures) ? l3.scopedFailures : [];
+    for (const f of failures) {
+      if (!f || String(f.status || 'active') !== 'active') continue;
+      const fMod = String(f.module || mod || '').trim();
+      const approach = String(f.approach || '').trim();
+      const why = String(f.whyFailed || '').trim();
+      if (!approach || !why) continue;
+      const aToks = extractHintTokens(approach);
+      let overlap = 0;
+      for (const tok of aToks) if (qTokens.has(tok)) overlap++;
+      const overlapRatio = aToks.size ? overlap / aToks.size : 0;
+      const modMatches = Boolean(cardActivated || queryMentionsMod || (fMod && qTrim.toLowerCase().includes(fMod.toLowerCase())));
+      if (!modMatches && overlap < 2) continue;
+      if (overlap >= 1 && (overlapRatio >= 0.34 || overlap >= 2)) {
+        candidates.push({
+          topicId: r.topic_id,
+          moduleTag: fMod || mod,
+          title: r.title,
+          kind: 'scoped_failure',
+          approach,
+          reason: why,
+          revisitWhen: String(f.revisitWhen || '').trim(),
+          overlapRatio,
+          overlapCount: overlap,
+        });
+      }
+    }
+
+    // 2. Explicitly rejected alternatives / directives
+    const branches = Array.isArray(l3.optionBranches) ? l3.optionBranches : [];
+    for (const b of branches) {
+      const st = String(b?.status || '');
+      if (st !== 'rejected_alternative' && st !== 'rejected_verified' && st !== 'refuted_myth') continue;
+      const approach = String(b.title || '').trim();
+      const reason = String(b.reason || (Array.isArray(b.cons) ? b.cons.join('; ') : '') || '').trim();
+      if (!approach || !reason) continue;
+      const aToks = extractHintTokens(approach);
+      let overlap = 0;
+      for (const tok of aToks) if (qTokens.has(tok)) overlap++;
+      const overlapRatio = aToks.size ? overlap / aToks.size : 0;
+      if (overlap >= 1 && (overlapRatio >= 0.34 || overlap >= 2)) {
+        candidates.push({
+          topicId: r.topic_id,
+          moduleTag: mod,
+          title: r.title,
+          kind: 'rejected_directive',
+          approach,
+          reason,
+          revisitWhen: '',
+          overlapRatio,
+          overlapCount: overlap,
+        });
+      }
+    }
+  }
+
+  if (!candidates.length) return empty('zero_lexical_overlap');
+
+  candidates.sort((a, b) => b.overlapRatio - a.overlapRatio || b.overlapCount - a.overlapCount);
+  const top = candidates.slice(0, 8);
+  const threshold = Number(opts.threshold ?? 0.78);
+
+  // Evaluate with high-precision gemini-decision-1 (>= 0.78) when available
+  const evalPrompt = [
+    `CURRENT USER REQUEST:\n${redactText(qTrim.slice(0, 800))}`,
+    '',
+    'PRIOR REJECTED APPROACHES & MODULE FAILURES:',
+    ...top.map((c, i) => `R${i} [${c.topicId}${c.moduleTag ? ' · mod:' + c.moduleTag : ''}] (${c.kind}) Approach: "${c.approach}" | Why rejected/failed: ${c.reason}${c.revisitWhen ? ` | Revisit when: ${c.revisitWhen}` : ''}`),
+  ].join('\n');
+
+  const questions = {};
+  top.forEach((c, i) => {
+    questions[`con_${i}`] = {
+      type: 'noul',
+      instructions: `Does the CURRENT USER REQUEST ask to adopt, retry, enable, or switch to the previously rejected/failed approach R${i} ("${c.approach}")? Answer NO if the user is merely asking about it, reviewing history, or explicitly stating the revisit condition is now met.`,
+    };
+  });
+
+  try {
+    const decRes = typeof decisionFn === 'function'
+      ? await decisionFn(evalPrompt, questions)
+      : await callGeminiDecisions(cfg, {
+          prompt: evalPrompt,
+          questions,
+          timeoutMs: Math.min(1800, Number(timeoutMs || 1200)),
+          task: 'chronicle:proactive_contradiction',
+          providersOverride,
+        });
+
+    if (decRes?.ok && decRes.answers) {
+      const hints = [];
+      top.forEach((c, i) => {
+        const ans = decRes.answers[`con_${i}`];
+        const prob = typeof ans === 'number' ? ans : Number(ans?.yesProb ?? ans?.prob ?? 0);
+        if (prob >= threshold) {
+          hints.push({
+            topicId: c.topicId,
+            moduleTag: c.moduleTag,
+            title: c.title,
+            kind: c.kind,
+            approach: c.approach,
+            reason: c.reason,
+            revisitWhen: c.revisitWhen,
+            confidence: Number(prob.toFixed(3)),
+          });
+        }
+      });
+      hints.sort((a, b) => b.confidence - a.confidence);
+      return {
+        ok: true,
+        usedDecision: true,
+        hints: hints.slice(0, 3),
+        evaluatedCount: top.length,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+  } catch {}
+
+  // Conservative offline fallback: ONLY fire on strong approach match (>= 0.60 overlap, >= 2 tokens) + explicit intent verb
+  const hasActionVerb = CONTRADICTION_ACTION_RE.test(qTrim);
+  const offlineHints = hasActionVerb
+    ? top
+        .filter((c) => c.overlapRatio >= 0.60 && c.overlapCount >= 2)
+        .slice(0, 2)
+        .map((c) => ({
+          topicId: c.topicId,
+          moduleTag: c.moduleTag,
+          title: c.title,
+          kind: c.kind,
+          approach: c.approach,
+          reason: c.reason,
+          revisitWhen: c.revisitWhen,
+          confidence: Number(c.overlapRatio.toFixed(2)),
+        }))
+    : [];
+
+  return {
+    ok: true,
+    usedDecision: false,
+    hints: offlineHints,
+    evaluatedCount: top.length,
+    elapsedMs: Date.now() - startedAt,
+    reason: 'offline_fallback',
+  };
 }
