@@ -29,8 +29,12 @@ import { applyProfileToAllIdes, discoverSourceLocations, getPaths, loadConfig, l
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
   buildAnonymizedBugReport,
+  checkSubmittedBugReportsStatus,
+  getSubmittedBugReportsSummary,
+  markBugReportSeen,
   runSelfDiagnostics,
   runSelfRepair,
+  sendBugReportFollowup,
   submitBugReportToWorker,
 } from './diagnostics.js';
 import {
@@ -619,6 +623,7 @@ export function createWebUiServer(opts = {}) {
           defaultCliModels: DEFAULT_CLI_MODELS,
           curatedCliModels: CURATED_CLI_MODELS,
           toolkitSecretsFound: detectToolkitSecretsCandidates(),
+          submittedReports: getSubmittedBugReportsSummary(),
         });
       }
 
@@ -1616,6 +1621,34 @@ export function createWebUiServer(opts = {}) {
           fetchImpl: opts.fetchImpl,
         });
         return sendJson(res, sub.ok ? 200 : (sub.notConfigured ? 200 : 502), sub);
+      }
+
+      if (method === 'GET' && pathname === '/api/diagnostics/reports') {
+        const force = urlObj.searchParams.get('force') === '1';
+        const st = await checkSubmittedBugReportsStatus({
+          cfg: getCfg(),
+          force,
+          fetchImpl: opts.fetchImpl,
+        });
+        return sendJson(res, 200, st);
+      }
+
+      if (method === 'POST' && pathname === '/api/diagnostics/reports/seen') {
+        const body = await readJsonBody(req);
+        const st = markBugReportSeen(String(body.reportId || ''));
+        return sendJson(res, 200, st);
+      }
+
+      if (method === 'POST' && pathname === '/api/diagnostics/reports/reply') {
+        const body = await readJsonBody(req);
+        const rep = await sendBugReportFollowup({
+          reportId: String(body.reportId || ''),
+          message: String(body.message || ''),
+        }, {
+          cfg: getCfg(),
+          fetchImpl: opts.fetchImpl,
+        });
+        return sendJson(res, rep.ok ? 200 : 400, rep);
       }
 
       sendJson(res, 404, { ok: false, error: `Not found: ${pathname}` });

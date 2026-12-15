@@ -7,10 +7,15 @@ import test from 'node:test';
 import { openDatabase } from '../src/db.js';
 import {
   buildAnonymizedBugReport,
+  checkSubmittedBugReportsStatus,
+  getSubmittedBugReportsSummary,
+  loadSubmittedBugReports,
+  markBugReportSeen,
   resetDiagnosticsAutoHealState,
   runSelfDiagnostics,
   runSelfRepair,
   sanitizeForBugReport,
+  sendBugReportFollowup,
   submitBugReportToWorker,
 } from '../src/diagnostics.js';
 import { UI_LANGS, UI_STRINGS } from '../src/ui_i18n.js';
@@ -278,4 +283,215 @@ test('safe auto-heal removes stale dead boot lock, preserves live PID lock, and 
   await runSelfDiagnostics({ db: fakeDb, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
   await runSelfDiagnostics({ db: fakeDb, dbPath: ':memory:', apps: {}, hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch });
   assert.equal(rebuilds, 2, 'third FTS5 auto-heal within 10m window must be rate-limited');
+});
+
+test('resolved CrossMemSync EPERM log from older updater does not trigger false warning (Issue #23)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-sync-resolved-'));
+  const logFile = path.join(dir, 'features_v2.log');
+  const db = openDatabase(':memory:');
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const nowIso = new Date().toISOString();
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.11' }) });
+
+  // 1) Failed sync for v1.12.10 followed by successful sync (or running version >= 1.12.10) -> recent_logs is OK
+  fs.writeFileSync(logFile, [
+    `[${nowIso}] [Index] [CrossMemSync] Sync failed for v1.12.10: EPERM: operation not permitted, rename`,
+    `[${nowIso}] [Index] [CrossMemSync] Synced CrossMem v1.12.10 from WiseYaroslav28/crossmem (agy-bundle).`,
+  ].join('\n'));
+  const dOk = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dOk.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+
+  // 2) Failed sync for a FUTURE unreached version (v99.0.0) without subsequent success -> still warns!
+  fs.writeFileSync(logFile, `[${nowIso}] [Index] [CrossMemSync] Sync failed for v99.0.0: EPERM: operation not permitted\n`);
+  const dWarn = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dWarn.checks.find((c) => c.id === 'recent_logs').status, 'warn');
+});
+
+test('two-way bug report tracking: local save, status poll, unread badge, seen clear, and HMAC follow-up', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-reports-track-'));
+  const reportsPath = path.join(dir, 'submitted-reports.json');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const diag = {
+    overall: 'warn',
+    env: { product: 'antigravity-features+crossmem', crossmemVersion: '1.12.11', hostSource: 'agy', os: 'win32', arch: 'x64', node: 'v24.0.0' },
+    checks: [{ id: 'daemons', status: 'ok', summary: 'ok', detail: '' }],
+    recentErrors: [],
+  };
+
+  let capturedReplyPayload = null;
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/v1/report')) {
+      const body = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          reportId: body.reportId,
+          repo: 'WiseYaroslav28/antigravity-features-v2',
+          issueNumber: 23,
+          issueUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2/issues/23',
+          replyToken: 'deadbeef00112233445566778899aabb',
+          deliveredVia: ['github-issue'],
+        }),
+      };
+    }
+    if (u.includes('/v1/report-status')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          state: 'closed',
+          locked: false,
+          closedAt: '2026-12-15T06:00:00Z',
+          replies: [
+            { id: 501, role: 'maintainer', author: 'WiseYaroslav28', createdAt: '2026-12-15T06:00:00Z', body: 'Fixed in v5.8.2!' },
+          ],
+        }),
+      };
+    }
+    if (u.endsWith('/v1/report-reply')) {
+      capturedReplyPayload = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          commentId: 502,
+          commentUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2/issues/23#issuecomment-502',
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false }) };
+  };
+
+  const submitted = await submitBugReportToWorker(diag, {
+    workerUrl: 'https://api.crossmem-reports.workers.dev/v1/report',
+    userNote: 'Warn banner stuck after update',
+    reportsPath,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(submitted.ok, true);
+  assert.equal(submitted.issueNumber, 23);
+  assert.equal(loadSubmittedBugReports({ reportsPath }).length, 1);
+
+  const polled = await checkSubmittedBugReportsStatus({
+    workerUrl: 'https://api.crossmem-reports.workers.dev/v1/report',
+    reportsPath,
+    force: true,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(polled.ok, true);
+  assert.equal(polled.unreadCount, 1);
+  assert.equal(polled.reports[0].state, 'closed');
+  assert.equal(polled.reports[0].replies[0].body, 'Fixed in v5.8.2!');
+  assert.equal(getSubmittedBugReportsSummary({ reportsPath }).unreadCount, 1);
+
+  const seen = markBugReportSeen(submitted.reportId, { reportsPath });
+  assert.equal(seen.unreadCount, 0);
+  assert.equal(getSubmittedBugReportsSummary({ reportsPath }).unreadCount, 0);
+
+  const follow = await sendBugReportFollowup(
+    { reportId: submitted.reportId, message: 'Confirmed fixed! Key AIzaSyB1234567890abcdefghijkLMNOPQRS1234' },
+    { workerUrl: 'https://api.crossmem-reports.workers.dev/v1/report', reportsPath, fetchImpl: mockFetch },
+  );
+  assert.equal(follow.ok, true);
+  assert.equal(capturedReplyPayload.replyToken, 'deadbeef00112233445566778899aabb');
+  assert.doesNotMatch(capturedReplyPayload.message, /AIzaSyB/, 'Follow-up must redact secrets before leaving machine');
+  assert.equal(follow.report.replies.length, 2);
+});
+
+test('Cloudflare Worker two-way endpoints enforce reportId ownership, maintainer-only comments, and HMAC replyToken', async (t) => {
+  const workerPath = path.resolve(ROOT, '..', 'workers', 'bug-report-worker', 'src', 'index.js');
+  if (!fs.existsSync(workerPath)) {
+    t.skip('Sibling workers/bug-report-worker directory not present');
+    return;
+  }
+  const mod = await import(`file:///${workerPath.replace(/\\/g, '/')}`);
+  const prevFetch = globalThis.fetch;
+  let createdComments = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/repos/WiseYaroslav28/crossmem/issues') && init.method === 'POST') {
+      return new Response(JSON.stringify({ number: 42, html_url: 'https://github.com/WiseYaroslav28/crossmem/issues/42' }), { status: 201 });
+    }
+    if (u.endsWith('/repos/WiseYaroslav28/crossmem/issues/42')) {
+      return new Response(JSON.stringify({
+        number: 42,
+        title: '[Diagnostics abc12345] agy · warn',
+        state: 'closed',
+        locked: false,
+        html_url: 'https://github.com/WiseYaroslav28/crossmem/issues/42',
+        updated_at: '2026-12-15T06:00:00Z',
+        closed_at: '2026-12-15T06:00:00Z',
+      }), { status: 200 });
+    }
+    if (u.includes('/repos/WiseYaroslav28/crossmem/issues/42/comments') && (!init.method || init.method === 'GET')) {
+      return new Response(JSON.stringify([
+        { id: 1, user: { login: 'WiseYaroslav28' }, body: 'Fixed in next release!', created_at: '2026-12-15T06:00:00Z' },
+        { id: 2, user: { login: 'random-spammer' }, body: 'Click phishing link http://evil.example', created_at: '2026-12-15T06:01:00Z' },
+      ]), { status: 200 });
+    }
+    if (u.endsWith('/repos/WiseYaroslav28/crossmem/issues/42/comments') && init.method === 'POST') {
+      const payload = JSON.parse(init.body);
+      createdComments.push(payload.body);
+      return new Response(JSON.stringify({ id: 3, html_url: 'https://github.com/WiseYaroslav28/crossmem/issues/42#issuecomment-3' }), { status: 201 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = prevFetch; });
+
+  const env = { GITHUB_REPO: 'WiseYaroslav28/crossmem', GITHUB_TOKEN: 'ghp_testtoken123456789012345678901234' };
+  const ctx = { waitUntil() {} };
+
+  // 1. Submit report -> returns issueNumber + HMAC replyToken
+  const r1 = await mod.default.fetch(new Request('https://api.crossmem-reports.workers.dev/v1/report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reportId: 'abc12345', product: 'crossmem', checks: [{ id: 'daemons', status: 'ok', summary: 'ok' }] }),
+  }), env, ctx);
+  assert.equal(r1.status, 200);
+  const d1 = await r1.json();
+  assert.equal(d1.issueNumber, 42);
+  assert.ok(d1.replyToken && d1.replyToken.length === 32);
+
+  // 2. Status check with wrong reportId -> 403
+  const rWrong = await mod.default.fetch(new Request('https://api.crossmem-reports.workers.dev/v1/report-status?repo=WiseYaroslav28/crossmem&issue=42&reportId=wrong999'), env, ctx);
+  assert.equal(rWrong.status, 403);
+
+  // 3. Status check with right reportId -> returns ONLY maintainer reply (blocks random-spammer!)
+  const rSt = await mod.default.fetch(new Request('https://api.crossmem-reports.workers.dev/v1/report-status?repo=WiseYaroslav28/crossmem&issue=42&reportId=abc12345'), env, ctx);
+  assert.equal(rSt.status, 200);
+  const dSt = await rSt.json();
+  assert.equal(dSt.state, 'closed');
+  assert.equal(dSt.replies.length, 1);
+  assert.equal(dSt.replies[0].author, 'WiseYaroslav28');
+
+  // 4. Follow-up reply with invalid token -> 403
+  const rBadTok = await mod.default.fetch(new Request('https://api.crossmem-reports.workers.dev/v1/report-reply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo: 'WiseYaroslav28/crossmem', issueNumber: 42, reportId: 'abc12345', replyToken: '00000000000000000000000000000000', message: 'spoof' }),
+  }), env, ctx);
+  assert.equal(rBadTok.status, 403);
+
+  // 5. Follow-up reply with valid HMAC token -> posts scrubbed comment
+  const rOk = await mod.default.fetch(new Request('https://api.crossmem-reports.workers.dev/v1/report-reply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo: 'WiseYaroslav28/crossmem', issueNumber: 42, reportId: 'abc12345', replyToken: d1.replyToken, message: 'Works great now!' }),
+  }), env, ctx);
+  assert.equal(rOk.status, 200);
+  assert.equal(createdComments.length, 1);
+  assert.match(createdComments[0], /### User Follow-up \(`abc12345`\)/);
+  assert.match(createdComments[0], /Works great now!/);
 });

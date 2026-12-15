@@ -560,6 +560,9 @@ function mountAgyCrossmemPanel(native) {
         },
         buildBugReport: d => hostApi('diagnostics/report-bundle', d),
         submitBugReport: d => hostApi('diagnostics/submit', d),
+        getSubmittedBugReports: d => hostApi('diagnostics/reports' + (d?.force ? '?force=1' : '')),
+        markBugReportSeen: d => hostApi('diagnostics/reports/seen', d || {}),
+        replyBugReport: d => hostApi('diagnostics/reports/reply', d || {}),
         subscribeEvents(notify) {
             onPanelChange = notify;
             return () => { if (onPanelChange === notify) onPanelChange = undefined; };

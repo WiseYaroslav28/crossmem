@@ -52,6 +52,7 @@ import {
 } from './updater.js';
 import { createWebUiServer } from './webui.js';
 import { disposeLoadedPipeline, getOnnxIndexLockStatus, maybeAutoBootstrapDefaultOnnxVectors } from './vectors.js';
+import { checkSubmittedBugReportsStatus } from './diagnostics.js';
 import { recordUsageEvent } from './usage_value.js';
 import { patchConfig } from './config.js';
 
@@ -1481,6 +1482,11 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       }, 4000);
       vecBootTimer.unref?.();
     }
+    const reportPollTimer = setTimeout(() => {
+      if (closing) return;
+      checkSubmittedBugReportsStatus({ cfg: loadConfig() }).catch(() => {});
+    }, 9000);
+    reportPollTimer.unref?.();
   }
 
   // Self-healing Codex Desktop auto-attach: if Codex is already running with CDP (e.g. daemon respawned),

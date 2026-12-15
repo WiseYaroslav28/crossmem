@@ -250,3 +250,10 @@ export { createCrossmemServer, CROSSMEM_APP_MIME, CROSSMEM_APP_URI, CROSSMEM_VER
 export { createWebUiServer, DEFAULT_WEBUI_PORT, startWebUiServer } from './webui.js';
 export { createHudServer, DEFAULT_HUD_PORT, getHudStatus, readLiveCodexActiveRoute, readLiveCodexThreads, readRolloutLastTokenUsage, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from './hud.js';
 export { evaluateStarPromptEligibility, isGlobalStarPromptDone, readUsageValueStats, recordUsageEvent } from './usage_value.js';
+export {
+  checkSubmittedBugReportsStatus,
+  getSubmittedBugReportsSummary,
+  loadSubmittedBugReports,
+  markBugReportSeen,
+  sendBugReportFollowup,
+} from './diagnostics.js';

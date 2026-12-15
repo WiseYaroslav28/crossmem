@@ -157,6 +157,7 @@
         state.wizardDone = false;
         state.wizardAdvanced = false;
         state.wizardMode = '';
+        state.wizardWidgets = null;
         state.wizardError = '';
         state.wizardStep = 1;
         state.view = 'settings';
@@ -343,7 +344,75 @@
             name && !isClaudeDesktop ? choose('every_turn', t('prefAuto'), t('chatSetModeEverySub')) : null,
             mcpRestriction ? tip(mcpRestriction)
               : name ? choose('on_demand', t('prefOnDemand'), t('prefRequestHint')) : null,
+            name && !isClaudeDesktop ? el('button', {
+              type: 'button', class: 'cm-wiz-opt', 'data-wizard-mode': 'basic_widgets', disabled: busy,
+              onclick: () => {
+                state.wizardMode = 'basic_widgets';
+                state.wizardWidgets = {
+                  showSearchButton: uiPrefs.showSearchButton !== false,
+                  showMemoryButton: uiPrefs.showMemoryButton !== false,
+                  showBookmarksButton: uiPrefs.showBookmarksButton !== false,
+                  showContextButton: uiPrefs.showContextButton !== false && uiPrefs.ctxTopbarIndicator !== false,
+                  quotaEnabled: uiPrefs.quotaEnabled !== false,
+                };
+                move(2);
+              },
+            }, el('span', { class: 'cm-wiz-opt-body' },
+              el('span', { class: 'cm-wiz-opt-title', text: t('wizBasicWidgetsTitle') }),
+              el('span', { class: 'cm-wiz-opt-sub', text: t('wizBasicWidgetsSub') }))) : null,
             name && !isClaudeDesktop ? advanced : null);
+        } else if (n === 2 && state.wizardMode === 'basic_widgets') {
+          const w = state.wizardWidgets || {
+            showSearchButton: uiPrefs.showSearchButton !== false,
+            showMemoryButton: uiPrefs.showMemoryButton !== false,
+            showBookmarksButton: uiPrefs.showBookmarksButton !== false,
+            showContextButton: uiPrefs.showContextButton !== false && uiPrefs.ctxTopbarIndicator !== false,
+            quotaEnabled: uiPrefs.quotaEnabled !== false,
+          };
+          state.wizardWidgets = w;
+          const isDesktopIde = ['agy', 'codex', 'opencode'].includes(targetIde);
+          const widgetRows = [
+            ['showSearchButton', t('navSearch')],
+            ['showMemoryButton', t('menuMemory')],
+            ...(isDesktopIde ? [['showBookmarksButton', t('prefBookmarks')]] : []),
+            ['showContextButton', t('chatSecCtx') + ' · %'],
+            ...(isDesktopIde ? [['quotaEnabled', t('prefQuota')]] : []),
+          ];
+          const widgetsCard = el('div', { class: 'cm-card', 'data-panel': 'wiz-basic-widgets' },
+            el('strong', { text: t('prefToolbar') }),
+            ...widgetRows.map(([k, lbl]) => el('div', { class: 'cm-switch-row' },
+              el('span', { text: lbl }),
+              makeSwitch(Boolean(w[k]), (val) => { w[k] = Boolean(val); render(); }, {
+                'data-wiz-widget': k, 'aria-label': lbl, disabled: busy,
+              }))),
+          );
+          pushNodes(wrap,
+            tip(name + ' · ' + t('wizBasicWidgetsTitle')),
+            tip(t('wizBasicWidgetsHint')),
+            widgetsCard,
+            action('wiz-basic-apply', t('wizBasicSaveBtn'), () => stayOrSave(async () => {
+              const uiPatch = {
+                targetIde,
+                showSearchButton: Boolean(w.showSearchButton),
+                showMemoryButton: Boolean(w.showMemoryButton),
+                showContextButton: Boolean(w.showContextButton),
+                ctxTopbarIndicator: Boolean(w.showContextButton),
+                ...(isDesktopIde ? { showBookmarksButton: Boolean(w.showBookmarksButton), quotaEnabled: Boolean(w.quotaEnabled) } : {}),
+                wizardCompleted: true,
+                wizardDeferred: false,
+                wizardResume: 'start',
+              };
+              const savedUi = await adapter.saveUiPrefs(uiPatch);
+              if (!savedUi?.ok) return savedUi;
+              if (typeof adapter.saveConfig === 'function') {
+                await adapter.saveConfig({ targetIde, injectMode: 'on_demand' });
+              }
+              return { ok: true };
+            }, async () => {
+              await loadOverview(true);
+              showToast(t('saved'));
+              leaveWizard();
+            }), true));
         } else if (n === 2) {
           const configured = targetIdeObj?.connected;
           const needsMcp = !mcpRestriction && !configured && (!auto || targetIde === 'kiro' || (targetIde === 'agy' && agyInfo.detected));

@@ -54,9 +54,13 @@ import {
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
   buildAnonymizedBugReport,
+  checkSubmittedBugReportsStatus,
   codexBridgeIssue,
+  getSubmittedBugReportsSummary,
+  markBugReportSeen,
   runSelfDiagnostics,
   runSelfRepair,
+  sendBugReportFollowup,
   submitBugReportToWorker,
 } from './diagnostics.js';
 import { readLiveCodexActiveRoute } from './hud.js';
@@ -290,6 +294,7 @@ export function createCrossmemHostBridge(opts = {}) {
           cfg: rawCfg,
           db,
           hasAiProvider: hasAi,
+          submittedReports: getSubmittedBugReportsSummary(),
           vectorEnabled: Boolean(cfg?.search?.vectorEnabled),
           wizardCompleted: Boolean(ui?.wizardCompleted || rawCfg?.profiles?.[host]?.ui?.wizardCompleted),
           dbStats: dbStats?.totals || dbStats,
@@ -333,6 +338,7 @@ export function createCrossmemHostBridge(opts = {}) {
           chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
           activeSession,
           hasAiProvider: hasAi,
+          submittedReports: getSubmittedBugReportsSummary(),
           customProvider,
           keys: listMaskedGeminiKeysSafe(),
           desktopApps,
@@ -1030,6 +1036,21 @@ export function createCrossmemHostBridge(opts = {}) {
         return submitBugReportToWorker(diag, { cfg, userNote: p.userNote || '' });
       }
 
+      case 'getSubmittedBugReports': {
+        return checkSubmittedBugReportsStatus({ cfg, force: Boolean(p.force) });
+      }
+
+      case 'markBugReportSeen': {
+        return markBugReportSeen(String(p.reportId || ''));
+      }
+
+      case 'replyBugReport': {
+        return sendBugReportFollowup({
+          reportId: String(p.reportId || ''),
+          message: String(p.message || ''),
+        }, { cfg });
+      }
+
       default:
         return { ok: false, error: `Unknown bridge method: ${method}` };
     }
@@ -1690,6 +1711,9 @@ function composeCdpBundle(hostSource, bundleSig, corePayload) {
     repairDiagnostics: (d) => callBridge('repairDiagnostics', d || {}),
     buildBugReport: (d) => callBridge('buildBugReport', d || {}),
     submitBugReport: (d) => callBridge('submitBugReport', d || {}),
+    getSubmittedBugReports: (d) => callBridge('getSubmittedBugReports', d || {}),
+    markBugReportSeen: (d) => callBridge('markBugReportSeen', d || {}),
+    replyBugReport: (d) => callBridge('replyBugReport', d || {}),
     openWrapped: (d) => callBridge('openWrapped', d || {}),
     openExternal: (url) => { void callBridge('openExternal', { url }).catch(() => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} }); },
   };
@@ -1884,6 +1908,9 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     repairDiagnostics: (d) => callBridge('repairDiagnostics', d || {}),
     buildBugReport: (d) => callBridge('buildBugReport', d || {}),
     submitBugReport: (d) => callBridge('submitBugReport', d || {}),
+    getSubmittedBugReports: (d) => callBridge('getSubmittedBugReports', d || {}),
+    markBugReportSeen: (d) => callBridge('markBugReportSeen', d || {}),
+    replyBugReport: (d) => callBridge('replyBugReport', d || {}),
     openWrapped: (d) => callBridge('openWrapped', d || {}),
     openExternal: (url) => { void callBridge('openExternal', { url }).catch(() => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch {} }); },
   };

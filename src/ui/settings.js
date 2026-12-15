@@ -368,12 +368,14 @@
           el('button', { type: 'button', class: 'cm-icon-btn ghost', text: '✕', 'aria-label': closeTitle, title: closeTitle,
             onclick: () => typeof opts.onClose === 'function' ? opts.onClose() : controller.setView('chronicle') }),
         )));
-      const feedbackRow = () => link('feedback', 'send');
+      const unreadReportsCount = Number(ov.submittedReports?.unreadCount || (Array.isArray(state.submittedReports) ? state.submittedReports.filter((r) => r.unread).length : 0));
+      const feedbackRow = () => link('feedback', 'send', '', unreadReportsCount > 0 ? String(unreadReportsCount) : '');
       const community = () => el('div', { class: 'cm-settings-community' },
         el('button', { type: 'button', class: 'cm-btn', 'data-action': 'open-wrapped', title: t('wrappedSub'),
           onclick: () => openWrappedPage() }, svgIcon('sparkle'), el('span', { text: t('wrappedBtn', { y: new Date().getFullYear() }) })),
         el('button', { type: 'button', class: 'cm-btn', 'data-page': 'feedback',
-          onclick: () => navigate('feedback') }, svgIcon('send'), el('span', { text: labels.feedback })),
+          onclick: () => navigate('feedback') }, svgIcon('send'), el('span', { text: labels.feedback }),
+          unreadReportsCount > 0 ? el('span', { class: 'cm-rep-badge', text: String(unreadReportsCount) }) : null),
         el('button', { type: 'button', class: 'cm-btn', 'data-action': 'star',
           onclick: () => dismissStarPrompt({ openRepo: true, showThanks: false }) }, svgIcon('star'), el('span', { text: t('starBtn') })),
         el('button', { type: 'button', class: 'cm-btn', 'data-action': 'donate',
@@ -487,6 +489,56 @@
         const showMcp = agyPresent && (activeHostKey === 'agy' || !ideNames[activeHostKey]) && (mcpWarning || mcpMissing);
         const diagAlert = renderDiagAlertBanner();
         if (diagAlert) panel.append(diagAlert);
+        const latestUnreadRep = ov.submittedReports?.latestUnread || (Array.isArray(state.submittedReports) ? state.submittedReports.find((r) => r.unread) : null);
+        if (unreadReportsCount > 0 && latestUnreadRep) {
+          const isClosedOnly = latestUnreadRep.state === 'closed' && Number(latestUnreadRep.replyCount ?? (latestUnreadRep.replies || []).filter((x) => x.role === 'maintainer').length) === 0;
+          panel.append(el('div', {
+            class: 'cm-settings-diag-alert is-ok',
+            role: 'status',
+            'data-report-reply-banner': latestUnreadRep.reportId || '1',
+          },
+            el('div', { class: 'cm-settings-diag-alert-head' },
+              svgIcon('sparkle'),
+              el('div', { class: 'cm-settings-copy' },
+                el('strong', { text: t(isClosedOnly ? 'repBannerClosed' : 'repBannerTitle', { n: latestUnreadRep.issueNumber || latestUnreadRep.reportId }) }),
+                el('span', { class: 'cm-muted', text: `ID ${latestUnreadRep.reportId}` }),
+              ),
+              el('button', {
+                type: 'button', class: 'cm-icon-btn sm', 'data-action': 'report-banner-dismiss',
+                'aria-label': t('close'), title: t('close'),
+                onclick: async () => {
+                  if (typeof adapter.markBugReportSeen === 'function') {
+                    await adapter.markBugReportSeen({ reportId: latestUnreadRep.reportId });
+                  }
+                  if (state.overview?.submittedReports) {
+                    state.overview.submittedReports = { ...state.overview.submittedReports, unreadCount: 0, latestUnread: null };
+                  }
+                  if (Array.isArray(state.submittedReports)) {
+                    state.submittedReports = state.submittedReports.map((r) => (r.reportId === latestUnreadRep.reportId ? { ...r, unread: false } : r));
+                  }
+                  render();
+                },
+              }, svgIcon('x')),
+            ),
+            el('div', { class: 'cm-settings-diag-alert-actions' },
+              el('button', {
+                type: 'button', class: 'cm-btn sm primary', 'data-action': 'report-banner-open',
+                text: t('repBannerOpenBtn'),
+                onclick: () => {
+                  state.submittedReportsRequested = false;
+                  navigate('feedback');
+                },
+              }),
+              latestUnreadRep.state === 'closed'
+                ? el('button', {
+                    type: 'button', class: 'cm-btn sm ghost', 'data-action': 'report-banner-updates',
+                    text: t('repCheckUpdateBtn'),
+                    onclick: () => navigate('updates'),
+                  })
+                : null,
+            ),
+          ));
+        }
         if (desktopOnly) panel.append(note('Claude Desktop · ' + t('prefRequestHint')));
         else if (showMcp) panel.append(mcpNotice());
         else if (!connected && (!setupPending || codexReview) && ideNames[activeHostKey]) panel.append(renderAutoMemory(activeHostKey));
@@ -2025,7 +2077,124 @@
         );
       }
       if (current === 'feedback') {
+        if (!state.submittedReportsRequested && !state.submittedReportsLoading && typeof adapter.getSubmittedBugReports === 'function') {
+          state.submittedReportsRequested = true;
+          void loadSubmittedReports(false, true);
+        }
         const workerReady = Boolean(state.diagData?.reportChannels?.workerReady);
+        const reportsList = Array.isArray(state.submittedReports) ? state.submittedReports : [];
+        const fmtRepDate = (iso) => {
+          if (!iso) return '';
+          try {
+            return new Date(iso).toLocaleString(state.lang || undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+          } catch { return ''; }
+        };
+        const renderSubmittedReportsBox = () => {
+          if (!reportsList.length && !state.submittedReportsLoading) return null;
+          return el('div', { class: 'cm-card', 'data-panel': 'submitted-reports' },
+            el('div', { class: 'cm-panel-head' },
+              el('strong', { text: t('repSectionTitle') + (reportsList.length ? ' · ' + reportsList.length : '') }),
+              el('button', {
+                type: 'button', class: 'cm-btn sm', 'data-action': 'reports-refresh',
+                disabled: state.submittedReportsLoading || typeof adapter.getSubmittedBugReports !== 'function',
+                text: state.submittedReportsLoading ? t('repChecking') : t('repCheckBtn'),
+                onclick: () => void loadSubmittedReports(true, true),
+              }),
+            ),
+            ...reportsList.map((rep) => {
+              const replies = Array.isArray(rep.replies) ? rep.replies : [];
+              const draft = String(state.reportReplyDrafts[rep.reportId] || '');
+              const sending = Boolean(state.reportReplyBusy[rep.reportId]);
+              const isClosed = rep.state === 'closed';
+              return el('div', { class: 'cm-rep-card' + (rep.unread ? ' is-unread' : ''), 'data-report-id': rep.reportId },
+                el('div', { class: 'cm-panel-head' },
+                  el('div', { class: 'cm-row', style: 'gap:6px;flex-wrap:wrap;' },
+                    el('strong', { style: 'font-size:12.2px;', text: `#${rep.issueNumber}` }),
+                    el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:10.8px;', text: rep.reportId }),
+                    el('span', { class: 'cm-mod-req ' + (isClosed ? 'ok' : ''), text: isClosed ? t('repStateClosed') : t('repStateOpen') }),
+                    rep.createdAt ? el('span', { class: 'cm-muted', style: 'font-size:10.6px;', text: fmtRepDate(rep.createdAt) }) : null,
+                  ),
+                  rep.issueUrl
+                    ? el('button', {
+                        type: 'button', class: 'cm-link-btn muted', style: 'font-size:11px;',
+                        text: t('repOpenGh'),
+                        onclick: () => openExternal(rep.issueUrl),
+                      })
+                    : null,
+                ),
+                rep.userNote
+                  ? el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: rep.userNote })
+                  : null,
+                replies.length
+                  ? el('div', { style: 'display:flex;flex-direction:column;gap:6px;' },
+                      ...replies.map((msg) => el('div', { class: 'cm-rep-msg' + (msg.role === 'maintainer' ? ' is-dev' : '') },
+                        el('div', { class: 'cm-row', style: 'justify-content:space-between;gap:6px;' },
+                          el('strong', {
+                            style: `font-size:11px;color:${msg.role === 'maintainer' ? 'var(--cm-emerald)' : 'var(--cm-muted)'};`,
+                            text: msg.role === 'maintainer' ? t('repDevBadge') : t('repYouBadge'),
+                          }),
+                          msg.createdAt ? el('span', { class: 'cm-muted', style: 'font-size:10.4px;', text: fmtRepDate(msg.createdAt) }) : null,
+                        ),
+                        el('div', { text: msg.body }),
+                      )),
+                    )
+                  : el('div', { class: 'cm-muted', style: 'font-size:11.2px;', text: t('repNoReplies') }),
+                isClosed
+                  ? el('div', { class: 'cm-row', style: 'gap:6px;' },
+                      el('button', {
+                        type: 'button', class: 'cm-btn sm', 'data-action': 'report-check-update',
+                        text: t('repCheckUpdateBtn'),
+                        onclick: () => navigate('updates'),
+                      }),
+                    )
+                  : null,
+                rep.canReply && typeof adapter.replyBugReport === 'function'
+                  ? el('div', { class: 'cm-row', style: 'gap:6px;' },
+                      el('input', {
+                        type: 'text',
+                        class: 'cm-input',
+                        style: 'flex:1;min-width:0;',
+                        placeholder: t('repReplyPh'),
+                        value: draft,
+                        disabled: sending,
+                        oninput: (e) => { state.reportReplyDrafts[rep.reportId] = e.target.value; },
+                      }),
+                      el('button', {
+                        type: 'button',
+                        class: 'cm-btn sm primary',
+                        'data-action': 'report-reply-send',
+                        disabled: sending,
+                        text: sending ? t('diagSending') : t('repReplySend'),
+                        onclick: async () => {
+                          const textVal = String(state.reportReplyDrafts[rep.reportId] || '').trim();
+                          if (!textVal) return;
+                          state.reportReplyBusy[rep.reportId] = true;
+                          render();
+                          try {
+                            const res = await adapter.replyBugReport({ reportId: rep.reportId, message: textVal });
+                            if (res?.ok) {
+                              state.reportReplyDrafts[rep.reportId] = '';
+                              showToast(t('repReplySent', { n: rep.issueNumber }));
+                              if (res.report && Array.isArray(state.submittedReports)) {
+                                state.submittedReports = state.submittedReports.map((x) => (x.reportId === rep.reportId ? res.report : x));
+                              }
+                            } else {
+                              showToast(t('errPrefix') + (res?.error || 'Error'), true);
+                            }
+                          } catch (err) {
+                            showToast(t('errPrefix') + (err?.message || err), true);
+                          } finally {
+                            state.reportReplyBusy[rep.reportId] = false;
+                            render();
+                          }
+                        },
+                      }),
+                    )
+                  : null,
+              );
+            }),
+          );
+        };
         panel.append(
           item('idea', 'sparkle', t('prefIdea'),
             () => openExternal(LINKS.githubRepo + '/issues/new')),
@@ -2078,6 +2247,7 @@
                         state.diagSendResult = r;
                         if (r?.ok) {
                           showToast(t('diagSentOk', { id: r.reportId || 'ok' }));
+                          void loadSubmittedReports(false, false);
                         } else if (r?.notConfigured) {
                           showToast(t('diagWorkerNotReady'), true);
                         } else {
@@ -2118,6 +2288,7 @@
                     : null),
               )]
             : []),
+          ...[renderSubmittedReportsBox()].filter(Boolean),
         );
       }
       if (current === 'about') {

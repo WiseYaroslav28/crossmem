@@ -46,8 +46,11 @@ import {
 import { getDatabaseStats, openDatabase } from './db.js';
 import {
   buildAnonymizedBugReport,
+  checkSubmittedBugReportsStatus,
+  markBugReportSeen,
   runSelfDiagnostics,
   runSelfRepair,
+  sendBugReportFollowup,
   submitBugReportToWorker,
 } from './diagnostics.js';
 import { getMediaL1, searchMedia } from './media.js';
@@ -561,6 +564,21 @@ export function createSidecarHandlers(opts = {}) {
         : await withDb((db) => runSelfDiagnostics({ db, dbPath, cfg, hostSource: String(data?.hostSource || 'agy') }));
       return submitBugReportToWorker(diag, { cfg, userNote: data?.userNote || '' });
     },
+
+    async getSubmittedBugReports(data = {}) {
+      return checkSubmittedBugReportsStatus({ cfg: getCfg(), force: Boolean(data?.force) });
+    },
+
+    markBugReportSeen(data = {}) {
+      return markBugReportSeen(String(data?.reportId || ''));
+    },
+
+    async replyBugReport(data = {}) {
+      return sendBugReportFollowup({
+        reportId: String(data?.reportId || ''),
+        message: String(data?.message || ''),
+      }, { cfg: getCfg() });
+    },
   };
 }
 
@@ -611,6 +629,9 @@ async function runAsSidecar() {
   app.api('/api/diagnostics/repair', (d) => h.repairDiagnostics(d), 'POST');
   app.api('/api/diagnostics/report-bundle', (d) => h.buildBugReport(d), 'POST');
   app.api('/api/diagnostics/submit', (d) => h.submitBugReport(d), 'POST');
+  app.api('/api/diagnostics/reports', (d) => h.getSubmittedBugReports(d), 'GET');
+  app.api('/api/diagnostics/reports/seen', (d) => h.markBugReportSeen(d), 'POST');
+  app.api('/api/diagnostics/reports/reply', (d) => h.replyBugReport(d), 'POST');
 
   await app.run();
 }

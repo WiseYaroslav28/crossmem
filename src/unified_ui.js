@@ -1561,6 +1561,12 @@
       diagSending: false,
       diagSendResult: null,
       diagReportBundle: null,
+      submittedReports: null,
+      submittedReportsLoading: false,
+      submittedReportsRequested: false,
+      reportReplyDrafts: {},
+      reportReplyBusy: {},
+      wizardWidgets: null,
       wizardStep: 1,
       wizardAutoChecked: false,
       wizardBusy: false,
@@ -2095,6 +2101,52 @@
       } finally {
         state.diagRepairing = false;
         render();
+      }
+    }
+
+    async function loadSubmittedReports(force = false, markSeen = false) {
+      if (typeof adapter.getSubmittedBugReports !== 'function') return null;
+      state.submittedReportsLoading = true;
+      if (force) render();
+      try {
+        const res = await adapter.getSubmittedBugReports({ force: Boolean(force) });
+        if (res?.ok && Array.isArray(res.reports)) {
+          state.submittedReports = res.reports;
+          if (state.overview) {
+            const unread = res.reports.filter((r) => r.unread);
+            state.overview.submittedReports = {
+              total: res.reports.length,
+              unreadCount: unread.length,
+              latestUnread: unread[0] ? {
+                reportId: unread[0].reportId,
+                repo: unread[0].repo,
+                issueNumber: unread[0].issueNumber,
+                issueUrl: unread[0].issueUrl,
+                state: unread[0].state,
+                replyCount: (unread[0].replies || []).filter((x) => x.role === 'maintainer').length,
+              } : null,
+            };
+          }
+          if (markSeen && res.reports.some((r) => r.unread) && typeof adapter.markBugReportSeen === 'function') {
+            const seenRes = await adapter.markBugReportSeen({});
+            if (seenRes?.ok) {
+              if (Array.isArray(seenRes.reports) && seenRes.reports.length) {
+                state.submittedReports = seenRes.reports;
+              } else {
+                state.submittedReports = res.reports.map((r) => ({ ...r, unread: false }));
+              }
+              if (state.overview) {
+                state.overview.submittedReports = { total: state.submittedReports.length, unreadCount: 0, latestUnread: null };
+              }
+            }
+          }
+        }
+        return res;
+      } catch {
+        return null;
+      } finally {
+        state.submittedReportsLoading = false;
+        if (!disposed) render();
       }
     }
 
@@ -3192,6 +3244,10 @@
     function needsMemorySetup(ide = state.hostSource) {
       const ov = state.overview, prefs = wizardPreferences(ide);
       if (!ov || (prefs.overlayEnabled ?? ov.uiPrefs?.overlayEnabled) === false) return false;
+      const modPrefs = ov.config?.profiles?.[ide]?.modules || ov.config?.modules || ov.modules || {};
+      if ((prefs.showMemoryButton ?? ov.uiPrefs?.showMemoryButton) === false || modPrefs.projectMemoryEnabled === false) {
+        return false;
+      }
       if (prefs.wizardCompleted === true) {
         // A previously working automatic profile may have lost its recorder or
         // stop hook. Keep the reminder visible without reopening a modal.

@@ -73,6 +73,55 @@
   border-color: color-mix(in srgb, var(--cm-danger) 36%, transparent);
   background: color-mix(in srgb, var(--cm-danger) 10%, var(--cm-surface));
 }
+.cm-settings .cm-settings-diag-alert.is-ok {
+  border-color: color-mix(in srgb, var(--settings-mint) 36%, transparent);
+  background: color-mix(in srgb, var(--settings-mint) 10%, var(--cm-surface));
+}
+.cm-settings .cm-settings-diag-alert.is-ok .cm-settings-diag-alert-head > .cm-svg {
+  color: var(--settings-mint);
+}
+.cm-settings .cm-rep-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-surface);
+}
+.cm-settings .cm-rep-card.is-unread {
+  border-color: color-mix(in srgb, var(--settings-mint) 42%, transparent);
+}
+.cm-settings .cm-rep-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 11.6px;
+  line-height: 1.44;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--cm-border);
+  background: color-mix(in srgb, var(--cm-surface-2, var(--cm-surface)) 86%, transparent);
+}
+.cm-settings .cm-rep-msg.is-dev {
+  border-color: color-mix(in srgb, var(--settings-mint) 32%, transparent);
+  background: color-mix(in srgb, var(--settings-mint) 8%, var(--cm-surface));
+}
+.cm-settings .cm-rep-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--settings-mint) 22%, transparent);
+  color: var(--settings-mint);
+}
 .cm-settings .cm-settings-diag-alert-head {
   display: flex;
   align-items: flex-start;

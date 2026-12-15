@@ -109,6 +109,9 @@ function createCrossmemHttpAdapter(api, origin = '') {
     repairDiagnostics: (d) => api('/api/diagnostics/repair', 'POST', d || {}),
     buildBugReport: (d) => api('/api/diagnostics/report-bundle', 'POST', d || {}),
     submitBugReport: (d) => api('/api/diagnostics/submit', 'POST', d || {}),
+    getSubmittedBugReports: (d) => api('/api/diagnostics/reports' + (d?.force ? '?force=1' : '')),
+    markBugReportSeen: (d) => api('/api/diagnostics/reports/seen', 'POST', d || {}),
+    replyBugReport: (d) => api('/api/diagnostics/reports/reply', 'POST', d || {}),
     mediaThumbUrl: (sha) => '/api/media/file/' + encodeURIComponent(String(sha || '')),
     subscribeEvents: (onEvent) => {
       if (typeof EventSource !== 'function') return () => {};

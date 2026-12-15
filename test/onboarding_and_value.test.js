@@ -460,3 +460,227 @@ test('Shared UI renders topbar setup badge, 4-row readiness checklist, Golden St
 
   controller.dispose();
 });
+
+test('Wizard basic widgets mode keeps CPU semantic search intact, clears yellow setupPending when Memory hidden, and renders developer report replies in Settings', async () => {
+  const newKeys = [
+    'wizBasicWidgetsTitle', 'wizBasicWidgetsSub', 'wizBasicWidgetsHint', 'wizBasicSaveBtn',
+    'repBannerTitle', 'repBannerClosed', 'repBannerOpenBtn', 'repSectionTitle',
+    'repCheckBtn', 'repChecking', 'repStateOpen', 'repStateClosed',
+    'repNoReplies', 'repDevBadge', 'repYouBadge', 'repReplyPh',
+    'repReplySend', 'repReplySent', 'repCheckUpdateBtn', 'repOpenGh',
+  ];
+  for (const lang of UI_LANGS) {
+    const dict = UI_STRINGS[lang.code];
+    for (const k of newKeys) {
+      assert.ok(typeof dict[k] === 'string' && dict[k].trim().length > 0, `Missing ${lang.code}.${k}`);
+      if (lang.code === 'ru') {
+        assert.ok(!dict[k].includes('—') && !dict[k].includes('–'), `Russian key ${k} must not contain em/en dashes: ${dict[k]}`);
+      }
+    }
+  }
+
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.children = [];
+      this.attributes = {};
+      this.listeners = {};
+      this.style = { cssText: '', setProperty() {}, removeProperty() {} };
+      this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+      this.textContent = '';
+      this.value = '';
+      this.checked = false;
+      this.disabled = false;
+      this.className = '';
+      this.dataset = {};
+    }
+    setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'class') this.className = String(v); }
+    getAttribute(k) { return this.attributes[k] ?? null; }
+    removeAttribute(k) { delete this.attributes[k]; }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n === null || n === undefined || n === false) continue;
+        if (typeof n === 'string' || typeof n === 'number') this.textContent += String(n);
+        else { n.parentNode = this; this.children.push(n); }
+      }
+    }
+    appendChild(n) { this.append(n); return n; }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    remove() {}
+    focus() {}
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    click() {
+      if (this.disabled) return;
+      if (this.tagName === 'INPUT' && this.attributes.type === 'checkbox') {
+        this.checked = !this.checked;
+        if (typeof this.onchange === 'function') this.onchange({ target: this });
+        for (const fn of this.listeners.change || []) fn({ target: this });
+        return;
+      }
+      if (typeof this.onclick === 'function') this.onclick({ target: this, preventDefault() {}, stopPropagation() {} });
+      for (const fn of this.listeners.click || []) fn({ target: this, preventDefault() {}, stopPropagation() {} });
+    }
+    set innerHTML(v) { this.children = []; this.textContent = v ? String(v) : ''; }
+    querySelector() { return null; }
+    all() { const out = [this]; for (const c of this.children) out.push(...c.all()); return out; }
+    withAttr(k, v) { return this.all().filter((n) => n.attributes[k] === v); }
+  }
+  const fakeDoc = {
+    createElement: (tag) => new FakeEl(tag),
+    createElementNS: (_ns, tag) => new FakeEl(tag),
+    createTextNode: (txt) => String(txt),
+    head: new FakeEl('head'),
+    body: new FakeEl('body'),
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const ctx = vm.createContext({
+    window: { innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    document: fakeDoc,
+    navigator: { userAgent: 'Win64', platform: 'Win32' },
+    localStorage: { getItem: () => null, setItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    console,
+    AbortController,
+    URL,
+    Date,
+    Math,
+    Promise,
+  });
+  ctx.window.document = fakeDoc;
+  vm.runInContext(renderBrowserI18nScript(), ctx);
+  vm.runInContext(uiBundle.unifiedSource(), ctx);
+
+  let uiSaves = [];
+  let cfgSaves = [];
+  let markedSeen = [];
+  let sentReplies = [];
+  let lastSnap = null;
+  let currentOv = {
+    ok: true,
+    version: '1.12.11',
+    hostSource: 'agy',
+    hasAiProvider: false,
+    config: {
+      ui: { lang: 'ru', wizardCompleted: false, wizardDeferred: true, showMemoryButton: true, showSearchButton: true },
+      search: { vectorEnabled: true, vectorModel: 'gemma-2' },
+      chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: false },
+      modules: { smartSearch: true, projectMemoryEnabled: true, quotaEnabled: true },
+      profiles: { agy: { ui: { wizardCompleted: false, wizardDeferred: true, showMemoryButton: true }, chronicle: { provider: 'off', injectMode: 'on_demand' } } },
+    },
+    uiPrefs: { lang: 'ru', wizardCompleted: false, wizardDeferred: true, showMemoryButton: true, showSearchButton: true, showBookmarksButton: true, showContextButton: true, ctxTopbarIndicator: true, quotaEnabled: true },
+    modules: { smartSearch: true, projectMemoryEnabled: true, quotaEnabled: true },
+    desktopApps: { antigravity: { detected: true, mcpConfigured: true, featuresInstalled: true } },
+    submittedReports: { total: 1, unreadCount: 1, latestUnread: { reportId: '2e785087', repo: 'WiseYaroslav28/antigravity-features-v2', issueNumber: 23, state: 'closed', replyCount: 1 } },
+    projects: [],
+    activeSession: { sessionUid: 'agy:s1', projectKey: 'p1', projectLabel: 'Demo' },
+  };
+  const root = new FakeEl('div');
+  const controller = ctx.window.mountCrossmemUnifiedUi({
+    getOverview: async () => structuredClone(currentOv),
+    saveUiPrefs: async (patch) => {
+      uiSaves.push(patch);
+      Object.assign(currentOv.uiPrefs, patch);
+      Object.assign(currentOv.config.ui, patch);
+      Object.assign(currentOv.config.profiles.agy.ui, patch);
+      return { ok: true };
+    },
+    saveConfig: async (patch) => { cfgSaves.push(patch); return { ok: true }; },
+    getSubmittedBugReports: async () => ({
+      ok: true,
+      unreadCount: 1,
+      reports: [{
+        reportId: '2e785087',
+        repo: 'WiseYaroslav28/antigravity-features-v2',
+        issueNumber: 23,
+        issueUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2/issues/23',
+        canReply: true,
+        state: 'closed',
+        unread: true,
+        replies: [{ id: 10, role: 'maintainer', author: 'WiseYaroslav28', createdAt: '2026-12-15T06:00:00Z', body: 'Fixed in v5.8.2!' }],
+      }],
+    }),
+    markBugReportSeen: async (d) => {
+      markedSeen.push(d);
+      currentOv.submittedReports.unreadCount = 0;
+      currentOv.submittedReports.latestUnread = null;
+      return { ok: true, unreadCount: 0, reports: [] };
+    },
+    replyBugReport: async (d) => {
+      sentReplies.push(d);
+      return { ok: true, report: { reportId: d.reportId, issueNumber: 23, state: 'closed', canReply: true, replies: [{ id: 10, role: 'maintainer', body: 'Fixed in v5.8.2!' }, { id: 11, role: 'user', body: d.message }] } };
+    },
+  }, {
+    root,
+    hostSource: 'agy',
+    hideTopbar: true,
+    onStateSync: (s) => { lastSnap = s; },
+  });
+
+  await controller.init(structuredClone(currentOv));
+  controller.setView('settings');
+  await settle();
+
+  // 1. Developer reply banner shows on Settings home when unreadCount > 0, and setupPending starts true
+  assert.equal(lastSnap.setupPending, true);
+  assert.equal(root.withAttr('data-report-reply-banner', '2e785087').length, 1);
+
+  // 2. Hiding Memory button immediately clears setupPending even while wizardCompleted === false
+  currentOv.uiPrefs.showMemoryButton = false;
+  currentOv.config.ui.showMemoryButton = false;
+  currentOv.config.profiles.agy.ui.showMemoryButton = false;
+  await controller.init(structuredClone(currentOv));
+  assert.equal(lastSnap.setupPending, false, 'Hiding Memory button must clear setupPending yellow dot');
+
+  // 3. Open Wizard -> pick basic_widgets -> uncheck Memory -> apply & finish (never disables vector search!)
+  currentOv.uiPrefs.showMemoryButton = true;
+  currentOv.config.ui.showMemoryButton = true;
+  currentOv.config.profiles.agy.ui.showMemoryButton = true;
+  await controller.init(structuredClone(currentOv));
+  controller.setView('wizard');
+  await settle();
+  const basicBtn = root.withAttr('data-wizard-mode', 'basic_widgets')[0];
+  assert.ok(basicBtn, 'Expected basic_widgets option on Wizard Step 1');
+  basicBtn.click();
+  assert.equal(root.withAttr('data-panel', 'wiz-basic-widgets').length, 1);
+  const memSwitch = root.withAttr('data-wiz-widget', 'showMemoryButton')[0];
+  assert.ok(memSwitch);
+  memSwitch.click();
+  const applyBtn = root.withAttr('data-action', 'wiz-basic-apply')[0];
+  assert.ok(applyBtn);
+  applyBtn.click();
+  await settle();
+  await settle();
+  assert.equal(uiSaves.at(-1).wizardCompleted, true);
+  assert.equal(uiSaves.at(-1).showMemoryButton, false);
+  assert.equal(uiSaves.at(-1).vectorAutoBootstrapOff, undefined, 'Basic widgets mode must NOT opt out of local CPU vector search');
+  assert.equal(cfgSaves.at(-1).injectMode, 'on_demand');
+  assert.equal(lastSnap.setupPending, false);
+
+  // 4. Open Feedback tab -> loads submitted reports, marks seen, sends follow-up reply
+  controller.setView('settings', { settingsTab: 'feedback' });
+  await settle();
+  await settle();
+  assert.equal(root.withAttr('data-panel', 'submitted-reports').length, 1);
+  assert.ok(markedSeen.length >= 1, 'Viewing feedback tab should mark developer replies as seen');
+  const replyInput = root.all().find((n) => n.tagName === 'INPUT' && n.attributes.placeholder === UI_STRINGS.ru.repReplyPh);
+  assert.ok(replyInput, 'Expected follow-up reply input');
+  replyInput.value = 'Спасибо, после обновления всё чисто!';
+  if (typeof replyInput.oninput === 'function') replyInput.oninput({ target: replyInput });
+  for (const fn of replyInput.listeners.input || []) fn({ target: replyInput });
+  const sendBtn = root.withAttr('data-action', 'report-reply-send')[0];
+  assert.ok(sendBtn, 'Expected follow-up reply send button');
+  sendBtn.click();
+  await settle();
+  assert.equal(sentReplies.length, 1);
+  assert.equal(sentReplies[0].reportId, '2e785087');
+  assert.equal(sentReplies[0].message, 'Спасибо, после обновления всё чисто!');
+
+  controller.dispose();
+});

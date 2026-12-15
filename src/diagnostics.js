@@ -187,11 +187,22 @@ function readTailLines(filePath, maxBytes = 48 * 1024, maxLines = 120) {
   }
 }
 
-function collectRecentSanitizedLogErrors(extraLogPaths = []) {
+function compareSemverTuple(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
   const paths = getPaths();
   const agyInfo = (() => {
     try { return detectAntigravityFeaturesInstalled(); } catch { return { installed: false, dir: '' }; }
   })();
+  const currentCrossmemVer = String(opts.currentCrossmemVersion || getCurrentCrossmemVersion() || '').trim();
   const candidates = [
     { tag: 'core', file: path.join(paths.locksDir, 'resource-alerts.log') },
     { tag: 'daemon', file: path.join(paths.home, 'daemon.log') },
@@ -210,19 +221,37 @@ function collectRecentSanitizedLogErrors(extraLogPaths = []) {
     seenFiles.add(resolved);
     const tail = readTailLines(resolved, 48 * 1024, 120);
     const nowMs = Date.now();
-    for (const line of tail) {
+    // Track the latest successful CrossMemSync line index per version so transient pre-reload EPERM
+    // errors from an older updater process do not raise false warnings once the target version synced.
+    const syncedIdxByVer = new Map();
+    for (let idx = 0; idx < tail.length; idx++) {
+      const sm = tail[idx].match(/\[CrossMemSync\]\s+Synced\s+CrossMem\s+v(\d+\.\d+\.\d+)/i);
+      if (sm) syncedIdxByVer.set(sm[1], idx);
+    }
+    for (let idx = 0; idx < tail.length; idx++) {
+      const line = tail[idx];
       if (!LOG_ERROR_RE.test(line)) continue;
       if (/\b0\s+errors?\b|no\s+errors?\b/i.test(line)) continue;
       // Normal multi-window handoff notice (secondary AntiGravity/Core instance yields port to primary daemon)
       if (/port\s+\d+\s+notice:\s*listen\s+EADDRINUSE/i.test(line)) continue;
       const clean = sanitizeForBugReport(line.trim(), { maxLen: 260 });
       if (!clean) continue;
+      // If a CrossMemSync error was for a version that already succeeded right after (or is <= running version),
+      // keep it only in historical evidence rather than flagging an active warning.
+      const syncFailMatch = line.match(/\[CrossMemSync\]\s+Sync\s+failed\s+for\s+v(\d+\.\d+\.\d+)/i);
+      const resolvedSyncFailure = Boolean(
+        syncFailMatch
+        && (
+          (syncedIdxByVer.has(syncFailMatch[1]) && syncedIdxByVer.get(syncFailMatch[1]) > idx)
+          || (currentCrossmemVer && compareSemverTuple(currentCrossmemVer, syncFailMatch[1]) >= 0)
+        )
+      );
       // Use the same window for warnings and critical errors. Preserve older
       // evidence in the diagnostic report. Undated lines stay actionable.
       const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
       const ts = tsMatch ? Date.parse(tsMatch[1]) : NaN;
       const tagged = '[' + c.tag + '] ' + clean;
-      if (!Number.isFinite(ts) || nowMs - ts <= 30 * 60_000) {
+      if (!resolvedSyncFailure && (!Number.isFinite(ts) || nowMs - ts <= 30 * 60_000)) {
         active.add(tagged);
         if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
       }
@@ -1332,13 +1361,37 @@ export async function submitBugReportToWorker(diag, opts = {}) {
           error: sanitizeForBugReport(String(data?.error || `HTTP ${r.status}`), { maxLen: 160 }),
         };
       }
-      return {
+      const out = {
         ok: true,
         reportId: String(data?.reportId || bundle.reportId),
+        repo: String(data?.repo || ''),
+        issueNumber: Number(data?.issueNumber || 0),
         issueUrl: String(data?.issueUrl || ''),
+        replyToken: String(data?.replyToken || ''),
         deliveredVia: Array.isArray(data?.deliveredVia) ? data.deliveredVia : ['worker'],
         githubIssueUrl: bundle.githubIssueUrl,
       };
+      if (!opts.skipLocalSave && out.issueNumber > 0 && out.repo) {
+        try {
+          saveSubmittedBugReport({
+            reportId: out.reportId,
+            repo: out.repo,
+            issueNumber: out.issueNumber,
+            issueUrl: out.issueUrl,
+            replyToken: out.replyToken,
+            createdAt: bundle.createdAt,
+            userNote: bundle.payload.userNote || '',
+            state: 'open',
+            locked: false,
+            replies: [],
+            lastCheckedAt: Date.now(),
+            lastSeenCommentId: 0,
+            lastSeenState: 'open',
+            unread: false,
+          }, opts);
+        } catch {}
+      }
+      return out;
     } finally {
       clearTimeout(timer);
     }
@@ -1347,6 +1400,334 @@ export async function submitBugReportToWorker(diag, opts = {}) {
       ok: false,
       reportId: bundle.reportId,
       githubIssueUrl: bundle.githubIssueUrl,
+      error: sanitizeForBugReport(String(err?.name === 'AbortError' ? 'Request timed out' : (err?.message || err)), { maxLen: 160 }),
+    };
+  }
+}
+
+const MAX_LOCAL_SUBMITTED_REPORTS = 12;
+const REPORT_STATUS_POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const REPORT_POLL_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000;
+
+export function getSubmittedReportsPath(opts = {}) {
+  if (opts.reportsPath) return String(opts.reportsPath);
+  return path.join(getPaths().home, 'submitted-reports.json');
+}
+
+function resolveWorkerSiblingUrl(workerReportUrl, targetPath) {
+  const raw = String(workerReportUrl || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    u.pathname = targetPath;
+    u.search = '';
+    u.hash = '';
+    return u.toString();
+  } catch {
+    return '';
+  }
+}
+
+function computeReportUnread(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  const lastSeenId = Number(entry.lastSeenCommentId || 0);
+  const replies = Array.isArray(entry.replies) ? entry.replies : [];
+  const hasUnreadMaintainerReply = replies.some((r) => r && r.role === 'maintainer' && Number(r.id || 0) > lastSeenId);
+  const closedUnread = entry.state === 'closed' && entry.lastSeenState !== 'closed';
+  return Boolean(hasUnreadMaintainerReply || closedUnread);
+}
+
+function sanitizeStoredReport(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const reportId = String(raw.reportId || '').trim();
+  const repo = String(raw.repo || '').trim();
+  const issueNumber = Number(raw.issueNumber || 0);
+  if (!reportId || !repo || !Number.isInteger(issueNumber) || issueNumber <= 0) return null;
+  const replies = Array.isArray(raw.replies)
+    ? raw.replies
+        .filter((r) => r && typeof r === 'object' && String(r.body || '').trim())
+        .map((r) => ({
+          id: Number(r.id || 0),
+          role: r.role === 'user' ? 'user' : 'maintainer',
+          author: String(r.author || ''),
+          createdAt: String(r.createdAt || ''),
+          updatedAt: String(r.updatedAt || ''),
+          body: String(r.body || '').slice(0, 1800),
+        }))
+    : [];
+  const entry = {
+    reportId,
+    repo,
+    issueNumber,
+    issueUrl: String(raw.issueUrl || `https://github.com/${repo}/issues/${issueNumber}`),
+    replyToken: String(raw.replyToken || ''),
+    createdAt: String(raw.createdAt || ''),
+    userNote: String(raw.userNote || '').slice(0, 400),
+    state: raw.state === 'closed' ? 'closed' : 'open',
+    locked: Boolean(raw.locked),
+    updatedAt: String(raw.updatedAt || ''),
+    closedAt: String(raw.closedAt || ''),
+    replies,
+    lastCheckedAt: Number(raw.lastCheckedAt || 0),
+    lastSeenCommentId: Number(raw.lastSeenCommentId || 0),
+    lastSeenState: raw.lastSeenState === 'closed' ? 'closed' : 'open',
+  };
+  entry.unread = computeReportUnread(entry);
+  return entry;
+}
+
+function toPublicReportView(entry) {
+  if (!entry) return null;
+  return {
+    reportId: entry.reportId,
+    repo: entry.repo,
+    issueNumber: entry.issueNumber,
+    issueUrl: entry.issueUrl,
+    canReply: Boolean(entry.replyToken && !entry.locked),
+    createdAt: entry.createdAt,
+    userNote: entry.userNote,
+    state: entry.state,
+    locked: entry.locked,
+    updatedAt: entry.updatedAt,
+    closedAt: entry.closedAt,
+    replies: entry.replies,
+    lastCheckedAt: entry.lastCheckedAt,
+    unread: Boolean(entry.unread),
+  };
+}
+
+function writeSubmittedBugReportsFile(reports, opts = {}) {
+  const filePath = getSubmittedReportsPath(opts);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const trimmed = reports.slice(0, MAX_LOCAL_SUBMITTED_REPORTS);
+  const payload = JSON.stringify({ schemaVersion: 1, reports: trimmed }, null, 2) + '\n';
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, payload, { mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try { fs.unlinkSync(tmpPath); } catch {}
+    fs.writeFileSync(filePath, payload, { mode: 0o600 });
+  }
+}
+
+export function loadSubmittedBugReports(opts = {}) {
+  const filePath = getSubmittedReportsPath(opts);
+  try {
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const arr = Array.isArray(parsed?.reports) ? parsed.reports : [];
+    return arr.map(sanitizeStoredReport).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function saveSubmittedBugReport(entry, opts = {}) {
+  const clean = sanitizeStoredReport(entry);
+  if (!clean) return [];
+  const existing = loadSubmittedBugReports(opts);
+  const filtered = existing.filter((r) => r.reportId !== clean.reportId);
+  const next = [clean, ...filtered].slice(0, MAX_LOCAL_SUBMITTED_REPORTS);
+  writeSubmittedBugReportsFile(next, opts);
+  return next;
+}
+
+export function getSubmittedBugReportsSummary(opts = {}) {
+  const reports = loadSubmittedBugReports(opts);
+  const unreadReports = reports.filter((r) => r.unread);
+  const latest = unreadReports[0] || null;
+  return {
+    total: reports.length,
+    unreadCount: unreadReports.length,
+    latestUnread: latest ? {
+      reportId: latest.reportId,
+      repo: latest.repo,
+      issueNumber: latest.issueNumber,
+      issueUrl: latest.issueUrl,
+      state: latest.state,
+      replyCount: latest.replies.filter((x) => x.role === 'maintainer').length,
+    } : null,
+  };
+}
+
+export function markBugReportSeen(reportId = '', opts = {}) {
+  const reports = loadSubmittedBugReports(opts);
+  let changed = false;
+  for (const r of reports) {
+    if (reportId && r.reportId !== reportId) continue;
+    const maxMaintainerId = r.replies
+      .filter((x) => x.role === 'maintainer')
+      .reduce((mx, x) => Math.max(mx, Number(x.id || 0)), Number(r.lastSeenCommentId || 0));
+    if (r.lastSeenCommentId !== maxMaintainerId || r.lastSeenState !== r.state || r.unread) {
+      r.lastSeenCommentId = maxMaintainerId;
+      r.lastSeenState = r.state;
+      r.unread = false;
+      changed = true;
+    }
+  }
+  if (changed) writeSubmittedBugReportsFile(reports, opts);
+  return {
+    ok: true,
+    reports: reports.map(toPublicReportView),
+    unreadCount: reports.filter((r) => r.unread).length,
+  };
+}
+
+export async function checkSubmittedBugReportsStatus(opts = {}) {
+  const cfg = opts.cfg || loadConfig();
+  const reports = loadSubmittedBugReports(opts);
+  if (!reports.length) {
+    return { ok: true, reports: [], unreadCount: 0, checked: 0 };
+  }
+  const workerBase = String(opts.workerUrl !== undefined ? opts.workerUrl : resolveBugReportWorkerUrl(cfg)).trim();
+  const statusBase = resolveWorkerSiblingUrl(workerBase, '/v1/report-status');
+  const skipNet = Boolean(
+    !statusBase
+    || (!opts.fetchImpl && !opts.forceNetwork && (process.env.CI || process.env.NODE_TEST_CONTEXT))
+  );
+  if (skipNet) {
+    return {
+      ok: true,
+      reports: reports.map(toPublicReportView),
+      unreadCount: reports.filter((r) => r.unread).length,
+      checked: 0,
+    };
+  }
+  const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  const now = Date.now();
+  const pollInterval = Number(opts.pollIntervalMs ?? REPORT_STATUS_POLL_INTERVAL_MS);
+  let checked = 0;
+  let dirty = false;
+
+  for (const r of reports.slice(0, 6)) {
+    const createdMs = Date.parse(r.createdAt || '') || now;
+    if (!opts.force && r.state === 'closed' && now - createdMs > REPORT_POLL_MAX_AGE_MS) continue;
+    if (!opts.force && r.lastCheckedAt && now - r.lastCheckedAt < pollInterval) continue;
+    try {
+      const qs = new URLSearchParams({
+        repo: r.repo,
+        issue: String(r.issueNumber),
+        reportId: r.reportId,
+        ...(opts.force ? { fresh: '1' } : {}),
+      });
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs || 6500));
+      try {
+        const res = await fetchImpl(`${statusBase}?${qs.toString()}`, {
+          method: 'GET',
+          headers: { 'User-Agent': `CrossMem-Diagnostics/${getCurrentCrossmemVersion()}` },
+          signal: ctrl.signal,
+        });
+        checked++;
+        r.lastCheckedAt = now;
+        dirty = true;
+        if (!res.ok) continue;
+        const data = await res.json().catch(() => null);
+        if (!data?.ok) continue;
+        r.state = data.state === 'closed' ? 'closed' : 'open';
+        r.locked = Boolean(data.locked);
+        r.updatedAt = String(data.updatedAt || r.updatedAt || '');
+        r.closedAt = String(data.closedAt || r.closedAt || '');
+        if (data.issueUrl) r.issueUrl = String(data.issueUrl);
+        if (Array.isArray(data.replies)) {
+          r.replies = data.replies
+            .filter((x) => x && typeof x === 'object' && String(x.body || '').trim())
+            .map((x) => ({
+              id: Number(x.id || 0),
+              role: x.role === 'user' ? 'user' : 'maintainer',
+              author: String(x.author || ''),
+              createdAt: String(x.createdAt || ''),
+              updatedAt: String(x.updatedAt || ''),
+              body: String(x.body || '').slice(0, 1800),
+            }));
+        }
+        r.unread = computeReportUnread(r);
+      } finally {
+        clearTimeout(tm);
+      }
+    } catch {}
+  }
+
+  if (dirty) writeSubmittedBugReportsFile(reports, opts);
+  return {
+    ok: true,
+    reports: reports.map(toPublicReportView),
+    unreadCount: reports.filter((r) => r.unread).length,
+    checked,
+  };
+}
+
+export async function sendBugReportFollowup({ reportId = '', message = '' } = {}, opts = {}) {
+  const cleanId = String(reportId || '').trim();
+  const cleanMsg = sanitizeForBugReport(String(message || '').trim(), { maxLen: 800 });
+  if (!cleanId) return { ok: false, error: 'Missing reportId' };
+  if (!cleanMsg || cleanMsg.length < 2) return { ok: false, error: 'Message is too short' };
+
+  const reports = loadSubmittedBugReports(opts);
+  const target = reports.find((r) => r.reportId === cleanId);
+  if (!target) return { ok: false, error: 'Submitted report not found on this machine' };
+  if (!target.replyToken) return { ok: false, error: 'Reply token unavailable for this report' };
+  if (target.locked) return { ok: false, error: 'This issue is locked' };
+
+  const cfg = opts.cfg || loadConfig();
+  const workerBase = String(opts.workerUrl !== undefined ? opts.workerUrl : resolveBugReportWorkerUrl(cfg)).trim();
+  const replyUrl = resolveWorkerSiblingUrl(workerBase, '/v1/report-reply');
+  if (!replyUrl) return { ok: false, error: 'Report reply server is not configured' };
+
+  const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  try {
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs || 10_000));
+    try {
+      const res = await fetchImpl(replyUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': `CrossMem-Diagnostics/${getCurrentCrossmemVersion()}`,
+        },
+        body: JSON.stringify({
+          repo: target.repo,
+          issueNumber: target.issueNumber,
+          reportId: target.reportId,
+          replyToken: target.replyToken,
+          message: cleanMsg,
+        }),
+        signal: ctrl.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.ok === false) {
+        return {
+          ok: false,
+          status: res.status,
+          error: sanitizeForBugReport(String(data?.error || `HTTP ${res.status}`), { maxLen: 180 }),
+        };
+      }
+      target.replies.push({
+        id: Number(data?.commentId || Date.now()),
+        role: 'user',
+        author: 'You',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        body: cleanMsg,
+      });
+      target.lastCheckedAt = Date.now();
+      writeSubmittedBugReportsFile(reports, opts);
+      return {
+        ok: true,
+        reportId: target.reportId,
+        repo: target.repo,
+        issueNumber: target.issueNumber,
+        commentId: Number(data?.commentId || 0),
+        commentUrl: String(data?.commentUrl || ''),
+        report: toPublicReportView(target),
+      };
+    } finally {
+      clearTimeout(tm);
+    }
+  } catch (err) {
+    return {
+      ok: false,
       error: sanitizeForBugReport(String(err?.name === 'AbortError' ? 'Request timed out' : (err?.message || err)), { maxLen: 160 }),
     };
   }
