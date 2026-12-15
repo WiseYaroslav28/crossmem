@@ -48,7 +48,7 @@
       --cm-border-strong: rgba(15, 23, 42, 0.24);
     }
     * { box-sizing: border-box; }
-    html { scroll-padding-top: calc(var(--cm-topbar-h) + 10px); }
+    html { scroll-padding-top: calc(var(--cm-topbar-h) + 10px); scrollbar-gutter: stable; }
     html, body {
       margin: 0; padding: 0;
       background: var(--cm-bg); color: var(--cm-fg);
@@ -1566,6 +1566,8 @@
       submittedReportsRequested: false,
       reportReplyDrafts: {},
       reportReplyBusy: {},
+      connFormDraft: { label: '', baseUrl: '', apiKey: '', model: '' },
+      geminiKeyDraft: { label: '', key: '' },
       wizardWidgets: null,
       wizardStep: 1,
       wizardAutoChecked: false,
@@ -1978,7 +1980,15 @@
     // View actions call loadOverview after writes, so a new read is the default.
     // Background callers may join the latest matching request, never a previous
     // visit to the same chat or a cached result.
-    function loadOverview(silent = false, { join = false } = {}) {
+    function hasOpenInteractiveUi() {
+      try {
+        if (root.querySelector('input:focus, textarea:focus, select:focus, [contenteditable="true"]:focus')) return true;
+        if (root.querySelector('.cm-tip-pop:popover-open')) return true;
+      } catch {}
+      return Boolean(state.langMenuOpen || state.connFormProto || state.showAddGeminiKey);
+    }
+
+    function loadOverview(silent = false, { join = false, background = false } = {}) {
       if (disposed) return Promise.resolve();
       const followLive = opts.allowSessionPicker === false;
       const usePinnedLive = followLive && state.pinnedLiveRoute;
@@ -1998,12 +2008,12 @@
       }
       const request = pendingOverview = { key };
       if (!silent) foreground.add('overview');
-      request.promise = readOverview(++overviewReqSeq, params, followLive);
+      request.promise = readOverview(++overviewReqSeq, params, followLive, { background });
       if (!silent && pendingOverview === request) render();
       return request.promise;
     }
 
-    async function readOverview(mySeq, params, followLive) {
+    async function readOverview(mySeq, params, followLive, { background = false } = {}) {
       const startedAtRevision = contextRevision;
       try {
         let d = await adapter.getOverview(params);
@@ -2052,7 +2062,8 @@
           pendingOverview = null;
           foreground.delete('overview');
           syncContextSubscription();
-          render();
+          if (background && hasOpenInteractiveUi()) emitHeaderSnapshot();
+          else render();
         }
       }
     }
@@ -3276,6 +3287,9 @@
       clearTimeout(compactTick);
       const prevFeed = root.querySelector('.cm-sc-scroll');
       const feedTop = prevFeed?.scrollTop;
+      const scrollHost = root.closest?.('.cm-pop-card') || (root.parentElement?.scrollTop ? root.parentElement : null);
+      const prevHostScroll = scrollHost ? scrollHost.scrollTop : 0;
+      const prevWinScroll = (opts.standaloneBrowser && typeof window !== 'undefined') ? (window.scrollY || 0) : 0;
       const openedPreview = (state.compactShowRaw && !prevFeed?.querySelector('textarea.cm-textarea'))
         || (state.compactShowMedia && !prevFeed?.querySelector('.cm-drawer-box'));
       root.innerHTML = '';
@@ -3343,6 +3357,10 @@
         const feed = body.querySelector('.cm-sc-scroll');
         if (feed) feed.scrollTop = feedTop;
       }
+      if (scrollHost && prevHostScroll > 0) scrollHost.scrollTop = prevHostScroll;
+      if (prevWinScroll > 0 && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        try { window.scrollTo(0, prevWinScroll); } catch {}
+      }
       const tour = renderTourModal();
       if (tour) root.append(tour);
       const stToast = renderStarPromptToast();
@@ -3379,19 +3397,18 @@
         invalidatedOverview = overviewReqSeq;
       }
       if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
-      const isEditing = () => root.querySelector('input:focus, textarea:focus, select:focus, [contenteditable="true"]:focus');
-      if (isEditing()) { liveRefreshTimer = null; return; }
+      if (hasOpenInteractiveUi()) { liveRefreshTimer = null; return; }
       liveRefreshTimer = setTimeout(async () => {
         liveRefreshTimer = null;
-        if (disposed || isEditing()) return;
-        const read = loadOverview(true, { join: true });
+        if (disposed || hasOpenInteractiveUi()) return;
+        const read = loadOverview(true, { join: true, background: true });
         const seq = overviewReqSeq;
         await read;
-        if (disposed || seq !== overviewReqSeq || liveRefreshTimer || isEditing()) return;
+        if (disposed || seq !== overviewReqSeq || liveRefreshTimer || hasOpenInteractiveUi()) return;
         // A database event can arrive after the server has taken its snapshot.
         // Read once more after that request finishes, never in parallel with it.
-        if (invalidatedOverview === seq) await loadOverview(true, { join: true });
-        if (!disposed && (state.view === 'chronicle' ||
+        if (invalidatedOverview === seq) await loadOverview(true, { join: true, background: true });
+        if (!disposed && !hasOpenInteractiveUi() && (state.view === 'chronicle' ||
             (state.view === 'settings' && state.settingsTab === 'maintenance' && state.sessionUid
               && typeof adapter.getChronicle === 'function' && ['db_change','chronicle_change','reconnected'].includes(event)))) {
           await loadChronicle(true);

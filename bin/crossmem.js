@@ -237,7 +237,7 @@ Usage:
       }
     }
     const sessionUid = getFlag('--session') || getFlag('--session-uid') || '';
-    const ensured = await ensureCoreDaemonRunning({ port, binScript: path.resolve(__filename) });
+    const ensured = await ensureCoreDaemonRunning({ port, ...(host ? { host } : {}), binScript: path.resolve(__filename) });
     const actualPort = ensured.port || port;
     const qs = new URLSearchParams({ view: cmd });
     if (cmd === 'wizard' && wizardTarget) qs.set('host', wizardTarget);
@@ -264,6 +264,7 @@ Usage:
   if (cmd === 'daemon') {
     const sub = (args[1] && !args[1].startsWith('--') ? args[1] : 'start').toLowerCase();
     const port = Number(getFlag('--port', String(DEFAULT_CORE_DAEMON_PORT)));
+    const host = getFlag('--host', '');
     if (sub === 'status') {
       const st = await getCoreDaemonStatus(port);
       console.log(JSON.stringify(st, null, 2));
@@ -281,6 +282,7 @@ Usage:
       try {
         const started = await startCrossmemCoreDaemon({
           port,
+          ...(host ? { host } : {}),
           autoShutdown: !noAutoShutdown,
           ...(idleMsRaw ? { idleGraceMs: Number(idleMsRaw) } : {}),
           ...(watchdogMsRaw ? { watchdogIntervalMs: Number(watchdogMsRaw) } : {}),
@@ -303,7 +305,7 @@ Usage:
         throw err;
       }
     }
-    const ensured = await ensureCoreDaemonRunning({ port, binScript: path.resolve(__filename) });
+    const ensured = await ensureCoreDaemonRunning({ port, ...(host ? { host } : {}), binScript: path.resolve(__filename) });
     console.log(JSON.stringify(ensured, null, 2));
     if (!ensured.ok) process.exitCode = 1;
     return;

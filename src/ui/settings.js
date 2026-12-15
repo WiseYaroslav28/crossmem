@@ -1049,8 +1049,15 @@
           ),
         );
         // 1. Connect Models card
-        const addKeyLbl = el('input', { class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh') });
-        const addKeyVal = el('input', { class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…' });
+        const gemDraft = state.geminiKeyDraft || (state.geminiKeyDraft = { label: '', key: '' });
+        const addKeyLbl = el('input', {
+          class: 'cm-input', style: 'max-width:120px;', placeholder: t('keyLabelPh'), value: gemDraft.label || '',
+          oninput: (e) => { gemDraft.label = e.target.value; },
+        });
+        const addKeyVal = el('input', {
+          class: 'cm-input cm-grow', type: 'password', placeholder: 'AIzaSy…', value: gemDraft.key || '',
+          oninput: (e) => { gemDraft.key = e.target.value; },
+        });
         const connectCard = el('div', { class: 'cm-card' },
           el('div', { class: 'cm-row' },
             el('span', { class: 'cm-subhdr', text: t('connectModelsTitle') }),
@@ -1064,11 +1071,19 @@
             }),
             el('button', {
               type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'openai-compat' ? ' primary' : ''), text: '+ OpenAI / Local',
-              onclick: () => { state.connFormProto = state.connFormProto === 'openai-compat' ? '' : 'openai-compat'; state.showAddGeminiKey = false; render(); },
+              onclick: () => {
+                const next = state.connFormProto === 'openai-compat' ? '' : 'openai-compat';
+                if (next !== state.connFormProto) state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' };
+                state.connFormProto = next; state.showAddGeminiKey = false; render();
+              },
             }),
             el('button', {
               type: 'button', class: 'cm-btn sm' + (state.connFormProto === 'anthropic' ? ' primary' : ''), text: '+ Anthropic',
-              onclick: () => { state.connFormProto = state.connFormProto === 'anthropic' ? '' : 'anthropic'; state.showAddGeminiKey = false; render(); },
+              onclick: () => {
+                const next = state.connFormProto === 'anthropic' ? '' : 'anthropic';
+                if (next !== state.connFormProto) state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' };
+                state.connFormProto = next; state.showAddGeminiKey = false; render();
+              },
             }),
           ),
         );
@@ -1083,7 +1098,11 @@
                     if (!addKeyVal.value.trim()) return;
                     const r = await adapter.manageKey({ action: 'add', label: addKeyLbl.value.trim() || 'Primary', keyValue: addKeyVal.value.trim() });
                     showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
-                    if (r?.ok) { state.showAddGeminiKey = false; await loadOverview(true); }
+                    if (r?.ok) {
+                      state.showAddGeminiKey = false;
+                      state.geminiKeyDraft = { label: '', key: '' };
+                      await loadOverview(true);
+                    }
                   },
                 }),
               ),
@@ -1091,14 +1110,30 @@
           );
         }
         if (state.connFormProto) {
-          const lb = el('input', { class: 'cm-input', placeholder: 'Label (Ollama / OpenRouter / Claude)' });
-          const bu = el('input', { class: 'cm-input', placeholder: state.connFormProto === 'anthropic' ? 'https://…' : 'http://127.0.0.1:11434/v1' });
-          const ak = el('input', { class: 'cm-input', type: 'password', placeholder: t('apiKeyPh') });
-          const mo = el('input', { class: 'cm-input', placeholder: t('modelLbl') });
+          const draft = state.connFormDraft || (state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' });
+          const lb = el('input', {
+            class: 'cm-input', placeholder: 'Label (Ollama / OpenRouter / Claude)', value: draft.label || '',
+            oninput: (e) => { draft.label = e.target.value; },
+          });
+          const bu = el('input', {
+            class: 'cm-input', placeholder: state.connFormProto === 'anthropic' ? 'https://…' : 'http://127.0.0.1:11434/v1', value: draft.baseUrl || '',
+            oninput: (e) => { draft.baseUrl = e.target.value; },
+          });
+          const ak = el('input', {
+            class: 'cm-input', type: 'password', placeholder: t('apiKeyPh'), value: draft.apiKey || '',
+            oninput: (e) => { draft.apiKey = e.target.value; },
+          });
+          const mo = el('input', {
+            class: 'cm-input', placeholder: t('modelLbl'), value: draft.model || '',
+            oninput: (e) => { draft.model = e.target.value; },
+          });
           connectCard.append(
             el('div', { class: 'cm-drawer-box' }, lb, bu, ak, mo,
               el('div', { class: 'cm-row' },
-                el('button', { type: 'button', class: 'cm-btn sm', text: t('cancel'), onclick: () => { state.connFormProto = ''; render(); } }),
+                el('button', {
+                  type: 'button', class: 'cm-btn sm', text: t('cancel'),
+                  onclick: () => { state.connFormProto = ''; state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' }; render(); },
+                }),
                 el('button', {
                   type: 'button', class: 'cm-btn sm primary', text: t('save'),
                   onclick: async () => {
@@ -1106,8 +1141,14 @@
                       protocol: state.connFormProto, label: lb.value.trim(),
                       baseUrl: bu.value.trim(), apiKey: ak.value.trim(), liveModel: mo.value.trim(), backgroundModel: mo.value.trim(),
                     });
-                    if (r?.ok) { state.connFormProto = ''; showToast(t('saved')); await loadOverview(true); }
-                    else showToast(t('errPrefix') + (r?.error || 'Error'), true);
+                    if (r?.ok) {
+                      state.connFormProto = '';
+                      state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' };
+                      showToast(t('saved'));
+                      await loadOverview(true);
+                    } else {
+                      showToast(t('errPrefix') + (r?.error || 'Error'), true);
+                    }
                   },
                 }),
               ),

@@ -105,6 +105,7 @@
       width: min(560px, calc(100vw - 24px));
       max-height: min(690px, calc(100vh - 62px));
       overflow-y: auto;
+      scrollbar-gutter: stable;
       overscroll-behavior: contain;
       border-radius: 14px;
       border: 1px solid rgba(160, 174, 192, 0.24);
@@ -2628,7 +2629,30 @@
       if (document.body && bmStageHost.parentElement !== document.body) {
         document.body.appendChild(bmStageHost);
       }
-      const vp = scroller.getBoundingClientRect();
+      const rawVp = scroller.getBoundingClientRect();
+      let safeTop = rawVp.top;
+      if (barHost.isConnected && isVisibleElement(barHost)) {
+        const br = barHost.getBoundingClientRect();
+        let hdrBottom = br.bottom;
+        const barPar = barHost.parentElement;
+        if (barPar && barPar !== document.body && barPar !== document.documentElement) {
+          const pr = barPar.getBoundingClientRect();
+          if (pr.height > 0 && pr.height <= 76 && pr.top <= br.top + 8) {
+            hdrBottom = Math.max(hdrBottom, pr.bottom);
+          }
+        }
+        if (hdrBottom > safeTop && hdrBottom < rawVp.bottom - 56) {
+          safeTop = Math.ceil(hdrBottom) + 6;
+        }
+      }
+      const vp = {
+        left: rawVp.left,
+        right: rawVp.right,
+        top: safeTop,
+        bottom: rawVp.bottom,
+        width: rawVp.width,
+        height: rawVp.bottom - safeTop,
+      };
       if (vp.width < 120 || vp.height < 80) {
         bmStageHost.style.display = 'none';
         return;

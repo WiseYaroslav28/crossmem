@@ -50,7 +50,7 @@ import {
   getCachedUpdateState,
   getCurrentCrossmemVersion,
 } from './updater.js';
-import { createWebUiServer } from './webui.js';
+import { createWebUiServer, resolveWebBindHost } from './webui.js';
 import { disposeLoadedPipeline, getOnnxIndexLockStatus, maybeAutoBootstrapDefaultOnnxVectors } from './vectors.js';
 import { checkSubmittedBugReportsStatus } from './diagnostics.js';
 import { recordUsageEvent } from './usage_value.js';
@@ -350,6 +350,7 @@ export async function ensureCoreDaemonRunning(opts = {}) {
 
     const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
     const spawnArgs = [binScript, 'daemon', 'run', '--port', String(port)];
+    if (opts.host) spawnArgs.push('--host', String(opts.host));
     if (opts.autoShutdown === false) spawnArgs.push('--no-auto-shutdown');
     if (Number.isFinite(Number(opts.idleGraceMs)) && Number(opts.idleGraceMs) > 0) {
       spawnArgs.push('--idle-ms', String(Math.round(Number(opts.idleGraceMs))));
@@ -1281,6 +1282,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
           'Content-Type': 'application/javascript; charset=utf-8',
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
           'X-CrossMem-Widget-Sig': 'overlay-disabled',
         });
         res.end(stub);
@@ -1292,6 +1294,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         'Content-Type': 'application/javascript; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
         'X-CrossMem-Widget-Sig': built.sig,
       });
       res.end(built.code);
@@ -1407,9 +1410,10 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     } catch {}
   }
 
+  const bindHost = resolveWebBindHost(opts.host);
   await new Promise((resolve, reject) => {
     webuiHandle.server.once('error', reject);
-    webuiHandle.server.listen(requestedPort, '127.0.0.1', resolve);
+    webuiHandle.server.listen(requestedPort, bindHost, resolve);
   });
   const unregisterCodexHealth = registerCodexHealthProvider(webuiHandle.db, readCodexHealth);
   if (opts.disableChronicleWatcher !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {

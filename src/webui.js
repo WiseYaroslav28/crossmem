@@ -137,7 +137,72 @@ const CSP_HEADER = [
   "base-uri 'none'",
 ].join('; ');
 
-function isAllowedLocalOrigin(origin) {
+function isPrivateIpv4(host) {
+  const m = String(host || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT / Tailscale
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local
+  return false;
+}
+
+export function isPrivateLanHostname(hostname) {
+  let h = String(hostname || '').trim().toLowerCase();
+  if (!h) return false;
+  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
+  if (h.endsWith('.')) h = h.slice(0, -1);
+  if (!h) return false;
+  if (h === 'localhost' || h === '::1') return true;
+  if (isPrivateIpv4(h)) return true;
+  // IPv4-mapped IPv6 (e.g. ::ffff:192.168.1.10 or ::ffff:c0a8:10a)
+  if (h.startsWith('::ffff:')) {
+    const tail = h.slice(7);
+    if (isPrivateIpv4(tail)) return true;
+    const hexM = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hexM) {
+      const hi = parseInt(hexM[1], 16);
+      const lo = parseInt(hexM[2], 16);
+      const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+      if (isPrivateIpv4(v4)) return true;
+    }
+  }
+  // IPv6 Unique Local (fc00::/7) and Link-Local (fe80::/10)
+  if (h.includes(':') && /^(?:fc|fd)[0-9a-f]{0,2}:|^fe[89ab][0-9a-f]?:/i.test(h)) return true;
+  // Local mDNS, intranet, and Tailscale MagicDNS suffixes
+  if (/\.(?:local|lan|home|home\.arpa|internal|localdomain|ts\.net)$/.test(h)) return true;
+  // Single-label intranet hostnames without dots (e.g. http://homelab:39229)
+  if (!h.includes('.') && !h.includes(':') && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(h)) return true;
+  return false;
+}
+
+function getExtraAllowedOrigins() {
+  const raw = String(process.env.CROSSMEM_ALLOWED_ORIGINS || '').trim();
+  if (!raw) return null;
+  const set = new Set();
+  for (const part of raw.split(',')) {
+    const s = part.trim();
+    if (!s) continue;
+    try {
+      const u = new URL(s);
+      if (u.protocol === 'http:' || u.protocol === 'https:') set.add(u.origin);
+    } catch {}
+  }
+  return set.size ? set : null;
+}
+
+export function resolveWebBindHost(explicitHost = '') {
+  const raw = String(explicitHost || process.env.CROSSMEM_HOST || process.env.CROSSMEM_WEB_HOST || '').trim();
+  if (!raw) return '127.0.0.1';
+  if (/^[a-zA-Z0-9.:\[\]-]+$/.test(raw)) return raw;
+  return '127.0.0.1';
+}
+
+export function isAllowedLocalOrigin(origin, req = null) {
   if (!origin) return true;
   try {
     const u = new URL(origin);
@@ -145,8 +210,22 @@ function isAllowedLocalOrigin(origin) {
     if (u.protocol === 'oc:' && u.hostname === 'renderer') return true;
     if (u.protocol === 'app:' && (u.hostname === '-' || !u.hostname)) return true;
     if (u.protocol === 'vscode-file:' && u.hostname === 'vscode-app') return true;
-    return (u.protocol === 'http:' || u.protocol === 'https:')
-      && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    // Loopback + RFC1918 / Tailscale / mDNS / intranet LAN hosts (never matches public internet domains)
+    if (isPrivateLanHostname(u.hostname)) return true;
+    // Explicit user allowlist via CROSSMEM_ALLOWED_ORIGINS
+    const extra = getExtraAllowedOrigins();
+    if (extra && extra.has(u.origin)) return true;
+    // Reverse-proxy exact same-origin requests with browser-enforced Sec-Fetch-Site: same-origin
+    const headers = req?.headers || {};
+    const secFetchSite = String(headers['sec-fetch-site'] || '').trim().toLowerCase();
+    if (secFetchSite === 'same-origin') {
+      const originHost = u.host.toLowerCase();
+      const reqHost = String(headers.host || '').trim().toLowerCase();
+      const fwdHost = String(headers['x-forwarded-host'] || '').split(',')[0].trim().toLowerCase();
+      if ((reqHost && originHost === reqHost) || (fwdHost && originHost === fwdHost)) return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -282,7 +361,7 @@ export function createWebUiServer(opts = {}) {
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
     const origin = req.headers.origin || '';
-    if (origin && !isAllowedLocalOrigin(origin)) {
+    if (origin && !isAllowedLocalOrigin(origin, req)) {
       return sendJson(res, 403, { ok: false, error: 'Forbidden cross-origin request.' });
     }
     if (origin) {
@@ -1679,7 +1758,7 @@ export function createWebUiServer(opts = {}) {
 }
 
 export async function startWebUiServer(opts = {}) {
-  const host = '127.0.0.1';
+  const host = resolveWebBindHost(opts.host);
   const port = Number(opts.port ?? DEFAULT_WEBUI_PORT);
   const { server, db, dbPath } = createWebUiServer(opts);
   await new Promise((resolve, reject) => {

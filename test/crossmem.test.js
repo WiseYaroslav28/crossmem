@@ -1414,6 +1414,53 @@ test('local Web UI server serves dashboard with CSP, blocks cross-origin CSRF & 
     assert.ok(firstTxt.includes('event: connected'), `Expected SSE connected event, got: ${firstTxt}`);
     ac.abort();
     try { await reader.cancel(); } catch {}
+
+    // 6. Private LAN origins & same-origin reverse proxies succeed while public internet origins stay blocked
+    const { isPrivateLanHostname, isAllowedLocalOrigin } = await import('../src/webui.js');
+    for (const okHost of ['127.0.0.1', 'localhost', '::1', '10.0.0.5', '172.16.0.9', '172.31.255.254', '192.168.1.50', '100.64.0.12', '100.127.1.2', 'fd12:3456::1', 'fe80::1', 'agent.local', 'devbox.lan', 'node.ts.net', 'homelab']) {
+      assert.equal(isPrivateLanHostname(okHost), true, `Expected private LAN host allowed: ${okHost}`);
+    }
+    for (const badHost of ['evil.example', 'google.com', '8.8.8.8', '172.32.0.1', '172.15.0.1', '100.63.0.1', '100.128.0.1', '192.169.1.1']) {
+      assert.equal(isPrivateLanHostname(badHost), false, `Expected public host rejected: ${badHost}`);
+    }
+    assert.equal(isAllowedLocalOrigin('http://192.168.1.50:39229'), true);
+    assert.equal(isAllowedLocalOrigin('http://agent.local:4096'), true);
+    assert.equal(isAllowedLocalOrigin('https://evil.example'), false);
+    assert.equal(isAllowedLocalOrigin('http://8.8.8.8:39229'), false);
+    assert.equal(
+      isAllowedLocalOrigin('https://crossmem.example.org', {
+        headers: { host: 'crossmem.example.org', 'sec-fetch-site': 'same-origin' },
+      }),
+      true,
+    );
+    assert.equal(
+      isAllowedLocalOrigin('https://crossmem.example.org', {
+        headers: { host: 'crossmem.example.org', 'sec-fetch-site': 'cross-site' },
+      }),
+      false,
+    );
+
+    const lanSaveRes = await fetch(`${started.url}/api/connections/save`, {
+      method: 'POST',
+      headers: { Origin: 'http://192.168.1.50:39229', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protocol: 'openai-compat',
+        label: 'LanOllama',
+        baseUrl: 'http://192.168.1.50:11434/v1',
+        liveModel: 'qwen3:8b',
+      }),
+    });
+    assert.equal(lanSaveRes.status, 200);
+    const lanSaveData = await lanSaveRes.json();
+    assert.equal(lanSaveData.ok, true);
+    assert.equal(lanSaveRes.headers.get('access-control-allow-origin'), 'http://192.168.1.50:39229');
+
+    const pubIpRes = await fetch(`${started.url}/api/config`, {
+      method: 'POST',
+      headers: { Origin: 'http://8.8.8.8:39229', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ strictWorkspace: false }),
+    });
+    assert.equal(pubIpRes.status, 403);
   } finally {
     if (started?.server) await new Promise((r) => started.server.close(r));
     db.close();
