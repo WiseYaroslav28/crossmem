@@ -12,6 +12,7 @@ import { BACKGROUND_PS_ARGS } from './windows_powershell.js';
 import { fileURLToPath } from 'node:url';
 import { deleteBookmark, listBookmarks, saveBookmark, runBookmarkWrite } from './bookmarks.js';
 import { createChronicleWatcher } from './chronicle_watcher.js';
+import { recordConsolidationRun, runChronicleConsolidation, shouldRunIdleConsolidation } from './chronicle_sleep.js';
 import { normalizeIdeId } from './ide_registry.js';
 import {
   attachCodexCdpTopbar,
@@ -1355,6 +1356,25 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       return true;
     }
 
+    if (method === 'POST' && pathname === '/api/daemon/consolidate') {
+      const body = await readJsonBody(req);
+      const report = runChronicleConsolidation(webuiHandle.db, loadConfig(), {
+        projectKey: String(body?.projectKey || ''),
+        dryRun: Boolean(body?.dryRun),
+        staleHandoffHours: body?.staleHandoffHours,
+        maxMerges: body?.maxMerges,
+      });
+      if (!report.dryRun) {
+        recordConsolidationRun(getPaths().locksDir, report);
+        if (report.changed) {
+          try { cardVectors?.schedule(); } catch {}
+          try { webuiHandle?.broadcastEvent?.('chronicle_change', { source: 'sleep_consolidation' }); } catch {}
+        }
+      }
+      sendJson(res, 200, report);
+      return true;
+    }
+
     if (method === 'POST' && pathname === '/api/daemon/stop') {
       sendJson(res, 200, { ok: true, stopping: true, pid: process.pid });
       setTimeout(() => { void shutdown(); }, 80);
@@ -1532,6 +1552,26 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     bgUpdateTimer.unref?.();
   }
 
+  // Background idle "Sleep / Auto-Dream" memory consolidation (runs at most once every 6 hours while idle)
+  let sleepConsolidationTimer = null;
+  if (opts.disableSleepConsolidation !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && !opts.dbPath) {
+    sleepConsolidationTimer = setInterval(() => {
+      if (closing || hasActiveCompactJobs() || hasPendingCliWork()) return;
+      const locksDir = getPaths().locksDir;
+      if (!shouldRunIdleConsolidation(locksDir)) return;
+      try {
+        const report = runChronicleConsolidation(webuiHandle.db, loadConfig(), { dryRun: false });
+        recordConsolidationRun(locksDir, report);
+        if (report.changed) {
+          try { cardVectors?.schedule(); } catch {}
+          try { webuiHandle?.broadcastEvent?.('chronicle_change', { source: 'sleep_consolidation' }); } catch {}
+          log(`[CrossMem Core] Sleep consolidation: archived ${report.stats.archivedStaleHandoffs} stale handoffs, reconciled ${report.stats.reconciledSuperseded} superseded, merged ${report.stats.mergedExactDuplicates} exact duplicates.`);
+        }
+      } catch {}
+    }, 30 * 60_000);
+    sleepConsolidationTimer.unref?.();
+  }
+
   async function shutdown() {
     if (closing) return;
     closing = true;
@@ -1542,6 +1582,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     if (idleWatchdogTimer) clearInterval(idleWatchdogTimer);
     if (resourceWatchdogTimer) clearInterval(resourceWatchdogTimer);
     if (codexAutoProbeTimer) clearTimeout(codexAutoProbeTimer);
+    if (sleepConsolidationTimer) clearInterval(sleepConsolidationTimer);
     try { kbWatcher?.close?.(); } catch {}
     cardVectors?.stop();
     await chronicleWatcher?.stop();

@@ -21,7 +21,7 @@ function terms(raw, sequence) {
     .replace(FOCUS_PHRASE, 'фокус')
     .replace(/(?<!\p{L})(?:хук(?:ами|ах|ам|и|ов|а|у|ом|е)?|hooks?)(?!\p{L})/giu, 'hook')
     .replace(/(?<![\p{L}\d])(?:plane[ -]?1|1-?(?:й|м) план(?:е)?)(?![\p{L}\d])/giu, 'фокус')
-    .replace(/\b(?:OpenCode|AntiGravity|Claude Code|ChatGPT)\b/gi,
+    .replace(/\b(?:OpenCode|AntiGravity|Claude Code|ChatGPT|CrossMem|GitHub|YouTube|PowerShell|OneDrive|DevTools|JavaScript|TypeScript|SQLite|macOS|WhatsApp|LangChain|LangGraph)\b/gi,
     name => name.toLowerCase().split(' ')[0]).replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\d]{3,}/gu) || [];
   const tokens = new Set();
@@ -51,6 +51,50 @@ function mentionsPlan(text) {
 // needs the active work. A concrete question can legitimately match nothing.
 export function hasRetrievalSubject(queryText) {
   return [...terms(queryText)].some(word => !OVERVIEW.has(word) && !FOLLOW.test(word));
+}
+
+// Long multi-question or voice-dictated prompts dilute a single embedding vector
+// and cross-trigger lexical pairs across unrelated topics. Split them into focused
+// topical sub-queries without dropping any part of the original prompt and without
+// an artificial low clause quota (only a runaway-paste ceiling at 32 chunks).
+export function decomposeQueryClauses(queryText, maxClauses = 0) {
+  const raw = String(queryText || '').trim();
+  if (!raw || raw.length < 95) return raw ? [raw] : [];
+  const cap = Number(maxClauses) > 0 ? Math.max(2, Math.min(64, Number(maxClauses))) : 32;
+  const rawParts = raw
+    .split(/(?:\r?\n{2,}|(?:\r?\n|^)\s*(?:\d+[.)]|[-*•])\s+|(?<=[?!])\s+|(?<=\.)\s+(?=[А-ЯЁA-Z0-9])|,\s+(?=(?:а\s+также|и\s+(?:как|что|где|почему|какой|какие|сколько)|and\s+(?:how|what|why|where|which))(?![\p{L}\d])))/iu)
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (rawParts.length < 2) return [raw];
+
+  // Merge tiny fragments with their neighbors so every clause stays semantically coherent.
+  const merged = [];
+  for (const part of rawParts) {
+    if (!merged.length) {
+      merged.push(part);
+      continue;
+    }
+    const prev = merged[merged.length - 1];
+    if (part.length < 45 || prev.length < 45 || terms(part).size < 2) {
+      merged[merged.length - 1] = `${prev} ${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+
+  const substantive = merged.filter((c) => terms(c).size >= 2 && hasRetrievalSubject(c));
+  if (substantive.length < 2) return [raw];
+  if (substantive.length <= cap) return substantive;
+
+  // Only huge paste dumps (>32 substantive sentences) are evenly grouped so nothing is dropped.
+  const grouped = [];
+  for (let i = 0; i < cap; i++) {
+    const start = Math.floor((i * substantive.length) / cap);
+    const end = Math.floor(((i + 1) * substantive.length) / cap);
+    const chunk = substantive.slice(start, end).join(' ').trim();
+    if (chunk) grouped.push(chunk);
+  }
+  return grouped.length >= 2 ? grouped : [raw];
 }
 
 // A property ("parallel task limit", "retry interval") is shared by
@@ -139,7 +183,84 @@ export function requestedPlan(db, sessionUid, projectKey, queryText) {
 
 export function rankLocalFallback(db, {
   candidates, localReport, sessionUid, queryText, prevAssistantText = '', prev = {}, vectors = null, outline = '',
+  subQueries = null, _singleClause = false,
 }) {
+  if (!_singleClause) {
+    const clauses = Array.isArray(subQueries) && subQueries.length >= 2
+      ? subQueries
+      : (Array.isArray(vectors?.perClauseScores) && vectors.perClauseScores.length >= 2
+        ? vectors.perClauseScores.map((x) => x.query)
+        : decomposeQueryClauses(queryText));
+    if (clauses.length >= 2) {
+      const mergedById = new Map();
+      const exactSet = new Set(localReport?.exactActivated || []);
+      const allExcluded = new Set(localReport?.excluded || []);
+      let maxEval = 0;
+      let localEval = 0;
+      let semanticUsed = false;
+      const hasPerClause = Array.isArray(vectors?.perClauseScores) && vectors.perClauseScores.length > 0;
+      for (let i = 0; i < clauses.length; i++) {
+        const sq = clauses[i];
+        const subVecEntry = hasPerClause
+          ? (vectors.perClauseScores.find((e) => e.query === sq) || vectors.perClauseScores[i])
+          : null;
+        const subVectors = subVecEntry?.scores
+          ? { scores: subVecEntry.scores, profile: vectors.profile }
+          : (hasPerClause ? null : (vectors?.scores ? vectors : null));
+        const subRes = rankLocalFallback(db, {
+          candidates,
+          localReport,
+          sessionUid,
+          queryText: sq,
+          prevAssistantText,
+          prev,
+          vectors: subVectors,
+          outline: i === 0 ? outline : '',
+          _singleClause: true,
+        });
+        maxEval = Math.max(maxEval, Number(subRes.evaluatedCount || 0));
+        localEval = Math.max(localEval, Number(subRes.localEvaluatedCount || 0));
+        if (subRes.semanticUsed) semanticUsed = true;
+        for (const ex of subRes.excluded || []) allExcluded.add(ex);
+        const itemList = subRes._acceptedItems || [];
+        for (let pos = 0; pos < itemList.length; pos++) {
+          const item = itemList[pos];
+          const prevItem = mergedById.get(item.topicId);
+          if (!prevItem) {
+            mergedById.set(item.topicId, { ...item, clauseHits: 1, bestClausePos: pos });
+          } else {
+            prevItem.clauseHits += 1;
+            prevItem.bestClausePos = Math.min(prevItem.bestClausePos, pos);
+            if (item.rank < prevItem.rank || (item.rank === prevItem.rank && item.score > prevItem.score)) {
+              prevItem.rank = item.rank;
+              prevItem.score = item.score;
+            }
+          }
+        }
+      }
+      // Fair round-robin interleaving across sub-queries: #1 winner of every topic comes before
+      // #2..#N secondary matches of any single topic, so one busy topic cannot starve another.
+      const mergedAccepted = [...mergedById.values()].sort(
+        (a, b) => (a.rank === 0 ? 0 : 1) - (b.rank === 0 ? 0 : 1)
+          || a.bestClausePos - b.bestClausePos
+          || a.rank - b.rank
+          || (b.score + (b.clauseHits - 1) * 4) - (a.score + (a.clauseHits - 1) * 4)
+          || a.topicId.localeCompare(b.topicId)
+      );
+      const activated = mergedAccepted.map((x) => x.topicId);
+      const revivedIds = mergedAccepted.filter((x) => x.isClosed).map((x) => x.topicId);
+      const graph = candidates ? candidates.expandSeeds(mergedAccepted) : localReport?.exactGraph;
+      return {
+        ok: true, activated, revivedIds, revivedCount: revivedIds.length, shiftedAway: [],
+        targeted: hasRetrievalSubject(queryText) || exactSet.size > 0, exactActivated: [...exactSet],
+        indirectP2: graph?.indirectP2 || [], indirectP3: graph?.indirectP3 || [],
+        excluded: [...allExcluded], semanticUsed, evaluatedCount: maxEval,
+        localEvaluatedCount: localEval, subQueryCount: clauses.length,
+        selectionMethod: semanticUsed ? 'local_vectors' : mergedAccepted.some((item) => item.rank) ? 'local_ranked' : exactSet.size ? 'local_exact' : 'local',
+        rationale: `Multi-query retrieval (${clauses.length} sub-queries): ${activated.length} matches across ${localEval} eligible cards`,
+      };
+    }
+  }
   const exact = new Set(localReport?.exactActivated || []);
   const excluded = new Set(localReport?.excluded || []);
   const ordered = [];
@@ -321,13 +442,14 @@ export function rankLocalFallback(db, {
   accepted.sort((a, b) => a.rank - b.rank || b.score - a.score || a.topicId.localeCompare(b.topicId));
   const activated = accepted.map(item => item.topicId);
   const revivedIds = accepted.filter(item => item.isClosed).map(item => item.topicId);
-  const graph = candidates ? candidates.expandSeeds(accepted) : localReport?.exactGraph;
+  const graph = _singleClause ? null : (candidates ? candidates.expandSeeds(accepted) : localReport?.exactGraph);
   return {
     ok: true, activated, revivedIds, revivedCount: revivedIds.length, shiftedAway: [],
     targeted: hasRetrievalSubject(queryText) || exact.size > 0, exactActivated: [...exact],
     indirectP2: graph?.indirectP2 || [], indirectP3: graph?.indirectP3 || [],
     excluded: [...excluded], semanticUsed: Boolean(vectors), evaluatedCount: vectors?.scores.size || 0,
     localEvaluatedCount: docs.length,
+    ...(_singleClause ? { _acceptedItems: accepted } : {}),
     selectionMethod: vectors ? 'local_vectors' : accepted.some(item => item.rank) ? 'local_ranked' : exact.size ? 'local_exact' : 'local',
     rationale: 'Local retrieval: ' + activated.length + ' matches across ' + docs.length + ' eligible cards',
   };

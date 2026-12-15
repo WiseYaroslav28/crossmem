@@ -81,7 +81,10 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     local.on('message', data => {
       if (local !== child || changing || stopped || !data) return;
       if (data.id) {
-        if (data.id === pending?.id) reply(data.vector ? {model,vector:data.vector} : null);
+        if (data.id === pending?.id) {
+          if (Array.isArray(data.vectors)) reply({ model, vectors: data.vectors });
+          else reply(data.vector ? { model, vector: data.vector } : null);
+        }
         return;
       }
       status = {...status,...data};
@@ -110,8 +113,10 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     }, 200);
     wakeTimer.unref?.();
   }
-  async function query({host,text,model:requested,budgetMs}) {
-    if (stopped || changing || (provider === 'onnx' && pressure()) || typeof text !== 'string' || !text.trim() || pending) return null;
+  async function query({host,text,texts,model:requested,budgetMs}) {
+    const batch = Array.isArray(texts) ? texts.map(t => String(t || '').trim()).filter(Boolean).slice(0, 16) : null;
+    const hasSingle = typeof text === 'string' && Boolean(text.trim());
+    if (stopped || changing || (provider === 'onnx' && pressure()) || (!hasSingle && !batch?.length) || pending) return null;
     if (!radarHosts.includes(host) || !acceptsCardVectors(resolveEffectiveConfig(config(),host),host)) return null;
     if (!child || requested !== model) { schedule(); return null; }
     if (!['ready','indexing'].includes(status.phase) || !status.indexed) return null;
@@ -119,7 +124,8 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     const limitMs = Math.max(400, Math.min(2500, Number(budgetMs || 1800)));
     return new Promise(resolve => {
       pending = {id,resolve,timer:setTimeout(() => reply(null), limitMs + 80)};
-      if (!dispatch({type:'query',id,text,until:Date.now()+limitMs})) reply(null);
+      const msg = batch?.length ? {type:'query',id,texts:batch,until:Date.now()+limitMs} : {type:'query',id,text,until:Date.now()+limitMs};
+      if (!dispatch(msg)) reply(null);
     });
   }
   return {schedule,query,health:()=>({...status, pid:child?.pid || 0,querying:!!pending}),

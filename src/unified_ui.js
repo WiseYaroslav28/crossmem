@@ -1552,6 +1552,7 @@
       settingsTab: 'preferences',
       modelsScope: 'all', // 'all' (global across all IDEs by default) | 'ide' (current IDE override)
       diagData: null,
+      diagDismissedSig: (() => { try { return sessionStorage.getItem('cm_diag_dismissed_sig') || ''; } catch { return ''; } })(),
       diagLoading: false,
       diagRepairing: false,
       diagExpanded: false,
@@ -2825,8 +2826,18 @@
           chronicleBusy: Boolean(state.extractBusy || ov.chronicleBusy),
           lastHookInjectionTs: Number(ov.lastHookInjection?.ts || ch.lastHookInjection?.ts || 0),
           hasUpdate: Boolean(ov.updateState?.updateAvailable),
-          diagOverall: String(state.diagData?.overall || 'ok'),
-          diagErrorCount: Number(state.diagData?.summary?.error || 0),
+          ...(() => {
+            const d = state.diagData;
+            const checks = Array.isArray(d?.checks) ? d.checks : [];
+            const pri = checks.find(c => c.status === 'error') || checks.find(c => c.status === 'warn' && !c.secondaryOnly);
+            const sumTxt = pri ? (pri.summaryKey && t(pri.summaryKey) !== pri.summaryKey ? t(pri.summaryKey) : String(pri.summary || t('diagAlertBanner'))) : '';
+            const sig = pri ? `${pri.id}:${pri.status}:${sumTxt}` : '';
+            const muted = Boolean(sig && state.diagDismissedSig && state.diagDismissedSig === sig);
+            return {
+              diagOverall: muted ? 'ok' : String(d?.overall || 'ok'),
+              diagErrorCount: muted ? 0 : Number(d?.summary?.error || 0),
+            };
+          })(),
           version: ov.version || '',
           activeTitle: identity.title,
           isSideChat: identity.side,

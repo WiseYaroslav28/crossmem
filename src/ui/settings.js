@@ -398,6 +398,8 @@
           const partLabel = t(lblKey) !== lblKey ? t(lblKey) : primary.id;
           const sumTxt = primary.summaryKey && t(primary.summaryKey) !== primary.summaryKey
             ? t(primary.summaryKey) : String(primary.summary || t('diagAlertBanner'));
+          const alertSig = `${primary.id}:${primary.status}:${sumTxt}`;
+          if (state.diagDismissedSig && state.diagDismissedSig === alertSig) return null;
           const autoTried = Boolean(diag.autoHeal?.attempted && !diag.autoHeal?.resolvedIds?.includes(primary.id));
           const kind = primary.actionKind || (primary.fixable ? 'repair' : 'recheck_report');
           const canRepair = typeof adapter.repairDiagnostics === 'function';
@@ -406,13 +408,13 @@
             actions.push(el('button', {
               type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-fix',
               disabled: state.diagRepairing || state.diagLoading,
-              onclick: () => { void runDiagnosticsRepair(); },
+              onclick: () => { state.diagDismissedSig = ''; void runDiagnosticsRepair(); },
             }, svgIcon('wrench'), el('span', { text: state.diagRepairing ? t('diagRepairing') : t('diagBannerFixNow') })));
             actions.push(el('button', {
               type: 'button', class: 'cm-btn sm ghost', 'data-action': 'diag-banner-recheck',
               disabled: state.diagRepairing || state.diagLoading || typeof adapter.getDiagnostics !== 'function',
               text: state.diagLoading ? t('diagRunning') : t('diagRunBtn'),
-              onclick: () => { void loadDiagnostics(false); },
+              onclick: () => { state.diagDismissedSig = ''; void loadDiagnostics(false); },
             }));
           } else if (kind === 'open_models') {
             actions.push(el('button', {
@@ -431,7 +433,7 @@
               type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-recheck',
               disabled: state.diagLoading || typeof adapter.getDiagnostics !== 'function',
               text: state.diagLoading ? t('diagRunning') : t('diagRunBtn'),
-              onclick: () => { void loadDiagnostics(false); },
+              onclick: () => { state.diagDismissedSig = ''; void loadDiagnostics(false); },
             }));
             actions.push(el('button', {
               type: 'button', class: 'cm-btn sm ghost', 'data-action': 'diag-banner-report',
@@ -459,6 +461,19 @@
                 el('span', { class: 'cm-muted', text: sumTxt }),
                 autoTried ? el('span', { class: 'cm-muted', text: t('diagAutoTriedHint') }) : null,
               ),
+              el('button', {
+                type: 'button',
+                class: 'cm-icon-btn sm',
+                'data-action': 'diag-banner-dismiss',
+                'aria-label': t('close'),
+                title: t('close'),
+                onclick: () => {
+                  state.diagDismissedSig = alertSig;
+                  try { sessionStorage.setItem('cm_diag_dismissed_sig', alertSig); } catch {}
+                  emitHeaderSnapshot();
+                  render();
+                },
+              }, svgIcon('x')),
             ),
             el('div', { class: 'cm-settings-diag-alert-actions' }, ...actions),
           );

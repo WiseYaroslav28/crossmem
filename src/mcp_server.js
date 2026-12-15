@@ -537,9 +537,9 @@ export function createCrossmemServer(opts = {}) {
   // 7. memory_pipeline (declarative JSON batch — ZERO eval!)
   server.tool(
     'memory_pipeline',
-    'Execute a multi-step declarative memory chain (search -> related -> read_turns -> filter -> showcase -> media_search -> project_fields) server-side in ONE tool call (zero eval/code execution). Keeps intermediate dumps out of model context. Supports filter.question zero-output-token scoring when byok-gemini is configured.',
+    'Execute a multi-step declarative memory chain (search -> related -> read_turns -> filter -> showcase -> media_search -> project_fields -> consolidate) server-side in ONE tool call (zero eval/code execution). Keeps intermediate dumps out of model context. Supports filter.question zero-output-token scoring when byok-gemini is configured and deterministic sleep consolidation (`op: "consolidate"`, dryRun default true).',
     {
-      steps: z.array(z.record(z.any())).min(1).max(10).describe('Ordered list of declarative step objects, each with an `op` field: search | related | read_turns | showcase | media_search | filter | project_fields'),
+      steps: z.array(z.record(z.any())).min(1).max(10).describe('Ordered list of declarative step objects, each with an `op` field: search | related | read_turns | showcase | media_search | filter | project_fields | consolidate'),
     },
     async (args) => {
       scheduleBackgroundSync();

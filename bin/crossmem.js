@@ -7,9 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOOK_PLAN, buildChronicleShowcase, buildDeltaShowcase, buildLocalPreTurnRadar, makeDeterministicHandoffId,
   sanitizePromptTags, setEphemeralRadarState } from '../src/chronicle.js';
+import { recordConsolidationRun, runChronicleConsolidation } from '../src/chronicle_sleep.js';
 import { userMessageContent } from '../src/chronicle_input.js';
-import { hasRetrievalSubject, radarInputHash, rankLocalFallback, requestedPlan } from '../src/radar_retrieval.js';
-import { radarHosts, indexedQuery } from '../src/card_vectors.js';
+import { decomposeQueryClauses, hasRetrievalSubject, radarInputHash, rankLocalFallback, requestedPlan } from '../src/radar_retrieval.js';
+import { radarHosts, indexedMultiQuery } from '../src/card_vectors.js';
 import { resolveProjectKey } from '../src/project_key.js';
 import { extractSmartCompactPlan, prepareCompactDigest } from '../src/compact.js';
 import { discoverSourceLocations, getPaths, loadConfig, patchConfig, patchIdeProfile, resolveChronicleMemoryPolicy, resolveEffectiveConfig } from '../src/config.js';
@@ -535,6 +536,20 @@ Usage:
         totals: res.totals,
         bySource: res.bySource,
       }, null, 2));
+      return;
+    }
+
+    if (cmd === 'sleep' || cmd === 'consolidate') {
+      const dryRun = hasFlag('--dry-run');
+      const project = getFlag('--project') || getFlag('--workspace') || '';
+      const staleHours = getFlag('--stale-hours') ? Number(getFlag('--stale-hours')) : undefined;
+      const report = runChronicleConsolidation(db, cfg, {
+        projectKey: project,
+        dryRun,
+        staleHandoffHours: staleHours,
+      });
+      if (!dryRun) recordConsolidationRun(getPaths().locksDir, report);
+      console.log(JSON.stringify(report, null, 2));
       return;
     }
 
@@ -1486,16 +1501,18 @@ Usage:
           const semanticStart = performance.now();
           // Keep one deadline across local inference, remote fallback and checkpoint comparison.
           let triedLocal = false;
+          const queryClauses = decomposeQueryClauses(queryText);
           if (!radarInfo && semanticEnabled && (localOnly || !radarEngine) && semanticBudgetMs > 50) {
-            const vectors = await indexedQuery({cfg, host:hookHost, rows:candidates?.allRows,
-              excluded:localCandidate.excluded, text:queryText, budgetMs:Math.min(1800,semanticBudgetMs-50),
+            const vectors = await indexedMultiQuery({cfg, host:hookHost, rows:candidates?.allRows,
+              excluded:localCandidate.excluded, text:queryText, subQueries:queryClauses,
+              budgetMs:Math.min(1800,semanticBudgetMs-50),
               onLocalAttempt:() => { triedLocal = true; }});
             hookTiming.semanticMs = elapsed(semanticStart);
             if (vectors) {
               radarInfo = {
                 ...rankLocalFallback(db, {candidates, localReport:localCandidate,
                   sessionUid:effectiveSessionUid, queryText, prevAssistantText:prevAsst,
-                  prev:sessionUid && prev ? prev : {}, vectors, outline:planOutline}),
+                  prev:sessionUid && prev ? prev : {}, vectors, outline:planOutline, subQueries:queryClauses}),
                 semanticMs:hookTiming.semanticMs,
               };
               setEphemeralRadarState(db, effectiveSessionUid, radarInfo);
@@ -1624,6 +1641,8 @@ Usage:
           priorityIds: radarInfo?.activated || [],
           checkpointDiff,
           checkpointTsMs: liveMeta.checkpointTsMs || 0,
+          workspaceRoot: (wsPath && path.isAbsolute(wsPath)) ? wsPath : '',
+          subQueryCount: Math.max(1, Number(radarInfo?.subQueryCount || 1)),
         };
         let sc = buildChronicleShowcase(db, cfg, upsScOpts);
         if (rawIsPostCompact && hookHost === 'codex') {
@@ -1716,7 +1735,12 @@ Usage:
           }
         }
         for (const [tid, hash] of Object.entries(nextVers)) {
-          nextMeta[tid] = { hash, atContextTokens: liveMeta.liveContextTokens, atTurn: nextTurnCounter };
+          nextMeta[tid] = {
+            hash,
+            atContextTokens: liveMeta.liveContextTokens,
+            atTurn: nextTurnCounter,
+            ...(sc.deliveredFactSigs?.[tid] ? { factSigs: sc.deliveredFactSigs[tid] } : {}),
+          };
         }
         let nextToc = sc.tocMap || {};
         let isDelta = false;
@@ -1729,6 +1753,7 @@ Usage:
             writeInProgress,
             radarFocusIds: radarInfo?.activated || [],
             previousRelatedIds: prev?.related || [],
+            subQueryCount: Math.max(1, Number(radarInfo?.subQueryCount || 1)),
           });
           if (delta.unchanged) {
             recordHookTelemetry(event, { ...sc, approxTokens: 0 }, {

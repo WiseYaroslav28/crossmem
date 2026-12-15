@@ -1,6 +1,7 @@
 // One supervised, local encoder owned by Core (ONNX CPU or Ollama GPU). It never
 // starts a client, the CLI broker, another daemon or a model download.
 import { DatabaseSync } from 'node:sqlite';
+import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,14 +26,29 @@ export async function createOfflineEncoder(runtimeDir, model) {
   tf.env.cacheDir = models;
   tf.env.allowLocalModels = true;
   tf.env.allowRemoteModels = false;
+  const cpuThreads = Math.min(4, Math.max(2, Math.floor((os.cpus()?.length || 4) / 2)));
   const encoder = await createOnnxFeatureExtractor(tf, profile, {
     local_files_only: true,
-    session_options: { intraOpNumThreads: 2, interOpNumThreads: 1, enableCpuMemArena: false },
+    session_options: { intraOpNumThreads: cpuThreads, interOpNumThreads: 1, enableCpuMemArena: false },
   });
-  return async text => {
-    const out = await encoder(text, { pooling: profile.pooling || 'mean', normalize: true, truncation: true });
+  const opts = { pooling: profile.pooling || 'mean', normalize: true, truncation: true };
+  const encode = async text => {
+    const out = await encoder(text, opts);
     return unitVector(out.data, profile.dim);
   };
+  encode.batch = async texts => {
+    const list = Array.isArray(texts) ? texts.filter(Boolean) : [];
+    if (!list.length) return [];
+    if (list.length === 1) return [await encode(list[0])];
+    const out = await encoder(list, opts);
+    const dim = profile.dim;
+    const result = [];
+    for (let i = 0; i < list.length; i++) {
+      result.push(unitVector(out.data.subarray(i * dim, (i + 1) * dim), dim));
+    }
+    return result;
+  };
+  return encode;
 }
 
 export function createOllamaCardEncoder(ollamaEmbedModel, opts = {}) {
@@ -114,8 +130,16 @@ async function serve({runtimeDir,provider = 'onnx',model,ollamaEmbedModel,dbPath
     try {
       const remaining = request.until - Date.now();
       if (remaining <= 20) return send({id:request.id});
-      const vec = await encode(profile.formatQuery(request.text), Math.max(400, remaining));
-      send({id:request.id,vector:Array.from(vec)});
+      if (Array.isArray(request.texts) && request.texts.length) {
+        const formatted = request.texts.map(t => profile.formatQuery(t));
+        const vecs = typeof encode.batch === 'function'
+          ? await encode.batch(formatted, Math.max(400, remaining))
+          : await Promise.all(formatted.map(t => encode(t, Math.max(400, remaining))));
+        send({id:request.id, vectors: vecs.map(v => Array.from(v))});
+      } else {
+        const vec = await encode(profile.formatQuery(request.text), Math.max(400, remaining));
+        send({id:request.id,vector:Array.from(vec)});
+      }
     } catch { send({id:request.id}); }
     finally { running = false; }
   };

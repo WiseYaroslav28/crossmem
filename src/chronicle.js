@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { lastTurnReceipt, readCardSource, stampSource } from './chronicle_receipts.js';
 import { projectCardContent, hasLostTail, createStatementFilter } from './card_content.js';
 import { KNOWN_CHRONICLE_SOURCES, loadConfig, resolveChronicleMemoryPolicy, setChronicleMemoryPolicy } from './config.js';
@@ -2648,7 +2650,117 @@ function formatPointer(c, label) {
   return formatL1Line(c, [label, `memory_showcase(focusItemId="${c.topicId}")`].filter(Boolean).join(' · '));
 }
 
-function formatL2Block(c, revivedTag = '') {
+function buildCardFactSigs(card) {
+  const facts = card?.layer3?.canonFacts;
+  if (!Array.isArray(facts) || !facts.length) return {};
+  const out = {};
+  for (const f of facts.slice(0, 24)) {
+    if (!f?.id || !f?.text) continue;
+    out[String(f.id)] = clipAtWord(f.text, 120);
+  }
+  return out;
+}
+
+function diffCardFacts(prevFactSigs, nextCanonFacts) {
+  if (!prevFactSigs || typeof prevFactSigs !== 'object' || !Object.keys(prevFactSigs).length) return [];
+  const nextFacts = Array.isArray(nextCanonFacts) ? nextCanonFacts : [];
+  const nextIds = new Set();
+  const diffs = [];
+  for (const f of nextFacts) {
+    if (!f?.id || !f?.text) continue;
+    const id = String(f.id);
+    nextIds.add(id);
+    const sig = clipAtWord(f.text, 120);
+    if (prevFactSigs[id] === undefined) {
+      diffs.push(`  + [${id}] ${f.text}`);
+    } else if (prevFactSigs[id] !== sig) {
+      diffs.push(`  ~ [${id}] ${f.text} (supersedes earlier [${id}] — ignore old [${id}] from earlier turns)`);
+    }
+  }
+  for (const id of Object.keys(prevFactSigs)) {
+    if (!nextIds.has(id)) {
+      diffs.push(`  - [${id}] retired (no longer valid — ignore earlier [${id}] from this chat)`);
+    }
+  }
+  return diffs.slice(0, 12);
+}
+
+function resolveProjectWorkspaceRoot(db, params = {}, groupKeys = []) {
+  const candidates = [];
+  if (typeof params.workspaceRoot === 'string' && params.workspaceRoot.trim()) candidates.push(params.workspaceRoot.trim());
+  if (typeof params.workspace === 'string' && path.isAbsolute(params.workspace.trim())) candidates.push(params.workspace.trim());
+  if (db && Array.isArray(groupKeys) && groupKeys.length) {
+    try {
+      const pkW = projectKeysInClause('project_key', groupKeys);
+      const rows = db.prepare(`SELECT canonical_paths_json FROM projects WHERE ${pkW.sql}`).all(...pkW.params);
+      for (const r of rows) {
+        const arr = safeJsonParse(r?.canonical_paths_json, []);
+        if (Array.isArray(arr)) {
+          for (const p of arr) if (typeof p === 'string' && path.isAbsolute(p)) candidates.push(p);
+        }
+      }
+    } catch {}
+  }
+  for (const cand of candidates) {
+    try {
+      if (path.isAbsolute(cand) && fs.existsSync(cand) && fs.statSync(cand).isDirectory()) return cand;
+    } catch {}
+  }
+  return '';
+}
+
+function listImmediateSubdirs(root) {
+  const out = [];
+  try {
+    for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      if (ent.name.startsWith('.') || /^(?:node_modules|dist|build|coverage|tmp|vendor)$/i.test(ent.name)) continue;
+      const full = path.join(root, ent.name);
+      try {
+        if (fs.statSync(full).isDirectory()) out.push(full);
+      } catch {}
+      if (out.length >= 16) break;
+    }
+  } catch {}
+  return out;
+}
+
+function annotateLinkedFiles(files, workspaceRoot, cache = null) {
+  if (!Array.isArray(files) || !files.length) return [];
+  if (!workspaceRoot) return files;
+  const memo = cache || new Map();
+  const parentRoot = path.dirname(workspaceRoot);
+  if (!memo.has('__subdirs__')) memo.set('__subdirs__', listImmediateSubdirs(workspaceRoot));
+  const subdirs = memo.get('__subdirs__');
+  const existsRel = (norm) => {
+    if (memo.has(norm)) return memo.get(norm);
+    let ok = false;
+    try {
+      if (fs.existsSync(path.resolve(workspaceRoot, norm))) ok = true;
+      else if (subdirs.some((sub) => fs.existsSync(path.resolve(sub, norm)))) ok = true;
+      else if (norm.includes('/')) {
+        const withoutPrefix = norm.slice(norm.indexOf('/') + 1);
+        if (withoutPrefix && (fs.existsSync(path.resolve(workspaceRoot, withoutPrefix))
+          || subdirs.some((sub) => fs.existsSync(path.resolve(sub, withoutPrefix))))) ok = true;
+        else if (parentRoot && parentRoot !== workspaceRoot && fs.existsSync(path.resolve(parentRoot, norm))) ok = true;
+      }
+    } catch {}
+    memo.set(norm, ok);
+    return ok;
+  };
+  return files.map((raw) => {
+    const clean = String(raw || '').trim();
+    const norm = clean.replace(/\\/g, '/').replace(/^\.\//, '');
+    // Only check explicit relative repo paths (containing '/' + real file extension) to avoid false positives on bare basenames or URLs.
+    if (!norm || /^[a-z]+:\/\//i.test(norm) || path.isAbsolute(clean) || !norm.includes('/')) return clean;
+    const base = norm.split('/').pop() || '';
+    const hasFileExt = /\.[a-z0-9]{1,8}$/i.test(base) || /^(?:dockerfile|makefile|procfile)$/i.test(base);
+    if (!hasFileExt) return clean;
+    return existsRel(norm) ? clean : `${clean} (⚠ missing on disk)`;
+  });
+}
+
+function formatL2Block(c, revivedTag = '', formatOpts = null) {
   const lines = [formatL1Line(c, revivedTag)];
   if (c.layer2Summary) {
     if (c.layer2Summary.length > 1600) return formatPointer(c, revivedTag);
@@ -2667,7 +2779,10 @@ function formatL2Block(c, revivedTag = '') {
   if (c.layer3.adoptedBranch) {
     lines.push(`  Adopted: ${c.layer3.adoptedBranch.title}${c.layer3.adoptedBranch.summary ? ` — ${clipAtWord(c.layer3.adoptedBranch.summary, 145)}` : ''}`);
   }
-  if (c.linkedFiles.length) lines.push(`  Files: ${c.linkedFiles.slice(0, 6).join(', ')}`);
+  if (c.linkedFiles.length) {
+    const shown = annotateLinkedFiles(c.linkedFiles.slice(0, 6), formatOpts?.workspaceRoot, formatOpts?.fileCheckCache);
+    lines.push(`  Files: ${shown.join(', ')}`);
+  }
   return lines.join('\n');
 }
 
@@ -2679,7 +2794,52 @@ function renderForAgent(text) {
     .replace(/^(> Проект: [^\n]+?) · Источник: \[[a-z]+\] `[a-z]+:[^`\n]+`/gm, '$1');
 }
 
-function formatL3Block(c, revivedTag = '', titleMap = null) {
+function extractDedupeTokens(text) {
+  const words = new Set();
+  const codes = new Set();
+  const raw = String(text || '').toLowerCase().replace(/ё/g, 'е');
+  const parts = raw.split(/[^a-zа-я0-9]+/iu).filter(Boolean);
+  for (const p of parts) {
+    if (/^\d{3,}$/.test(p) || (/\d/.test(p) && /[a-zа-я]/iu.test(p) && p.length >= 4 && !/^[f]\d+$/.test(p))) {
+      codes.add(p);
+    }
+    if (p.length >= 4) words.add(p.slice(0, 6));
+  }
+  return { words, codes };
+}
+
+function isRedundantAgainst(candidate, refTokens, threshold = 0.52) {
+  const c = String(candidate || '').trim();
+  if (!c) return true;
+  const { words, codes } = extractDedupeTokens(c);
+  if (!words.size && !codes.size) return true;
+  // Never drop text carrying a distinct 3+ digit number or code absent from the primary body.
+  for (const code of codes) {
+    if (!refTokens.codes.has(code)) return false;
+  }
+  if (!words.size) return true;
+  let covered = 0;
+  for (const w of words) {
+    if (refTokens.words.has(w)) covered++;
+  }
+  return (covered / words.size) >= threshold;
+}
+
+function filterNovelBodySentences(bodyText, refTokens) {
+  const raw = String(bodyText || '').trim();
+  if (!raw) return '';
+  const sentences = raw
+    .split(/(?<=[.!?])\s+|\r?\n+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!sentences.length) return '';
+  const kept = sentences.filter((s) => !isRedundantAgainst(s, refTokens, 0.50));
+  if (!kept.length) return '';
+  if (kept.length === sentences.length) return raw;
+  return kept.join(' ');
+}
+
+function formatL3Block(c, revivedTag = '', titleMap = null, formatOpts = null) {
   // Whole-card atomicity: NEVER slice canonFacts/PRO/CON/reasons mid-card (prevents illusion of completeness!).
   const liftedBanner = revivedTag === 'REVIVED_FROM_ARCHIVE'
     ? ` [REVIVED_FROM_ARCHIVE · статус: ${c.state} — поднято Быстрым Радаром на 1-й план]`
@@ -2687,6 +2847,13 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
       ? ` [RADAR_LIFTED · статус: ${c.state} — поднято Быстрым Радаром на 1-й план]`
       : (revivedTag ? ` [${revivedTag}]` : ''));
   const lines = [`### [${c.topicId}] ${c.title}${liftedBanner}`];
+  if (formatOpts?.invalidationNote) {
+    lines.push(`> ${formatOpts.invalidationNote}`);
+  }
+  if (Array.isArray(formatOpts?.factDiffLines) && formatOpts.factDiffLines.length) {
+    lines.push('Changes since last read (earlier values in this chat for modified/retired IDs are now obsolete — ignore them):');
+    lines.push(...formatOpts.factDiffLines);
+  }
   // Handoffs restore the exact approved keep/brief choices. A deliberate
   // MCP drill-down (no handoff banner) can still read the entire source.
   if (c.layer3.checkpoint && c.layer3.compactText && /^(?:CHAT_)?HANDOFF(?: |$)/.test(revivedTag)) {
@@ -2697,27 +2864,60 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
   }
   lines.push(`State: ${c.state} | Trust: ${c.epistemicStatus} | Kind: ${c.kind}${c.moduleTag ? ` | Module: ${c.moduleTag}` : ''}${c.parentTopicId ? ` | Parent: ${c.parentTopicId}` : ''}${c.pinned ? ' | PINNED' : ''}${c.lastSource ? ` | Source: ${c.lastSource}` : ''}`);
   if (c.layer3.goal) lines.push(`Goal: ${c.layer3.goal}`);
-  // Render each complete statement once. Never compare substrings here:
-  // e.g. "upload" and "do not upload" are materially different facts.
+  // Render one clean primary body without repeating L2 Summary + paraphrased Full text + Canon facts.
+  // Never drop novel facts, numbers, paths or unique narrative sentences.
   const body = c.layer3.derivedBody ? c.layer3.detail : c.layer3.fullText;
+  const rawFacts = Array.isArray(c.layer3.canonFacts) ? c.layer3.canonFacts.filter((f) => f && f.text) : [];
   const novel = createStatementFilter();
-  const showBody = body && body !== c.layer2Summary && novel(body);
-  if (showBody && c.layer3.checkpoint) {
-    // The compact draft stores the same approved facts as structured
-    // "title: detail" entries and as tagged Markdown bullets in the body.
-    // Compare equivalent whole statements without rewriting the saved card.
-    novel(body.replace(/^- \*\*(?:\[[^\]\n]+\] )?(.+?)\*\* — /gm, '$1: ')
-      .replace(/^- \*\*\[Заметка\]\*\* /gm, ''));
-  }
-  if ((!showBody || (!c.layer3.autoSummary && !c.layer3.checkpoint)) && novel(c.layer2Summary)) lines.push(`Summary: ${c.layer2Summary}`);
-  if (showBody) lines.push(`Full text: ${body}`);
-  if (c.layer3.truncated) lines.push('[Legacy record: the missing original tail is unavailable.]');
-  if (c.layer3.rationale) lines.push(`Rationale: ${c.layer3.rationale}`);
-  const facts = c.layer3.canonFacts.filter(f => novel(f.text));
-  if (facts.length) {
-    lines.push('Canon facts:');
-    for (const f of facts) {
-      lines.push(`  [${f.id}] ${f.text}`);
+  const structuredPrimary = rawFacts.length >= 2 && !c.layer3.checkpoint && !formatOpts?.explicitInspect;
+
+  let emittedBody = '';
+  let emittedFacts = [];
+  if (structuredPrimary) {
+    // Structured card: Canon facts (with full [F1]..[Fn] IDs) are the primary body;
+    // keep only genuinely novel sentences from Full text not already covered by Canon facts.
+    emittedFacts = rawFacts.filter((f) => novel(f.text));
+    const factsRef = extractDedupeTokens(emittedFacts.map((f) => f.text).join(' '));
+    if (body && body !== c.layer2Summary) {
+      const novelBody = filterNovelBodySentences(body, factsRef);
+      if (novelBody && novel(novelBody)) emittedBody = novelBody;
+    }
+    const primaryRef = extractDedupeTokens([emittedFacts.map((f) => f.text).join(' '), emittedBody].join(' '));
+    if (c.layer2Summary && !(emittedBody && c.layer3.autoSummary) && !isRedundantAgainst(c.layer2Summary, primaryRef, 0.52) && novel(c.layer2Summary)) {
+      lines.push(`Summary: ${c.layer2Summary}`);
+    }
+    if (emittedBody) lines.push(`Details: ${emittedBody}`);
+    if (c.layer3.truncated) lines.push('[Legacy record: the missing original tail is unavailable.]');
+    if (c.layer3.rationale && !isRedundantAgainst(c.layer3.rationale, primaryRef, 0.62)) lines.push(`Rationale: ${c.layer3.rationale}`);
+    if (emittedFacts.length) {
+      lines.push('Canon facts:');
+      for (const f of emittedFacts) {
+        lines.push(`  [${f.id}] ${f.text}`);
+      }
+    }
+  } else {
+    const showBody = body && body !== c.layer2Summary && novel(body);
+    if (showBody && c.layer3.checkpoint) {
+      novel(body.replace(/^- \*\*(?:\[[^\]\n]+\] )?(.+?)\*\* — /gm, '$1: ')
+        .replace(/^- \*\*\[Заметка\]\*\* /gm, ''));
+    }
+    const facts = rawFacts.filter((f) => novel(f.text));
+    const primaryRef = extractDedupeTokens([showBody ? body : '', facts.map((f) => f.text).join(' ')].join(' '));
+    const hasPrimary = Boolean(showBody || facts.length);
+    const summaryNovel = Boolean(c.layer2Summary) && (
+      !hasPrimary
+      || (!formatOpts?.explicitInspect && !(showBody && (c.layer3.autoSummary || c.layer3.checkpoint)) && !isRedundantAgainst(c.layer2Summary, primaryRef, 0.52))
+      || (formatOpts?.explicitInspect && (!showBody || (!c.layer3.autoSummary && !c.layer3.checkpoint)))
+    );
+    if (summaryNovel && novel(c.layer2Summary)) lines.push(`Summary: ${c.layer2Summary}`);
+    if (showBody) lines.push(`Full text: ${body}`);
+    if (c.layer3.truncated) lines.push('[Legacy record: the missing original tail is unavailable.]');
+    if (c.layer3.rationale && (formatOpts?.explicitInspect || !hasPrimary || !isRedundantAgainst(c.layer3.rationale, primaryRef, 0.62))) lines.push(`Rationale: ${c.layer3.rationale}`);
+    if (facts.length) {
+      lines.push('Canon facts:');
+      for (const f of facts) {
+        lines.push(`  [${f.id}] ${f.text}`);
+      }
     }
   }
   if (c.layer3.adoptedBranch) {
@@ -2779,8 +2979,14 @@ function formatL3Block(c, revivedTag = '', titleMap = null) {
     const newerT = titleMap?.get(c.supersededBy);
     lines.push(`Superseded by: [${c.supersededBy}]${newerT ? ` «${newerT}»` : ''}`);
   }
-  if (c.linkedFiles.length) lines.push(`Files: ${c.linkedFiles.join(', ')}`);
+  if (c.linkedFiles.length) {
+    const annotated = annotateLinkedFiles(c.linkedFiles, formatOpts?.workspaceRoot, formatOpts?.fileCheckCache);
+    lines.push(`Files: ${annotated.join(', ')}`);
+  }
   if (c.linkedMedia.length) lines.push(`Media refs (use memory_media): ${c.linkedMedia.join(', ')}`);
+  if (Array.isArray(c.sourceAnchors) && c.sourceAnchors.length) {
+    lines.push(`Sources: ${c.sourceAnchors.length} original chat turn(s) linked (inspect via memory_showcase focusItemId="${c.topicId}")`);
+  }
   // Revision notes can include replaced facts. They remain available in the
   // revision inspector, never in the current answer's factual context.
   return lines.join('\n');
@@ -3484,7 +3690,7 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
       'SELECT from_topic_id, to_topic_id, relation, note FROM chronicle_links WHERE from_topic_id = ? OR to_topic_id = ?'
     ).all(card.topicId, card.topicId).filter(link => allowedLink(
       link.from_topic_id === card.topicId ? link.to_topic_id : link.from_topic_id));
-    const rendered = renderForAgent(formatL3Block(card));
+    const rendered = renderForAgent(formatL3Block(card, '', null, { explicitInspect: true }));
     return {
       ok: true,
       mode: 'focus_l3',
@@ -3587,6 +3793,24 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
   const allRows = filterRowsByChroniclePolicy(projectCheckpointHistory(db, allowedRows), policy);
 
   const cards = allRows.map(rowToCard);
+  const allCardById = new Map(cards.map((c) => [c.topicId, c]));
+  const supersededMap = new Map();
+  for (const c of cards) {
+    if (c.state === 'superseded_archived' && c.supersededBy) {
+      supersededMap.set(c.topicId, {
+        supersededBy: c.supersededBy,
+        oldTitle: c.title || '',
+        oldFactIds: Array.isArray(c.layer3?.canonFacts) ? c.layer3.canonFacts.map((f) => f?.id).filter(Boolean).slice(0, 16) : [],
+        hadAdoptedBranch: Boolean(c.layer3?.adoptedBranch?.title),
+        hadNextSteps: Array.isArray(c.layer3?.nextSteps) && c.layer3.nextSteps.length > 0,
+        hadFiles: Array.isArray(c.linkedFiles) && c.linkedFiles.length > 0,
+        successorCard: allCardById.get(c.supersededBy) || null,
+      });
+    }
+  }
+  const workspaceRoot = resolveProjectWorkspaceRoot(db, params, scGroupKeys);
+  const fileCheckCache = new Map();
+  const fmtOpts = workspaceRoot ? { workspaceRoot, fileCheckCache } : null;
   const titleMap = new Map(cards.map((c) => [c.topicId, c.title]));
   const classifiedPlanes = classifyCardsIntoPlanes(db, cards, cfg, {
     projectKey, sessionUid: params.sessionUid || '',
@@ -3670,10 +3894,14 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     return block;
   };
   const isCompact = preset === 'compact';
-  const hardBudget = Number(params.hardTokenBudget || (isCompact ? 2600 : charBudget));
+  const topicCount = Math.max(1, Number(params.subQueryCount || 1));
+  const maxDynamicHard = params.transportHost === 'codex' ? 3400 : 12000;
+  const dynamicSoft = Math.min(maxDynamicHard, Math.max(1800, 1000 + topicCount * 850));
+  const dynamicHard = Math.min(maxDynamicHard, Math.max(2600, 1600 + topicCount * 1000));
+  const hardBudget = Number(params.hardTokenBudget || (isCompact ? dynamicHard : charBudget));
   let priorDetailTokens = 0;
   function includeDetail(c, label) {
-    const detail = formatL3Block(c, label, titleMap);
+    const detail = formatL3Block(c, label, titleMap, fmtOpts);
     const cost = estimateTokens(detail);
     if (cost + priorDetailTokens > hardBudget) return formatPointer(c, label);
     priorDetailTokens += cost;
@@ -3744,11 +3972,13 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
           return (a.card.directStepsAgo ?? 999) - (b.card.directStepsAgo ?? 999);
         })
       : plane1;
-    const softL3Tok = Number(params.softTokenBudget || 1800);
+    const softL3Tok = Number(params.softTokenBudget || dynamicSoft);
     const hardL3Tok = hardBudget;
     let l3Count = 0;
     let l3Tokens = priorDetailTokens;
     let p1Chars = 0;
+    const p1FullIds = [];
+    const p1PointerIds = [];
     for (const { card, revived } of orderedP1) {
       if (cpContradictionSet.has(card.topicId)) continue; // already emitted under Checkpoint Freshness Corrections
       let text;
@@ -3761,7 +3991,7 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
           text = formatL1Line(card, `ALREADY_IN_CHECKPOINT · focusItemId="${card.topicId}"`);
         } else {
           const isStalePinned = Boolean(card.pinned && !revived && !mandatoryCard(card) && (card.directStepsAgo ?? 0) > 10);
-          const fullL3 = formatL3Block(card, revived, titleMap);
+          const fullL3 = formatL3Block(card, revived, titleMap, fmtOpts);
           const cardTok = estimateTokens(fullL3);
           const fitsSoft = (l3Tokens + cardTok) <= softL3Tok;
           const fitsHardMust = Boolean(revived) && (l3Tokens + cardTok) <= hardL3Tok;
@@ -3771,27 +4001,37 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
             l3Count++;
             l3Tokens += cardTok;
             injectedVersions[card.topicId] = buildCardMaterialHash(card);
+            p1FullIds.push(card.topicId);
           } else {
             const hintTag = revived ? `${revived} · HIGH_MATCH -> focusItemId="${card.topicId}"` : `focusItemId="${card.topicId}"`;
             const summary = (revived || card.pinned || mandatoryCard(card)) && card.layer2Summary && card.layer2Summary.length <= 1600
-              ? formatL2Block(card, hintTag) : '';
+              ? formatL2Block(card, hintTag, fmtOpts) : '';
             const cost = summary ? estimateTokens(summary) : Infinity;
             if (l3Tokens + cost <= hardL3Tok) {
               text = summary;
               l3Tokens += cost;
             } else text = formatL1Line(card, hintTag);
+            p1PointerIds.push(card.topicId);
           }
         }
       } else {
         const curTotal = usedChars + p1Chars;
         if (revived || curTotal < charBudget * 0.65) {
           text = includeDetail(card, revived);
+          if (text.startsWith('### [')) p1FullIds.push(card.topicId);
+          else p1PointerIds.push(card.topicId);
         } else {
           text = formatL2Block(card, revived);
+          p1PointerIds.push(card.topicId);
         }
       }
       p1Blocks.push(record(card, text));
       p1Chars += text.length;
+    }
+    if (p1PointerIds.length) {
+      const batchIds = p1PointerIds.slice(0, 12);
+      const moreNote = p1PointerIds.length > batchIds.length ? ` (+${p1PointerIds.length - batchIds.length} more)` : '';
+      p1Blocks.unshift(`> Coverage (Plane 1): ${p1FullIds.length} full (L3) loaded · ${p1PointerIds.length} pointer-only (L1/L2, full details NOT loaded). Before answering on pointer-only topics, batch-load in 1 call: \`memory_showcase({ focusItemIds: ${JSON.stringify(batchIds)} })\`${moreNote}`);
     }
     pushSection('## Plane 1 — Foreground Active (Lossless L3 — use focusItemId for L1 pointers)', p1Blocks);
   }
@@ -3922,12 +4162,13 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
   }
 
   const pointerVersions = {};
+  const deliveredFactSigs = {};
   const pointerSet = new Set([...(coverage?.summary || []), ...(coverage?.reference || [])]);
-  if (pointerSet.size) {
-    for (const c of [...allHandoffs, ...classifiedPlanes.plane1.map(x => x.card), ...classifiedPlanes.plane2.map(x => x.card), ...classifiedPlanes.plane3.map(x => x.card)]) {
-      if (pointerSet.has(c.topicId) && !injectedVersions[c.topicId]) {
-        pointerVersions[c.topicId] = buildCardMaterialHash(c);
-      }
+  for (const c of [...allHandoffs, ...classifiedPlanes.plane1.map(x => x.card), ...classifiedPlanes.plane2.map(x => x.card), ...classifiedPlanes.plane3.map(x => x.card)]) {
+    if (injectedVersions[c.topicId]) {
+      deliveredFactSigs[c.topicId] = buildCardFactSigs(c);
+    } else if (pointerSet.has(c.topicId)) {
+      pointerVersions[c.topicId] = buildCardMaterialHash(c);
     }
   }
 
@@ -3954,9 +4195,11 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     approxTokens: estimateTokens(rendered),
     injectedVersions,
     pointerVersions,
+    deliveredFactSigs,
     tocMap,
     _deltaSource: { planNote, handoffs: eligibleHandoffs, plane1: classifiedPlanes.plane1, plane2: classifiedPlanes.plane2,
-      plane3: classifiedPlanes.plane3, selection, exact, cpContradictionSet, titleMap, radarExcluded, priority, transportHost: params.transportHost },
+      plane3: classifiedPlanes.plane3, selection, exact, cpContradictionSet, titleMap, radarExcluded, priority,
+      transportHost: params.transportHost, sessionUid: policy.sessionUid || '', workspaceRoot, supersededMap },
   };
 }
 
@@ -4012,16 +4255,20 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     }
     return false;
   };
-  const stampMeta = (tid, hash) => {
+  const deltaFmtOpts = src.workspaceRoot ? { workspaceRoot: src.workspaceRoot, fileCheckCache: new Map() } : null;
+  const stampMeta = (tid, hash, card = null) => {
     nextVers[tid] = hash;
-    nextMeta[tid] = { hash, atContextTokens: curCtxTok, atTurn: curTurn };
+    const factSigs = card ? buildCardFactSigs(card) : prevMetaRaw[tid]?.factSigs;
+    nextMeta[tid] = { hash, atContextTokens: curCtxTok, atTurn: curTurn, ...(factSigs && Object.keys(factSigs).length ? { factSigs } : {}) };
   };
   const stampPointerMeta = (tid, hash) => {
     nextMeta[tid] = { hash, pointerOnly: true, atContextTokens: curCtxTok, atTurn: curTurn };
   };
 
-  const softTok = Number(opts.softTokenBudget || 2000);
-  const hardTok = Number(opts.hardTokenBudget || 3200);
+  const deltaTopics = Math.max(1, Number(opts.subQueryCount || 1));
+  const maxDeltaHard = src.transportHost === 'codex' ? 3400 : 12000;
+  const softTok = Number(opts.softTokenBudget || Math.min(maxDeltaHard, Math.max(2000, 1200 + deltaTopics * 850)));
+  const hardTok = Number(opts.hardTokenBudget || Math.min(maxDeltaHard, Math.max(3200, 2200 + deltaTopics * 1000)));
   const epOrderDelta = (ep) => (ep === 'user_canon' ? 0 : ep === 'verified' ? 1 : ep === 'unverified' ? 2 : 3);
   const l3Blocks = [];
   const bgRefreshLines = [];
@@ -4036,16 +4283,57 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   const isCorrection = card => src.cpContradictionSet?.has(card.topicId);
   const isSelected = id => !src.selection || src.selection.has(id);
   const cooledUpdates = [...(src.plane2 || []), ...(src.plane3 || [])]
-    .filter(({card}) => isCorrection(card) || (src.selection && isSelected(card.topicId) && mandatoryCard(card)) ||
-      (prevVers[card.topicId] && buildCardMaterialHash(card) !== prevVers[card.topicId]))
+    .filter(({card}) => {
+      if (isCorrection(card) || (src.selection && isSelected(card.topicId) && mandatoryCard(card))) return true;
+      const curH = buildCardMaterialHash(card);
+      if (prevVers[card.topicId] && curH !== prevVers[card.topicId]) return true;
+      const pm = prevMetaRaw[card.topicId];
+      return Boolean(pm?.pointerOnly && pm?.hash && pm.hash !== curH);
+    })
     .map((x) => ({ card: x.card, revived: x.revived || 'UPDATED' }));
   const handoffCands = (src.handoffs || [])
     .map((h) => ({ card: h, revived: 'HANDOFF' }));
+  const supersededBySuccessor = new Map();
+  if (src.supersededMap?.size) {
+    for (const [oldId, sup] of src.supersededMap.entries()) {
+      if (!sup?.successorCard) continue;
+      if (!prevVers[oldId] && !prevMetaRaw[oldId] && !prevToc[oldId]) continue;
+      const prevFactIds = Object.keys(prevMetaRaw[oldId]?.factSigs || {});
+      const factIdsList = prevFactIds.length ? prevFactIds : (sup.oldFactIds || []);
+      const obsoleteParts = [];
+      if (factIdsList.length) obsoleteParts.push(`facts ${factIdsList.join(', ')}`);
+      if (sup.hadAdoptedBranch) obsoleteParts.push('earlier adopted decision');
+      if (sup.hadNextSteps) obsoleteParts.push('earlier next steps');
+      if (sup.hadFiles) obsoleteParts.push('earlier linked files');
+      supersededBySuccessor.set(sup.successorCard.topicId, {
+        oldId,
+        sup,
+        factIdsList,
+        obsoleteParts,
+        sTag: `SUPERSEDES ${oldId} · replaces obsolete card`,
+        invalidationNote: `Replaces obsolete [${oldId}]${sup.oldTitle ? ` «${sup.oldTitle}»` : ''} (now archived).${obsoleteParts.length ? ` Obsolete positions from [${oldId}]: ${obsoleteParts.join(', ')}.` : ''} Do NOT rely on [${oldId}] from earlier turns in this chat; treat ONLY [${sup.successorCard.topicId}] below as authoritative.`,
+      });
+    }
+  }
+  const isPriorUpdate = (c) => {
+    if (supersededBySuccessor.has(c.topicId)) return true;
+    const h = buildCardMaterialHash(c);
+    if (prevVers[c.topicId] && prevVers[c.topicId] !== h) return true;
+    const pm = prevMetaRaw[c.topicId];
+    return Boolean(pm?.pointerOnly && pm?.hash && pm.hash !== h);
+  };
+  const supersededCands = [...supersededBySuccessor.values()].map((entry) => ({
+    card: entry.sup.successorCard,
+    revived: entry.sTag,
+  }));
   const candidates = [
     ...handoffCands,
+    ...supersededCands,
     ...(src.plane1 || []),
     ...cooledUpdates,
   ].sort((a, b) => {
+    const updDiff = Number(isPriorUpdate(b.card)) - Number(isPriorUpdate(a.card));
+    if (updDiff) return updDiff;
     const byMatch = (src.priority?.get(a.card.topicId) ?? Infinity) - (src.priority?.get(b.card.topicId) ?? Infinity);
     if (byMatch) return byMatch;
     const rDiff = hookRank({ card: a.card, label: a.revived }) - hookRank({ card: b.card, label: b.revived });
@@ -4062,9 +4350,11 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     const wasPointerOnly = !prevFullHash && Boolean(prevPtrMeta?.pointerOnly && prevPtrMeta?.hash);
     const alreadySame = Boolean(prevFullHash) && prevFullHash === hash;
     const alreadySamePointer = wasPointerOnly && String(prevPtrMeta.hash) === hash;
-    const isUpdatedPreviouslyInjected = Boolean(prevFullHash) && prevFullHash !== hash;
-    if (!isSelected(card.topicId) && !isUpdatedPreviouslyInjected) continue;
-    const isNowRadarFocus = Boolean(revived) || radarFocusSet.has(card.topicId)
+    const supEntry = supersededBySuccessor.get(card.topicId) || null;
+    const isUpdatedPreviouslyInjected = (Boolean(prevFullHash) && prevFullHash !== hash)
+      || (wasPointerOnly && String(prevPtrMeta.hash) !== hash);
+    if (!isSelected(card.topicId) && !isUpdatedPreviouslyInjected && !supEntry) continue;
+    const isNowRadarFocus = Boolean(revived) || Boolean(supEntry) || radarFocusSet.has(card.topicId)
       || (src.selection && (card.pinned || mandatoryCard(card)));
     const isFocusDecayed = (alreadySame || alreadySamePointer) && isNowRadarFocus && calcDecay(card.topicId, true);
     const isBgDecayed = (alreadySame || alreadySamePointer) && !isNowRadarFocus && Boolean(prevFullHash || wasPointerOnly) && calcDecay(card.topicId, false);
@@ -4078,22 +4368,32 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
       coverage.reference.push(card.topicId);
       bgRefreshLines.push(formatL1Line(card, `BG_REFRESH · focusItemId="${card.topicId}"`));
       if (wasPointerOnly) stampPointerMeta(card.topicId, hash);
-      else stampMeta(card.topicId, hash);
+      else stampMeta(card.topicId, hash, card);
       emittedThisTurn.add(card.topicId);
       continue;
     }
 
     if (!isFreshRevival && !isRadarFocus && !isUpdatedPreviouslyInjected && !isBrandNewPlane1 && !isFocusDecayed) continue;
 
-    const bannerTag = isFocusDecayed ? `${revived || 'FOCUS_REFRESH'} · refreshed after context growth` : revived;
-    const full = formatL3Block(card, bannerTag, src.titleMap);
+    const updatedElsewhere = Boolean(isUpdatedPreviouslyInjected && src.sessionUid && card.lastSessionUid && card.lastSessionUid !== src.sessionUid);
+    const factDiffLines = isUpdatedPreviouslyInjected ? diffCardFacts(prevPtrMeta?.factSigs, card.layer3?.canonFacts) : [];
+    const updateInvalidationNote = supEntry
+      ? supEntry.invalidationNote
+      : (isUpdatedPreviouslyInjected && !factDiffLines.length
+        ? `Earlier version of [${card.topicId}] from previous turns in this chat is now obsolete${updatedElsewhere ? ' (updated in another chat)' : ''}; ignore earlier summary/decision/steps for [${card.topicId}] and use ONLY this updated card.`
+        : '');
+    const baseTag = supEntry
+      ? supEntry.sTag
+      : (updatedElsewhere ? 'UPDATED_IN_OTHER_CHAT' : (revived || (isUpdatedPreviouslyInjected ? 'UPDATED' : '')));
+    const bannerTag = isFocusDecayed ? `${baseTag || 'FOCUS_REFRESH'} · refreshed after context growth` : baseTag;
+    const full = formatL3Block(card, bannerTag, src.titleMap, { ...(deltaFmtOpts || {}), factDiffLines, invalidationNote: updateInvalidationNote });
     const t = estimateTokens(full);
-    if (tokUsed + t <= hardTok && (!tokUsed || tokUsed + t <= softTok || isNowRadarFocus)) {
+    if (tokUsed + t <= hardTok && (!tokUsed || tokUsed + t <= softTok || isNowRadarFocus || isUpdatedPreviouslyInjected)) {
       delivery.push({ card, label: bannerTag || '', level: 3 });
       coverage.full.push(card.topicId);
       l3Blocks.push(full);
       tokUsed += t;
-      stampMeta(card.topicId, hash);
+      stampMeta(card.topicId, hash, card);
       emittedThisTurn.add(card.topicId);
     } else {
       // Already emitted as an identical Additional High-Match Pointer in this chat: do not re-dump every turn!
@@ -4101,9 +4401,9 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
         emittedThisTurn.add(card.topicId);
         continue;
       }
-      delivery.push({ card, label: revived || 'UPDATED', level: 2 });
-      const tag = `${revived || 'UPDATED'} · HIGH_MATCH -> focusItemId="${card.topicId}"`;
-      const summary = card.layer2Summary && card.layer2Summary.length <= 1600 ? formatL2Block(card, tag) : '';
+      delivery.push({ card, label: baseTag || 'UPDATED', level: 2 });
+      const tag = `${baseTag || 'UPDATED'} · HIGH_MATCH -> focusItemId="${card.topicId}"`;
+      const summary = card.layer2Summary && card.layer2Summary.length <= 1600 ? formatL2Block(card, tag, deltaFmtOpts) : '';
       const cost = summary ? estimateTokens(summary) : Infinity;
       if (tokUsed + cost <= hardTok) {
         overflowPointers.push(summary);
@@ -4127,7 +4427,7 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     const pHash = buildCardMaterialHash(card);
     if (prevVers[card.topicId] === pHash || (prevMetaRaw[card.topicId]?.pointerOnly && prevMetaRaw[card.topicId]?.hash === pHash)) continue;
     const summary = !revived.endsWith('_P3') && card.layer2Summary && card.layer2Summary.length <= 1600
-      ? formatL2Block(card, revived) : '';
+      ? formatL2Block(card, revived, deltaFmtOpts) : '';
     const cost = summary ? estimateTokens(summary) : Infinity;
     const fits = tokUsed + cost <= hardTok;
     if (fits) tokUsed += cost;
@@ -4162,16 +4462,55 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   }
   // Never report still-open cards (e.g. collapsed into compact Plane 3 module summary) as "Closed/archived"!
   const removedIds = [];
-  for (const tid of Object.keys(prevToc)) {
+  const supersededLines = [];
+  for (const tid of new Set([...Object.keys(prevToc), ...Object.keys(prevVers)])) {
     if (nextToc[tid] || excludedSet.has(tid) || cardById.has(tid)) continue;
+    const sup = src.supersededMap?.get(tid);
+    if (sup && (prevVers[tid] || prevMetaRaw[tid] || isSelected(tid) || priorRelated.has(tid))) {
+      const prevFactIds = Object.keys(prevMetaRaw[tid]?.factSigs || {});
+      const factIdsList = prevFactIds.length ? prevFactIds : (sup.oldFactIds || []);
+      const obsoleteParts = [];
+      if (factIdsList.length) obsoleteParts.push(`facts ${factIdsList.join(', ')}`);
+      if (sup.hadAdoptedBranch) obsoleteParts.push('earlier adopted decision');
+      if (sup.hadNextSteps) obsoleteParts.push('earlier next steps');
+      if (sup.hadFiles) obsoleteParts.push('earlier linked files');
+      const posSummary = obsoleteParts.length ? ` (obsolete positions: ${obsoleteParts.join(', ')})` : '';
+      supersededLines.push(`- Obsolete card replaced: [${tid}]${sup.oldTitle ? ` «${sup.oldTitle}»` : ''} -> superseded by [${sup.supersededBy}]${posSummary}. Do NOT rely on [${tid}] from earlier turns in this chat.`);
+      const succ = sup.successorCard;
+      if (succ && !emittedThisTurn.has(succ.topicId)) {
+        const sHash = buildCardMaterialHash(succ);
+        if (prevVers[succ.topicId] !== sHash) {
+          const sTag = `SUPERSEDES ${tid} · replaces obsolete card`;
+          const invalidationNote = `Replaces obsolete [${tid}]${sup.oldTitle ? ` «${sup.oldTitle}»` : ''} (now archived).${obsoleteParts.length ? ` Obsolete positions from [${tid}]: ${obsoleteParts.join(', ')}.` : ''} Do NOT rely on [${tid}] from earlier turns in this chat; treat ONLY [${succ.topicId}] below as authoritative.`;
+          const sFull = formatL3Block(succ, sTag, src.titleMap, { ...(deltaFmtOpts || {}), invalidationNote });
+          const sTok = estimateTokens(sFull);
+          if (tokUsed + sTok <= hardTok) {
+            delivery.push({ card: succ, label: sTag, level: 3 });
+            coverage.full.push(succ.topicId);
+            l3Blocks.push(sFull);
+            tokUsed += sTok;
+            stampMeta(succ.topicId, sHash, succ);
+          } else {
+            delivery.push({ card: succ, label: sTag, level: 1 });
+            coverage.reference.push(succ.topicId);
+            overflowPointers.push(formatL1Line(succ, `${sTag} · focusItemId="${succ.topicId}"`));
+            stampPointerMeta(succ.topicId, sHash);
+          }
+          emittedThisTurn.add(succ.topicId);
+        }
+      }
+      delete nextVers[tid];
+      delete nextMeta[tid];
+      continue;
+    }
     // Losing a transient archive match on a new subject is not a closure.
-    const wasClosed = CLOSED_STATES.has(String(prevToc[tid]).split('|').at(-2));
+    const wasClosed = prevToc[tid] ? CLOSED_STATES.has(String(prevToc[tid]).split('|').at(-2)) : false;
     if (!wasClosed && (isSelected(tid) || prevVers[tid] || priorRelated.has(tid))) removedIds.push(tid);
     delete nextVers[tid];
     delete nextMeta[tid];
   }
 
-  if (!l3Blocks.length && !bgRefreshLines.length && !overflowPointers.length && !addedToc.length && !removedIds.length && !src.planNote) {
+  if (!l3Blocks.length && !bgRefreshLines.length && !overflowPointers.length && !addedToc.length && !removedIds.length && !supersededLines.length && !src.planNote) {
     return { ok: true, unchanged: true, rendered: '', approxTokens: 0, injectedVersions: nextVers, injectedMeta: nextMeta, tocMap: nextToc };
   }
 
@@ -4182,9 +4521,15 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   if (bgRefreshLines.length) {
     parts.push(`### Background Context Reminder (Reference Only — Keep Your Active Task Above as Primary Focus)\n${bgRefreshLines.join('\n')}`);
   }
-  if (overflowPointers.length) parts.push(`### Additional High-Match Pointers\n${overflowPointers.join('\n')}`);
-  if (addedToc.length || removedIds.length) {
-    const tLines = [...addedToc];
+  if (overflowPointers.length) {
+    const unloadedIds = [...new Set([...coverage.summary, ...coverage.reference])].filter((id) => !coverage.full.includes(id));
+    const manifestLine = unloadedIds.length
+      ? `> Coverage: ${coverage.full.length} full (L3) loaded · ${unloadedIds.length} pointer-only (L1/L2, full details NOT loaded). Before answering on pointer-only topics, batch-load in 1 call: \`memory_showcase({ focusItemIds: ${JSON.stringify(unloadedIds.slice(0, 12))} })\`\n`
+      : '';
+    parts.push(`### Additional High-Match Pointers\n${manifestLine}${overflowPointers.join('\n')}`);
+  }
+  if (addedToc.length || removedIds.length || supersededLines.length) {
+    const tLines = [...addedToc, ...supersededLines];
     if (removedIds.length) {
       tLines.push(`- Closed/archived since last map: ${removedIds.join(', ')}`);
     }
@@ -4195,7 +4540,10 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
   let deliveredFull = l3Blocks.length;
   if (transport.measure(rendered) > transport.limit) {
     const note = syncNote + (src.planNote || '');
-    const extras = removedIds.length ? ['Closed/archived: ' + removedIds.join(', ')] : [];
+    const extras = [
+      ...supersededLines.map((l) => l.replace(/^- /, '')),
+      ...(removedIds.length ? ['Closed/archived: ' + removedIds.join(', ')] : []),
+    ];
     const packed = packHookCards(transport, delivery.sort((a, b) => b.level - a.level), src.titleMap,
       { delta: true, note, extras, exact: src.exact });
     rendered = packed.rendered;
@@ -4203,7 +4551,7 @@ export function buildDeltaShowcase(fullShowcase, prevInjectedVersions = {}, prev
     deliveredFull = packed.full.size;
     for (const { card } of delivery) {
       const id = card.topicId;
-      if (packed.full.has(id)) { stampMeta(id, buildCardMaterialHash(card)); continue; }
+      if (packed.full.has(id)) { stampMeta(id, buildCardMaterialHash(card), card); continue; }
       if (prevVers[id]) nextVers[id] = prevVers[id]; else delete nextVers[id];
       if (prevMetaRaw[id]) nextMeta[id] = prevMetaRaw[id]; else delete nextMeta[id];
     }

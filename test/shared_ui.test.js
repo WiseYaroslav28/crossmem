@@ -451,6 +451,11 @@ test('Settings home shows top diagnostic alert banner on error/warn with 1-click
   const banner2 = root2.withAttr('data-diag-alert-banner', 'recent_logs')[0];
   assert.ok(banner2, 'Unfixable error banner must appear');
   assert.ok(banner2.withAttr('data-action', 'diag-banner-report')[0], 'Send report shortcut must be present');
+  const dismissBtn = banner2.withAttr('data-action', 'diag-banner-dismiss')[0];
+  assert.ok(dismissBtn, 'Dismiss button must allow muting persistent alert banner');
+  dismissBtn.click();
+  await settle();
+  assert.equal(root2.withAttr('data-diag-alert-banner').length, 0, 'Dismissed banner must stay hidden');
 });
 
 for (const host of ['codex', 'agy', 'opencode']) {

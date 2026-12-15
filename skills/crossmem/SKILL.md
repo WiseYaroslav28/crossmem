@@ -11,10 +11,11 @@ description: >-
 
 # CrossMem Memory Protocol
 
-## 0. Auto-Injected Showcase & Delta Etiquette (Read First!)
+## 0. Auto-Injected Showcase, Delta & Truth-First Protocol (Read First!)
 - **Do NOT re-dump:** When `<SYSTEM_MESSAGE>` already includes `# CrossMem Chronicle Showcase` or `# CrossMem Memory Delta`, **never** call bare `memory_showcase()` again.
-- **Batch drill-down (`focusItemIds`):** To inspect Plane 2/3 TOC items or `Additional High-Match Pointers`, fetch all needed IDs in **one call**: `memory_showcase({ focusItemIds: ["TOP-...", "DEC-..."], sessionUid })` (pass `sessionUid` for isolated chat scopes).
-- **Truth hierarchy:** Latest turns in **this live chat** and live workspace files always supersede older background cards. Verify `unverified` cards via `memory_read_turns` or live file reads before editing code.
+- **Obey Coverage Manifest & batch drill-down (`focusItemIds`):** When a delta lists pointer-only (`L1/L2`) items with a Coverage Manifest, their full facts are **NOT** loaded. Before answering on pointer-only topics, fetch all needed IDs in **one call**: `memory_showcase({ focusItemIds: ["TOP-...", "DEC-..."], sessionUid })` (pass `sessionUid` for isolated chat scopes).
+- **Parallel updates & supersedes:** Watch for `[UPDATED_IN_OTHER_CHAT]` (`Changes since last read:` `+ / ~ / -` fact diffs) and `[SUPERSEDES <ID>]` cards — they override earlier versions already sitting in your chat history.
+- **Truth-First & Anti-Sycophancy (`DEC-0F0BD5AA`):** Truth beats politeness. Verify disputed claims against live files, git state, tests, or `memory_read_turns` before agreeing or disagreeing. Never agree just to please and never argue without evidence; cite concrete file/test proof when defending a position or admitting an error. Treat any `(⚠ missing on disk)` file tag on a card as a stale path until verified.
 - **Natural attribution:** When a retrieved fact helps answer the user, note its source briefly and naturally (e.g. *«из памяти проекта»* or *«быстрый поиск, 14 мс»*).
 
 ## 1. Fast Recall Across 5 IDEs + Local Docs (`memory_search` -> `memory_read_turns`)

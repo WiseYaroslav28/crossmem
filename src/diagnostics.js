@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -685,12 +686,64 @@ function cleanDeadBootLocks(locksDirOverride) {
   return cleaned;
 }
 
-function runSafeAutoHealPass({
+function checkpointSqliteWal(db) {
+  if (!db || typeof db.exec !== 'function') return { ok: false, mode: 'none' };
+  for (const mode of ['TRUNCATE', 'RESTART', 'PASSIVE']) {
+    try {
+      if (typeof db.prepare === 'function') {
+        const row = db.prepare(`PRAGMA wal_checkpoint(${mode})`).get();
+        if (row && Number(row.busy) === 0) return { ok: true, mode };
+      } else {
+        db.exec(`PRAGMA wal_checkpoint(${mode});`);
+        return { ok: true, mode };
+      }
+    } catch {}
+  }
+  try {
+    db.exec('PRAGMA wal_checkpoint(PASSIVE);');
+    return { ok: true, mode: 'PASSIVE' };
+  } catch {
+    return { ok: false, mode: 'error' };
+  }
+}
+
+async function tryStartAgyFeaturesDaemon({ agyDir, agyPort = DEFAULT_AGY_DAEMON_PORT, fetchImpl = globalThis.fetch, spawnImpl = spawn, skipDaemonSpawn = false } = {}) {
+  if (skipDaemonSpawn || process.env.CROSSMEM_NO_DAEMON === '1' || !agyDir) {
+    return { ok: false, skipped: true };
+  }
+  const entry = path.join(agyDir, 'index.js');
+  if (!fs.existsSync(entry)) return { ok: false, reason: 'missing_entry' };
+  try {
+    const child = spawnImpl(process.execPath, [entry, '--http-daemon', '--port', String(agyPort)], {
+      cwd: agyDir,
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: { ...process.env, AGY_HTTP_DAEMON: '1' },
+    });
+    child?.unref?.();
+  } catch (err) {
+    return { ok: false, reason: String(err?.message || err) };
+  }
+  const deadline = Date.now() + 2400;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 220));
+    const probe = await probeLocalJson(`http://127.0.0.1:${agyPort}/status`, 500, fetchImpl);
+    if (probe.ok && probe.data && typeof probe.data.version === 'string' && probe.data.version) {
+      return { ok: true, version: probe.data.version, elapsedMs: probe.elapsedMs };
+    }
+  }
+  return { ok: false, reason: 'start_timeout' };
+}
+
+async function runSafeAutoHealPass({
   db, dbPath, rawCfg, cfg, hostSource, hostNorm, apps, codexVerification, locksDir,
-  sqliteCheck, ideCheck, searchCheck, deep,
+  daemonCheck, sqliteCheck, ideCheck, searchCheck, deep,
+  agyInst, agyPort, corePort, coreProbe, fetchImpl, spawnImpl, skipDaemonSpawn,
 }) {
   const actions = [];
   const resolvedIds = [];
+  let nextDaemon = daemonCheck;
   let nextSqlite = sqliteCheck;
   let nextIde = ideCheck;
   let nextSearch = searchCheck;
@@ -703,7 +756,38 @@ function runSafeAutoHealPass({
     actions.push(`Cleaned ${cleanedLocks} stale lockfile(s)`);
   }
 
-  // 2. Passive SQLite WAL checkpoint when WAL >= 64 MB
+  // 1b. Auto-start offline AntiGravity Features HTTP daemon (:39228) when installed & expected
+  if (
+    nextDaemon?.status === 'error'
+    && nextDaemon?.repairAction === 'start_agy_daemon'
+    && agyInst?.dir
+    && !skipDaemonSpawn
+    && process.env.CROSSMEM_NO_DAEMON !== '1'
+    && canAttemptAutoHeal(`${hostSource}:daemons`)
+  ) {
+    attempted = true;
+    const started = await tryStartAgyFeaturesDaemon({
+      agyDir: agyInst.dir,
+      agyPort,
+      fetchImpl,
+      spawnImpl,
+      skipDaemonSpawn,
+    });
+    if (started.ok) {
+      actions.push(`Auto-started AntiGravity Features daemon (:${agyPort})`);
+      resolvedIds.push('daemons');
+      nextDaemon = {
+        id: 'daemons',
+        status: 'ok',
+        summary: `Daemons OK (Core :${corePort} · AGY :${agyPort})`,
+        detail: `core=${coreProbe?.elapsedMs ?? 0}ms · agy=${started.elapsedMs ?? 0}ms (auto-started)`,
+        fixable: false,
+        repairAction: '',
+      };
+    }
+  }
+
+  // 2. SQLite WAL TRUNCATE checkpoint when WAL >= 64 MB (PASSIVE leaves giant .db-wal files unshrunk on disk!)
   if (
     nextSqlite?.status !== 'ok'
     && nextSqlite?.repairAction === 'wal_checkpoint'
@@ -711,12 +795,12 @@ function runSafeAutoHealPass({
     && canAttemptAutoHeal(`${hostSource}:sqlite`)
   ) {
     attempted = true;
-    try {
-      db.exec('PRAGMA wal_checkpoint(PASSIVE);');
-      actions.push('Auto-checkpointed SQLite WAL');
+    const cp = checkpointSqliteWal(db);
+    if (cp.ok) {
+      actions.push(`Auto-checkpointed SQLite WAL (${cp.mode})`);
       nextSqlite = checkSqliteHealth(db, dbPath, cfg, { deep });
       if (nextSqlite.status === 'ok') resolvedIds.push('sqlite');
-    } catch {}
+    }
   }
 
   // 3. Rebuild corrupted FTS5 virtual table automatically
@@ -764,7 +848,7 @@ function runSafeAutoHealPass({
     } catch {}
   }
 
-  return { attempted, actions, resolvedIds, sqliteCheck: nextSqlite, ideCheck: nextIde, searchCheck: nextSearch };
+  return { attempted, actions, resolvedIds, daemonCheck: nextDaemon, sqliteCheck: nextSqlite, ideCheck: nextIde, searchCheck: nextSearch };
 }
 
 /**
@@ -817,6 +901,11 @@ export async function runSelfDiagnostics(opts = {}) {
   const agyFailure = agyProbe.error || (agyProbe.ok ? 'invalid /status' : 'HTTP ' + agyProbe.status);
   // Standalone CrossMem's AGY sidecar does not require the optional Features daemon.
   const agyExpected = Boolean((apps.antigravity?.featuresInstalled ?? agyInst?.installed) || apps.antigravity?.featuresConfigured);
+  const agyDir = agyInst?.dir
+    || (agyExpected && fs.existsSync(path.join(os.homedir(), '.antigravity-features-v2', 'index.js'))
+      ? path.join(os.homedir(), '.antigravity-features-v2')
+      : '');
+  const agyInstResolved = agyDir ? { ...agyInst, installed: true, dir: agyDir } : agyInst;
   if (!coreOk) {
     daemonCheck = {
       id: 'daemons',
@@ -827,13 +916,15 @@ export async function runSelfDiagnostics(opts = {}) {
       repairAction: 'restart_daemon',
     };
   } else if (hostNorm === 'agy' && agyExpected && !agyOk) {
+    const canStartAgy = Boolean(agyDir && fs.existsSync(path.join(agyDir, 'index.js')));
     daemonCheck = {
       id: 'daemons',
       status: 'error',
       summary: `AntiGravity Features daemon (:${agyPort}) offline`,
-      detail: `core(:${corePort})=ok (${coreProbe.elapsedMs}ms) · agy(:${agyPort})=${agyFailure} · Restart AntiGravity and check the Features server`,
-      fixable: false,
-      repairAction: '',
+      detail: `core(:${corePort})=ok (${coreProbe.elapsedMs}ms) · agy(:${agyPort})=${agyFailure} · ${canStartAgy ? 'Click Fix to start the Features daemon' : 'Restart AntiGravity and check the Features server'}`,
+      fixable: canStartAgy,
+      repairAction: canStartAgy ? 'start_agy_daemon' : '',
+      actionKind: canStartAgy ? 'repair' : 'recheck_report',
     };
   } else if (agyExpected && !agyOk) {
     daemonCheck = {
@@ -880,7 +971,7 @@ export async function runSelfDiagnostics(opts = {}) {
   const autoHealEnabled = opts.autoHeal === true || (opts.autoHeal !== false && dbPath !== ':memory:');
   const autoHeal = { attempted: false, actions: [], resolvedIds: [] };
   if (autoHealEnabled) {
-    const healOutcome = runSafeAutoHealPass({
+    const healOutcome = await runSafeAutoHealPass({
       db,
       dbPath,
       rawCfg,
@@ -890,15 +981,24 @@ export async function runSelfDiagnostics(opts = {}) {
       apps,
       codexVerification,
       locksDir: opts.locksDir,
+      daemonCheck,
       sqliteCheck,
       ideCheck,
       searchCheck,
       deep: Boolean(opts.deep),
+      agyInst: agyInstResolved,
+      agyPort,
+      corePort,
+      coreProbe,
+      fetchImpl,
+      spawnImpl: opts.spawnImpl || spawn,
+      skipDaemonSpawn: Boolean(opts.skipDaemonSpawn || (opts.fetchImpl && !opts.spawnImpl)),
     });
     if (healOutcome.attempted) {
       autoHeal.attempted = true;
       autoHeal.actions = healOutcome.actions;
       autoHeal.resolvedIds = healOutcome.resolvedIds;
+      daemonCheck = healOutcome.daemonCheck || daemonCheck;
       sqliteCheck = healOutcome.sqliteCheck;
       ideCheck = healOutcome.ideCheck;
       searchCheck = healOutcome.searchCheck;
@@ -1013,13 +1113,13 @@ export async function runSelfRepair(opts = {}) {
     }
   } catch {}
 
-  // 2. SQLite WAL checkpoint
+  // 2. SQLite WAL TRUNCATE checkpoint (shrinks large .db-wal files back to 0 bytes when possible)
   if (db && typeof db.exec === 'function') {
-    try {
-      db.exec('PRAGMA wal_checkpoint(PASSIVE);');
-      actions.push('SQLite WAL checkpoint completed');
-    } catch (err) {
-      actions.push(`SQLite WAL checkpoint skipped: ${sanitizeForBugReport(String(err?.message || err), { maxLen: 80 })}`);
+    const cp = checkpointSqliteWal(db);
+    if (cp.ok) {
+      actions.push(`SQLite WAL checkpoint completed (${cp.mode})`);
+    } else {
+      actions.push('SQLite WAL checkpoint skipped (database busy)');
     }
   }
 
@@ -1043,7 +1143,7 @@ export async function runSelfRepair(opts = {}) {
     } catch {}
   }
 
-  // 4. Reload AntiGravity Features backend daemon if reachable and requested/active
+  // 4. Reload or start AntiGravity Features backend daemon if reachable or offline while installed
   if (hostSource === 'agy' || opts.reloadAgy) {
     try {
       const probe = await probeLocalJson(`http://127.0.0.1:${agyPort}/status`, 1000, fetchImpl);
@@ -1055,6 +1155,24 @@ export async function runSelfRepair(opts = {}) {
           if (r.ok) actions.push(`Triggered AntiGravity daemon (:${agyPort}) hot reload`);
         } finally {
           clearTimeout(tm);
+        }
+      } else {
+        const agyInst = (() => {
+          try { return detectAntigravityFeaturesInstalled(); } catch { return { installed: false, dir: '' }; }
+        })();
+        const repairAgyDir = agyInst?.dir
+          || (fs.existsSync(path.join(os.homedir(), '.antigravity-features-v2', 'index.js'))
+            ? path.join(os.homedir(), '.antigravity-features-v2')
+            : '');
+        if (repairAgyDir) {
+          const started = await tryStartAgyFeaturesDaemon({
+            agyDir: repairAgyDir,
+            agyPort,
+            fetchImpl,
+            spawnImpl: opts.spawnImpl || spawn,
+            skipDaemonSpawn: Boolean(opts.skipDaemonSpawn || (opts.fetchImpl && !opts.spawnImpl)),
+          });
+          if (started.ok) actions.push(`Started AntiGravity Features daemon (:${agyPort})`);
         }
       }
     } catch {}

@@ -73,28 +73,37 @@ export function storeVector(db, row, model, vector) {
 
 // Only the hook knows current project visibility, private session scope and
 // explicit exclusions. The embedding process has no say in the allowed IDs.
-export function cardScores(file, rows, model, raw, excluded = []) {
+export function cardScoresBatch(file, rows, model, rawVectors, excluded = []) {
   const expectedDim = VECTOR_PROFILES[model]?.dim || 0;
-  const vector = unitVector(raw, expectedDim);
+  const vectors = (Array.isArray(rawVectors) ? rawVectors : []).map(raw => unitVector(raw, expectedDim));
+  const out = vectors.map(() => new Map());
+  if (!vectors.length || !file || !fs.existsSync(file)) return out;
   const skip = new Set(excluded);
   const allowed = new Map(rows.filter(r => !skip.has(r.topic_id)).map(r => [r.topic_id, r]));
-  const scores = new Map();
-  if (!allowed.size || !file || !fs.existsSync(file)) return scores;
+  if (!allowed.size) return out;
+  const byteLen = vectors[0].byteLength;
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='card_vectors'").get();
-    if (!hasTable) return scores;
+    if (!hasTable) return out;
     const read = db.prepare('SELECT topic_id,fingerprint,vec FROM card_vectors WHERE model=? ' +
       'AND topic_id IN (SELECT value FROM json_each(?))');
     for (const r of read.iterate(model, JSON.stringify([...allowed.keys()]))) {
-      if (r.vec.byteLength !== vector.byteLength || fingerprint(allowed.get(r.topic_id)) !== r.fingerprint) continue;
+      if (r.vec.byteLength !== byteLen || fingerprint(allowed.get(r.topic_id)) !== r.fingerprint) continue;
       const stored = new Float32Array(r.vec.buffer.slice(r.vec.byteOffset, r.vec.byteOffset + r.vec.byteLength));
-      let score = 0;
-      for (let i = 0; i < vector.length; i++) score += stored[i] * vector[i];
-      if (Number.isFinite(score)) scores.set(r.topic_id, score);
+      for (let q = 0; q < vectors.length; q++) {
+        const vec = vectors[q];
+        let score = 0;
+        for (let i = 0; i < vec.length; i++) score += stored[i] * vec[i];
+        if (Number.isFinite(score)) out[q].set(r.topic_id, score);
+      }
     }
   } finally { db.close(); }
-  return scores;
+  return out;
+}
+
+export function cardScores(file, rows, model, raw, excluded = []) {
+  return cardScoresBatch(file, rows, model, [raw], excluded)[0] || new Map();
 }
 
 export function searchCardVectorsLocal({ vectorsDbPath, queryVector, embSpec, rows, excluded = [], limit = 6 }) {
@@ -180,4 +189,95 @@ export async function indexedQuery({ cfg, host, rows, excluded, text, budgetMs, 
     if (scores.size) return { scores, profile: spec };
   } catch { /* A missing, busy or cold index cannot block a turn. */ }
   return null;
+}
+
+export async function indexedMultiQuery({ cfg, host, rows, excluded, text, subQueries, budgetMs, onLocalAttempt }) {
+  const queries = Array.isArray(subQueries) ? subQueries.filter(Boolean) : [];
+  if (queries.length <= 1) {
+    return indexedQuery({ cfg, host, rows, excluded, text: queries[0] || text, budgetMs, onLocalAttempt });
+  }
+  if (!rows?.length || !acceptsCardVectors(cfg, host) || budgetMs < 50) return null;
+  const spec = resolveCardVectorSpec(cfg);
+  if (!spec) return null;
+  const model = spec.modelKey;
+  let lock;
+  let vectorsDbPath;
+  try {
+    const paths = getPaths();
+    vectorsDbPath = paths.vectorsDbPath;
+    lock = JSON.parse(fs.readFileSync(path.join(paths.locksDir, 'core-daemon.json'), 'utf8'));
+    if (!lock.cardVectors || !lock.token || !Number.isInteger(lock.port) || !fs.existsSync(vectorsDbPath)) return null;
+  } catch {
+    return null;
+  }
+
+  onLocalAttempt?.();
+  const deadline = Date.now() + Math.floor(budgetMs);
+  const batchQueries = queries.slice(0, 16);
+  const perClauseScores = [];
+  const maxScores = new Map();
+
+  // Fast path: 1 single HTTP roundtrip, 1 ONNX/Ollama tensor batch forward pass, and 1 SQLite scan.
+  try {
+    const remaining = deadline - Date.now();
+    if (remaining >= 120) {
+      const res = await fetch('http://127.0.0.1:' + lock.port + '/api/daemon/card-query', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(remaining),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + lock.token },
+        body: JSON.stringify({
+          texts: batchQueries,
+          model,
+          provider: spec.provider,
+          ollamaEmbedModel: spec.provider === 'ollama' ? spec.modelName : undefined,
+          host,
+          budgetMs: remaining,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.model === model && Array.isArray(data.vectors) && data.vectors.length === batchQueries.length) {
+          const allScores = cardScoresBatch(vectorsDbPath, rows, model, data.vectors, excluded);
+          for (let i = 0; i < batchQueries.length; i++) {
+            const scores = allScores[i];
+            if (!scores?.size) continue;
+            perClauseScores.push({ query: batchQueries[i], scores });
+            for (const [tid, s] of scores.entries()) {
+              if (!maxScores.has(tid) || s > maxScores.get(tid)) maxScores.set(tid, s);
+            }
+          }
+          if (perClauseScores.length) return { scores: maxScores, perClauseScores, profile: spec };
+        }
+      }
+    }
+  } catch { /* Fall back to sequential per-clause queries for older daemons or transient batch failures. */ }
+
+  for (const sq of queries) {
+    const remaining = deadline - Date.now();
+    if (remaining < 60) break;
+    try {
+      const res = await fetch('http://127.0.0.1:' + lock.port + '/api/daemon/card-query', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(remaining),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + lock.token },
+        body: JSON.stringify({
+          text: sq,
+          model,
+          provider: spec.provider,
+          ollamaEmbedModel: spec.provider === 'ollama' ? spec.modelName : undefined,
+          host,
+          budgetMs: remaining,
+        }),
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data.model !== model || !data.vector) continue;
+      const scores = cardScores(vectorsDbPath, rows, model, data.vector, excluded);
+      if (!scores.size) continue;
+      perClauseScores.push({ query: sq, scores });
+      for (const [tid, s] of scores.entries()) {
+        if (!maxScores.has(tid) || s > maxScores.get(tid)) maxScores.set(tid, s);
+      }
+    } catch { /* Partial sub-query failures must not abort completed clauses. */ }
+  }
+  if (!perClauseScores.length) return null;
+  return { scores: maxScores, perClauseScores, profile: spec };
 }

@@ -1,4 +1,5 @@
 import { buildChronicleShowcase } from './chronicle.js';
+import { runChronicleConsolidation } from './chronicle_sleep.js';
 import { findRelatedSessions } from './graph.js';
 import { searchMedia } from './media.js';
 import { readSessionTurns, resolveAllowedSources, resolveProjectFilter, searchMemory } from './search.js';
@@ -11,6 +12,7 @@ const ALLOWED_OPS = new Set([
   'media_search',
   'filter',
   'project_fields',
+  'consolidate',
 ]);
 
 function pickFields(obj, fields) {
@@ -132,6 +134,16 @@ export async function executeMemoryPipeline(db, cfg, steps = [], opts = {}) {
       if (step.dropHits) delete state.hits;
       if (step.dropTurns) delete state.turns;
       trace.push({ step: i, op, fields });
+    } else if (op === 'consolidate') {
+      const res = runChronicleConsolidation(db, cfg, {
+        projectKey: step.projectKey || step.workspace || '',
+        dryRun: step.dryRun !== false,
+        staleHandoffHours: step.staleHandoffHours,
+        maxMerges: step.maxMerges,
+        workspaceRoot: step.workspaceRoot || '',
+      });
+      state.consolidation = res;
+      trace.push({ step: i, op, dryRun: res.dryRun, changed: res.changed, stats: res.stats });
     }
   }
 
