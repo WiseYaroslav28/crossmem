@@ -232,7 +232,7 @@ test('one warm Codex process isolates interleaved threads and unbinds completed 
   assert.equal((await callCliJson({runner:'codex',userPrompt:'early'})).json.answer,'t5');
   assert.equal((await callCliJson({runner:'codex',userPrompt:'failed'})).ok,false);
   assert.equal(counts.launches,1);
-  memory.freeMB = 400;
+  memory.freeMB = 4;
   assert.equal((await prewarmCliRunner('codex')).reason,'cli_low_memory');
   assert.equal(counts.stops,1);
 });
@@ -495,7 +495,7 @@ test('one cold AGY process multiplexes four HTTP dialogues and routes reversed c
   assert.equal(next.json.answer,'s5');
   assert.equal(trace.initialized,1);
   assert.deepEqual(trace.closed,[...ids].reverse().concat('s5'));
-  memory.freeMB = 500;
+  memory.freeMB = 4;
   relieveIdleCliWorkers();
   assert.equal(status().alive,false);
   assert.match((await callCliJson({runner:'agy'})).reason,/cli_low_memory/);

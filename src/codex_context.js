@@ -194,9 +194,12 @@ function createSource(home, sessionUid) {
     if (!listeners.size) return;
     const mustRead = forceRead;
     forceRead = false;
-    if (!resolveAgain && !mustRead && allowRecovery && file) {
+    if (!mustRead && allowRecovery && file && lastFileStat) {
       const sig = fileStatSig(file);
-      if (sig && sig === lastFileStat) return;
+      if (sig && sig === lastFileStat) {
+        resolveAgain = false;
+        return;
+      }
     }
     counters.reads++;
     try {

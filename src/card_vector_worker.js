@@ -120,28 +120,32 @@ async function serve({runtimeDir,provider = 'onnx',model,ollamaEmbedModel,dbPath
   const encode = isOllama
     ? createOllamaCardEncoder(ollamaEmbedModel || (model.startsWith('ollama:') ? model.slice('ollama:'.length) : model))
     : await createOfflineEncoder(runtimeDir, model);
-  let refreshing = false, requested = false, query = null, running = false;
+  let refreshing = false, requested = false, running = false;
+  const queryQueue = [];
   const send = value => { if (process.connected) process.send(value); };
   const drain = async () => {
-    if (running || !query) return;
+    if (running || !queryQueue.length) return;
     running = true;
-    const request = query;
-    query = null;
     try {
-      const remaining = request.until - Date.now();
-      if (remaining <= 20) return send({id:request.id});
-      if (Array.isArray(request.texts) && request.texts.length) {
-        const formatted = request.texts.map(t => profile.formatQuery(t));
-        const vecs = typeof encode.batch === 'function'
-          ? await encode.batch(formatted, Math.max(400, remaining))
-          : await Promise.all(formatted.map(t => encode(t, Math.max(400, remaining))));
-        send({id:request.id, vectors: vecs.map(v => Array.from(v))});
-      } else {
-        const vec = await encode(profile.formatQuery(request.text), Math.max(400, remaining));
-        send({id:request.id,vector:Array.from(vec)});
+      while (queryQueue.length) {
+        const request = queryQueue.shift();
+        if (!request) continue;
+        try {
+          const remaining = request.until - Date.now();
+          if (remaining <= 20) { send({id:request.id}); continue; }
+          if (Array.isArray(request.texts) && request.texts.length) {
+            const formatted = request.texts.map(t => profile.formatQuery(t));
+            const vecs = typeof encode.batch === 'function'
+              ? await encode.batch(formatted, Math.max(400, remaining))
+              : await Promise.all(formatted.map(t => encode(t, Math.max(400, remaining))));
+            send({id:request.id, vectors: vecs.map(v => Array.from(v))});
+          } else {
+            const vec = await encode(profile.formatQuery(request.text), Math.max(400, remaining));
+            send({id:request.id,vector:Array.from(vec)});
+          }
+        } catch { send({id:request.id}); }
       }
-    } catch { send({id:request.id}); }
-    finally { running = false; }
+    } finally { running = false; }
   };
   const refresh = async () => {
     requested = true;
@@ -176,8 +180,8 @@ async function serve({runtimeDir,provider = 'onnx',model,ollamaEmbedModel,dbPath
     try {
       if (m.type === 'refresh') { await refresh(); await drain(); }
       if (m.type === 'query') {
-        if (query || running) return send({id:m.id});
-        query = m;
+        if (queryQueue.length >= 16) return send({id:m.id});
+        queryQueue.push(m);
         if (!refreshing) {
           await drain();
           if (requested) await refresh();

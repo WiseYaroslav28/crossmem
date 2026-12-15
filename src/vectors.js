@@ -1292,22 +1292,70 @@ function loadVectorCache(vectorsDbPath, modelId) {
   }
 }
 
+async function tryEmbedQueryViaDaemon(query, embSpec, opts = {}) {
+  if (opts.directLocal === true) return null;
+  if (embSpec?.provider !== 'onnx') return null;
+  if (!opts.allowDaemonInTest && (process.env.CROSSMEM_INTERNAL_CALL === '1' || process.env.CROSSMEM_NO_DAEMON === '1')) {
+    return null;
+  }
+  try {
+    const { locksDir } = getPaths();
+    const lockFile = path.join(locksDir, 'core-daemon.json');
+    if (!fs.existsSync(lockFile)) return null;
+    const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    if (!lock?.cardVectors || !lock?.token || !Number.isInteger(lock?.port) || lock.port <= 0) return null;
+    if (Number.isInteger(lock.pid) && lock.pid > 0 && !isPidAliveSafe(lock.pid)) return null;
+    const budgetMs = Math.max(500, Math.min(4000, Number(opts.brokerTimeoutMs || 2200)));
+    const fetchFn = opts.fetchImpl || globalThis.fetch;
+    const res = await fetchFn(`http://127.0.0.1:${lock.port}/api/daemon/card-query`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(budgetMs),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${lock.token}`,
+      },
+      body: JSON.stringify({
+        purpose: 'search',
+        host: String(opts.host || opts.hostSource || 'mcp'),
+        text: query,
+        model: embSpec.modelKey,
+        provider: 'onnx',
+        budgetMs,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.model !== embSpec.modelKey || !Array.isArray(data?.vector) || !data.vector.length) return null;
+    return l2NormalizeFloat32(data.vector);
+  } catch {
+    return null;
+  }
+}
+
 export async function embedQueryVector(query, opts = {}) {
   const q = String(query || '').trim();
   if (!q) return { ok: false, vector: null, embSpec: resolveEmbeddingModelKey(opts) };
   const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
   const embSpec = resolveEmbeddingModelKey(opts);
   const pid = normalizeVectorProfile(opts.modelProfile || runtimeState.activeProfile);
-  if (embSpec.provider === 'onnx' && (!isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid))) {
-    return { ok: false, vector: null, embSpec };
-  }
   try {
     let qFloat = null;
+    let viaDaemon = false;
     if (embSpec.provider === 'onnx') {
-      const extractor = await ensurePipelineLoaded(runtimeDir, pid);
-      const prof = VECTOR_PROFILES[pid];
-      const out = await extractor(embSpec.formatQuery(q), { pooling: prof.pooling || 'mean', normalize: true, truncation: true });
-      qFloat = l2NormalizeFloat32(out.data);
+      const daemonVec = await tryEmbedQueryViaDaemon(q, embSpec, opts);
+      if (daemonVec && daemonVec.length) {
+        qFloat = daemonVec;
+        viaDaemon = true;
+      } else {
+        if (!isVectorRuntimeInstalled(runtimeDir) || !isModelCachedLocally(runtimeDir, pid)) {
+          return { ok: false, vector: null, embSpec };
+        }
+        const extractor = await ensurePipelineLoaded(runtimeDir, pid);
+        const prof = VECTOR_PROFILES[pid];
+        const out = await extractor(embSpec.formatQuery(q), { pooling: prof.pooling || 'mean', normalize: true, truncation: true });
+        qFloat = l2NormalizeFloat32(out.data);
+      }
     } else if (embSpec.provider === 'ollama') {
       const vecs = await embedTextsWithOllama([embSpec.formatQuery(q)], opts);
       qFloat = vecs[0] || null;
@@ -1316,7 +1364,7 @@ export async function embedQueryVector(query, opts = {}) {
       qFloat = vecs[0] || null;
     }
     if (!qFloat || !qFloat.length) return { ok: false, vector: null, embSpec };
-    return { ok: true, vector: qFloat, embSpec };
+    return { ok: true, vector: qFloat, embSpec, ...(viaDaemon ? { viaDaemon: true } : {}) };
   } catch (err) {
     return { ok: false, vector: null, embSpec, error: String(err?.message || err) };
   }

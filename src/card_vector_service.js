@@ -6,21 +6,55 @@ import {acceptsCardVectors, radarHosts, resolveCardVectorSpec} from './card_vect
 
 // Single owner. SQLite rows survive restarts. Inference does not block the UI
 // bridge and no request can launch its own model, daemon or MCP client.
+// Concurrent requests from multiple IDEs / MCP servers are serialized through
+// a bounded FIFO queue with per-request deadlines instead of dropping to null.
 export function createCardVectorService({dbPath, spawn = fork, config = loadConfig,
   paths = getPaths, runtime = () => resolveVectorRuntimeDir().runtimeDir,
   installed = (dir, model) => isVectorRuntimeInstalled(dir) && isModelCachedLocally(dir, model),
-  pressure = () => systemMemoryPressure().lowSystemMemory} = {}) {
+  pressure = () => systemMemoryPressure().lowSystemMemory,
+  maxQueue = 16} = {}) {
+  const queueCap = Math.max(1, Math.min(64, Number(maxQueue || 16)));
   let child, status = {phase:'off'}, stopped = false, changing = false, wakeTimer, retryTimer;
   let seq = 0, pending = null, lastFailure = 0, model = '', provider = 'onnx', watchdog;
+  const queue = [];
+  const finishItem = (item, data) => {
+    if (!item || item.settled) return;
+    item.settled = true;
+    clearTimeout(item.timer);
+    item.resolve(data);
+  };
+  const clearQueue = () => {
+    while (queue.length) finishItem(queue.shift(), null);
+  };
+  const pumpQueue = () => {
+    while (!pending && queue.length && !stopped && !changing && child?.connected) {
+      const nextItem = queue.shift();
+      if (!nextItem || nextItem.settled) continue;
+      if (nextItem.until - Date.now() <= 20) {
+        finishItem(nextItem, null);
+        continue;
+      }
+      pending = nextItem;
+      if (!dispatch(nextItem.payload)) {
+        const failed = pending;
+        pending = null;
+        finishItem(failed, null);
+      }
+    }
+  };
   const reply = data => {
     if (!pending) return;
-    clearTimeout(pending.timer);
-    pending.resolve(data);
+    const current = pending;
     pending = null;
+    finishItem(current, data);
+    pumpQueue();
   };
   function terminate(phase) {
     status = {phase};
-    reply(null);
+    const current = pending;
+    pending = null;
+    finishItem(current, null);
+    clearQueue();
     clearTimeout(watchdog);
     if (!child || changing) return;
     changing = true;
@@ -31,13 +65,22 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     try { child.send(msg, e => { if (e && child?.connected === false) reply(null); }); return true; }
     catch { return false; }
   }
+  function resolveActiveSpec(cfg) {
+    const activeHost = radarHosts.find(h => acceptsCardVectors(resolveEffectiveConfig(cfg, h), h));
+    if (activeHost) {
+      const eff = resolveEffectiveConfig(cfg, activeHost);
+      return resolveCardVectorSpec(eff);
+    }
+    if (cfg?.search?.vectorEnabled === true) {
+      const spec = resolveCardVectorSpec(cfg);
+      if (spec && spec.provider === 'onnx') return spec;
+    }
+    return null;
+  }
   function check() {
     if (stopped || changing) return;
     const cfg = config();
-    const activeHost = radarHosts.find(h => acceptsCardVectors(resolveEffectiveConfig(cfg, h), h));
-    if (!activeHost) return terminate('off');
-    const eff = resolveEffectiveConfig(cfg, activeHost);
-    const spec = resolveCardVectorSpec(eff);
+    const spec = resolveActiveSpec(cfg);
     if (!spec) return terminate('off');
     if (spec.provider === 'onnx' && pressure()) return terminate('low_memory');
     const next = spec.modelKey;
@@ -65,7 +108,10 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
         status = {model,provider,phase:'error',reason:status.reason || 'child_exit'};
       }
       clearTimeout(watchdog);
-      reply(null);
+      const current = pending;
+      pending = null;
+      finishItem(current, null);
+      clearQueue();
       child = null;
       changing = false;
       if (retry && !stopped) schedule();
@@ -113,22 +159,50 @@ export function createCardVectorService({dbPath, spawn = fork, config = loadConf
     }, 200);
     wakeTimer.unref?.();
   }
-  async function query({host,text,texts,model:requested,budgetMs}) {
+  function allowsSearchQuery(cfg, host) {
+    if (cfg?.search?.vectorEnabled === true) return true;
+    if (host && cfg?.profiles?.[host]) {
+      return resolveEffectiveConfig(cfg, host)?.search?.vectorEnabled === true;
+    }
+    return false;
+  }
+  async function query({host,purpose = 'radar',text,texts,model:requested,budgetMs}) {
     const batch = Array.isArray(texts) ? texts.map(t => String(t || '').trim()).filter(Boolean).slice(0, 16) : null;
     const hasSingle = typeof text === 'string' && Boolean(text.trim());
-    if (stopped || changing || (provider === 'onnx' && pressure()) || (!hasSingle && !batch?.length) || pending) return null;
-    if (!radarHosts.includes(host) || !acceptsCardVectors(resolveEffectiveConfig(config(),host),host)) return null;
-    if (!child || requested !== model) { schedule(); return null; }
-    if (!['ready','indexing'].includes(status.phase) || !status.indexed) return null;
+    if (stopped || changing || (provider === 'onnx' && pressure()) || (!hasSingle && !batch?.length)) return null;
+    const cfg = config();
+    const isSearch = purpose === 'search';
+    if (isSearch) {
+      if (!allowsSearchQuery(cfg, host)) return null;
+      if (!child || requested !== model) { schedule(); return null; }
+      if (!['loaded','ready','indexing'].includes(status.phase)) return null;
+    } else {
+      if (!radarHosts.includes(host) || !acceptsCardVectors(resolveEffectiveConfig(cfg,host),host)) return null;
+      if (!child || requested !== model) { schedule(); return null; }
+      if (!['ready','indexing'].includes(status.phase) || !status.indexed) return null;
+    }
+    if (pending && queue.length >= queueCap) return null;
     const id = ++seq;
-    const limitMs = Math.max(400, Math.min(2500, Number(budgetMs || 1800)));
+    const limitMs = Math.max(400, Math.min(4000, Number(budgetMs || 1800)));
+    const until = Date.now() + limitMs;
+    const payload = batch?.length ? {type:'query',id,texts:batch,until} : {type:'query',id,text,until};
     return new Promise(resolve => {
-      pending = {id,resolve,timer:setTimeout(() => reply(null), limitMs + 80)};
-      const msg = batch?.length ? {type:'query',id,texts:batch,until:Date.now()+limitMs} : {type:'query',id,text,until:Date.now()+limitMs};
-      if (!dispatch(msg)) reply(null);
+      const item = { id, payload, until, resolve, settled: false, timer: null };
+      item.timer = setTimeout(() => {
+        if (pending?.id === id) {
+          reply(null);
+        } else {
+          const idx = queue.indexOf(item);
+          if (idx >= 0) queue.splice(idx, 1);
+          finishItem(item, null);
+        }
+      }, limitMs + 80);
+      item.timer.unref?.();
+      queue.push(item);
+      pumpQueue();
     });
   }
-  return {schedule,query,health:()=>({...status, pid:child?.pid || 0,querying:!!pending}),
+  return {schedule,refresh:schedule,query,health:()=>({...status, pid:child?.pid || 0,querying:!!pending,queued:queue.length}),
     relieve(){ if (provider === 'onnx' && pressure() && child) terminate('low_memory'); },
     stop(){ stopped=true;clearTimeout(wakeTimer);clearTimeout(retryTimer);terminate('stopped'); }};
 }

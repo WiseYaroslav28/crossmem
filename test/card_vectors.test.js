@@ -12,7 +12,7 @@ import { requestedPlan, rankLocalFallback } from '../src/radar_retrieval.js';
 import { acceptsCardVectors, cardScores, openCardIndex, radarHosts } from '../src/card_vectors.js';
 import { createCardVectorService } from '../src/card_vector_service.js';
 import { indexCards } from '../src/card_vector_worker.js';
-import { VECTOR_PROFILES } from '../src/vectors.js';
+import { VECTOR_PROFILES, embedQueryVector } from '../src/vectors.js';
 
 const model = 'gemma-2';
 const vec = new Float32Array(768);
@@ -140,32 +140,159 @@ test('a replaced report cannot reappear by association, but can be requested by 
   }
 });
 
-test('a burst of changes and simultaneous questions uses one encoder, releases waiters under pressure', async t => {
+test('a burst of changes and simultaneous questions uses one encoder, queues in FIFO order, and releases all waiters under pressure', async t => {
   const {cfg} = fixture(t);
   let pressure=false;
   const children=[];
+  const dispatched=[];
   const spawn=()=>{
     const child=new EventEmitter();
-    Object.assign(child,{pid:23, connected:true,send(){},kill(){child.connected=false;child.emit('exit',0);}});
+    Object.assign(child,{
+      pid:23,
+      connected:true,
+      send(msg){ if (msg?.type === 'query') dispatched.push(msg); },
+      kill(){ child.connected=false; child.emit('exit',0); },
+    });
     children.push(child);
     return child;
   };
   const service=createCardVectorService({spawn,config:()=>cfg, runtime:()=>'.',installed:()=>true,
-    pressure:()=>pressure, paths:()=>({vectorsDbPath:'memory'})});
+    pressure:()=>pressure, paths:()=>({vectorsDbPath:'memory'}), maxQueue:2});
   t.after(()=>service.stop());
   for(let i=0;i<500;i++)service.schedule();
   await wait(270);
   assert.equal(children.length,1);
   children[0].emit('message',{phase:'ready',indexed:114,total:114});
-  const request={host:'codex',text:'Question',model};
-  const pending=service.query(request);
-  assert.equal(service.health().querying,true);
-  assert.equal(await service.query(request),null);
-  pressure=true;
+
+  // 1) Three simultaneous multi-IDE requests serialize strictly in FIFO order instead of dropping to null
+  const q1 = service.query({host:'codex', text:'First', model});
+  const q2 = service.query({host:'agy', text:'Second', model});
+  const q3 = service.query({host:'mcp', purpose:'search', text:'Third', model});
+  assert.equal(service.health().querying, true);
+  assert.equal(service.health().queued, 2);
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].text, 'First');
+  // Queue cap (maxQueue=2) enforces bounded backpressure cleanly
+  assert.equal(await service.query({host:'codex', text:'Overflow', model}), null);
+
+  // Resolve each in FIFO order and confirm the next item dispatches automatically
+  children[0].emit('message', { id: dispatched[0].id, vector: [1, 0, 0] });
+  const r1 = await q1;
+  assert.deepEqual(r1, { model, vector: [1, 0, 0] });
+  assert.equal(dispatched.length, 2);
+  assert.equal(dispatched[1].text, 'Second');
+
+  children[0].emit('message', { id: dispatched[1].id, vector: [0, 1, 0] });
+  const r2 = await q2;
+  assert.deepEqual(r2, { model, vector: [0, 1, 0] });
+  assert.equal(dispatched.length, 3);
+  assert.equal(dispatched[2].text, 'Third');
+
+  children[0].emit('message', { id: dispatched[2].id, vector: [0, 0, 1] });
+  const r3 = await q3;
+  assert.deepEqual(r3, { model, vector: [0, 0, 1] });
+  assert.equal(service.health().querying, false);
+  assert.equal(service.health().queued, 0);
+
+  // 2) Memory pressure releases BOTH active pending and queued waiters immediately
+  const pending = service.query({host:'codex', text:'Active', model});
+  const queued = service.query({host:'agy', text:'Queued', model});
+  assert.equal(service.health().querying, true);
+  assert.equal(service.health().queued, 1);
+  pressure = true;
   service.relieve();
-  assert.equal(await pending,null);
-  assert.equal(service.health().pid,0);
-  assert.equal(service.health().phase,'low_memory');
+  assert.equal(await pending, null);
+  assert.equal(await queued, null);
+  assert.equal(service.health().pid, 0);
+  assert.equal(service.health().queued, 0);
+  assert.equal(service.health().phase, 'low_memory');
+});
+
+test('search-only ONNX queries work at loaded phase with 0 cards and embedQueryVector delegates via Core Daemon', async t => {
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const { randomUUID } = await import('node:crypto');
+  const { cfg } = fixture(t);
+  // Turn radar OFF so only search vectors are enabled
+  cfg.chronicle.radarEnabled = false;
+  cfg.search.vectorEnabled = true;
+
+  const sent = [];
+  const children = [];
+  const service = createCardVectorService({
+    dbPath: ':memory:',
+    config: () => cfg,
+    runtime: () => '.',
+    installed: () => true,
+    pressure: () => false,
+    paths: () => ({ vectorsDbPath: 'memory' }),
+    spawn: () => {
+      const child = new EventEmitter();
+      Object.assign(child, {
+        pid: 42,
+        connected: true,
+        send(msg) { sent.push(msg); },
+        kill() { child.connected = false; child.emit('exit', 0); },
+      });
+      children.push(child);
+      return child;
+    },
+  });
+  t.after(() => service.stop());
+  service.schedule();
+  await wait(260);
+  assert.equal(children.length, 1);
+  // Loaded phase with 0 indexed Chronicle cards still serves purpose:'search'
+  children[0].emit('message', { phase: 'loaded', indexed: 0, total: 0 });
+  const searchP = service.query({ host: 'mcp', purpose: 'search', text: 'find release notes', model });
+  const qMsg = sent.find((m) => m?.type === 'query');
+  assert.ok(qMsg);
+  children[0].emit('message', { id: qMsg.id, vector: Array.from(vec) });
+  const searchRes = await searchP;
+  assert.equal(searchRes?.model, model);
+  assert.equal(searchRes?.vector?.length, 768);
+
+  // Verify embedQueryVector delegates over loopback to Core Daemon without loading ONNX locally
+  const auth = randomUUID();
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    const ok = req.url === '/api/daemon/card-query' && req.headers.authorization === 'Bearer ' + auth
+      && input.purpose === 'search' && input.model === model;
+    if (ok) seen.push(input);
+    res.writeHead(ok ? 200 : 403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(ok ? { model, vector: Array.from(vec) } : { ok: false }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-onnx-broker-'));
+  fs.mkdirSync(path.join(tmpHome, 'locks'), { recursive: true });
+  fs.writeFileSync(path.join(tmpHome, 'locks', 'core-daemon.json'), JSON.stringify({
+    port: server.address().port, token: auth, cardVectors: true, pid: process.pid,
+  }));
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = tmpHome;
+  t.after(async () => {
+    if (prevHome == null) delete process.env.CROSSMEM_HOME; else process.env.CROSSMEM_HOME = prevHome;
+    if (server.listening) { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
+    fs.rmSync(tmpHome, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  // Pass a non-existent runtimeDir to PROVE embedQueryVector never touches local ONNX when daemon responds!
+  const emb = await embedQueryVector('find release notes', {
+    embeddingProvider: 'onnx',
+    modelProfile: model,
+    runtimeDir: path.join(tmpHome, 'missing-runtime'),
+    allowDaemonInTest: true,
+    host: 'mcp',
+  });
+  assert.equal(emb.ok, true);
+  assert.equal(emb.viaDaemon, true);
+  assert.equal(emb.vector.length, 768);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].text, 'find release notes');
 });
 
 test('primary native hook formats consume an authenticated local match and retain the receipt', async t => {
