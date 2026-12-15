@@ -1074,6 +1074,22 @@ export async function runSelfDiagnostics(opts = {}) {
   const overall = summary.error > 0 ? 'error' : (actionableWarn > 0 ? 'warn' : 'ok');
   const workerUrl = resolveBugReportWorkerUrl(cfg);
 
+  const detectUiLangCode = () => {
+    const raw = String(opts.uiLang || cfg?.ui?.lang || rawCfg?.ui?.lang || '').trim();
+    const fallbackLocale = (() => {
+      try { return String(Intl.DateTimeFormat().resolvedOptions().locale || '').trim(); } catch { return ''; }
+    })();
+    const candidate = (raw || fallbackLocale).replace(/_/g, '-');
+    const m = candidate.match(/^([a-z]{2,3})(?:-([A-Za-z0-9]{2,4}))?/i);
+    if (!m) return 'en';
+    const base = m[1].toLowerCase();
+    const reg = m[2] ? m[2].toUpperCase() : '';
+    if (base === 'zh' && (reg === 'TW' || reg === 'HK' || reg === 'HANT')) return 'zh-TW';
+    if (base === 'zh') return 'zh-CN';
+    if (base === 'pt' && reg === 'BR') return 'pt-BR';
+    return base;
+  };
+
   return {
     ok: true,
     checkedAt: new Date().toISOString(),
@@ -1086,6 +1102,7 @@ export async function runSelfDiagnostics(opts = {}) {
       crossmemVersion: String(getCurrentCrossmemVersion() || 'unknown'),
       antigravityFeaturesVersion: String(agyProbe?.data?.version || agyInst?.version || ''),
       hostSource,
+      uiLang: detectUiLangCode(),
       os: `${process.platform} ${os.release()}`,
       arch: process.arch,
       node: process.version,
@@ -1249,12 +1266,14 @@ export function buildAnonymizedBugReport(diag, opts = {}) {
     return `- ${icon} **${c.id}** (\`${c.status}\`): ${sum}${det ? ` — ${det}` : ''}`;
   });
 
+  const uiLangRaw = String(opts.uiLang || env.uiLang || '').trim();
+  const uiLang = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,4})?$/.test(uiLangRaw) ? uiLangRaw : '';
   const mdParts = [
     `### Anonymized Self-Diagnostics Report (\`${reportId}\`)`,
     '',
     `- **Product:** ${env.product || 'crossmem'}`,
     `- **CrossMem:** v${env.crossmemVersion || 'unknown'}${env.antigravityFeaturesVersion ? ` · **AntiGravity Features:** v${env.antigravityFeaturesVersion}` : ''}`,
-    `- **IDE:** \`${env.hostSource || 'unknown'}\``,
+    `- **IDE:** \`${env.hostSource || 'unknown'}\`${uiLang ? ` · **UI Language:** \`${uiLang}\`` : ''}`,
     `- **Environment:** \`${env.os || process.platform}\` (${env.arch || process.arch}) · Node \`${env.node || process.version}\``,
     `- **Overall Health:** \`${diag?.overall || 'unknown'}\` (${createdAt})`,
   ];
@@ -1292,6 +1311,7 @@ export function buildAnonymizedBugReport(diag, opts = {}) {
     crossmemVersion: env.crossmemVersion || 'unknown',
     antigravityFeaturesVersion: env.antigravityFeaturesVersion || '',
     hostSource: env.hostSource || 'unknown',
+    uiLang,
     os: env.os || process.platform,
     arch: env.arch || process.arch,
     node: env.node || process.version,

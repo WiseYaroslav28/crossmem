@@ -495,3 +495,23 @@ test('Cloudflare Worker two-way endpoints enforce reportId ownership, maintainer
   assert.match(createdComments[0], /### User Follow-up \(`abc12345`\)/);
   assert.match(createdComments[0], /Works great now!/);
 });
+
+test('anonymized diagnostic reports include strictly validated uiLang code without PII', () => {
+  const b1 = buildAnonymizedBugReport({
+    overall: 'warn',
+    env: { product: 'crossmem', crossmemVersion: '1.12.12-beta.1', hostSource: 'agy', uiLang: 'zh-CN', os: 'win32', arch: 'x64', node: 'v24.0.0' },
+    checks: [{ id: 'daemons', status: 'ok', summary: 'ok', detail: '' }],
+    recentErrors: [],
+  });
+  assert.equal(b1.payload.uiLang, 'zh-CN');
+  assert.match(b1.markdown, /\*\*UI Language:\*\* `zh-CN`/);
+
+  const b2 = buildAnonymizedBugReport({
+    overall: 'warn',
+    env: { product: 'crossmem', hostSource: 'agy', uiLang: 'secret/path/user@mail.com', os: 'win32', arch: 'x64', node: 'v24.0.0' },
+    checks: [],
+    recentErrors: [],
+  });
+  assert.equal(b2.payload.uiLang, '');
+  assert.doesNotMatch(b2.markdown, /mail\.com/);
+});
