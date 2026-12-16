@@ -1490,8 +1490,14 @@ export function resolveCodexCliExecutable(customBin = '') {
         if (fs.existsSync(msixCodex)) return { bin: msixCodex, prefixArgs: [], found: true, native: true };
       }
       if (info?.appPath && process.platform === 'darwin') {
-        const macCodex = path.join(info.appPath, 'Contents', 'Resources', 'codex');
-        if (fs.existsSync(macCodex)) return { bin: macCodex, prefixArgs: [], found: true, native: true };
+        for (const rel of [
+          ['Contents', 'Resources', 'codex'],
+          ['Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'],
+          ['Contents', 'Resources', 'codex-cli', 'bin', 'codex'],
+        ]) {
+          const macCodex = path.join(info.appPath, ...rel);
+          if (fs.existsSync(macCodex)) return { bin: macCodex, prefixArgs: [], found: true, native: true };
+        }
       }
     }
   } catch {}
@@ -1546,6 +1552,10 @@ export function resolveCodexCliExecutable(customBin = '') {
     for (const p of [
       '/Applications/Codex.app/Contents/Resources/codex',
       path.join(home, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex'),
+      '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+      path.join(home, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'),
+      '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
+      path.join(home, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'),
       '/opt/homebrew/bin/codex',
       '/usr/local/bin/codex',
     ]) {

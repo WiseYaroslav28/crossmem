@@ -41,6 +41,7 @@ import {
   applyProfileToAllIdes,
   discoverSourceLocations,
   getPaths,
+  isMacCodexAppBundle,
   loadConfig,
   loadProvidersSafe,
   normalizeIdeProfileKey,
@@ -1133,6 +1134,15 @@ export function discoverCodexDesktopApp(opts = {}) {
     for (const appPath of candidates) {
       if (fs.existsSync(appPath)) {
         const info = { found: true, platform: 'darwin', appPath, exePath: path.join(appPath, 'Contents', 'MacOS', 'Codex') };
+        _codexAppMemCache = info;
+        return info;
+      }
+    }
+    // Новые сборки Codex Desktop на macOS распространяются как ChatGPT.app (com.openai.codex)
+    const chatCandidates = ['/Applications/ChatGPT.app', path.join(os.homedir(), 'Applications', 'ChatGPT.app')];
+    for (const appPath of chatCandidates) {
+      if (fs.existsSync(appPath) && isMacCodexAppBundle(appPath)) {
+        const info = { found: true, platform: 'darwin', appPath, exePath: path.join(appPath, 'Contents', 'MacOS', 'ChatGPT') };
         _codexAppMemCache = info;
         return info;
       }
@@ -2440,18 +2450,20 @@ export async function launchCodexWithTopbar(opts = {}) {
     }
   }
 
-  // Graceful macOS single-instance restart when regular Codex.app is already running without CDP
+  // Graceful macOS single-instance restart when regular Codex.app / ChatGPT.app is already running without CDP
   if (!opts.launchedByClient && process.platform === 'darwin' && opts.restart) {
     try {
+      const macProcName = path.basename(appInfo?.exePath || '') || 'Codex';
+      const macAppName = appInfo?.appPath ? path.basename(appInfo.appPath, '.app') : macProcName;
       const macRunning = (() => {
-        try { execFileSync('pgrep', ['-x', 'Codex'], { stdio: 'ignore', timeout: 2000 }); return true; } catch { return false; }
+        try { execFileSync('pgrep', ['-x', macProcName], { stdio: 'ignore', timeout: 2000 }); return true; } catch { return false; }
       })();
       if (macRunning) {
         log('[CrossMem] Gracefully closing existing non-CDP Codex.app so it can relaunch with CrossMem Topbar...');
-        try { execFileSync('osascript', ['-e', 'tell application "Codex" to quit'], { stdio: 'ignore', timeout: 4000 }); } catch {}
+        try { execFileSync('osascript', ['-e', `tell application "${macAppName}" to quit`], { stdio: 'ignore', timeout: 4000 }); } catch {}
         const quitDeadline = Date.now() + 2600;
         while (Date.now() < quitDeadline) {
-          try { execFileSync('pgrep', ['-x', 'Codex'], { stdio: 'ignore', timeout: 1000 }); } catch { break; }
+          try { execFileSync('pgrep', ['-x', macProcName], { stdio: 'ignore', timeout: 1000 }); } catch { break; }
           await new Promise((r) => setTimeout(r, 150));
         }
       }
@@ -2529,6 +2541,8 @@ export function createMacCodexAppBundle(opts = {}) {
     ...(opts.sourceAppPath ? [opts.sourceAppPath] : []),
     '/Applications/Codex.app',
     path.join(home, 'Applications', 'Codex.app'),
+    '/Applications/ChatGPT.app',
+    path.join(home, 'Applications', 'ChatGPT.app'),
   ];
   let sourceIconPath = '';
   for (const cand of sourceCandidates) {
