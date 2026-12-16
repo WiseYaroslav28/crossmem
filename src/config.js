@@ -927,7 +927,29 @@ export function isCodexDesktopLauncher(file) {
   const name = path.win32.normalize(String(file)).replaceAll('\\', '/');
   return /(?:^|\/)ChatGPT\.exe$/i.test(name)
     || /\/(?:Programs|Program Files(?: \(x86\))?)\/Codex\/Codex\.exe$/i.test(name)
-    || /\/WindowsApps\/(?:OpenAI\.Codex_[^/]+\/(?:app\/)?)?Codex\.exe$/i.test(name);
+    || /\/WindowsApps\/(?:OpenAI\.Codex_[^/]+\/(?:app\/)?)?Codex\.exe$/i.test(name)
+    || /\/(?:Codex|ChatGPT)\.app\/Contents\/MacOS\/(?:Codex|ChatGPT|Electron)$/i.test(name);
+}
+
+/**
+ * Проверяет, является ли macOS-бандл приложением Codex (включая объединённый ChatGPT.app с com.openai.codex).
+ */
+export function isMacCodexAppBundle(appPath) {
+  if (!appPath) return false;
+  try {
+    if (
+      fs.existsSync(path.join(appPath, 'Contents', 'Frameworks', 'Codex Framework.framework')) ||
+      fs.existsSync(path.join(appPath, 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex')) ||
+      fs.existsSync(path.join(appPath, 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')) ||
+      fs.existsSync(path.join(appPath, 'Contents', 'Resources', 'com.openai.codex.manifest'))
+    ) return true;
+    const plist = path.join(appPath, 'Contents', 'Info.plist');
+    if (fs.existsSync(plist)) {
+      const xml = fs.readFileSync(plist, 'utf8');
+      if (/<key>CFBundleIdentifier<\/key>\s*<string>com\.openai\.codex<\/string>/i.test(xml)) return true;
+    }
+  } catch {}
+  return false;
 }
 
 // Inspect launchers only. A previous install, an imported history or CrossMem
@@ -982,6 +1004,17 @@ export function findClientExecutable(id, { home = os.homedir(), env = process.en
     for (const root of ['/Applications', path.join(home, 'Applications')]) {
       const bin = path.join(root, app + '.app', 'Contents', 'MacOS');
       candidates.push(path.join(bin, app), path.join(bin, 'Electron'));
+      if (id === 'codex') {
+        // OpenAI на macOS также поставляет Codex внутри ChatGPT.app (bundle id com.openai.codex)
+        const chatApp = path.join(root, 'ChatGPT.app');
+        if (isMacCodexAppBundle(chatApp)) {
+          candidates.push(
+            path.join(chatApp, 'Contents', 'MacOS', 'ChatGPT'),
+            path.join(chatApp, 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'),
+            path.join(chatApp, 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'),
+          );
+        }
+      }
     }
   } else if (app) {
     candidates.push(path.join('/opt', app, app.toLowerCase()), path.join('/opt', app.toLowerCase(), app.toLowerCase()));
