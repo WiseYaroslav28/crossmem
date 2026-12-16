@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
-import { DEFAULT_CONFIG, discoverSourceLocations, findClientExecutable } from '../src/config.js';
+import { DEFAULT_CONFIG, discoverSourceLocations, findClientExecutable, isCodexDesktopLauncher, isMacCodexAppBundle } from '../src/config.js';
 import { detectInstalledClis } from '../src/cli_pool.js';
 import { IDE_IDS, IDE_CAPABILITIES, PRIMARY_IDE_IDS } from '../src/ide_registry.js';
 import { configureDesktopApps, detectDesktopApps, detectOpenCodeDesktopExe, syncAllIdeHooks, syncBundledCrossmemSkills } from '../src/setup.js';
@@ -264,5 +264,35 @@ test('Claude Code vs Claude Desktop memory_app_open UI delivery and surgical mem
     for (const ext of ['', '-wal', '-shm']) {
       try { fs.unlinkSync(dbPath + ext); } catch {}
     }
+  }
+});
+
+test('PR #10: macOS ChatGPT.app Codex detection verifies bundle markers and ignores plain ChatGPT.app', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-mac-codex-'));
+  try {
+    const plainApp = path.join(tmpRoot, 'Plain', 'Applications', 'ChatGPT.app');
+    fixture(path.join(plainApp, 'Contents', 'MacOS', 'ChatGPT'), '#!/bin/sh\n');
+    fixture(path.join(plainApp, 'Contents', 'Info.plist'), '<dict><key>CFBundleIdentifier</key><string>com.openai.chat</string></dict>');
+    assert.equal(isMacCodexAppBundle(plainApp), false);
+    assert.equal(findClientExecutable('codex', { home: path.join(tmpRoot, 'Plain'), env: { PATH: '' }, platform: 'darwin' }), '');
+
+    const plistHome = path.join(tmpRoot, 'Plist');
+    const plistApp = path.join(plistHome, 'Applications', 'ChatGPT.app');
+    const plistExe = path.join(plistApp, 'Contents', 'MacOS', 'ChatGPT');
+    fixture(plistExe, '#!/bin/sh\n');
+    fixture(path.join(plistApp, 'Contents', 'Info.plist'), '<dict><key>CFBundleIdentifier</key><string>com.openai.codex</string></dict>');
+    assert.equal(isMacCodexAppBundle(plistApp), true);
+    assert.equal(isCodexDesktopLauncher(plistExe), true);
+    assert.equal(isCodexDesktopLauncher('/Applications/Codex.app/Contents/MacOS/Codex'), true);
+    assert.equal(findClientExecutable('codex', { home: plistHome, env: { PATH: '' }, platform: 'darwin' }), plistExe);
+
+    const cliHome = path.join(tmpRoot, 'BundledCli');
+    const cliApp = path.join(cliHome, 'Applications', 'ChatGPT.app');
+    const bundledCli = path.join(cliApp, 'Contents', 'Resources', 'codex-cli', 'bin', 'codex');
+    fixture(bundledCli, '#!/bin/sh\n');
+    assert.equal(isMacCodexAppBundle(cliApp), true);
+    assert.equal(findClientExecutable('codex', { home: cliHome, env: { PATH: '' }, platform: 'darwin' }), bundledCli);
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 });

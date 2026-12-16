@@ -194,6 +194,7 @@ function mountAgyCrossmemPanel(native) {
         ctxEnabled: 'contextEnabled', ctxTopbarIndicator: 'contextShowMiniBar',
         ctxAutoAlert: 'contextAutoPopup', ctxAlertThreshold: 'contextThreshold',
         chatWidth: 'chatWidth', bookmarksEnabled: 'promptNavEnabled', quotaEnabled: 'quotaEnabled',
+        panelTheme: 'panelTheme',
     };
     const titleText = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
     function visibleTitleSource(el) {

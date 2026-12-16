@@ -638,6 +638,17 @@
             toggle('quotaEnabled', t('prefQuota'), uiPrefs.quotaEnabled !== false,
               cfgMods.quotaEnabled === false ? t('prefEnableQuota') : '', cfgMods.quotaEnabled === false),
             cfgMods.quotaEnabled === false && !toolBlocked.showSearchButton && !toolBlocked.showMemoryButton ? link('modules', 'tools') : null) : null,
+          features ? el('div', { class: 'cm-card' },
+            el('strong', { text: t('prefThemeTitle') }),
+            el('div', { class: 'cm-muted', text: t('prefThemeHint') }),
+            el('div', { class: 'cm-seg-group' },
+              ...[['native', t('prefThemeNative')], ['crossmem', t('prefThemeCrossmem')]].map(([key, text]) => {
+                const activeTheme = (uiPrefs.panelTheme === 'crossmem' ? 'crossmem' : 'native') === key;
+                return el('button', {
+                  type: 'button', class: 'cm-seg-btn' + (activeTheme ? ' active' : ''), 'aria-pressed': String(activeTheme),
+                  'data-panel-theme': key, text, disabled: prefBusy, onclick: () => saveUi({ panelTheme: key }),
+                });
+              }))) : null,
           note(t('prefMenuVisible')),
           el('button', { type: 'button', class: 'cm-btn', 'data-action': 'reset-tools', disabled: prefBusy,
             text: t('prefResetLayout'), onclick: () => saveUi(defaults) }));
@@ -1016,7 +1027,7 @@
             type: 'button', class: 'cm-btn sm', style: 'align-self:flex-start;', text: t('reindexBtn'),
             onclick: async () => {
               const r = await adapter.reindex();
-              showToast(r?.ok ? t('reindexed') : (r?.error || 'Error'), !r?.ok);
+              showToast(r?.ok ? t('reindexed') : (r?.error || t('error')), !r?.ok);
               await loadOverview(true);
             },
           }),
@@ -1029,7 +1040,7 @@
             onclick: () => { state.view = 'search'; render(); },
           },
             el('span', { class: 'cm-row' }, svgIcon('search'), el('span', { text: t('searchOpenBtn') })),
-            el('span', { class: 'cm-kbd-pill', text: 'Ctrl+Shift+F' }),
+            el('span', { class: 'cm-kbd-pill', text: (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '')) ? '⌘⇧F' : 'Ctrl+Shift+F' }),
           ),
           searchCard,
           crossCard,

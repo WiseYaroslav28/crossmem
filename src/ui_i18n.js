@@ -11377,3 +11377,23 @@ for (const [locale, row] of Object.entries({
 })) {
   row.split('|').forEach((label, i) => { UI_STRINGS[locale][diagIdeIssues12LangKeys[i]] = label; });
 }
+
+const panelTheme12LangKeys = [
+  'prefThemeTitle', 'prefThemeHint', 'prefThemeNative', 'prefThemeCrossmem',
+];
+for (const [locale, row] of Object.entries({
+  en: 'Widget theme|Match your IDE theme colors or use the standard CrossMem palette.|IDE theme|CrossMem default',
+  ru: 'Оформление виджетов|Подстраиваться под цвета темы среды или использовать стандартную палитру CrossMem.|Тема среды|Стандартная CrossMem',
+  uk: 'Оформлення віджетів|Підлаштовуватися під кольори теми середовища або використовувати стандартну палітру CrossMem.|Тема середовища|Стандартна CrossMem',
+  de: 'Widget-Design|An die Farben des IDE-Themes anpassen oder die Standardpalette von CrossMem verwenden.|IDE-Theme|CrossMem-Standard',
+  es: 'Tema de los widgets|Adaptarse a los colores del tema del IDE o usar la paleta estándar de CrossMem.|Tema del IDE|Estándar CrossMem',
+  fr: 'Thème des widgets|S’adapter aux couleurs du thème de l’IDE ou utiliser la palette standard de CrossMem.|Thème de l’IDE|CrossMem par défaut',
+  'pt-BR': 'Tema dos widgets|Seguir as cores do tema da IDE ou usar a paleta padrão do CrossMem.|Tema da IDE|Padrão CrossMem',
+  tr: 'Araç teması|IDE temasının renklerine uyum sağla veya standart CrossMem paletini kullan.|IDE teması|CrossMem varsayılanı',
+  'zh-CN': '组件主题|跟随当前 IDE 主题配色，或使用 CrossMem 默认配色。|跟随 IDE 主题|CrossMem 默认',
+  'zh-TW': '小工具主題|跟隨目前 IDE 主題配色，或使用 CrossMem 預設配色。|跟隨 IDE 主題|CrossMem 預設',
+  ja: 'ウィジェットのテーマ|IDE のテーマカラーに合わせるか、標準の CrossMem パレットを使います。|IDE のテーマ|CrossMem 標準',
+  ko: '위젯 테마|IDE 테마 색상에 맞추거나 기본 CrossMem 팔레트를 사용합니다.|IDE 테마|CrossMem 기본',
+})) {
+  row.split('|').forEach((label, i) => { UI_STRINGS[locale][panelTheme12LangKeys[i]] = label; });
+}

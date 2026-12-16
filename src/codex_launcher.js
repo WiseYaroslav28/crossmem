@@ -2454,12 +2454,12 @@ export async function launchCodexWithTopbar(opts = {}) {
   if (!opts.launchedByClient && process.platform === 'darwin' && opts.restart) {
     try {
       const macProcName = path.basename(appInfo?.exePath || '') || 'Codex';
-      const macAppName = appInfo?.appPath ? path.basename(appInfo.appPath, '.app') : macProcName;
+      const macAppName = (appInfo?.appPath ? path.basename(appInfo.appPath, '.app') : macProcName).replace(/[\\"]/g, '') || 'Codex';
       const macRunning = (() => {
         try { execFileSync('pgrep', ['-x', macProcName], { stdio: 'ignore', timeout: 2000 }); return true; } catch { return false; }
       })();
       if (macRunning) {
-        log('[CrossMem] Gracefully closing existing non-CDP Codex.app so it can relaunch with CrossMem Topbar...');
+        log(`[CrossMem] Gracefully closing existing non-CDP ${macAppName}.app so it can relaunch with CrossMem Topbar...`);
         try { execFileSync('osascript', ['-e', `tell application "${macAppName}" to quit`], { stdio: 'ignore', timeout: 4000 }); } catch {}
         const quitDeadline = Date.now() + 2600;
         while (Date.now() < quitDeadline) {

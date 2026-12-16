@@ -79,6 +79,7 @@ export function uiProfilePatch(input = {}) {
   if (typeof input.lastSeenWhatsNewVersion === 'string') patch.lastSeenWhatsNewVersion = input.lastSeenWhatsNewVersion.trim().slice(0, 24);
   if (['stable', 'beta'].includes(input.updateChannel)) patch.updateChannel = input.updateChannel;
   if (['default', 'wide', 'wider', 'full'].includes(input.chatWidth)) patch.chatWidth = input.chatWidth;
+  if (['native', 'crossmem'].includes(input.panelTheme)) patch.panelTheme = input.panelTheme;
   if (Number.isFinite(Number(input.ctxAlertThreshold))) {
     patch.ctxAlertThreshold = Math.max(50, Math.min(95, Math.round(Number(input.ctxAlertThreshold) / 5) * 5));
   }
