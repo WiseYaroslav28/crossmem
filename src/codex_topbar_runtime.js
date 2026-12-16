@@ -1832,7 +1832,6 @@
         bmStageHost.style.display = 'none';
       }
 
-      const isRu = s.lang === 'ru' || s.lang === 'uk';
       const isSwitching = chatSwitching || Boolean(s.switchingChat);
 
       btnSearch.title = lbl.navSearch || 'Search';
@@ -1917,7 +1916,7 @@
           ? (lbl.quotaOpencodeTitle || 'OpenCode limits')
           : (lbl.quotaCodexTitle || 'Codex limits');
         btnQuota.title = [hostTitle, ...ordered.map(w => {
-          const { name, left, reset } = desktop.quotaLabels(w, isRu);
+          const { name, left, reset } = desktop.quotaLabels(w, s.lang, lbl);
           return [name, left, reset].filter(Boolean).join(' · ');
         })].join('\n');
         btnQuota.setAttribute('aria-label', btnQuota.title);
@@ -2056,7 +2055,7 @@
     }
 
     function renderQuotaSubPop() {
-      const isRu = lastSnap.lang === 'ru' || lastSnap.lang === 'uk';
+      const lang = lastSnap.lang || 'en';
       const lbl = lastSnap.labels || {};
       const q = pickNewestQuota(liveQuota, controller.state?.overview?.quota);
       const isOc = hostSource === 'opencode';
@@ -2065,7 +2064,7 @@
       const plan = String(q?.planType || '').trim();
       desktop.quotaPanel(quotaPop, {
         title: isOc ? (lbl.quotaOpencodeTitle || 'OpenCode limits') : (lbl.quotaCodexTitle || 'Codex limits'),
-        badge: plan.toLowerCase() === hostSource ? '' : plan.slice(0,26).toUpperCase(), isRu, hint,
+        badge: plan.toLowerCase() === hostSource ? '' : plan.slice(0,26).toUpperCase(), lang, labels: lbl, hint,
         groups: [{ windows:quotaWindows(q) }],
         refresh: { label: lbl.quotaRefreshBtn || 'Refresh', run:() => refreshQuota(true) },
         close: { label: lbl.close || 'Close', run: closeSubPop },
@@ -2309,7 +2308,7 @@
         cstStarBtn.textContent = `★ ${lbl.starCta || 'Star on GitHub'}`;
       }
       cstAlreadyBtn.textContent = `✓ ${lbl.starAlready || 'Already starred'}`;
-      cstX.setAttribute('aria-label', lbl.close || (lastSnap.lang === 'ru' ? 'Закрыть' : 'Close'));
+      cstX.setAttribute('aria-label', lbl.close || 'Close');
       starToastEl.classList.add('open');
     };
     cstX.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: false }); });

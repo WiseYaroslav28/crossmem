@@ -5,6 +5,7 @@ import { resolveEffectiveConfig } from './config.js';
 import { normalizeIdeId } from './ide_registry.js';
 import { sessionSource } from './session_api.js';
 import { runCompactJob } from './compact_jobs.js';
+import { resolveUiLang, uiT } from './ui_i18n.js';
 
 export const UI_FEATURES = Object.freeze({ compactApi: 1 });
 
@@ -17,7 +18,7 @@ export function compactOptions(input = {}) {
     sessionUid,
     hostSource: normalizeIdeId(input.hostSource || input.source) || sessionSource(sessionUid),
     workspace: String(input.workspace || input.projectKey || '').trim(),
-    lang: /^(?:ru|uk)(?:-|$)/i.test(input.lang || '') ? 'ru' : 'en',
+    lang: resolveUiLang(input.lang, 'en'),
     model: typeof input.model === 'string' ? input.model.trim().slice(0, 120) : undefined,
     allowFallback: input.allowFallback !== false,
     fullSession: input.fullSession === true,
@@ -89,8 +90,7 @@ export async function analyzeCompact(db, cfg, input = {}, { fetchImpl, providers
   const source = sessionSource(sessionUid);
   if (input.isNewEmptyChat || (!sessionUid && !options.workspace)
       || (hostSource && source && source !== hostSource) || /client-new-thread/i.test(sessionUid)) {
-    return { ok: false, isEmptyChat: true, error: lang === 'ru'
-      ? 'В текущем чате пока нет сообщений.' : 'No messages in active chat yet.' };
+    return { ok: false, isEmptyChat: true, error: uiT(lang, 'errEmptyActiveChat') };
   }
   // Never let a request supply provider credentials or executable transport options.
   try {

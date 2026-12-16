@@ -21,6 +21,7 @@ import { resolveProjectKey } from './project_key.js';
 import { compactPageCache } from './compact_jobs.js';
 import { applyChronicleDiffOps, buildModelCascade, callGeminiDecisions, callJsonLlm, filterGroundedLinkedFiles, getModelSpec, resolveTaskEngineChain } from './providers.js';
 import { redactText } from './redactor.js';
+import { UI_LANGS, resolveUiLang, uiT } from './ui_i18n.js';
 
 const SMALL_TALK_RE = /^(ok|okay|ок|окей|да|нет|yes|no|yep|nope|ага|угу|спс|спасибо|thanks|thank you|thx|cool|great|супер|отлично|круто|ясно|понял|поняла|понятно|ладно|готово|done|good|nice|got it|lgtm|👍|✅|\+1)[\s.!?,]*$/i;
 
@@ -814,9 +815,10 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
 
   const cyrCount = (skeleton.skeletonText.match(/[а-яА-ЯёЁ]/g) || []).length;
   const latCount = (skeleton.skeletonText.match(/[a-zA-Z]/g) || []).length;
-  const wantRu = String(opts.lang || '').toLowerCase().startsWith('ru')
-    || (cyrCount > 60 && cyrCount >= latCount * 0.2);
-  const cacheLang = wantRu ? 'ru' : (String(opts.lang || 'auto').toLowerCase().slice(0, 8) || 'auto');
+  const detectedLang = (cyrCount > 60 && cyrCount >= latCount * 0.2) ? 'ru' : 'en';
+  const uiLang = resolveUiLang(opts.lang, detectedLang);
+  const wantRu = uiLang === 'ru' || (!opts.lang && detectedLang === 'ru');
+  const cacheLang = uiLang;
 
   // Launch invisible parallel batch enrichment (groups of up to 6, concurrency 2) right away!
   // Cached SHA-256 files are skipped instantly (0 API calls). Runs concurrently with LLM thesis call!
@@ -924,9 +926,10 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
     } catch {}
   }
 
+  const targetLangMeta = UI_LANGS.find((l) => l.code === uiLang);
   const langHint = wantRu
     ? 'CRITICAL: The conversation is in Russian — write summary_headline, title, detail, brief_line, and reason STRICTLY in natural Russian (кириллицей)!'
-    : 'CRITICAL: Write summary_headline, title, detail, brief_line, and reason strictly in the SAME language as the user messages below.';
+    : `CRITICAL: Write summary_headline, title, detail, brief_line, and reason strictly in the SAME language as the user messages below${targetLangMeta && uiLang !== 'en' ? ` (preferring ${targetLangMeta.native} when ambiguous)` : ''}.`;
 
   const scopeDesc = isTimelineArchive
     ? `Full-chat timeline archive: sampled ${skeleton.coverage.sampledCheckpoints} of ${skeleton.coverage.totalCheckpoints} compaction milestones spanning ${skeleton.coverage.firstDate || '?'} .. ${skeleton.coverage.lastDate || '?'} (${skeleton.totalSessionTurns} total turns).`
@@ -987,7 +990,7 @@ Project cards and earlier theses are reference material only when there is a tra
     configuredModel, cfg?.chronicle?.liveModel, cfg?.chronicle?.routing, systemPrompt], opts);
   // 4. Primary mode: run LLM thesis extraction & parallel batch media recognition TOGETHER!
   const llmPromise = (canUseLlm && (skeleton.skeletonText || cards.length > 0))
-    ? analyzeTranscript(skeleton.entries || [], capacity, wantRu, async (body, prior, onQueue) => {
+    ? analyzeTranscript(skeleton.entries || [], capacity, uiLang, async (body, prior, onQueue) => {
         const earlier = compactToc(prior, Math.min(1800, room - body.length - 64), body);
         const prefix = earlier ? 'Earlier theses (reference only):\n' + earlier + '\nProject cards:\n' : '';
         const cardsText = compactToc(index, room - body.length - prefix.length, body);
@@ -1023,9 +1026,7 @@ Project cards and earlier theses are reference material only when there is a tra
     if (llmRes.reason === 'unsupported_compact_claim') partial?.clear();
     skeleton.coverage.reviewCount = llmRes.json?.reviewCount || 0;
     if (llmRes.incomplete) {
-      return { ok: false, error: wantRu
-        ? 'Не удалось проверить весь диалог. Неполный конспект не сохранён. Повторите анализ или выберите другую модель.'
-        : 'The full chat could not be verified. Partial notes were not saved. Retry or select another model.',
+      return { ok: false, error: uiT(uiLang, 'errCompactIncomplete'),
         providerError: llmRes.reason, requestsMade, coverage: skeleton.coverage };
     }
 
@@ -1044,7 +1045,7 @@ Project cards and earlier theses are reference material only when there is a tra
       const baseTextTokens = Math.max(200, skeleton.windowTokens || cards.reduce((s, c) => s + estimateTokens(c.layer2_summary), 0));
 
       theses = rawList.map((t, i) => {
-        const title = redactText(String(t?.title || `Тезис #${i + 1}`).trim());
+        const title = redactText(String(t?.title || uiT(uiLang, 'scThesisFallback', { n: i + 1 })).trim());
         const detail = redactText(String(t?.detail || title).trim());
         const briefLine = redactText(String(t?.brief_line || previewLine(detail, 140)).trim(), { maxLen: 220 });
         const tag = VALID_TAGS.has(String(t?.tag || '').toLowerCase()) ? String(t.tag).toLowerCase() : 'active';
@@ -1141,8 +1142,8 @@ Project cards and earlier theses are reference material only when there is a tra
   // 5. Honest offline fallback (groups Chronicle cards + active-window highlights without pretending to be an LLM)
   if (theses.length === 0) {
     headline = sessionRow
-      ? `Офлайн-разбор окна (${skeleton.windowTurnCount} реплик): подключи провайдер для умных формулировок тезисов.`
-      : `Офлайн-разбор карточек проекта ${projRow?.label || projectKey}.`;
+      ? uiT(uiLang, 'scOfflineWinHeadline', { n: skeleton.windowTurnCount })
+      : uiT(uiLang, 'scOfflineProjHeadline', { proj: projRow?.label || projectKey });
 
     for (const c of cards) {
       const closed = CLOSED_STATES.has(c.state);
@@ -1157,7 +1158,9 @@ Project cards and earlier theses are reference material only when there is a tra
         briefLine: previewLine(detail, 130),
         turnRefs: [],
         linkedFiles: safeJsonParse(c.linked_files_json, []).slice(0, 6),
-        reason: closed ? `Закрытая карточка (${c.state})` : (isKeep ? 'Активная/закреплённая карточка Хроники' : 'Отложенная открытая тема'),
+        reason: closed
+          ? uiT(uiLang, 'scOfflineCardClosed', { state: c.state })
+          : (isKeep ? uiT(uiLang, 'scOfflineCardActive') : uiT(uiLang, 'scOfflineCardOpen')),
         origTokens: Math.max(40, estimateTokens(`${c.title} ${detail} ${c.layer3_json}`)),
         keepTokens: estimateTokens(`${c.title}\n${detail}`),
         briefTokens: estimateTokens(`${c.title}: ${previewLine(detail, 130)}`),
@@ -1176,22 +1179,16 @@ Project cards and earlier theses are reference material only when there is a tra
 
       const recentDetail = recent.map((m) => `[#${m.turn_index} ${m.role}] ${redactText(m.text)}`).join('\n');
       const recentOrig = recent.reduce((s, m) => s + estimateTokens(m.text), 0);
-      const rWord = (n) => {
-        const m10 = n % 10, m100 = n % 100;
-        if (m10 === 1 && m100 !== 11) return 'реплика';
-        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'реплики';
-        return 'реплик';
-      };
       theses.push({
         id: 'win_recent',
-        title: `Последние ${recent.length} ${rWord(recent.length)} активного окна`,
+        title: uiT(uiLang, 'scOfflineRecentTitle', { n: recent.length }),
         tag: 'active',
         recommendedMode: 'keep',
         detail: recentDetail,
         briefLine: previewLine(recent[recent.length - 1].text, 130),
         turnRefs: recent.map((m) => m.turn_index),
         linkedFiles: [],
-        reason: 'Свежий хвост диалога — рекомендуется оставить целиком',
+        reason: uiT(uiLang, 'scOfflineRecentReason'),
         origTokens: Math.max(50, recentOrig),
         keepTokens: estimateTokens(recentDetail),
         briefTokens: 35,
@@ -1206,16 +1203,18 @@ Project cards and earlier theses are reference material only when there is a tra
           const firstUser = slice.find((m) => m.role === 'user') || slice[0];
           const orig = slice.reduce((s, m) => s + estimateTokens(m.text), 0);
           const detail = slice.map((m) => `[#${m.turn_index} ${m.role}] ${redactText(m.text)}`).join('\n');
+          const from = slice[0].turn_index;
+          const to = slice[slice.length - 1].turn_index;
           theses.push({
             id: `win_chunk_${ci + 1}`,
-            title: `Фрагмент #${slice[0].turn_index}–#${slice[slice.length - 1].turn_index}: ${previewLine(firstUser.text, 55)}`,
+            title: uiT(uiLang, 'scOfflineChunkTitle', { from, to, preview: previewLine(firstUser.text, 55) }),
             tag: 'todo',
             recommendedMode: 'brief',
             detail,
-            briefLine: `Реплики #${slice[0].turn_index}–#${slice[slice.length - 1].turn_index}: ${previewLine(firstUser.text, 110)}`,
+            briefLine: uiT(uiLang, 'scOfflineChunkBrief', { from, to, preview: previewLine(firstUser.text, 110) }),
             turnRefs: slice.map((m) => m.turn_index).slice(0, 10),
             linkedFiles: [],
-            reason: 'Более ранние реплики — достаточно 1 строки-якоря (оригинал в CrossMem)',
+            reason: uiT(uiLang, 'scOfflineChunkReason'),
             origTokens: Math.max(40, orig),
             keepTokens: estimateTokens(detail),
             briefTokens: 35,
@@ -1228,14 +1227,14 @@ Project cards and earlier theses are reference material only when there is a tra
       const stOrig = smallTalk.reduce((s, m) => s + estimateTokens(m.text), 0);
       theses.push({
         id: 'win_smalltalk',
-        title: `Короткие подтверждения и шум (${smallTalk.length} реплик)`,
+        title: uiT(uiLang, 'scOfflineNoiseTitle', { n: smallTalk.length }),
         tag: 'done',
         recommendedMode: 'drop',
         detail: smallTalk.slice(0, 8).map((m) => `#${m.turn_index}: "${previewLine(m.text, 40)}"`).join(', '),
-        briefLine: `${smallTalk.length} коротких реплик (ок/да/спасибо)`,
+        briefLine: uiT(uiLang, 'scOfflineNoiseBrief', { n: smallTalk.length }),
         turnRefs: smallTalk.map((m) => m.turn_index).slice(0, 12),
         linkedFiles: [],
-        reason: 'Не несёт новых фактов, безопасно убрать из окна',
+        reason: uiT(uiLang, 'scOfflineNoiseReason'),
         origTokens: Math.max(15, stOrig),
         keepTokens: Math.max(15, stOrig),
         briefTokens: 12,

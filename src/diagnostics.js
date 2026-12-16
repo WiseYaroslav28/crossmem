@@ -562,9 +562,14 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     const errors = [];
     const notes = [];
     const host = normalizeIdeId(hostSource) || String(hostSource || '').toLowerCase();
-    const pushWarn = (ideId, msg) => {
-      warnings.push(msg);
-      if (!host || host === 'webui' || ideId === host) hostWarnings.push(msg);
+    const mkIssue = (text, key = '', params = null) => ({ text, key, params });
+    const pushErr = (text, key = '', params = null) => {
+      errors.push(mkIssue(text, key, params));
+    };
+    const pushWarn = (ideId, text, key = '', params = null) => {
+      const entry = mkIssue(text, key, params);
+      warnings.push(entry);
+      if (!host || host === 'webui' || ideId === host) hostWarnings.push(entry);
     };
 
     // Keep beta health visible, but never ask a primary host to repair optional clients.
@@ -581,31 +586,42 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     if (agy?.detected) {
       if (agyMcp === 'configured') connected.push('AntiGravity');
       else if (agyMcp === 'disabled') notes.push('AntiGravity CrossMem MCP disabled in settings');
-      else if (host === 'agy') errors.push(agyMcp === 'invalid'
-        ? 'AntiGravity mcp_config.json invalid or unreadable'
-        : 'AntiGravity CrossMem MCP not configured');
-      else pushWarn('agy', agyMcp === 'invalid'
-        ? 'AntiGravity mcp_config.json invalid or unreadable'
-        : 'AntiGravity CrossMem MCP not configured');
+      else if (host === 'agy') pushErr(
+        agyMcp === 'invalid' ? 'AntiGravity mcp_config.json invalid or unreadable' : 'AntiGravity CrossMem MCP not configured',
+        agyMcp === 'invalid' ? 'diagIdeMcpInvalid' : 'diagIdeMcpMissing',
+        { ide: 'AntiGravity' }
+      );
+      else pushWarn(
+        'agy',
+        agyMcp === 'invalid' ? 'AntiGravity mcp_config.json invalid or unreadable' : 'AntiGravity CrossMem MCP not configured',
+        agyMcp === 'invalid' ? 'diagIdeMcpInvalid' : 'diagIdeMcpMissing',
+        { ide: 'AntiGravity' }
+      );
       if (wantInject('agy') && !hooks.agy?.installed) {
-        pushWarn('agy', 'AntiGravity PreInvocation hook missing');
+        pushWarn('agy', 'AntiGravity PreInvocation hook missing', 'diagIdeHooksMissing', { ide: 'AntiGravity' });
       }
     }
     if (apps.codex?.detected || (codexVerification && host === 'codex')) {
       if (apps.codex?.mcpConfigured) connected.push('Codex');
       else if (apps.codex?.detected) {
-        if (host === 'codex') errors.push('Codex MCP not configured');
-        else pushWarn('codex', 'Codex MCP not configured');
+        if (host === 'codex') pushErr('Codex MCP not configured', 'diagIdeMcpMissing', { ide: 'Codex' });
+        else pushWarn('codex', 'Codex MCP not configured', 'diagIdeMcpMissing', { ide: 'Codex' });
       }
       if (codexVerification) {
         if (codexVerification.state === 'not_installed' && wantInject('codex')) {
-          pushWarn('codex', codexVerification.probeError === 'windows-command-needs-update'
-            ? 'Codex hooks use an outdated Windows command. Enable automatic memory again to update it.'
-            : 'Codex hooks not installed (UserPromptSubmit / PostCompact)');
+          const outdatedWin = codexVerification.probeError === 'windows-command-needs-update';
+          pushWarn(
+            'codex',
+            outdatedWin
+              ? 'Codex hooks use an outdated Windows command. Enable automatic memory again to update it.'
+              : 'Codex hooks not installed (UserPromptSubmit / PostCompact)',
+            outdatedWin ? 'diagIdeCodexOutdatedWin' : 'diagIdeHooksMissing',
+            outdatedWin ? null : { ide: 'Codex' }
+          );
         } else if (codexVerification.state === 'unknown') {
-          pushWarn('codex', 'Codex automatic memory status unavailable');
+          pushWarn('codex', 'Codex automatic memory status unavailable', 'diagIdeCodexStatusUnavail');
         } else if (codexVerification.state === 'awaiting_trust') {
-          pushWarn('codex', 'Codex automatic memory awaiting confirmation');
+          pushWarn('codex', 'Codex automatic memory awaiting confirmation', 'diagIdeCodexAwaitingTrust');
         } else if (codexVerification.state === 'trusted_unverified' && wantInject('codex')) {
           const explanation = {
             no_cards: 'The last hook found no eligible cards in its memory scope.',
@@ -618,7 +634,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
           notes.push('Codex hooks verified active');
         }
       } else if (wantInject('codex') && !hooks.codex?.installed) {
-        pushWarn('codex', 'Codex hooks.json missing (UserPromptSubmit / PostCompact)');
+        pushWarn('codex', 'Codex hooks.json missing (UserPromptSubmit / PostCompact)', 'diagIdeHooksMissing', { ide: 'Codex' });
       } else if (wantInject('codex') && hooks.codex?.installed) {
         notes.push('Codex hooks installed. Approval and memory delivery have not been checked.');
       }
@@ -626,39 +642,39 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     if (readiness.claudeDesktop) {
       if (readiness.claudeDesktop.mcp) connected.push('Claude Desktop');
       else if (inScope('claude')) {
-        if (host === 'claude' && !readiness.claude) errors.push('Claude Desktop MCP not configured');
-        else pushWarn('claude', 'Claude Desktop MCP not configured');
+        if (host === 'claude' && !readiness.claude) pushErr('Claude Desktop MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Desktop' });
+        else pushWarn('claude', 'Claude Desktop MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Desktop' });
       }
     }
     if (readiness.claude) {
       if (readiness.claude.mcp) connected.push('Claude Code');
       else if (inScope('claude')) {
-        if (host === 'claude') errors.push('Claude Code MCP not configured');
-        else pushWarn('claude', 'Claude Code MCP not configured');
+        if (host === 'claude') pushErr('Claude Code MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Code' });
+        else pushWarn('claude', 'Claude Code MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Code' });
       }
       if (inScope('claude') && wantInject('claude') && !hooks.claude?.installed) {
-        pushWarn('claude', 'Claude Code hooks missing');
+        pushWarn('claude', 'Claude Code hooks missing', 'diagIdeHooksMissing', { ide: 'Claude Code' });
       }
     }
     if (apps.opencode?.detected) {
       if (apps.opencode.mcpConfigured) connected.push('OpenCode');
-      else if (host === 'opencode') errors.push('OpenCode MCP not configured');
-      else pushWarn('opencode', 'OpenCode MCP not configured');
+      else if (host === 'opencode') pushErr('OpenCode MCP not configured', 'diagIdeMcpMissing', { ide: 'OpenCode' });
+      else pushWarn('opencode', 'OpenCode MCP not configured', 'diagIdeMcpMissing', { ide: 'OpenCode' });
       if (wantInject('opencode') && !hooks.opencode?.installed) {
-        pushWarn('opencode', 'OpenCode plugin hook missing');
+        pushWarn('opencode', 'OpenCode plugin hook missing', 'diagIdeHooksMissing', { ide: 'OpenCode' });
       }
       if (ocAsar && !ocAsar.patched && resolveEffectiveConfig(cfg, 'opencode')?.ui?.overlayEnabled !== false) {
-        pushWarn('opencode', 'OpenCode widget patch not applied');
+        pushWarn('opencode', 'OpenCode widget patch not applied', 'diagIdeOcPatchMissing');
       }
     }
     if (apps.kiro?.detected) {
       if (apps.kiro.mcpConfigured) connected.push('Kiro');
       else if (inScope('kiro')) {
-        if (host === 'kiro') errors.push('Kiro MCP not configured');
-        else pushWarn('kiro', 'Kiro MCP not configured');
+        if (host === 'kiro') pushErr('Kiro MCP not configured', 'diagIdeMcpMissing', { ide: 'Kiro' });
+        else pushWarn('kiro', 'Kiro MCP not configured', 'diagIdeMcpMissing', { ide: 'Kiro' });
       }
       if (inScope('kiro') && wantInject('kiro') && !hooks.kiro?.installed) {
-        pushWarn('kiro', 'Kiro hooks missing');
+        pushWarn('kiro', 'Kiro hooks missing', 'diagIdeHooksMissing', { ide: 'Kiro' });
       }
     }
 
@@ -667,8 +683,8 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       const ideNorm = ide === 'claudeDesktop' ? 'claude' : ide;
       const configuredIde = Boolean(item.mcp || hooks[ideNorm]?.installed);
       if (item.error) pushWarn(ideNorm, ide + ': ' + item.error);
-      if (item.write === 'missing' && (configuredIde || ideNorm === host)) pushWarn(ideNorm, ide + ': recording hook missing');
-      if (item.read === 'missing' && hooks[ideNorm]?.installed) pushWarn(ideNorm, ide + ': injection hook missing');
+      if (item.write === 'missing' && (configuredIde || ideNorm === host)) pushWarn(ideNorm, ide + ': recording hook missing', 'diagIdeRecHookMissing', { ide });
+      if (item.read === 'missing' && hooks[ideNorm]?.installed) pushWarn(ideNorm, ide + ': injection hook missing', 'diagIdeInjHookMissing', { ide });
     }
     const status = errors.length > 0 ? 'error' : (warnings.length > 0 ? 'warn' : 'ok');
     const secondaryOnly = errors.length === 0 && hostWarnings.length === 0 && warnings.length > 0;
@@ -678,19 +694,38 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       if (id === 'codex' && codexVerification) return `codex=${codexVerification.state}`;
       return `${id}=${hooks[id]?.installed ? 'on' : 'off'}`;
     }).join(' · ');
+    const summaryKey = errors.length > 0
+      ? 'diagSumIdeErrors'
+      : (activeIssues.length > 0
+        ? 'diagSumIdeWarnIssue'
+        : (connected.length ? 'diagSumIdeConnected' : 'diagSumIdeNone'));
+    const summaryParams = errors.length > 0
+      ? {
+          ides: connected.join(', ') || 'IDE',
+          issue: errors.map((e) => e.text).join(' · '),
+          ...(errors.length === 1
+            ? { issueKey: errors[0].key, issueParams: errors[0].params }
+            : { issues: errors.map((e) => ({ text: e.text, key: e.key, params: e.params })) }),
+        }
+      : (activeIssues.length > 0
+        ? {
+            ides: connected.join(', ') || 'IDE',
+            issue: activeIssues[0].text,
+            issueKey: activeIssues[0].key,
+            issueParams: activeIssues[0].params,
+          }
+        : { ides: connected.join(', ') });
     return {
       id: 'ide_integration',
       status,
       secondaryOnly,
       summary: errors.length > 0
-        ? errors.join(' · ')
+        ? errors.map((e) => e.text).join(' · ')
         : (activeIssues.length > 0
-          ? `${connected.join(', ') || 'IDE'} · ${activeIssues[0]}`
+          ? `${connected.join(', ') || 'IDE'} · ${activeIssues[0].text}`
           : (connected.length ? `Connected: ${connected.join(', ')}` : 'No desktop IDEs detected yet')),
-      summaryKey: errors.length === 0 && activeIssues.length === 0
-        ? (connected.length ? 'diagSumIdeConnected' : 'diagSumIdeNone')
-        : '',
-      summaryParams: { ides: connected.join(', ') },
+      summaryKey,
+      summaryParams,
       detail: [agy?.detected ? 'AntiGravity CrossMem MCP=' + agyMcp : '', 'Hooks: ' + hookSummary, ...notes].filter(Boolean).join(' · '),
       fixable: !agyManual && !awaitingCodexTrust && (errors.length > 0 || warnings.length > 0),
       repairAction: canConnectAgy ? 'connect_agy_mcp' : (agyManual || awaitingCodexTrust) ? '' : 'resync_hooks',

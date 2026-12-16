@@ -766,9 +766,36 @@ window.crossmemDesktop = (() => {
     return { el: ctxAlertEl, update };
   }
 
+  function resolveQuotaLang(langOrLegacy) {
+    if (typeof langOrLegacy === 'boolean') return langOrLegacy ? 'ru' : 'en';
+    const raw = String(langOrLegacy || '').trim();
+    if (!raw) return 'en';
+    if (typeof window !== 'undefined' && typeof window.resolveCrossmemLang === 'function') {
+      return window.resolveCrossmemLang(raw, '');
+    }
+    return raw;
+  }
+
+  function quotaDict(lang, labels) {
+    const strings = typeof window !== 'undefined' ? window.CROSSMEM_I18N?.strings : null;
+    const en = strings?.en || {};
+    const cur = strings?.[lang] || {};
+    return { ...en, ...cur, ...(labels && typeof labels === 'object' ? labels : {}) };
+  }
+
+  function quotaFmt(dict, key, fallback, vars) {
+    let text = dict[key] || fallback;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v ?? ''));
+    }
+    return text;
+  }
+
   // Prefer the timestamp to an old countdown string from a cached snapshot.
   // Compute on open/refresh only. The local quota reader remains language-neutral.
-  function quotaCountdown(w, ru) {
+  function quotaCountdown(w, langOrLegacy, labels) {
+    const lang = resolveQuotaLang(langOrLegacy);
+    const d = quotaDict(lang, labels);
     if (Number.isFinite(w.resetsAtMs) && w.resetsAtMs > 0) {
       const left = w.resetsAtMs - Date.now();
       if (left <= 0) return '';
@@ -776,29 +803,37 @@ window.crossmemDesktop = (() => {
       const days = Math.floor(mins / 1440);
       const hours = Math.floor(mins / 60) % 24;
       return [
-        days && (ru ? days + ' дн.' : days + 'd'),
-        hours && (ru ? hours + ' ч' : hours + 'h'),
-        !days && mins % 60 && (ru ? mins % 60 + ' мин' : mins % 60 + 'm'),
+        days && quotaFmt(d, 'quotaUnitD', '{n}d', { n: days }),
+        hours && quotaFmt(d, 'quotaUnitH', '{n}h', { n: hours }),
+        !days && mins % 60 && quotaFmt(d, 'quotaUnitM', '{n}m', { n: mins % 60 }),
       ].filter(Boolean).join(' ');
     }
     const raw = String(w.resetsIn || '').trim();
-    return ru ? raw.replace(/(\d+)([dhm])\b/g, (_, n, unit) => n + ' ' + ({ d:'дн.', h:'ч', m:'мин' })[unit]) : raw;
+    const unitKey = { d: 'quotaUnitD', h: 'quotaUnitH', m: 'quotaUnitM' };
+    return raw.replace(/(\d+)([dhm])\b/g, (_, n, unit) => quotaFmt(d, unitKey[unit], '{n}' + unit, { n }));
   }
 
-  function quotaLabels(w, ru) {
+  function quotaLabels(w, langOrLegacy, labels) {
+    const lang = resolveQuotaLang(langOrLegacy);
+    const d = quotaDict(lang, labels);
     const period = w.kind || w.shortLabel;
-    const name = w.name || ({
-      '5h': ru ? 'Лимит на 5 часов' : '5-hour limit',
-      '1w': ru ? 'Недельный лимит' : 'Weekly limit',
-      '24h': ru ? 'Суточный лимит' : 'Daily limit',
-      '30d': ru ? 'Лимит на 30 дней' : '30-day limit',
-      budget: ru ? 'Бюджет провайдера' : 'Provider budget',
-      ctx: ru ? 'Окно контекста' : 'Context window',
-    })[period] || (ru ? String(w.shortLabel || '').replace(/^(\d+)m$/, '$1 мин') : w.shortLabel);
+    const periodMap = {
+      '5h': ['quotaWin5h', '5-hour limit'],
+      '1w': ['quotaWin1w', 'Weekly limit'],
+      '24h': ['quotaWin24h', 'Daily limit'],
+      '30d': ['quotaWin30d', '30-day limit'],
+      budget: ['quotaWinBudget', 'Provider budget'],
+      ctx: ['quotaWinCtx', 'Context window'],
+    };
+    const mapped = periodMap[period];
+    const shortMatch = String(w.shortLabel || '').match(/^(\d+)m$/);
+    const name = w.name
+      || (mapped ? quotaFmt(d, mapped[0], mapped[1]) : '')
+      || (shortMatch ? quotaFmt(d, 'quotaUnitM', '{n}m', { n: shortMatch[1] }) : w.shortLabel);
     const pct = w.remainingPercent;
-    const left = !Number.isFinite(pct) ? '—' : ru ? 'Осталось ' + pct + '%' : pct + '% left';
-    const countdown = quotaCountdown(w, ru);
-    const reset = countdown ? (ru ? 'Сброс через ' : 'Resets in ') + countdown : '';
+    const left = !Number.isFinite(pct) ? '—' : quotaFmt(d, 'quotaLeftPct', '{pct}% left', { pct });
+    const countdown = quotaCountdown(w, lang, d);
+    const reset = countdown ? quotaFmt(d, 'quotaResetsIn', 'Resets in {t}', { t: countdown }) : '';
     return { name, left, reset };
   }
 
@@ -841,7 +876,9 @@ window.crossmemDesktop = (() => {
     root.replaceChildren(dual);
   }
 
-  function quotaPanel(root,{ title, badge, groups, hint, refresh, close, isRu, agy, loading }) {
+  function quotaPanel(root,{ title, badge, groups, hint, refresh, close, lang, labels, agy, loading }) {
+    const locale = resolveQuotaLang(lang);
+    const d = quotaDict(locale, labels);
     root.setAttribute('aria-label', title);
     if (!agy) root.classList.add('cm-q-panel');
     const head = part('div','cm-q-head');
@@ -871,7 +908,7 @@ window.crossmemDesktop = (() => {
       for (const w of group.windows) {
         const card = part('div','cm-q-row');
         const top = part('div','cm-q-top');
-        const { name, left, reset } = quotaLabels(w, isRu);
+        const { name, left, reset } = quotaLabels(w, locale, d);
         const amount = agy && Number.isFinite(w.remainingPercent) ? w.remainingPercent + '%' : left;
         top.append(part('span','',name),part('span','cm-q-left',amount));
         card.append(top);
@@ -880,20 +917,18 @@ window.crossmemDesktop = (() => {
         } else if (w.kind === 'ctx') {
           const remStr = fmtTok(w.remainingTokens ?? Math.max(0, (w.contextWindow || 0) - (w.usedTokens || 0)));
           const limStr = fmtTok(w.contextWindow || 0);
-          const trigStr = w.compactionTrigger ? ` · ${isRu ? 'автосжатие при' : 'auto-compact at'} ${fmtTok(w.compactionTrigger)}` : '';
-          const line = part('div','cm-q-hint',isRu
-            ? `Свободно ${remStr} из ${limStr} токенов${trigStr}`
-            : `${remStr} of ${limStr} tokens free${trigStr}`);
-          const time = w.compactionTrigger && (isRu ? 'Запас до автосжатия' : 'Headroom before auto-compact');
+          const trigStr = w.compactionTrigger ? ` · ${quotaFmt(d, 'quotaAutoCompactAt', 'auto-compact at {t}', { t: fmtTok(w.compactionTrigger) })}` : '';
+          const line = part('div','cm-q-hint', `${quotaFmt(d, 'quotaTokensFree', '{rem} of {lim} tokens free', { rem: remStr, lim: limStr })}${trigStr}`);
+          const time = w.compactionTrigger && quotaFmt(d, 'quotaAutoCompactHeadroom', 'Headroom before auto-compact');
           card.append(quotaBars(w,true,{ line, time }));
         } else {
           const line = part('div','cm-q-hint cm-q-line');
-          if (Number.isFinite(w.usedPercent)) line.append(part('span','', (isRu ? 'Использовано ' : 'Used ') + w.usedPercent + '%'));
+          if (Number.isFinite(w.usedPercent)) line.append(part('span','', quotaFmt(d, 'quotaUsedPct', 'Used {pct}%', { pct: w.usedPercent })));
           const time = reset && w.windowMinutes > 0 && w.resetsAtMs > 0
-            ? (isRu ? 'До сброса осталось ' : 'Time remaining ') + computeWindowTimePct(w) + '%' : '';
+            ? quotaFmt(d, 'quotaTimeRemainPct', 'Time remaining {pct}%', { pct: computeWindowTimePct(w) }) : '';
           if (reset) {
             const countdown = part('span',time ? 'cm-q-reset' : '',reset);
-            if (w.resetsAtMs > 0) countdown.title = new Date(w.resetsAtMs).toLocaleString(isRu ? 'ru-RU' : 'en-US', {
+            if (w.resetsAtMs > 0) countdown.title = new Date(w.resetsAtMs).toLocaleString(locale, {
               weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
             });
             line.append(countdown);

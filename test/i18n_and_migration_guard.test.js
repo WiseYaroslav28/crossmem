@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { UI_STRINGS } from '../src/ui_i18n.js';
+import { UI_STRINGS, uiT } from '../src/ui_i18n.js';
 import { openDatabase } from '../src/db.js';
 import { runChronicleConsolidation, planDeepConsolidation } from '../src/chronicle_sleep.js';
 import { registerMedia, searchMedia } from '../src/media.js';
@@ -13,15 +13,15 @@ import { registerMedia, searchMedia } from '../src/media.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REQUIRED_LOCALES = ['en', 'ru', 'uk', 'de', 'es', 'fr', 'pt-BR', 'tr', 'zh-CN', 'zh-TW', 'ja', 'ko'];
 
-test('i18n Guard 1: all 12 locales in UI_STRINGS have 0 missing/empty/extra keys and matching placeholders', () => {
+test('i18n Guard 1: all 12 locales in UI_STRINGS have 0 missing/empty/extra keys, matching placeholders, and working uiT()', () => {
   const en = UI_STRINGS.en;
-  assert.ok(en && Object.keys(en).length > 1000, 'EN dictionary must be loaded');
+  assert.ok(en && Object.keys(en).length > 1200, `EN dictionary must be loaded (got ${Object.keys(en || {}).length})`);
   const enKeys = Object.keys(en);
 
   for (const lang of REQUIRED_LOCALES) {
     const dict = UI_STRINGS[lang];
     assert.ok(dict && typeof dict === 'object', `Missing locale: ${lang}`);
-    const missing = enKeys.filter((k) => !(k in dict) || !String(dict[k] || '').trim());
+    const missing = enKeys.filter((k) => !(k in dict) || typeof dict[k] !== 'string' || !dict[k].trim());
     const extra = Object.keys(dict).filter((k) => !(k in en));
     assert.deepEqual(missing, [], `${lang} has missing/empty keys: ${missing.slice(0, 10).join(', ')}`);
     assert.deepEqual(extra, [], `${lang} has extra unknown keys: ${extra.slice(0, 10).join(', ')}`);
@@ -36,38 +36,97 @@ test('i18n Guard 1: all 12 locales in UI_STRINGS have 0 missing/empty/extra keys
       }
     }
     assert.deepEqual(badPlaceholders, [], `Placeholder mismatch in ${lang}: ${badPlaceholders.slice(0, 8).join('; ')}`);
+
+    // Verify uiT() interpolation works across all 12 locales
+    const leftTxt = uiT(lang, 'quotaLeftPct', { pct: 75 });
+    assert.ok(leftTxt.includes('75') && !leftTxt.includes('{pct}'), `uiT failed for ${lang}.quotaLeftPct: ${leftTxt}`);
   }
 });
 
-test('i18n Guard 2: UI runtime files must NOT bypass UI_STRINGS with binary isRu/ru Cyrillic ternaries, and diagnostics.js summaryKeys must exist', () => {
-  const uiFiles = [
+test('i18n Guard 2: zero half-measures (no binary isRu/lang==="ru" bypasses, no hardcoded Cyrillic UI strings, every t()/uiT()/diag key exists, wrapped_ui 12-lang parity)', () => {
+  const strictRuntimeFiles = [
     'src/unified_ui.js',
+    'src/desktop_ui.js',
     'src/agy_adapter.js',
     'src/codex_topbar_runtime.js',
+    'src/agy_sidecar.js',
+    'src/compact_api.js',
+    'src/compact_coverage.js',
+    'src/topbar_actions.js',
+    'src/bookmark_ui.js',
     ...fs.readdirSync(path.join(ROOT, 'src', 'ui')).filter((f) => f.endsWith('.js')).map((f) => `src/ui/${f}`),
   ];
 
   const violations = [];
-  for (const rel of uiFiles) {
-    const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n');
+  const missingKeyRefs = [];
+  for (const rel of strictRuntimeFiles) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const lines = src.split('\n');
     lines.forEach((line, idx) => {
       const t = line.trim();
       if (t.startsWith('//') || t.startsWith('*')) return;
-      // Catch binary `isRu ? '...Кириллица...' : '...'` or `ru ? '...Кириллица...' : '...'`
-      // while allowing legitimate DOM/locale matchers or `lbl.xxx || (isRu ? ...)` fallbacks
-      if (/\b(?:isRu|ru)\s*\?\s*['"`][^'"`]*[А-Яа-яЁё]/.test(t) && !/(?:lbl|shared|strings\(\))\.\w+\s*\|\|/.test(t)) {
-        violations.push(`${rel}:${idx + 1} -> ${t.slice(0, 110)}`);
+      // 1. Forbid binary RU/EN branching in UI/runtime/sidecar/compact_api/compact_coverage
+      if (/\b(?:isRu|wantRu)\b|\blang\s*===?\s*['"](?:ru|uk)['"]/.test(t)) {
+        violations.push(`[binary-lang] ${rel}:${idx + 1} -> ${t.slice(0, 110)}`);
+      }
+      if (/\bru\s*\?\s*['"`]/.test(t)) {
+        violations.push(`[binary-ru-ternary] ${rel}:${idx + 1} -> ${t.slice(0, 110)}`);
+      }
+      // 2. Forbid hardcoded Cyrillic string literals in UI output (allow only explicit native-IDE DOM/command/locale matchers)
+      const isMatcherLine = /native:\s*'Русский'|querySelectorAll\(|REVIEW_HOOKS_|autoWords\s*=/.test(t);
+      const isReviewHooksEntry = rel === 'src/codex_topbar_runtime.js' && /'Review hooks'/.test(t);
+      if (!isMatcherLine && !isReviewHooksEntry) {
+        const withoutRegex = t.replace(/\/(?:\\.|[^/\\])+\/[gimsuvy]*/g, '');
+        const strMatches = [...withoutRegex.matchAll(/(['"`])([^'"`\\]*(?:\\.[^'"`\\]*)*)\1/g)];
+        for (const m of strMatches) {
+          if (/[А-Яа-яЁё]/.test(m[2])) {
+            violations.push(`[hardcoded-cyrillic] ${rel}:${idx + 1} -> ${m[0].slice(0, 80)}`);
+          }
+        }
       }
     });
-  }
-  assert.deepEqual(violations, [], `Binary RU/EN strings bypassing 12-lang UI_STRINGS:\n${violations.join('\n')}`);
 
-  // Verify every summaryKey referenced in src/diagnostics.js exists in UI_STRINGS.en
+    // 3. Verify every complete t('key') and uiT(lang, 'key') call exists in UI_STRINGS.en
+    for (const m of src.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_]+)['"]\s*[,)]/g)) {
+      if (!(m[1] in UI_STRINGS.en)) missingKeyRefs.push(`${rel}: t('${m[1]}')`);
+    }
+    for (const m of src.matchAll(/\buiT\(\s*[^,]+,\s*['"]([a-zA-Z0-9_]+)['"]\s*[,)]/g)) {
+      if (!(m[1] in UI_STRINGS.en)) missingKeyRefs.push(`${rel}: uiT(..., '${m[1]}')`);
+    }
+  }
+
+  // Also check uiT() keys in src/compact.js (and ensure no Russian offline fallback strings remain)
+  const compactSrc = fs.readFileSync(path.join(ROOT, 'src', 'compact.js'), 'utf8');
+  for (const m of compactSrc.matchAll(/\buiT\(\s*[^,]+,\s*['"]([a-zA-Z0-9_]+)['"]\s*[,)]/g)) {
+    if (!(m[1] in UI_STRINGS.en)) missingKeyRefs.push(`src/compact.js: uiT(..., '${m[1]}')`);
+  }
+  if (/Офлайн-разбор|Закрытая карточка|Не удалось проверить весь диалог/.test(compactSrc)) {
+    violations.push('[hardcoded-cyrillic] src/compact.js still contains hardcoded Russian offline/error strings');
+  }
+
+  assert.deepEqual(violations, [], `i18n zero-half-measures contract violations:\n${violations.join('\n')}`);
+  assert.deepEqual([...new Set(missingKeyRefs)], [], `Missing UI_STRINGS keys referenced in source:\n${[...new Set(missingKeyRefs)].join('\n')}`);
+
+  // 4. Verify every diagSum* and diagIde* key referenced in src/diagnostics.js exists in UI_STRINGS.en
   const diagSrc = fs.readFileSync(path.join(ROOT, 'src', 'diagnostics.js'), 'utf8');
-  const keys = [...diagSrc.matchAll(/summaryKey\s*:\s*(?:[^,\n]*?)'(diagSum[A-Za-z0-9_]+)'/g)].map((m) => m[1]);
-  assert.ok(keys.length >= 18, `Expected >= 18 localized diagnostic summaryKeys, got ${keys.length}`);
-  const unknown = [...new Set(keys)].filter((k) => !(k in UI_STRINGS.en));
-  assert.deepEqual(unknown, [], `Unknown summaryKeys in diagnostics.js: ${unknown.join(', ')}`);
+  const diagKeys = [...diagSrc.matchAll(/'(diag(?:Sum|Ide)[A-Za-z0-9_]+)'/g)].map((m) => m[1]);
+  assert.ok(diagKeys.length >= 25, `Expected >= 25 localized diagnostic keys, got ${diagKeys.length}`);
+  const unknown = [...new Set(diagKeys)].filter((k) => !(k in UI_STRINGS.en));
+  assert.deepEqual(unknown, [], `Unknown diagnostic keys in diagnostics.js: ${unknown.join(', ')}`);
+  assert.ok(!/summaryKey\s*:\s*[^,\n]*:\s*''/.test(diagSrc), 'diagnostics.js must never emit an empty summaryKey fallback');
+
+  // 5. Verify wrapped_ui.html covers all 12 locales in its multi-lang tables
+  const wrappedSrc = fs.readFileSync(path.join(ROOT, 'src', 'wrapped_ui.html'), 'utf8');
+  for (const tableName of ['LOCALES', 'PERIOD_I18N', 'SCOPE_I18N', 'IDE_I18N', 'METERING_I18N']) {
+    const start = wrappedSrc.indexOf(`const ${tableName} = {`);
+    assert.ok(start >= 0, `wrapped_ui.html missing table ${tableName}`);
+    const end = wrappedSrc.indexOf('\n  };', start);
+    const slice = end > start ? wrappedSrc.slice(start, end + 5) : wrappedSrc.slice(start, start + 90000);
+    for (const lang of REQUIRED_LOCALES) {
+      const re = new RegExp(`(?:^|[,{\\s])['"]?${lang.replace('-', '\\-')}['"]?\\s*:`, 'm');
+      assert.ok(re.test(slice), `wrapped_ui.html ${tableName} missing locale ${lang}`);
+    }
+  }
 });
 
 test('Upgrade Migration Smoke: authentic v1.12.11 SQLite DB upgrades cleanly to v1.12.12 (media_fts + extracted_md) with zero data loss and safe provider=off behavior', async () => {

@@ -30,6 +30,7 @@ import {
   stopHotCliBroker,
 } from './cli_pool.js';
 import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
+import { resolveUiLang, uiT } from './ui_i18n.js';
 import { getRecordingProfiles, hasCompactProvider, manageGeminiKey, profileTarget, saveUiProfile } from './profile_api.js';
 import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
 import { resolveActiveSession } from './session_api.js';
@@ -227,7 +228,7 @@ export function createSidecarHandlers(opts = {}) {
           sessionUid: ctx.sessionUid,
           activeSession: ctx.session,
           activeProjectKey: ctx.noActiveChat ? '' : (chronicle.filterProjectKey || ctx.activeProjectKey),
-          activeProjectLabel: ctx.noActiveChat ? '' : (activeProjectLabel === 'global-unassigned' ? 'Без папки' : activeProjectLabel),
+          activeProjectLabel: ctx.noActiveChat ? '' : (activeProjectLabel === 'global-unassigned' ? uiT(resolveUiLang(data.lang, uiPrefs?.lang || 'en'), 'noFolderLabel') : activeProjectLabel),
           chronicle,
           lastHookInjection,
           hookStatus: getAntigravityRadarHookStatus(),
@@ -321,9 +322,10 @@ export function createSidecarHandlers(opts = {}) {
     },
     async extractChronicle(data = {}) {
       const cfg = getCfg();
+      const lang = resolveUiLang(data.lang, cfg.ui?.lang || 'en');
       return withDb(async (db) => {
         const ctx = resolveConv(db, data.conversationId || data.sessionUid || '');
-        if (!ctx.sessionUid) return { ok: false, error: 'Откройте чат для обновления памяти.' };
+        if (!ctx.sessionUid) return { ok: false, error: uiT(lang, 'errOpenChatMemory') };
         try { indexAllSources(db, cfg, { sources: ['agy'], skipGit: true }); } catch {}
         const res = await processCompletedTurns(db, cfg, {
           projectKey: ctx.activeProjectKey, sessionUid: ctx.sessionUid, source: 'agy',
@@ -334,10 +336,11 @@ export function createSidecarHandlers(opts = {}) {
 
     async compactPlan(data = {}) {
       const cfg = getCfg();
+      const lang = resolveUiLang(data.lang, cfg.ui?.lang || 'en');
       const sessionUid = normalizeSessionUid(data.sessionUid || data.conversationId || '');
-      if (!sessionUid) return { ok: false, error: 'Откройте чат для запуска /compact.' };
+      if (!sessionUid) return { ok: false, error: uiT(lang, 'errOpenChatCompact') };
       return withDb(db => analyzeCompact(db, cfg, {
-        ...data, sessionUid, hostSource: 'agy', lang: data.lang || 'ru',
+        ...data, sessionUid, hostSource: 'agy', lang,
       }, { fetchImpl: opts.fetchImpl }));
     },
 

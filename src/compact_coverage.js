@@ -1,5 +1,8 @@
 import { dialogueParts } from './chronicle_input.js';
 import { createClaimGuard } from './claim_grounding.js';
+import { resolveUiLang, uiT } from './ui_i18n.js';
+
+const resolveCoverageLang = (langOrRu) => (typeof langOrRu === 'boolean' ? (langOrRu ? 'ru' : 'en') : resolveUiLang(langOrRu, 'en'));
 
 // Prefer intact turns, including the whole current window if it fits. Split a
 // single oversized message using the same Unicode-aware pager as recording.
@@ -39,7 +42,8 @@ const facts = obj => [obj.title, obj.detail, obj.brief_line].filter(Boolean).joi
 // This is an evidence check, not a claim of semantic completeness. Rescue
 // concrete uncovered source clauses as attributed excerpts for human review.
 // A discarded thesis does not count as protection for a user prohibition.
-function rescueExcerpts(rows, theses, ru, retired) {
+function rescueExcerpts(rows, theses, langOrRu, retired) {
+  const lang = resolveCoverageLang(langOrRu);
   const kept = theses.filter(t => t.recommended_mode !== 'drop');
   const evidence = kept.map(t => {
     const text = facts(t);
@@ -68,10 +72,10 @@ function rescueExcerpts(rows, theses, ru, retired) {
       if (covered) continue;
       seen.add(line);
       extra.push({
-        title: (ru ? 'Проверить по сообщению #' : 'Review source #') + id,
+        title: uiT(lang, 'scCovReviewTitle', { id }),
         tag: rule ? 'rule' : 'note', recommended_mode: 'keep', review: true,
         turn_refs: [id], detail: line, brief_line: line,
-        reason: ru ? 'Сверьте цитату с более поздними решениями.' : 'Check this quote against later decisions.',
+        reason: uiT(lang, 'scCovReviewReason'),
       });
     }
   }
@@ -80,7 +84,8 @@ function rescueExcerpts(rows, theses, ru, retired) {
 
 // Merge only identical statements. Similar titles do not establish identity.
 // A numbered reference can only retire a thesis shown on an earlier page.
-export function mergeAnalysis(pages, ru, entries) {
+export function mergeAnalysis(pages, langOrRu, entries) {
+  const lang = resolveCoverageLang(langOrRu);
   const all = [], ids = new Set(), seen = new Map();
   let headline = '';
   const retired = new Set();
@@ -99,7 +104,7 @@ export function mergeAnalysis(pages, ru, entries) {
       if (verify(facts(item)).length) {
         // Preserve source evidence in place of an invented mechanism/duration.
         if (!cited) return { error: 'unsupported_compact_claim' };
-        item = { title: (ru ? 'Сверить с исходником #' : 'Verify source #') + item.turn_refs.join(', '),
+        item = { title: uiT(lang, 'scCovVerifyTitle', { ids: item.turn_refs.join(', ') }),
           turn_refs: item.turn_refs, detail: cited, tag: 'note', recommended_mode: 'keep', review: true };
         headline = '';
         review++;
@@ -131,7 +136,7 @@ export function mergeAnalysis(pages, ru, entries) {
       all.push(item);
     }
   }
-  const quotes = rescueExcerpts(entries, all, ru, retired);
+  const quotes = rescueExcerpts(entries, all, lang, retired);
   for (const entry of quotes) {
     let id = 'source_' + (all.length+1);
     while (ids.has(id)) id += '_';
@@ -143,7 +148,8 @@ export function mergeAnalysis(pages, ru, entries) {
 
 // Deliberately serial. A failed page must never produce a successful partial
 // handoff. Retry a truncated response only on strictly smaller inputs.
-export async function analyzeTranscript(entries, capacity, ru, call, onProgress) {
+export async function analyzeTranscript(entries, capacity, langOrRu, call, onProgress) {
+  const lang = resolveCoverageLang(langOrRu);
   const queue = transcriptParts(entries, capacity).reverse();
   const pages = [], prior = [], attempts = [];
   let requestsMade = 0, cached = 0, last;
@@ -187,7 +193,7 @@ export async function analyzeTranscript(entries, capacity, ru, call, onProgress)
     }
   }
   report('verify');
-  const json = mergeAnalysis(pages, ru, entries);
+  const json = mergeAnalysis(pages, lang, entries);
   return { ...last, ok: !json.error, reason: json.error, incomplete: !!json.error, json, attempts, requestsMade, cached,
     processedParts: pages.length };
 }

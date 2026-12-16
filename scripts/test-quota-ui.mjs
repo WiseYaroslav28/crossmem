@@ -8,17 +8,20 @@ import { fileURLToPath } from 'node:url';
 import { renderBrowserI18nScript } from '../src/ui_i18n.js';
 import uiBundle from '../src/ui_bundle.cjs';
 
-test('quota labels translate the local snapshot, preserve zero and ignore stale countdowns', () => {
+test('quota labels translate the local snapshot across all 12 languages, preserve zero and ignore stale countdowns', () => {
   const window = {};
-  vm.runInNewContext(fs.readFileSync(new URL('../src/desktop_ui.js', import.meta.url), 'utf8'), { window });
+  vm.runInNewContext(renderBrowserI18nScript() + '\n' + fs.readFileSync(new URL('../src/desktop_ui.js', import.meta.url), 'utf8'), { window });
   const format = window.crossmemDesktop.quotaLabels;
   const w = { shortLabel:'1w', remainingPercent:0, resetsIn:'6d 1h' };
-  assert.equal(format(w, true).left, 'Осталось 0%');
-  assert.equal(format(w, true).reset, 'Сброс через 6 дн. 1 ч');
-  assert.equal(format(w, false).reset, 'Resets in 6d 1h');
-  assert.equal(format({ ...w, resetsAtMs:Date.now()-100 }, true).reset, '');
-  assert.equal(format({ ...w, resetsAtMs:Date.now()+29*60000 }, true).reset, 'Сброс через 29 мин');
-  assert.equal(format({ kind:'24h' }, true).left, '—');
+  assert.equal(format(w, 'ru').left, 'Осталось 0%');
+  assert.equal(format(w, 'ru').reset, 'Сброс через 6 дн. 1 ч');
+  assert.equal(format(w, 'uk').left, 'Залишилось 0%');
+  assert.equal(format(w, 'de').left, '0% übrig');
+  assert.equal(format(w, 'ja').left, '残り 0%');
+  assert.equal(format(w, 'en').reset, 'Resets in 6d 1h');
+  assert.equal(format({ ...w, resetsAtMs:Date.now()-100 }, 'ru').reset, '');
+  assert.equal(format({ ...w, resetsAtMs:Date.now()+29*60000 }, 'ru').reset, 'Сброс через 29 мин');
+  assert.equal(format({ kind:'24h' }, 'ru').left, '—');
 });
 
 // Run like test-shared-ui.mjs, with isolated Chromium and an offline page.
@@ -37,6 +40,8 @@ test('Codex and OpenCode keep the supplied periods on both the pill and the pane
     ['weekly','ru',[weekly], /Сброс через 6 дн. 1 ч/],
     ['both','ru',[weekly,five], /Лимит на 5 часов/],
     ['daily','en',[daily,weekly], /Daily limit/],
+    ['de_both','de',[weekly,five], /5-Stunden-Limit/],
+    ['ja_both','ja',[weekly,five], /5 時間上限/],
     ['ctx','ru',[context], /Свободно 84k из 100k токенов/],
   ]) {
     const hostSource = id === 'ctx' ? 'opencode' : 'codex';

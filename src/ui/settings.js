@@ -15,6 +15,18 @@
               : (phaseRaw === 'idle' ? 'diagVecIdle' : ''));
           if (mapKey && t(mapKey) !== mapKey) raw.vecPart = ` · ${t(mapKey)}`;
         }
+        if (Array.isArray(raw.issues) && raw.issues.length) {
+          raw.issue = raw.issues.map((it) => {
+            if (it?.key) {
+              const loc = t(it.key, it.params || {});
+              if (loc && loc !== it.key) return loc;
+            }
+            return String(it?.text || '');
+          }).filter(Boolean).join(' · ');
+        } else if (raw.issueKey) {
+          const loc = t(raw.issueKey, raw.issueParams || {});
+          if (loc && loc !== raw.issueKey) raw.issue = loc;
+        }
         const translated = t(key, raw);
         if (translated && translated !== key) return translated;
       }
@@ -1115,7 +1127,7 @@
                   onclick: async () => {
                     if (!addKeyVal.value.trim()) return;
                     const r = await adapter.manageKey({ action: 'add', label: addKeyLbl.value.trim() || 'Primary', keyValue: addKeyVal.value.trim(), targetIde: state.hostSource || undefined });
-                    showToast(r?.ok ? (r.autoActivated ? t('qsAutoActivatedToast') : t('saved')) : (r?.error || 'Error'), !r?.ok);
+                    showToast(r?.ok ? (r.autoActivated ? t('qsAutoActivatedToast') : t('saved')) : (r?.error || t('error')), !r?.ok);
                     if (r?.ok) {
                       state.showAddGeminiKey = false;
                       state.geminiKeyDraft = { label: '', key: '' };
@@ -1130,7 +1142,7 @@
         if (state.connFormProto) {
           const draft = state.connFormDraft || (state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' });
           const lb = el('input', {
-            class: 'cm-input', placeholder: 'Label (Ollama / OpenRouter / Claude)', value: draft.label || '',
+            class: 'cm-input', placeholder: t('connLabelPh'), value: draft.label || '',
             oninput: (e) => { draft.label = e.target.value; },
           });
           const bu = el('input', {
@@ -1746,7 +1758,7 @@
                     state.kbBusy = true; render();
                     try {
                       const r = await adapter.kbManageDir({ action: 'add', dir });
-                      if (!r?.ok) showToast(t('errPrefix') + (r?.error || 'Error'), true);
+                      if (!r?.ok) showToast(t('errPrefix') + (r?.error || t('error')), true);
                       else { kbDirInput.value = ''; showToast(t('saved')); }
                     } catch (err) { showToast(t('errPrefix') + (err?.message || err), true); }
                     finally { state.kbBusy = false; await refreshKb(); }
