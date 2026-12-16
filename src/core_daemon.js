@@ -22,6 +22,7 @@ import {
 } from './chronicle_sleep.js';
 import { normalizeIdeId } from './ide_registry.js';
 import {
+  activateCodexDesktopWindow,
   attachCodexCdpTopbar,
   buildHttpHostTopbarBundle,
   createCrossmemHostBridge,
@@ -935,6 +936,9 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   async function openCodexSession(db, dbPath, cdpPort, { attachOnly = false, restart = false, userDataDir = '', launchedByClient = false } = {}) {
     if (closing) return closingResult;
     if (codexSession && codexSession.port === cdpPort && !restart && isCodexSessionConnected()) {
+      if (!attachOnly && !launchedByClient) {
+        void activateCodexDesktopWindow({ port: cdpPort, userDataDir }).catch(() => {});
+      }
       return {
         ok: true,
         alreadyAttached: true,

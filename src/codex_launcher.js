@@ -1386,6 +1386,144 @@ export function spawnCodexMsixSilent({ appInfo, port = DEFAULT_CODEX_CDP_PORT, u
   return { ok: true, method: 'msix-vbs-silent', vbsPath, pid: psHelper.pid || 0 };
 }
 
+/**
+ * Restores a hidden-in-tray, minimized, or background top-level Electron/Chromium main window
+ * (`Chrome_WidgetWin_1`, non-empty title, >= 200x150, unowned) belonging to processes whose
+ * executable path matches `exeLikePattern` (PowerShell `-like` wildcard).
+ * Uses `EnumWindows` so tray-hidden windows (`WS_VISIBLE == 0`, `MainWindowHandle == 0`) are found!
+ */
+export function buildWindowsRestoreWindowScript(exeLikePattern) {
+  const safePat = String(exeLikePattern || '').replace(/'/g, "''");
+  return [
+    "$code = @'",
+    'using System;',
+    'using System.Collections.Generic;',
+    'using System.Runtime.InteropServices;',
+    'using System.Text;',
+    'public static class CrossMemWinRestore {',
+    '  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);',
+    '  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);',
+    '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
+    '  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);',
+    '  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);',
+    '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);',
+    '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);',
+    '  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);',
+    '  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);',
+    '  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }',
+    '  public static int Restore(HashSet<uint> pids) {',
+    '    int restored = 0;',
+    '    EnumWindows((h, l) => {',
+    '      uint pid; GetWindowThreadProcessId(h, out pid);',
+    '      if (!pids.Contains(pid)) return true;',
+    '      if (GetWindow(h, 4) != IntPtr.Zero) return true;',
+    '      if (GetWindowTextLength(h) <= 0) return true;',
+    '      var cls = new StringBuilder(64); GetClassName(h, cls, 64);',
+    '      if (cls.ToString() != "Chrome_WidgetWin_1") return true;',
+    '      RECT r; GetWindowRect(h, out r);',
+    '      if ((r.Right - r.Left) < 200 || (r.Bottom - r.Top) < 150) return true;',
+    '      if (!IsWindowVisible(h)) ShowWindow(h, 5);',
+    '      if (IsIconic(h)) ShowWindow(h, 9);',
+    '      BringWindowToTop(h);',
+    '      SetForegroundWindow(h);',
+    '      restored++;',
+    '      return true;',
+    '    }, IntPtr.Zero);',
+    '    return restored;',
+    '  }',
+    '}',
+    "'@",
+    'Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue | Out-Null',
+    "$pids = New-Object 'System.Collections.Generic.HashSet[uint32]'",
+    `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${safePat}' } | ForEach-Object { [void]$pids.Add([uint32]$_.ProcessId) }`,
+    'if ($pids.Count -gt 0) { [CrossMemWinRestore]::Restore($pids) | Out-Null }',
+  ].join('\n');
+}
+
+export function restoreWindowsAppWindowByExeLike(exeLikePattern) {
+  if (process.platform !== 'win32' || !exeLikePattern) return false;
+  try {
+    execFileSync('powershell.exe', [
+      ...BACKGROUND_PS_ARGS,
+      '-Command',
+      buildWindowsRestoreWindowScript(exeLikePattern),
+    ], { windowsHide: true, timeout: 3500 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pure planner for native OS activation (`second-instance` wake from tray/Dock) of an already-running
+ * Codex Desktop instance without restarting it or dropping its active CDP port.
+ */
+export function buildCodexWindowActivateCommand(appInfo, platform = process.platform) {
+  if (!appInfo || !appInfo.found) return null;
+  if (platform === 'win32') {
+    if (appInfo.platform === 'win32-msix' && appInfo.packageFamilyName) {
+      const aumid = `${appInfo.packageFamilyName}!${appInfo.appId || 'App'}`;
+      return { method: 'win32-msix-shell-activate', command: 'explorer.exe', args: [`shell:AppsFolder\\${aumid}`] };
+    }
+    if (appInfo.exePath) {
+      return { method: 'win32-exe-second-instance', command: appInfo.exePath, args: [] };
+    }
+    return null;
+  }
+  if (platform === 'darwin' && appInfo.appPath) {
+    return { method: 'darwin-open-activate', command: 'open', args: ['-a', appInfo.appPath] };
+  }
+  if (platform === 'linux' && appInfo.exePath) {
+    return { method: 'linux-second-instance', command: appInfo.exePath, args: [] };
+  }
+  return null;
+}
+
+/**
+ * Brings an already-running Codex Desktop window out of the system tray / Dock and into OS foreground,
+ * then focuses the active Chromium page via CDP `Page.bringToFront`.
+ */
+export async function activateCodexDesktopWindow({
+  port = DEFAULT_CODEX_CDP_PORT,
+  appInfo = null,
+  userDataDir = '',
+} = {}) {
+  let method = 'cdp-only';
+  if (!userDataDir && process.env.CROSSMEM_NO_ACTIVATE_WINDOW !== '1') {
+    const info = appInfo || discoverCodexDesktopApp();
+    const plan = buildCodexWindowActivateCommand(info);
+    if (plan) {
+      method = plan.method;
+      try {
+        const spawnOpts = {
+          detached: true,
+          stdio: 'ignore',
+          ...(process.platform === 'win32' ? { windowsHide: false } : {}),
+          ...(plan.method === 'win32-exe-second-instance' || plan.method === 'linux-second-instance'
+            ? { env: buildScrubbedCodexEnv('') }
+            : {}),
+        };
+        const child = spawn(plan.command, plan.args, spawnOpts);
+        child.unref?.();
+      } catch {}
+    }
+    if (process.platform === 'win32') {
+      // Give native MSIX/Electron second-instance a brief moment to sync tray state,
+      // then guarantee OS visibility & foreground focus via Win32 EnumWindows.
+      await new Promise((r) => setTimeout(r, 180));
+      const exePat = info?.platform === 'win32-exe' && info?.exePath
+        ? `*${path.basename(info.exePath)}`
+        : '*OpenAI.Codex*\\app\\ChatGPT.exe';
+      restoreWindowsAppWindowByExeLike(exePat);
+    }
+  }
+  const cdpFocused = await bringCodexCdpWindowToFront(port);
+  return { ok: true, activated: true, method, cdpFocused };
+}
+
 async function bringCodexCdpWindowToFront(port = DEFAULT_CODEX_CDP_PORT) {
   try {
     const found = await probeCodexCdp(port);
@@ -1418,8 +1556,8 @@ export async function kickOffCodexDesktopWindow(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const existing = await probeCodexCdp(port);
   if (existing) {
-    await bringCodexCdpWindowToFront(port);
-    return { ok: true, alreadyRunningCdp: true, port };
+    const act = await activateCodexDesktopWindow({ port, userDataDir: opts.userDataDir || '' });
+    return { ok: true, alreadyRunningCdp: true, activated: Boolean(act.activated), method: act.method, port };
   }
 
   const appInfo = discoverCodexDesktopApp();
@@ -2411,9 +2549,12 @@ export async function launchCodexWithTopbar(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const log = typeof opts.log === 'function' ? opts.log : console.log;
 
-  // 1. If Codex already has CDP open on `port`, attach immediately!
+  // 1. If Codex already has CDP open on `port`, restore from tray / focus and attach immediately!
   const existing = await probeCodexCdp(port);
   if (existing) {
+    if (!opts.attachOnly && !opts.launchedByClient) {
+      await activateCodexDesktopWindow({ port, userDataDir: opts.userDataDir || '' });
+    }
     log(`[CrossMem] Found running Codex CDP on 127.0.0.1:${port} — attaching Topbar...`);
     return attachCodexCdpTopbar({ ...opts, port, log });
   }

@@ -296,3 +296,58 @@ test('PR #10: macOS ChatGPT.app Codex detection verifies bundle markers and igno
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 });
+
+test('Tray-restore activation planners support Windows MSIX/EXE, macOS, and Linux without alias or killing running apps', async () => {
+  const {
+    buildCodexWindowActivateCommand,
+    buildWindowsRestoreWindowScript,
+    activateCodexDesktopWindow,
+  } = await import('../src/codex_launcher.js');
+  const {
+    buildOpenCodeWindowActivateCommand,
+    activateOpenCodeDesktopWindow,
+  } = await import('../src/opencode_launcher.js');
+
+  assert.deepEqual(
+    buildCodexWindowActivateCommand({ found: true, platform: 'win32-msix', packageFamilyName: 'OpenAI.Codex_2p2nqsd0c76g0', appId: 'App' }, 'win32'),
+    { method: 'win32-msix-shell-activate', command: 'explorer.exe', args: ['shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App'] },
+  );
+  assert.deepEqual(
+    buildCodexWindowActivateCommand({ found: true, platform: 'win32-exe', exePath: 'C:\\Codex\\Codex.exe' }, 'win32'),
+    { method: 'win32-exe-second-instance', command: 'C:\\Codex\\Codex.exe', args: [] },
+  );
+  assert.deepEqual(
+    buildCodexWindowActivateCommand({ found: true, platform: 'darwin', appPath: '/Applications/ChatGPT.app' }, 'darwin'),
+    { method: 'darwin-open-activate', command: 'open', args: ['-a', '/Applications/ChatGPT.app'] },
+  );
+  assert.deepEqual(
+    buildCodexWindowActivateCommand({ found: true, platform: 'linux', exePath: '/usr/bin/codex' }, 'linux'),
+    { method: 'linux-second-instance', command: '/usr/bin/codex', args: [] },
+  );
+
+  assert.deepEqual(
+    buildOpenCodeWindowActivateCommand({ found: true, platform: 'win32-exe', exePath: 'C:\\OpenCode\\OpenCode.exe' }, 'win32'),
+    { method: 'win32-second-instance', command: 'C:\\OpenCode\\OpenCode.exe', args: [] },
+  );
+  assert.deepEqual(
+    buildOpenCodeWindowActivateCommand({ found: true, platform: 'darwin', appPath: '/Applications/OpenCode.app' }, 'darwin'),
+    { method: 'darwin-open-activate', command: 'open', args: ['-a', '/Applications/OpenCode.app'] },
+  );
+
+  const psScript = buildWindowsRestoreWindowScript("*OpenAI.Codex*\\app\\ChatGPT.exe");
+  assert.match(psScript, /EnumWindows/);
+  assert.match(psScript, /Chrome_WidgetWin_1/);
+  assert.match(psScript, /ShowWindow\(h, 5\)/);
+  assert.match(psScript, /ShowWindow\(h, 9\)/);
+  assert.match(psScript, /SetForegroundWindow\(h\)/);
+  assert.ok(!psScript.includes('chatgpt-desktop.exe'));
+
+  // Isolated custom profile skips OS window activation cleanly during tests
+  const skippedCodex = await activateCodexDesktopWindow({ port: 1, userDataDir: 'C:\\tmp\\isolated' });
+  assert.equal(skippedCodex.ok, true);
+  assert.equal(skippedCodex.method, 'cdp-only');
+
+  const skippedOc = await activateOpenCodeDesktopWindow({ found: true, exePath: 'C:\\OpenCode\\OpenCode.exe' }, { userDataDir: 'C:\\tmp\\isolated' });
+  assert.equal(skippedOc.ok, true);
+  assert.equal(skippedOc.method, 'skipped');
+});

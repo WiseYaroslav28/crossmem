@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startHotCliBroker } from './cli_pool.js';
+import { restoreWindowsAppWindowByExeLike } from './codex_launcher.js';
 import { getPaths } from './config.js';
 import {
   getOpenCodeAsarPatchStatus,
@@ -62,6 +63,41 @@ export function isOpenCodeRunningWindows() {
   }
 }
 
+export function buildOpenCodeWindowActivateCommand(appInfo, platform = process.platform) {
+  if (!appInfo || !appInfo.found) return null;
+  if (platform === 'darwin' && appInfo.appPath) {
+    return { method: 'darwin-open-activate', command: 'open', args: ['-a', appInfo.appPath] };
+  }
+  if ((platform === 'win32' || platform === 'linux') && appInfo.exePath) {
+    return { method: `${platform}-second-instance`, command: appInfo.exePath, args: [] };
+  }
+  return null;
+}
+
+export async function activateOpenCodeDesktopWindow(appInfo, opts = {}) {
+  if (opts.userDataDir || process.env.CROSSMEM_NO_ACTIVATE_WINDOW === '1') {
+    return { ok: true, activated: false, method: 'skipped' };
+  }
+  const info = appInfo || discoverOpenCodeDesktopApp();
+  const plan = buildOpenCodeWindowActivateCommand(info);
+  if (plan) {
+    try {
+      const child = spawn(plan.command, plan.args, {
+        detached: true,
+        stdio: 'ignore',
+        ...(process.platform === 'win32' ? { windowsHide: false } : {}),
+        ...(plan.method !== 'darwin-open-activate' ? { env: buildScrubbedOpenCodeEnv('') } : {}),
+      });
+      child.unref?.();
+    } catch {}
+  }
+  if (process.platform === 'win32') {
+    await new Promise((r) => setTimeout(r, 180));
+    restoreWindowsAppWindowByExeLike('*OpenCode.exe');
+  }
+  return { ok: true, activated: Boolean(plan || process.platform === 'win32'), method: plan?.method || 'win32-restore' };
+}
+
 export async function kickOffOpenCodeDesktopWindow(opts = {}) {
   const appInfo = discoverOpenCodeDesktopApp();
   if (!appInfo.found) return { ok: false, reason: appInfo.reason || 'not_found' };
@@ -75,10 +111,12 @@ export async function kickOffOpenCodeDesktopWindow(opts = {}) {
     if (!patchRes.ok) {
       return patchRes;
     }
-  } else if (opts.restart && isOpenCodeDesktopRunning()) {
+  } else if (opts.force && isOpenCodeDesktopRunning()) {
     stopOpenCodeDesktopProcess();
   } else if (isOpenCodeDesktopRunning()) {
-    return { ok: true, alreadyRunning: true, launched: false, patched: true, appInfo };
+    // Already patched and running (possibly minimized to tray): restore & focus without killing the user's open session!
+    const act = await activateOpenCodeDesktopWindow(appInfo, opts);
+    return { ok: true, alreadyRunning: true, activated: Boolean(act.activated), method: act.method, launched: false, patched: true, appInfo };
   }
 
   if (appInfo.platform === 'win32-exe' || appInfo.platform === 'linux') {
@@ -293,14 +331,24 @@ export function createOpenCodeDesktopShortcut(opts = {}) {
   }
 
   fs.writeFileSync(vbsPath, vbsBody, 'utf8');
-  const psLines = [desktopLnk, startMenuLnk].map((lnk) => [
-    `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${lnk.replace(/'/g, "''")}')`,
-    `$s.TargetPath = 'wscript.exe'`,
-    `$s.Arguments = '"${vbsPath}"'`,
-    `$s.IconLocation = '${iconLoc.replace(/'/g, "''")}'`,
-    `$s.Description = 'Launch OpenCode Desktop with CrossMem Unified Topbar (Zero-Patch)'`,
-    `$s.Save()`,
-  ].join('; ')).join('; ');
+  const deskExpr = opts.homedir
+    ? `'${path.join(home, 'Desktop').replace(/'/g, "''")}'`
+    : '[Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)';
+  const progsExpr = opts.homedir
+    ? `'${path.dirname(startMenuLnk).replace(/'/g, "''")}'`
+    : '[Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)';
+  const psLines = [
+    `$deskLnk = Join-Path (${deskExpr}) 'OpenCode (CrossMem).lnk'`,
+    `$progLnk = Join-Path (${progsExpr}) 'OpenCode (CrossMem).lnk'`,
+    'foreach ($lnk in @($deskLnk, $progLnk)) {',
+    '  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)',
+    "  $s.TargetPath = 'wscript.exe'",
+    `  $s.Arguments = '"${vbsPath}"'`,
+    `  $s.IconLocation = '${iconLoc.replace(/'/g, "''")}'`,
+    "  $s.Description = 'Launch OpenCode Desktop with CrossMem Unified Topbar (Zero-Patch)'",
+    '  $s.Save()',
+    '}',
+  ].join('; ');
 
   try {
     execFileSync('powershell.exe', [...BACKGROUND_PS_ARGS, '-Command', psLines], { windowsHide: true, timeout: 10_000 });

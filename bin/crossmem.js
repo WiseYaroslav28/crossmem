@@ -386,9 +386,9 @@ Usage:
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               port,
-              restart: kickRes?.launched ? false : restart,
+              restart: (kickRes?.launched || kickRes?.alreadyRunningCdp) ? false : restart,
               attachOnly,
-              launchedByClient: Boolean(kickRes?.launched),
+              launchedByClient: Boolean(kickRes?.launched || kickRes?.alreadyRunningCdp),
             }),
             signal: ctrl.signal,
           });
