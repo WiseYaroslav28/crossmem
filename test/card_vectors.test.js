@@ -448,11 +448,17 @@ test('search queries pause timeout while queued, support 64-item cap, and drop a
   assert.deepEqual(await qPatient, { model, vector: [0, 0, 1] });
   assert.equal(dispatched.some((m) => m.text === 'aborted-in-queue'), false);
 
-  // 3) Once dispatched, a hung worker query still times out cleanly after execMs and advances the queue
+  // 3) Once dispatched, a hung worker query still times out cleanly after execMs and advances the queue.
+  // Keep Node 22's event loop referenced while awaiting the service's intentionally .unref()'d timer.
   const hangStart = dispatched.length;
   const qHung = service.query({ host: 'mcp', purpose: 'search', text: 'hung-exec', model, budgetMs: 400 });
   const qAfter = service.query({ host: 'mcp', purpose: 'search', text: 'after-hung', model, budgetMs: 800 });
-  assert.equal(await qHung, null);
+  const keepAlive = setTimeout(() => {}, 1500);
+  try {
+    assert.equal(await qHung, null);
+  } finally {
+    clearTimeout(keepAlive);
+  }
   assert.equal(dispatched.length, hangStart + 2);
   assert.equal(dispatched[hangStart + 1].text, 'after-hung');
   children[0].emit('message', { id: dispatched[hangStart + 1].id, vector: [0, 1, 0] });
