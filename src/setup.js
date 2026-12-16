@@ -2273,7 +2273,11 @@ export function syncAllIdeHooks(mode = 'on_demand', opts = {}) {
           results.agy = { ok: true, skipped: true, reason: 'not-detected' };
           continue;
         }
-        results.agy = configureAntigravityRadarHook(ideMode, { ...common, hooksPath: opts.agyHooksPath });
+        results.agy = configureAntigravityRadarHook(ideMode, {
+          ...common,
+          hooksPath: opts.agyHooksPath,
+          ...(opts.preserveDisabled ? { preserveDisabled: true } : {}),
+        });
       } else if (ide === 'codex') {
         if (onlyDetected && !apps.codex?.detected) {
           results.codex = { ok: true, skipped: true, reason: 'not-detected' };

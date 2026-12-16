@@ -934,25 +934,32 @@ async function runSafeAutoHealPass({
     } catch {}
   }
 
-  // 4. Re-sync hooks ONLY for the active host IDE when the user explicitly opted into auto-memory
-  // (never silently touch unconfigured neighbor IDEs or disabled/malformed configs)
-  const activeWantInject = hostNorm && resolveEffectiveConfig(rawCfg, hostNorm)?.chronicle?.injectMode !== 'on_demand';
+  // 4. Re-sync hooks ONLY for the active host IDE when auto-injection or background recording is enabled
+  // (never silently touch unconfigured neighbor IDEs, manually disabled hooks, or Codex trust-gated hooks).
+  const activeProfile = hostNorm ? resolveEffectiveConfig(rawCfg, hostNorm)?.chronicle : null;
+  const activeWantInject = Boolean(hostNorm && activeProfile?.injectMode !== 'on_demand');
+  const activeWantRecord = Boolean(
+    hostNorm
+    && hostNorm !== 'codex'
+    && activeProfile?.recordEnabled !== false
+  );
   if (
     nextIde?.status !== 'ok'
     && !nextIde?.secondaryOnly
     && nextIde?.repairAction === 'resync_hooks'
-    && activeWantInject
+    && (activeWantInject || activeWantRecord)
     && canAttemptAutoHeal(`${hostSource}:ide_integration`)
   ) {
     attempted = true;
     try {
       syncBundledCrossmemSkills({ dryRun: false });
-      const syncRes = syncAllIdeHooks(String(resolveEffectiveConfig(rawCfg, hostNorm)?.chronicle?.injectMode || 'every_turn'), {
+      const syncRes = syncAllIdeHooks(String(activeProfile?.injectMode || 'on_demand'), {
         cfg: rawCfg,
         apps,
         targets: [hostNorm],
         onlyDetected: true,
         usePerIdeConfig: true,
+        preserveDisabled: true,
       });
       const ok = Boolean(syncRes?.results?.[hostNorm]?.ok && !syncRes?.results?.[hostNorm]?.skipped);
       if (ok) {

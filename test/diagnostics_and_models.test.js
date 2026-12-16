@@ -19,6 +19,7 @@ import {
   submitBugReportToWorker,
 } from '../src/diagnostics.js';
 import { UI_LANGS, UI_STRINGS } from '../src/ui_i18n.js';
+import { resolveNpmInvocation } from '../src/vectors.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -575,4 +576,91 @@ test('anonymized diagnostic reports include strictly validated uiLang code witho
   });
   assert.equal(b2.payload.uiLang, '');
   assert.doesNotMatch(b2.markdown, /mail\.com/);
+});
+
+test('Issue #31: resolveNpmInvocation finds npm-cli.js alongside Node.js even with empty PATH and uses UTF-8 cmd fallback', () => {
+  const winCli = 'C:\\Users\\Dev\\AppData\\Local\\Programs\\nodejs\\node_modules\\npm\\bin\\npm-cli.js';
+  const r1 = resolveNpmInvocation(['install', '@huggingface/transformers'], {
+    platform: 'win32',
+    execPath: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\nodejs\\node.exe',
+    env: { Path: '' },
+    existsSync: (p) => p === winCli,
+  });
+  assert.equal(r1.strategy, 'node-npm-cli');
+  assert.equal(r1.shell, false);
+  assert.equal(r1.command, 'C:\\Users\\Dev\\AppData\\Local\\Programs\\nodejs\\node.exe');
+  assert.equal(r1.args[0], winCli);
+  assert.equal(r1.env.Path, undefined, 'must normalize Windows Path casing into PATH');
+  assert.ok(r1.env.PATH.includes('C:\\Users\\Dev\\AppData\\Local\\Programs\\nodejs'));
+
+  const voltaCmd = 'C:\\Users\\Dev\\AppData\\Local\\Volta\\bin\\npm.cmd';
+  const r2 = resolveNpmInvocation(['install', '@huggingface/transformers'], {
+    platform: 'win32',
+    execPath: 'C:\\CustomNode\\node.exe',
+    env: { PATH: '', LOCALAPPDATA: 'C:\\Users\\Dev\\AppData\\Local', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    existsSync: (p) => p === voltaCmd,
+  });
+  assert.equal(r2.strategy, 'win-cmd-path');
+  assert.equal(r2.shell, false);
+  assert.equal(r2.windowsVerbatimArguments, true);
+  assert.match(r2.args[3], /chcp 65001>nul &/);
+  assert.ok(r2.args[3].includes(voltaCmd));
+
+  const posixCli = '/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js';
+  const r3 = resolveNpmInvocation(['install'], {
+    platform: 'darwin',
+    execPath: '/opt/homebrew/bin/node',
+    env: { PATH: '' },
+    existsSync: (p) => p === posixCli,
+  });
+  assert.equal(r3.strategy, 'node-npm-cli');
+  assert.equal(r3.shell, false);
+  assert.equal(r3.args[0], posixCli);
+});
+
+test('Issue #31: auto-heal installs missing AntiGravity recording hook when recordEnabled is on, while respecting manual disabled flag', async (t) => {
+  resetDiagnosticsAutoHealState();
+  const db = openDatabase(':memory:');
+  const hooksFile = path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
+  const prevHooks = fs.existsSync(hooksFile) ? fs.readFileSync(hooksFile, 'utf8') : null;
+  t.after(() => {
+    db.close();
+    resetDiagnosticsAutoHealState();
+    if (prevHooks === null) fs.rmSync(hooksFile, { force: true });
+    else {
+      fs.mkdirSync(path.dirname(hooksFile), { recursive: true });
+      fs.writeFileSync(hooksFile, prevHooks, 'utf8');
+    }
+  });
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.19' }) });
+  const baseCfg = {
+    chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: true },
+    search: { vectorEnabled: false },
+  };
+  const apps = {
+    antigravity: { detected: true, mcpConfigured: true, mcpState: 'configured' },
+  };
+
+  // 1) Missing hooks.json after auto-update -> auto-heal installs Stop hook without enabling PreInvocation
+  fs.rmSync(hooksFile, { force: true });
+  const healed = await runSelfDiagnostics({
+    db, dbPath: ':memory:', cfg: baseCfg, apps, hostSource: 'agy',
+    skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch,
+  });
+  assert.equal(healed.checks.find((c) => c.id === 'ide_integration').status, 'ok');
+  assert.ok(healed.autoHeal.resolvedIds.includes('ide_integration'));
+  const installed = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
+  assert.equal(installed['crossmem-radar']?.enabled, true);
+  assert.ok(Array.isArray(installed['crossmem-radar']?.Stop) && installed['crossmem-radar'].Stop.length === 1);
+  assert.equal(installed['crossmem-radar']?.PreInvocation, undefined);
+
+  // 2) Manually disabled crossmem-radar (enabled: false) -> auto-heal respects user choice (preserveDisabled)
+  resetDiagnosticsAutoHealState();
+  fs.writeFileSync(hooksFile, JSON.stringify({ 'crossmem-radar': { enabled: false } }, null, 2), 'utf8');
+  await runSelfDiagnostics({
+    db, dbPath: ':memory:', cfg: baseCfg, apps, hostSource: 'agy',
+    skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch,
+  });
+  const afterManual = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
+  assert.equal(afterManual['crossmem-radar']?.enabled, false);
 });
