@@ -47,22 +47,24 @@ function offlinePlan(db, cfg, options) {
   if (!digest.ok) return digest;
   const { keepFull, briefAnchors } = digest.buckets;
   const theses = [];
-  const add = (item, title, detail, mode) => {
+  const add = (item, title, detail, mode, reasonKey) => {
     const text = String(detail || title || '').trim();
     if (!text) return;
     theses.push({
       id: 't' + (theses.length + 1), tag: 'note', title: String(title || text),
       text, detail: text, briefLine: text.slice(0, 200), recommendedMode: mode,
+      reason: reasonKey ? uiT(options.lang, reasonKey) : '',
+      recommendationMeta: { source: 'offline', modelMode: mode },
       ...(item.topicId && { sourceTopicId: item.topicId }),
       origTokens: Number(item.estTokens || item.origTokens || 0),
       turnRefs: item.turnIndex == null ? [] : [item.turnIndex],
     });
   };
-  for (const c of keepFull.cards) add(c, c.title || c.topicId, c.layer2Summary || c.summary, 'keep');
-  for (const d of keepFull.openDefects) add(d, d.title, d.description, 'keep');
-  for (const t of keepFull.recentTurns.slice(-8)) add(t, '#' + t.turnIndex + ' (' + t.role + ')', t.text, 'keep');
-  for (const c of briefAnchors.cards) add(c, c.title || c.topicId, c.oneLiner || c.title, 'brief');
-  for (const t of briefAnchors.turns.slice(0, 8)) add(t, '#' + t.turnIndex, t.preview, 'brief');
+  for (const c of keepFull.cards) add(c, c.title || c.topicId, c.layer2Summary || c.summary, 'keep', 'scOfflineCardActive');
+  for (const d of keepFull.openDefects) add(d, d.title, d.description, 'keep', 'scOfflineCardActive');
+  for (const t of keepFull.recentTurns.slice(-8)) add(t, '#' + t.turnIndex + ' (' + t.role + ')', t.text, 'keep', 'scOfflineRecentReason');
+  for (const c of briefAnchors.cards) add(c, c.title || c.topicId, c.oneLiner || c.title, 'brief', 'scOfflineCardOpen');
+  for (const t of briefAnchors.turns.slice(0, 8)) add(t, '#' + t.turnIndex, t.preview, 'brief', 'scOfflineChunkReason');
   const plan = {
     ok: true, mode: 'offline', usedLlm: false, sessionSource: digest.handoffDraft.source || options.hostSource,
     scopeSessionUid: digest.handoffDraft.scopeSessionUid,

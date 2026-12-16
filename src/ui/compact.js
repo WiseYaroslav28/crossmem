@@ -512,6 +512,110 @@
       );
 
       // 5) Thesis Cards (exact match to frame_08_38s.jpg!)
+      const modeLabel = (mv) => t(mv === 'keep' ? 'scKeepCnt' : (mv === 'drop' ? 'scDropCnt' : 'scBriefCnt'));
+      const guardWhyText = (guard) => {
+        const map = {
+          tag_rule: 'scRecGuardTagRule',
+          tag_active: 'scRecGuardTagActive',
+          tag_todo: 'scRecGuardTagTodo',
+          text_rule: 'scRecGuardTextRule',
+          text_exception: 'scRecGuardTextException',
+          tag_decision: 'scRecGuardTagDecision',
+          text_pending: 'scRecGuardTextPending',
+        };
+        return map[guard] ? t(map[guard]) : '';
+      };
+      const buildRecFeedbackDraft = (item, recMode, chosenMode, isMedia) => {
+        const meta = item.recommendationMeta || {};
+        const usedModel = String(cd?.modelLabel || cd?.modelUsed || modelLabel || (meta.source === 'offline' ? 'offline' : 'auto')).trim();
+        const rawTitle = String(isMedia
+          ? (item.fileName || item.id || '')
+          : (state.compactEditedTitles[item.id] ?? item.title ?? item.id ?? ''))
+          .replace(/\s+/g, ' ').trim();
+        const shortTitle = rawTitle.length > 76 ? rawTitle.slice(0, 75).trimEnd() + '…' : rawTitle;
+        const rawReason = String(item.reason || '').replace(/\s+/g, ' ').trim();
+        const shortReason = rawReason.length > 140 ? rawReason.slice(0, 139).trimEnd() + '…' : rawReason;
+        const score = typeof meta.decisionScore === 'number'
+          ? meta.decisionScore
+          : (typeof item.decisionScore === 'number' ? item.decisionScore : null);
+        const lines = [
+          t('scReportDraftHeader'),
+          t('scReportDraftModes', { rec: modeLabel(recMode), chosen: modeLabel(chosenMode) }),
+          t('scReportDraftMeta', { tag: item.tag || (isMedia ? 'media' : 'note'), model: usedModel })
+            + (score != null ? ` · Decision ${score}/3` : '')
+            + (meta.guard ? ` · guard:${meta.guard}` : ''),
+          ...(shortReason ? [t('scReportDraftReason', { reason: shortReason })] : []),
+          ...(shortTitle ? [t('scReportDraftTopic', { title: shortTitle })] : []),
+          t('scReportDraftComment') + ' ',
+        ];
+        return lines.join('\n');
+      };
+      const renderRecInfoControl = (item, chosenMode, isMedia = false) => {
+        const recMode = item.recommendedMode || 'brief';
+        const meta = item.recommendationMeta || {};
+        const reasonText = String(item.reason || '').trim()
+          || (isMedia ? t(item.inActiveWindow ? 'scMediaReasonActive' : 'scMediaReasonArchived') : t('scRecReasonFallback'));
+        const score = typeof meta.decisionScore === 'number'
+          ? meta.decisionScore
+          : (typeof item.decisionScore === 'number' ? item.decisionScore : null);
+        const metaLines = [];
+        if (meta.guard && meta.guardFrom && meta.guardFrom !== recMode) {
+          metaLines.push(t('scRecGuardLine', {
+            from: modeLabel(meta.guardFrom),
+            to: modeLabel(recMode),
+            why: guardWhyText(meta.guard) || meta.guard,
+          }));
+        }
+        if (score != null) {
+          if (meta.decisionChanged && meta.decisionFrom && meta.decisionTo) {
+            metaLines.push(t('scRecDecisionChanged', {
+              score, from: modeLabel(meta.decisionFrom), to: modeLabel(meta.decisionTo),
+            }));
+          } else {
+            metaLines.push(t('scRecDecisionScore', { score }));
+          }
+        }
+        if (chosenMode && chosenMode !== recMode) {
+          metaLines.push(t('scRecUserOverride', { mode: modeLabel(chosenMode) }));
+        }
+        return makeInfoPop({
+          label: 'i',
+          ariaLabel: t('scRecInfoAria'),
+          title: t('scRecPopTitle', { mode: modeLabel(recMode) }),
+          btnClass: 'cm-sc-reason-btn',
+          popClass: 'cm-sc-reason-pop',
+          btnAttrs: {
+            'data-action': 'thesis-reason-info',
+            'data-recommended-mode': recMode,
+            'data-item-id': item.id || '',
+          },
+          buildBody: ({ close }) => {
+            const frag = document.createDocumentFragment();
+            frag.append(el('div', { class: 'cm-sc-pop-reason', text: reasonText }));
+            if (metaLines.length) {
+              frag.append(el('div', { class: 'cm-sc-pop-meta' }, ...metaLines.map((ln) => el('div', { text: ln }))));
+            }
+            frag.append(
+              el('div', { class: 'cm-sc-pop-foot' },
+                el('button', {
+                  type: 'button',
+                  class: 'cm-sc-pop-report',
+                  'data-action': 'report-compact-rec',
+                  'data-item-id': item.id || '',
+                  text: t('scReportBadRec'),
+                  onclick: (e) => {
+                    e.stopPropagation();
+                    close();
+                    openCompactRecFeedback(buildRecFeedbackDraft(item, recMode, chosenMode, isMedia));
+                  },
+                }),
+              ),
+            );
+            return frag;
+          },
+        });
+      };
+
       panel.classList.add('cm-sc-ready');
       const cardsWrap = el('div', { class: 'cm-list-cards cm-sc-scroll', 'data-session': state.compactSessionUid });
       const dock = el('div', { class: 'cm-sc-dock' });
@@ -553,14 +657,20 @@
             ),
             ...(curDetail ? [el('div', { class: 'cm-muted', style: 'line-height:1.38;', text: curDetail })] : []),
             el('div', { class: 'cm-panel-head' },
-              el('div', { class: 'cm-sc-seg-group' },
-                ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => el('button', {
-                  type: 'button',
-                  class: 'cm-sc-seg-btn' + (mode === mv ? ` on-${mv}` : ''),
-                  'data-thesis-mode': mv,
-                  text: lbl,
-                  onclick: () => { state.compactModes[th.id] = mv; render(); void recompileCompact(); },
-                })),
+              el('div', { class: 'cm-sc-seg-wrap' },
+                el('div', { class: 'cm-sc-seg-group' },
+                  ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => {
+                    const isRec = mv === (th.recommendedMode || 'brief');
+                    return el('button', {
+                      type: 'button',
+                      class: 'cm-sc-seg-btn' + (mode === mv ? ` on-${mv}` : '') + (isRec ? ' is-recommended' : ''),
+                      'data-thesis-mode': mv,
+                      ...(isRec ? { 'data-recommended': 'true', title: t('scRecAutoBadge') } : {}),
+                      onclick: () => { state.compactModes[th.id] = mv; render(); void recompileCompact(); },
+                    }, isRec ? el('span', { class: 'cm-sc-rec-dot', 'aria-hidden': 'true' }) : null, el('span', { text: lbl }));
+                  }),
+                ),
+                renderRecInfoControl(th, mode, false),
               ),
               el('div', { class: 'cm-row' },
                 origT > 0
@@ -633,11 +743,19 @@
           mb.append(
             el('div', { class: 'cm-panel-head' },
               el('span', { style: 'font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;', text: `[${m.kind || 'file'}] ${m.fileName || ''}` }),
-              el('div', { class: 'cm-sc-seg-group' },
-                ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => el('button', {
-                  type: 'button', class: 'cm-sc-seg-btn' + (mMode === mv ? ` on-${mv}` : ''), text: lbl,
-                  onclick: () => { state.compactModes[m.id] = mv; render(); void recompileCompact(); },
-                })),
+              el('div', { class: 'cm-sc-seg-wrap' },
+                el('div', { class: 'cm-sc-seg-group' },
+                  ...[['keep', t('scKeepCnt')], ['brief', t('scBriefCnt')], ['drop', t('scDropCnt')]].map(([mv, lbl]) => {
+                    const isRec = mv === (m.recommendedMode || 'brief');
+                    return el('button', {
+                      type: 'button',
+                      class: 'cm-sc-seg-btn' + (mMode === mv ? ` on-${mv}` : '') + (isRec ? ' is-recommended' : ''),
+                      ...(isRec ? { 'data-recommended': 'true', title: t('scRecAutoBadge') } : {}),
+                      onclick: () => { state.compactModes[m.id] = mv; render(); void recompileCompact(); },
+                    }, isRec ? el('span', { class: 'cm-sc-rec-dot', 'aria-hidden': 'true' }) : null, el('span', { text: lbl }));
+                  }),
+                ),
+                renderRecInfoControl(m, mMode, true),
               ),
             ),
           );

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyMemoryInput, memoryGuide, memoryEffort, protectCompactMode, selectMemoryModel, orderAvailableEngines, warmRunners } from '../src/memory_policy.js';
+import { classifyMemoryInput, evaluateCompactModeProtection, memoryGuide, memoryEffort, protectCompactMode, selectMemoryModel, orderAvailableEngines, warmRunners } from '../src/memory_policy.js';
 import { normalizeRoutingConfig, resolveTaskEngineChain, callJsonLlm } from '../src/providers.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
 import { acceptsCardVectors } from '../src/card_vectors.js';
@@ -39,6 +39,10 @@ test('active constraints stay intact, manual choices and obsolete options are se
   assert.equal(protectCompactMode({tag:'decision'}, 'drop'), 'brief');
   assert.equal(protectCompactMode({tag:'rule',superseded:true}, 'drop'), 'drop');
   assert.equal(protectCompactMode({tag:'dead_end'}, 'drop'), 'drop');
+  assert.deepEqual(evaluateCompactModeProtection({tag:'rule'}, 'drop'), {mode:'keep', guard:'tag_rule'});
+  assert.deepEqual(evaluateCompactModeProtection({tag:'note',detail:'Нельзя менять план'}, 'brief'), {mode:'keep', guard:'text_rule'});
+  assert.deepEqual(evaluateCompactModeProtection({tag:'decision'}, 'drop'), {mode:'brief', guard:'tag_decision'});
+  assert.deepEqual(evaluateCompactModeProtection({tag:'done',detail:'Shipped'}, 'drop'), {mode:'drop', guard:''});
 });
 
 test('adaptive reasoning respects model overrides and optional Neon reviewer', () => {

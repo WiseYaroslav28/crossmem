@@ -76,6 +76,7 @@ function rescueExcerpts(rows, theses, langOrRu, retired) {
         tag: rule ? 'rule' : 'note', recommended_mode: 'keep', review: true,
         turn_refs: [id], detail: line, brief_line: line,
         reason: uiT(lang, 'scCovReviewReason'),
+        coverage_source: 'rescue',
       });
     }
   }
@@ -105,7 +106,8 @@ export function mergeAnalysis(pages, langOrRu, entries) {
         // Preserve source evidence in place of an invented mechanism/duration.
         if (!cited) return { error: 'unsupported_compact_claim' };
         item = { title: uiT(lang, 'scCovVerifyTitle', { ids: item.turn_refs.join(', ') }),
-          turn_refs: item.turn_refs, detail: cited, tag: 'note', recommended_mode: 'keep', review: true };
+          turn_refs: item.turn_refs, detail: cited, tag: 'note', recommended_mode: 'keep', review: true,
+          reason: uiT(lang, 'scCovVerifyReason'), coverage_source: 'verify' };
         headline = '';
         review++;
       }

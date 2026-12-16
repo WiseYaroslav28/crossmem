@@ -140,6 +140,12 @@ async function mount(host, srcDir) {
         mock.analyzed = sessionUid;
         return new Promise(resolve => { mock.finish = resolve; });
       },
+      compactCompile: async ({ plan }) => ({
+        ok: true,
+        stats: {},
+        compactPrompt: 'Compiled preview',
+        handoffDraft: { projectKey: 'test', sessionUid: plan?.sessionUid || (hostSource + ':test'), fullText: 'Approved plus detail', compactText: 'Approved' },
+      }),
       saveConfig: async (patch) => {
         if (patch.routing) mock.savedRouting=patch.routing;
         if (patch.injectMode === 'every_turn' && patch.targetIde === hostSource) mock.installed = true;
@@ -323,11 +329,22 @@ async function checkCompact(page, host) {
     state.overview.activeSession.isNewEmptyChat = false;
     state.compactSessionUid = state.sessionUid = state.hostSource + ':test';
     state.compactData = {
-      ok:true, usedLlm:true, window:{coverage:{includedTurns:120,reviewCount:2}},
+      ok:true, usedLlm:true, modelLabel:'Gemini Test', window:{coverage:{includedTurns:120,reviewCount:2}},
       theses: Array.from({ length: 70 }, (_, i) => ({
         id: String(i), title: 'Thesis ' + i, text: 'Content '.repeat(30),
+        tag: i === 0 ? 'rule' : 'active',
+        recommendedMode: i === 0 ? 'keep' : 'brief',
+        reason: i === 0 ? 'Hard constraint active in this window.' : 'Useful reference context.',
+        ...(i === 0 ? {
+          decisionScore: 2.75,
+          recommendationMeta: {
+            source: 'llm', modelMode: 'brief', guard: 'tag_rule', guardFrom: 'brief',
+            decisionScore: 2.75, decisionChanged: true, decisionFrom: 'brief', decisionTo: 'keep',
+          },
+        } : {}),
       })),
     };
+    state.compactPlan = state.compactData;
     window.ui.setView('compact');
   });
   for (const [width, height] of [[1140, 780], [700, 480], [430, 560], [1280, 950]]) {
@@ -355,6 +372,25 @@ async function checkCompact(page, host) {
     if (width === 1140) await capture(page.locator('.cm-panel.cm-sc-ready'), host + '-Compact');
     console.log(details);
   }
+  const firstCard = page.locator('.cm-sc-card[data-thesis-id="0"]');
+  await firstCard.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  assert.equal(await firstCard.locator('.cm-sc-seg-btn[data-thesis-mode="keep"][data-recommended="true"] .cm-sc-rec-dot').count(), 1);
+  await firstCard.locator('.cm-sc-seg-btn[data-thesis-mode="drop"]').click();
+  assert.equal(await firstCard.locator('.cm-sc-seg-btn[data-thesis-mode="keep"][data-recommended="true"]').count(), 1);
+  const infoBtn = firstCard.locator('[data-action="thesis-reason-info"]');
+  await infoBtn.click();
+  const pop = firstCard.locator('.cm-sc-reason-pop');
+  const popText = await pop.textContent();
+  assert.match(popText, /Hard constraint active in this window/);
+  assert.match(popText, /2\.75\/3/);
+  await pop.locator('[data-action="report-compact-rec"]').click();
+  await page.locator('[data-panel="diag-privacy-warn"]').waitFor();
+  const noteVal = await page.locator('[data-field="diag-note"]').inputValue();
+  assert.match(noteVal, /\[SmartCompact\]/);
+  assert.match(noteVal, /Hard constraint active in this window/);
+  assert.match(noteVal, /Thesis 0/);
+  await page.locator('.cm-panel.cm-settings .cm-brand-hdr-left button.cm-icon-btn').first().click();
+  await page.locator('.cm-panel.cm-sc-ready').waitFor();
 }
 
 async function checkComposerQuota(hostSource, managedSlots = false) {

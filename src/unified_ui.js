@@ -510,6 +510,25 @@
       }
     }
     .cm-tip-pop-title { font-weight: 700; color: #6ee7b7; margin-bottom: 3px; font-size: 11.5px; }
+    .cm-sc-pop-reason { color: inherit; line-height: 1.42; }
+    .cm-sc-pop-meta {
+      margin-top: 6px; padding-top: 5px; border-top: 1px solid rgba(148, 163, 184, 0.28);
+      font-size: 10.8px; color: inherit; opacity: .78; display: flex; flex-direction: column; gap: 3px;
+    }
+    .cm-sc-pop-foot {
+      margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.28);
+      display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    }
+    .cm-sc-pop-report {
+      appearance: none; border: none; background: transparent; padding: 0;
+      color: #93c5fd; font: 600 11px/1.2 var(--cm-font); cursor: pointer;
+      text-decoration: underline; text-underline-offset: 2px;
+    }
+    .cm-sc-pop-report:hover, .cm-sc-pop-report:focus-visible { color: #bfdbfe; outline: none; }
+    .cm-diag-privacy-warn {
+      font-size: 11px; line-height: 1.38; padding: 6px 8px; border-radius: 8px;
+      background: var(--cm-amber-bg); border: 1px solid var(--cm-amber-bd); color: var(--cm-amber);
+    }
 
     /* Scope toolbar */
     .cm-scope-bar {
@@ -710,6 +729,7 @@
     .cm-sc-tag.decision { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
     .cm-sc-tag.rule { background: var(--cm-amber-bg); color: var(--cm-amber); }
     .cm-sc-tag.todo, .cm-sc-tag.bug { background: var(--cm-danger-bg); color: var(--cm-danger); }
+    .cm-sc-seg-wrap { display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
     .cm-sc-seg-group {
       display: inline-flex; align-items: center; gap: 2px;
       padding: 2px; border-radius: 8px;
@@ -718,11 +738,19 @@
     [data-theme="light"] .cm-sc-seg-group { background: rgba(15, 23, 42, 0.06); }
     .cm-sc-seg-btn {
       appearance: none; border: 1px solid transparent; background: transparent;
+      display: inline-flex; align-items: center; gap: 4px;
       padding: 4px 9px; border-radius: 6px;
       color: var(--cm-muted); font: 600 11px/1.1 var(--cm-font); cursor: pointer;
       transition: background .12s, color .12s, border-color .12s;
     }
     .cm-sc-seg-btn:hover { color: var(--cm-fg); }
+    .cm-sc-rec-dot {
+      width: 4px; height: 4px; border-radius: 999px; flex: none;
+      background: currentColor; opacity: .55;
+    }
+    .cm-sc-seg-btn.on-keep .cm-sc-rec-dot,
+    .cm-sc-seg-btn.on-brief .cm-sc-rec-dot,
+    .cm-sc-seg-btn.on-drop .cm-sc-rec-dot { opacity: .95; }
     .cm-sc-seg-btn.on-keep { background: var(--cm-emerald-bg); border-color: var(--cm-emerald-bd); color: #6ee7b7; }
     .cm-sc-seg-btn.on-brief { background: var(--cm-amber-bg); border-color: var(--cm-amber-bd); color: var(--cm-amber); }
     .cm-sc-seg-btn.on-drop { background: var(--cm-danger-bg); border-color: var(--cm-danger-bd); color: var(--cm-danger); }
@@ -1473,6 +1501,97 @@
     return frag;
   }
 
+  function makeInfoPop({ label = 'i', ariaLabel = 'Info', title = '', btnClass = '', popClass = '', btnAttrs = {}, buildBody }) {
+    const id = `cm-tip-${++tipSeq}`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = ['cm-tip-btn', btnClass].filter(Boolean).join(' ');
+    btn.textContent = label;
+    btn.setAttribute('aria-label', ariaLabel || title || 'Info');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-haspopup', 'dialog');
+    btn.setAttribute('aria-controls', id);
+    for (const [k, v] of Object.entries(btnAttrs || {})) {
+      if (v !== undefined && v !== null && v !== false) btn.setAttribute(k, String(v));
+    }
+
+    const pop = document.createElement('div');
+    pop.id = id;
+    pop.setAttribute('popover', 'auto');
+    pop.setAttribute('role', 'dialog');
+    pop.className = ['cm-tip-pop', popClass].filter(Boolean).join(' ');
+    if (title) {
+      const h = document.createElement('div');
+      h.className = 'cm-tip-pop-title';
+      h.textContent = title;
+      pop.appendChild(h);
+    }
+
+    let closeTimer = null;
+    let pinned = false;
+    const isOpen = () => (typeof pop.showPopover === 'function' ? pop.matches(':popover-open') : pop.style.display === 'block');
+    const hidePop = () => {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      pinned = false;
+      try {
+        if (typeof pop.hidePopover === 'function') {
+          if (pop.matches(':popover-open')) pop.hidePopover();
+        } else {
+          pop.style.display = 'none';
+        }
+      } catch {}
+      btn.setAttribute('aria-expanded', 'false');
+    };
+    const showPop = (pin = false) => {
+      if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      if (pin) pinned = true;
+      try {
+        if (typeof pop.showPopover === 'function') {
+          if (!pop.matches(':popover-open')) pop.showPopover();
+        } else {
+          pop.style.display = 'block';
+        }
+        positionTipFallback(btn, pop);
+        btn.setAttribute('aria-expanded', 'true');
+      } catch {}
+    };
+    const scheduleHide = () => {
+      if (pinned) return;
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => { if (!pinned) hidePop(); }, 240);
+    };
+
+    if (typeof buildBody === 'function') {
+      const built = buildBody({ close: hidePop });
+      if (built) pop.append(built);
+    }
+
+    pop.addEventListener('toggle', (ev) => {
+      const open = ev.newState === 'open';
+      if (!open) pinned = false;
+      btn.setAttribute('aria-expanded', String(open));
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isOpen() && pinned) hidePop();
+      else showPop(true);
+    });
+    btn.addEventListener('mouseenter', () => { if (!isOpen()) showPop(false); else if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; } });
+    btn.addEventListener('mouseleave', scheduleHide);
+    btn.addEventListener('focus', () => showPop(false));
+    btn.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (!pinned && !pop.contains(document.activeElement)) scheduleHide();
+      }, 20);
+    });
+    pop.addEventListener('mouseenter', () => { if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; } });
+    pop.addEventListener('mouseleave', scheduleHide);
+
+    const frag = document.createDocumentFragment();
+    frag.append(btn, pop);
+    return frag;
+  }
+
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -1558,6 +1677,7 @@
       diagRepairing: false,
       diagExpanded: false,
       diagReportOpen: false,
+      diagPrivacyWarn: false,
       diagNote: '',
       diagSending: false,
       diagSendResult: null,
@@ -2180,6 +2300,36 @@
       const url = `${LINKS.githubRepo || 'https://github.com/WiseYaroslav28/crossmem'}/issues/new?labels=bug,self-diagnostics&body=${encodeURIComponent(fallbackMd)}`;
       state.diagReportBundle = { ok: true, reportId: 'local', markdown: fallbackMd, githubIssueUrl: url };
       return state.diagReportBundle;
+    }
+
+    let diagPreviewTimer = null;
+    function scheduleBugReportPreview() {
+      clearTimeout(diagPreviewTimer);
+      diagPreviewTimer = setTimeout(() => {
+        void (async () => {
+          if (disposed || !state.diagReportOpen) return;
+          await prepareBugReportBundle();
+          if (!disposed && state.diagReportOpen) {
+            const box = root.querySelector('.cm-diag-preview');
+            if (box && state.diagReportBundle?.markdown) box.textContent = state.diagReportBundle.markdown;
+          }
+        })();
+      }, 260);
+    }
+
+    function openCompactRecFeedback(draftText) {
+      state.diagNote = String(draftText || '').trim();
+      state.diagPrivacyWarn = true;
+      state.diagReportOpen = true;
+      state.diagSendResult = null;
+      state.settingsFromView = 'compact';
+      state.settingsPath = ['feedback'];
+      controller.setView('settings', { settingsTab: 'feedback' });
+      void (async () => {
+        if (!state.diagData) await loadDiagnostics(false);
+        await prepareBugReportBundle();
+        if (!disposed && state.view === 'settings' && state.settingsTab === 'feedback' && state.diagReportOpen) render();
+      })();
     }
 
     let previewSeq = 0;
@@ -3501,7 +3651,7 @@
         try { stopContextRefresh(); } catch {}
         try { unsubscribe?.(); } catch {}
         unsubscribe = undefined;
-        for (const timer of [diagnosticsTimer, liveRefreshTimer, codexRefreshTimer, codexTrustPollTimer, state.toastTimer, state.vecPollTimer]) clearTimeout(timer);
+        for (const timer of [diagnosticsTimer, diagPreviewTimer, liveRefreshTimer, codexRefreshTimer, codexTrustPollTimer, state.toastTimer, state.vecPollTimer]) clearTimeout(timer);
         root.replaceChildren();
       },
       render,

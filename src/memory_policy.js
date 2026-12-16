@@ -26,13 +26,23 @@ export function memoryGuide(text) {
 }
 
 // Only calibrate the automatic recommendation. A manual selection stays authoritative.
-export function protectCompactMode(thesis, proposed) {
-  if (thesis.superseded || thesis.tag === 'dead_end') return proposed;
-  if (['rule','active','todo'].includes(thesis.tag)) return 'keep';
+export function evaluateCompactModeProtection(thesis, proposed) {
+  if (thesis.superseded || thesis.tag === 'dead_end') return { mode: proposed, guard: '' };
+  if (['rule', 'active', 'todo'].includes(thesis.tag)) {
+    return { mode: 'keep', guard: proposed === 'keep' ? '' : `tag_${thesis.tag}` };
+  }
   const hints = classifyMemoryInput(thesis.detail);
-  if (hints.rule || hints.exception) return 'keep';
-  if (proposed === 'drop' && (thesis.tag === 'decision' || hints.pending)) return 'brief';
-  return proposed;
+  if (hints.rule || hints.exception) {
+    return { mode: 'keep', guard: proposed === 'keep' ? '' : (hints.rule ? 'text_rule' : 'text_exception') };
+  }
+  if (proposed === 'drop' && (thesis.tag === 'decision' || hints.pending)) {
+    return { mode: 'brief', guard: thesis.tag === 'decision' ? 'tag_decision' : 'text_pending' };
+  }
+  return { mode: proposed, guard: '' };
+}
+
+export function protectCompactMode(thesis, proposed) {
+  return evaluateCompactModeProtection(thesis, proposed).mode;
 }
 
 export function memoryEffort(task, hints = {}) {

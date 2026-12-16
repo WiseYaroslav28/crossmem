@@ -247,3 +247,67 @@ test('compileCompactInstructions preserves unbounded keep/brief/drop lists and c
   assert.equal(p.omittedTopics.length, 10);
   assert.doesNotMatch(JSON.stringify(p.handoffDraft), /Dropped dead-end branch/);
 });
+
+test('extractSmartCompactPlan records UI-language reason prompt, rule guard, and Gemini Decision calibration', async t => {
+  const { db, push, prompts, options } = fixture(t, 'agy');
+  push('user', 'We agreed on the release pipeline and must never skip CI checks.');
+  push('assistant', 'Understood, CI checks stay mandatory. Old draft branch can be ignored.');
+  const baseOpts = options(() => ({
+    summary_headline: 'Release pipeline setup',
+    theses: [
+      {
+        id: 't1', title: 'Mandatory CI checks', tag: 'decision', recommended_mode: 'drop',
+        detail: 'Never skip CI checks before publishing a tag.', brief_line: 'CI checks are mandatory.',
+        turn_refs: [0], reason: 'Bestätigte Regel für Releases.',
+      },
+      {
+        id: 't2', title: 'Old draft branch', tag: 'done', recommended_mode: 'keep',
+        detail: 'Old draft branch is no longer used.', brief_line: 'Obsolete branch.',
+        turn_refs: [1], reason: 'Abgeschlossener Entwurf.',
+      },
+    ],
+  }));
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('gemini-decision-1') || String(init?.body || '').includes('"questions"')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          answers: {
+            th0: { score: 2.6 },
+            th1: { score: 0.3 },
+          },
+        }),
+        text: async () => JSON.stringify({
+          answers: {
+            th0: { score: 2.6 },
+            th1: { score: 0.3 },
+          },
+        }),
+      };
+    }
+    return baseOpts.fetchImpl(url, init);
+  };
+  const res = await extractSmartCompactPlan(db, cfg, {
+    ...baseOpts,
+    lang: 'de',
+    useDecisionTriage: true,
+    fetchImpl,
+  });
+  assert.equal(res.ok, true, res.error);
+  assert.match(prompts[0], /ALWAYS write "reason" strictly in Deutsch/i);
+  const t1 = res.theses.find(x => x.id === 't1');
+  const t2 = res.theses.find(x => x.id === 't2');
+  assert.ok(t1 && t2);
+  assert.equal(t1.recommendedMode, 'keep');
+  assert.equal(t1.reason, 'Bestätigte Regel für Releases.');
+  assert.equal(t1.recommendationMeta.modelMode, 'drop');
+  assert.equal(t1.recommendationMeta.guard, 'text_rule');
+  assert.equal(t1.recommendationMeta.guardFrom, 'drop');
+  assert.equal(t1.recommendationMeta.decisionScore, 2.6);
+  assert.equal(t2.recommendedMode, 'drop');
+  assert.equal(t2.recommendationMeta.modelMode, 'keep');
+  assert.equal(t2.recommendationMeta.decisionScore, 0.3);
+  assert.equal(t2.recommendationMeta.decisionChanged, true);
+  assert.equal(t2.recommendationMeta.decisionFrom, 'keep');
+  assert.equal(t2.recommendationMeta.decisionTo, 'drop');
+});

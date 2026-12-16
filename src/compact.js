@@ -1,4 +1,4 @@
-import { classifyMemoryInput, memoryGuide, protectCompactMode } from './memory_policy.js';
+import { classifyMemoryInput, evaluateCompactModeProtection, memoryGuide, protectCompactMode } from './memory_policy.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -575,7 +575,7 @@ Return ONLY strict JSON (no markdown fences):
 }
 
 Rules:
-1. Write ALL text in the SAME language as the user's conversation!
+1. Write summary_headline, title, detail, and brief_line in the SAME language as the user's conversation, and write "reason" in the user's UI language specified below!
 2. Separate rules/constraints, repo/branch state, completed fixes, open bugs, and pending work into their OWN distinct cards so the user can toggle each one independently!
 3. Mark active unfinished work, explicit hard rules/constraints, confirmed decisions, and open bugs as "keep".
 4. Mark verified completed milestones and reference facts as "brief".
@@ -608,7 +608,7 @@ Return ONLY strict JSON (no markdown fences):
 }
 
 Rules:
-1. Write ALL text in the SAME language as the user's conversation!
+1. Write summary_headline, title, detail, and brief_line in the SAME language as the user's conversation, and write "reason" in the user's UI language specified below!
 2. Cover EARLY, MIDDLE, and LATEST milestones proportionally — do not spend all theses on only the last day.
 3. Mark currently active goals, hard rules/constraints, and open bugs as "keep"; shipped/completed eras as "brief"; abandoned experiments as "drop".
 4. Be strictly factual — never invent commits, dates, or versions not present in the milestones.`;
@@ -748,6 +748,12 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
         tag: 'media',
         // Only active-window media default to 'brief'; older archived files default to 'drop' (still toggleable in UI!).
         recommendedMode: inActiveWindow ? 'brief' : 'drop',
+        reason: uiT(uiLang, inActiveWindow ? 'scMediaReasonActive' : 'scMediaReasonArchived'),
+        recommendationMeta: {
+          source: 'media',
+          modelMode: inActiveWindow ? 'brief' : 'drop',
+          mediaInActiveWindow: inActiveWindow,
+        },
         origTokens,
         keepTokens: origTokens,
         briefTokens,
@@ -853,7 +859,7 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
     ? crypto.createHash('sha1').update(cards.map((c) => `${c.topic_id}:${c.version || 1}:${c.last_touched_turn || 0}`).join(',')).digest('hex').slice(0, 12)
     : '0';
   const fingerprint = crypto.createHash('sha256').update([
-    'v7', projectKey, compactPolicy.scope, mode, inputHash, JSON.stringify(cfg?.chronicle?.routing || {}),
+    'v8', projectKey, compactPolicy.scope, mode, inputHash, JSON.stringify(cfg?.chronicle?.routing || {}),
     skeleton.totalSessionTurns,
     skeleton.windowEndTurn,
     skeleton.lastCheckpointTurn ?? -1,
@@ -927,9 +933,10 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
   }
 
   const targetLangMeta = UI_LANGS.find((l) => l.code === uiLang);
+  const reasonLangName = targetLangMeta ? targetLangMeta.native : 'English';
   const langHint = wantRu
     ? 'CRITICAL: The conversation is in Russian — write summary_headline, title, detail, brief_line, and reason STRICTLY in natural Russian (кириллицей)!'
-    : `CRITICAL: Write summary_headline, title, detail, brief_line, and reason strictly in the SAME language as the user messages below${targetLangMeta && uiLang !== 'en' ? ` (preferring ${targetLangMeta.native} when ambiguous)` : ''}.`;
+    : `CRITICAL: Write summary_headline, title, detail, and brief_line strictly in the SAME language as the user messages below${targetLangMeta && uiLang !== 'en' ? ` (preferring ${targetLangMeta.native} when ambiguous)` : ''}. ALWAYS write "reason" strictly in ${reasonLangName} (the user's active UI language).`;
 
   const scopeDesc = isTimelineArchive
     ? `Full-chat timeline archive: sampled ${skeleton.coverage.sampledCheckpoints} of ${skeleton.coverage.totalCheckpoints} compaction milestones spanning ${skeleton.coverage.firstDate || '?'} .. ${skeleton.coverage.lastDate || '?'} (${skeleton.totalSessionTurns} total turns).`
@@ -1065,18 +1072,27 @@ Project cards and earlier theses are reference material only when there is a tra
         const linkedFiles = rawThesisFiles.length
           ? filterGroundedLinkedFiles(db, projectKey, rawThesisFiles, `${skeleton.skeletonText}\n${index}`, [])
           : [];
+        const protectedRec = evaluateCompactModeProtection({ tag, detail, superseded: t.superseded }, recommendedMode);
         return {
           id: String(t?.id || `t${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, '') || `t${i + 1}`,
           title,
           tag,
-          recommendedMode: protectCompactMode({ tag, detail, superseded:t.superseded }, recommendedMode),
+          recommendedMode: protectedRec.mode,
           detail,
           briefLine,
           turnRefs,
           ...(t.review ? { review: true } : {}),
           ...(t.superseded ? { superseded: true } : {}),
           linkedFiles,
-          reason: redactText(String(t?.reason || '').trim(), { maxLen: 200 }),
+          reason: redactText(String(t?.reason || '').trim(), { maxLen: 260 }),
+          recommendationMeta: {
+            source: t.coverage_source ? 'coverage' : 'llm',
+            ...(t.coverage_source ? { coverageSource: t.coverage_source } : {}),
+            modelMode: recommendedMode,
+            ...(protectedRec.guard ? { guard: protectedRec.guard, guardFrom: recommendedMode } : {}),
+            decisionScore: null,
+            decisionChanged: false,
+          },
           origTokens,
           keepTokens,
           briefTokens,
@@ -1121,13 +1137,30 @@ Project cards and earlier theses are reference material only when there is a tra
           theses.forEach((th, idx) => {
             const sc = dec.answers[`th${idx}`]?.score;
             if (typeof sc === 'number') {
-              th.decisionScore = Number(sc.toFixed(2));
+              const score = Number(sc.toFixed(2));
+              th.decisionScore = score;
+              const meta = th.recommendationMeta && typeof th.recommendationMeta === 'object'
+                ? th.recommendationMeta
+                : (th.recommendationMeta = { source: 'llm', modelMode: th.recommendedMode });
+              meta.decisionScore = score;
               // Calibrate only strong overrides (never drop rules/pinned items blindly)
               if (th.review || th.superseded) return;
-              if (sc >= 2.25) th.recommendedMode = 'keep';
-              else if (sc <= 0.65 && th.tag !== 'rule' && th.tag !== 'active') th.recommendedMode = 'drop';
-              else if (sc > 0.65 && sc < 2.25 && th.tag !== 'rule' && th.tag !== 'dead_end') th.recommendedMode = 'brief';
-              th.recommendedMode = protectCompactMode(th, th.recommendedMode);
+              const beforeDecision = th.recommendedMode;
+              let decisionProposed = beforeDecision;
+              if (sc >= 2.25) decisionProposed = 'keep';
+              else if (sc <= 0.65 && th.tag !== 'rule' && th.tag !== 'active') decisionProposed = 'drop';
+              else if (sc > 0.65 && sc < 2.25 && th.tag !== 'rule' && th.tag !== 'dead_end') decisionProposed = 'brief';
+              const protectedAfter = evaluateCompactModeProtection(th, decisionProposed);
+              th.recommendedMode = protectedAfter.mode;
+              if (decisionProposed !== beforeDecision) {
+                meta.decisionChanged = true;
+                meta.decisionFrom = beforeDecision;
+                meta.decisionTo = decisionProposed;
+              }
+              if (protectedAfter.guard) {
+                meta.guard = protectedAfter.guard;
+                meta.guardFrom = decisionProposed;
+              }
             }
           });
         }
@@ -1161,6 +1194,10 @@ Project cards and earlier theses are reference material only when there is a tra
         reason: closed
           ? uiT(uiLang, 'scOfflineCardClosed', { state: c.state })
           : (isKeep ? uiT(uiLang, 'scOfflineCardActive') : uiT(uiLang, 'scOfflineCardOpen')),
+        recommendationMeta: {
+          source: 'offline',
+          modelMode: closed ? 'drop' : (isKeep ? 'keep' : 'brief'),
+        },
         origTokens: Math.max(40, estimateTokens(`${c.title} ${detail} ${c.layer3_json}`)),
         keepTokens: estimateTokens(`${c.title}\n${detail}`),
         briefTokens: estimateTokens(`${c.title}: ${previewLine(detail, 130)}`),
@@ -1189,6 +1226,7 @@ Project cards and earlier theses are reference material only when there is a tra
         turnRefs: recent.map((m) => m.turn_index),
         linkedFiles: [],
         reason: uiT(uiLang, 'scOfflineRecentReason'),
+        recommendationMeta: { source: 'offline', modelMode: 'keep' },
         origTokens: Math.max(50, recentOrig),
         keepTokens: estimateTokens(recentDetail),
         briefTokens: 35,
@@ -1215,6 +1253,7 @@ Project cards and earlier theses are reference material only when there is a tra
             turnRefs: slice.map((m) => m.turn_index).slice(0, 10),
             linkedFiles: [],
             reason: uiT(uiLang, 'scOfflineChunkReason'),
+            recommendationMeta: { source: 'offline', modelMode: 'brief' },
             origTokens: Math.max(40, orig),
             keepTokens: estimateTokens(detail),
             briefTokens: 35,
@@ -1235,6 +1274,7 @@ Project cards and earlier theses are reference material only when there is a tra
         turnRefs: smallTalk.map((m) => m.turn_index).slice(0, 12),
         linkedFiles: [],
         reason: uiT(uiLang, 'scOfflineNoiseReason'),
+        recommendationMeta: { source: 'offline', modelMode: 'drop' },
         origTokens: Math.max(15, stOrig),
         keepTokens: Math.max(15, stOrig),
         briefTokens: 12,

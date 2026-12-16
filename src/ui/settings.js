@@ -234,6 +234,7 @@
         state.settingsTab = key;
         state.showUninstallConfirm = false;
         state.diagReportOpen = false;
+        state.diagPrivacyWarn = false;
         state.settingsApply = '';
         state.settingsRepairConfirm = false;
         render();
@@ -2316,6 +2317,7 @@
               type: 'button', class: 'cm-btn sm', 'data-action': 'diag-report-toggle',
               onclick: async () => {
                 state.diagReportOpen = !state.diagReportOpen;
+                if (!state.diagReportOpen) state.diagPrivacyWarn = false;
                 state.diagSendResult = null;
                 if (state.diagReportOpen) {
                   if (!state.diagData) await loadDiagnostics(false);
@@ -2327,12 +2329,16 @@
           ...(state.diagReportOpen
             ? [el('div', { class: 'cm-drawer-box', 'data-panel': 'diag-report-box' },
                 el('div', { class: 'cm-muted', style: 'font-size:11px;color:var(--cm-emerald);', text: `🔒 ${t('diagReportPrivacy')}` }),
-                el('input', {
-                  type: 'text',
-                  class: 'cm-input',
+                state.diagPrivacyWarn
+                  ? el('div', { class: 'cm-diag-privacy-warn', 'data-panel': 'diag-privacy-warn', text: `⚠ ${t('scReportPrivacyWarn')}` })
+                  : null,
+                el('textarea', {
+                  class: 'cm-textarea',
+                  rows: state.diagPrivacyWarn ? '6' : '3',
+                  'data-field': 'diag-note',
                   placeholder: t('diagNotePh'),
                   value: state.diagNote,
-                  oninput: (e) => { state.diagNote = e.target.value; },
+                  oninput: (e) => { state.diagNote = e.target.value; scheduleBugReportPreview(); },
                 }),
                 state.diagReportBundle?.markdown
                   ? el('div', { class: 'cm-diag-preview', text: state.diagReportBundle.markdown })
