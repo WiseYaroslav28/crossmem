@@ -36,7 +36,7 @@ test('Gemini Decision 2 primary + independent Decision 1 fallback (404 & daily R
   assert.equal(DECISIONS_FALLBACK_MODEL, 'gemini-decision-1');
 
   const ptDay = getPacificDateKey();
-  const fakeKey = 'AIzaSyDecision2DualBucketKey_1234567890';
+  const fakeKey = 'mock-gemini-key-dual-bucket-0001';
   const cfg = structuredClone(DEFAULT_CONFIG);
   cfg.chronicle.provider = 'byok-gemini';
 
@@ -133,7 +133,7 @@ test('Decision 2 spread-aware confidence escalates ambiguous Write Gate turns sa
   cfg.chronicle.provider = 'byok-gemini';
   const providers = {
     softRpdLimit: 9500,
-    geminiKeys: [{ id: 'kg', label: 'Gate', key: 'AIzaSyGateConfTestKey_1234567890AB', disabled: false }],
+    geminiKeys: [{ id: 'kg', label: 'Gate', key: 'mock-gemini-key-gate-conf-0002', disabled: false }],
   };
 
   // Ambiguous borderline turn (score=0.95, low confidence=0.61) -> must fail-safe open!
@@ -201,7 +201,7 @@ test('Smart Compact uses Decision 2 choice triage & protects low-confidence ambi
     cfg.chronicle.provider = 'byok-gemini';
     const providers = {
       softRpdLimit: 9500,
-      geminiKeys: [{ id: 'kc', label: 'Compact', key: 'AIzaSyCompactD2TestKey_1234567890', disabled: false }],
+      geminiKeys: [{ id: 'kc', label: 'Compact', key: 'mock-gemini-key-compact-d2-0003', disabled: false }],
     };
 
     let sawChoiceQuestions = false;
@@ -296,7 +296,7 @@ test('Pre-Turn Radar piggybacks When2Call depth & retrieval hints onto page 0 (0
 
     const providers = {
       softRpdLimit: 9500,
-      geminiKeys: [{ id: 'kw', label: 'Radar', key: 'AIzaSyRadarW2CTestKey_1234567890A', disabled: false }],
+      geminiKeys: [{ id: 'kw', label: 'Radar', key: 'mock-gemini-key-radar-w2c-0004', disabled: false }],
     };
     let httpCalls = 0;
     const sem = await refinePreTurnRadarWithDecisions(db, cfg, {
@@ -379,7 +379,7 @@ test('Decision 2 Multimodal Media Gate skips confident low-value assets before s
     cfg.chronicle.provider = 'byok-gemini';
     const providers = {
       softRpdLimit: 9500,
-      geminiKeys: [{ id: 'kmg', label: 'MediaGate', key: 'AIzaSyMediaGateKey_1234567890ABCD', disabled: false }],
+      geminiKeys: [{ id: 'kmg', label: 'MediaGate', key: 'mock-gemini-key-mediagate-0005', disabled: false }],
     };
 
     let visionFilesSeen = 0;
