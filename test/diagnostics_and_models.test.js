@@ -664,3 +664,259 @@ test('Issue #31: auto-heal installs missing AntiGravity recording hook when reco
   const afterManual = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
   assert.equal(afterManual['crossmem-radar']?.enabled, false);
 });
+
+test('Issue #32: missing vectors.db is 1-click fixable, auto-heals when cached, stays ok while busy, and ignores agy CLI sign-in quota notice', async (t) => {
+  const { openDatabase } = await import('../src/db.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-issue32-'));
+  const dbPath = path.join(tmpDir, 'memory.db');
+  const missingVecPath = path.join(tmpDir, 'vectors.db');
+  const fakeLogPath = path.join(tmpDir, 'features_v2.log');
+  fs.writeFileSync(
+    fakeLogPath,
+    `[${new Date().toISOString()}] [Index] [Quota] agy usage failed (#1, backoff 1m): Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n`,
+    'utf8',
+  );
+  const db = openDatabase(dbPath);
+  t.after(() => {
+    try { db.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    resetDiagnosticsAutoHealState();
+  });
+
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '5.8.10-beta.2' }) });
+  const apps = { antigravity: { detected: true, mcpConfigured: true, featuresInstalled: true } };
+  const cfg = {
+    search: { vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'gemma2' },
+    chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: false },
+  };
+
+  // 1) Runtime/model NOT cached yet -> sqlite:warn MUST expose fixable: true, repairAction: 'build_vectors', actionKind: 'repair'
+  //    and recent_logs must NOT flag the agy CLI sign-in quota notice as an active error.
+  resetDiagnosticsAutoHealState();
+  const rMissing = await runSelfDiagnostics({
+    db, dbPath, cfg, apps, hostSource: 'agy',
+    vectorsDbPath: missingVecPath,
+    vectorStatus: { busy: false, phase: 'idle', runtimeInstalled: false, modelCached: false, indexedDocs: 0 },
+    extraLogPaths: [fakeLogPath],
+    skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch,
+  });
+  const sqlMissing = rMissing.checks.find((c) => c.id === 'sqlite');
+  assert.equal(sqlMissing.status, 'warn');
+  assert.equal(sqlMissing.fixable, true);
+  assert.equal(sqlMissing.repairAction, 'build_vectors');
+  assert.equal(sqlMissing.actionKind, 'repair');
+  assert.equal(rMissing.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+
+  // 2) While vector build is actively busy -> sqlite check does NOT show false warning
+  const rBusy = await runSelfDiagnostics({
+    db, dbPath, cfg, apps, hostSource: 'agy',
+    vectorsDbPath: missingVecPath,
+    vectorStatus: { busy: true, phase: 'indexing', runtimeInstalled: true, modelCached: true, indexedDocs: 0 },
+    skipCodexTrustProbe: true, autoHeal: false, fetchImpl: okFetch,
+  });
+  assert.equal(rBusy.checks.find((c) => c.id === 'sqlite').status, 'ok');
+
+  // 3) When runtime + model ARE already cached -> auto-heal kicks off build automatically and clears sqlite warn
+  resetDiagnosticsAutoHealState();
+  const autoBuilds = [];
+  const rAuto = await runSelfDiagnostics({
+    db, dbPath, cfg, apps, hostSource: 'agy',
+    vectorsDbPath: missingVecPath,
+    vectorStatus: { busy: false, phase: 'idle', runtimeInstalled: true, modelCached: true, indexedDocs: 0 },
+    syncVectorIndexImpl: async (_bgDb, opts) => { autoBuilds.push(opts); },
+    skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch,
+  });
+  assert.equal(rAuto.checks.find((c) => c.id === 'sqlite').status, 'ok');
+  assert.ok(rAuto.autoHeal.resolvedIds.includes('sqlite'));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(autoBuilds.length, 1);
+
+  // 4) Explicit 1-click runSelfRepair triggers background syncVectorIndex even before model is cached
+  const repairBuilds = [];
+  const rep = await runSelfRepair({
+    db, dbPath, cfg, hostSource: 'agy',
+    vectorsDbPath: missingVecPath,
+    vectorStatus: { busy: false, phase: 'idle', runtimeInstalled: false, modelCached: false },
+    syncVectorIndexImpl: async (_bgDb, opts) => { repairBuilds.push(opts); },
+    skipHookSync: true, reloadAgy: false, fetchImpl: okFetch,
+  });
+  assert.ok(rep.actions.some((a) => /vector index build/i.test(a)));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(repairBuilds.length, 1);
+});
+
+test('Systemic Diagnostics Audit: CLI auth required (agy/codex/claude), Ollama health, OpenAI-compat checks & 12-lang summaryKey', async () => {
+  const { recordCliAuthStatus, resetCliAuthStateForTests, isCliAuthErrorMessage } = await import('../src/cli_pool.js');
+  const db = openDatabase(':memory:');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-sys-diag-'));
+  const agyLog = path.join(tmpDir, 'features_v2.log');
+  fs.writeFileSync(agyLog, `[${new Date().toISOString()}] [Index] [Quota] agy usage failed (#1, backoff 1m): Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n`, 'utf8');
+
+  assert.equal(isCliAuthErrorMessage('Please sign in to view account usage.'), true);
+  assert.equal(isCliAuthErrorMessage('codex login required (HTTP 401)'), true);
+  assert.equal(isCliAuthErrorMessage('Normal model output OK'), false);
+
+  const mkFetch = ({ agyStatus = { version: '5.8.10-beta.2', agyCliAuthState: 'unknown' }, ollamaModels = null, ollamaFail = false } = {}) => async (url) => {
+    const u = String(url);
+    if (u.includes('/api/daemon/health')) return { ok: true, status: 200, async json() { return { ok: true }; } };
+    if (u.includes('/status')) return { ok: true, status: 200, async json() { return agyStatus; } };
+    if (u.includes('/api/tags')) {
+      if (ollamaFail) throw new Error('connect ECONNREFUSED 127.0.0.1:11434');
+      return { ok: true, status: 200, async json() { return { models: ollamaModels || [] }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+
+  try {
+    resetCliAuthStateForTests();
+    const baseAgyCfg = {
+      chronicle: { provider: 'cli:agy', recordEnabled: true, routing: { enabled: true, cliEnabled: ['agy'], priority: ['cli:agy'] } },
+      search: { vectorEnabled: false },
+    };
+    const installedAgy = {
+      agy: { id: 'agy', installed: true, defaultModel: 'gemini-4-hydrogen-low', authRequired: false, authCommand: 'agy login' },
+      codex: { id: 'codex', installed: true, defaultModel: '', authRequired: false, authCommand: 'codex login' },
+      claude: { id: 'claude', installed: true, defaultModel: 'haiku', authRequired: false, authCommand: 'claude login' },
+      gemini: { id: 'gemini', installed: false, defaultModel: '', authRequired: false, authCommand: 'gemini' },
+    };
+
+    // 1) AGY daemon reports agyCliAuthState='sign_in_required' -> ai_providers MUST be error with actionable localized summaryKey
+    const rAgyDaemon = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: baseAgyCfg, hostSource: 'agy',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { geminiKeys: [], recentCalls: [] },
+      cliToolsOverride: installedAgy,
+      fetchImpl: mkFetch({ agyStatus: { version: '5.8.10-beta.2', agyCliAuthState: 'sign_in_required', agyCliAuthRequired: true } }),
+    });
+    const ai1 = rAgyDaemon.checks.find((c) => c.id === 'ai_providers');
+    assert.equal(ai1.status, 'error');
+    assert.equal(ai1.summaryKey, 'diagSumProvIssues');
+    assert.equal(ai1.actionKind, 'open_models');
+    assert.equal(ai1.summaryParams.issues[0].key, 'diagProvCliSignIn');
+    assert.equal(ai1.summaryParams.issues[0].params.cmd, 'agy login');
+
+    // 2) Historical log has 'Please sign in' while daemon state is 'unknown' -> STILL catches unauthenticated cli:agy!
+    const rAgyLog = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: baseAgyCfg, hostSource: 'agy',
+      extraLogPaths: [agyLog], autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { geminiKeys: [], recentCalls: [] },
+      cliToolsOverride: installedAgy,
+      fetchImpl: mkFetch({ agyStatus: { version: '5.8.10-beta.2', agyCliAuthState: 'unknown' } }),
+    });
+    const ai2 = rAgyLog.checks.find((c) => c.id === 'ai_providers');
+    assert.equal(ai2.status, 'error');
+    assert.equal(ai2.summaryParams.issues[0].key, 'diagProvCliSignIn');
+
+    // 3) Once AGY daemon verifies sign-in ('ok'), stale log hint clears automatically
+    const rAgyOk = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: baseAgyCfg, hostSource: 'agy',
+      extraLogPaths: [agyLog], autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { geminiKeys: [], recentCalls: [] },
+      cliToolsOverride: installedAgy,
+      fetchImpl: mkFetch({ agyStatus: { version: '5.8.10-beta.2', agyCliAuthState: 'ok', agyCliAuthRequired: false } }),
+    });
+    const ai3 = rAgyOk.checks.find((c) => c.id === 'ai_providers');
+    assert.equal(ai3.status, 'ok');
+    assert.equal(ai3.summaryKey, 'diagSumProvRoute');
+
+    // 4) Codex CLI auth failure via cli_pool status -> flags codex login; clears on ok
+    recordCliAuthStatus('codex', false, 'Not logged in. Please run codex login');
+    const codexCfg = {
+      chronicle: { provider: 'cli:codex', recordEnabled: true, routing: { enabled: false } },
+      search: { vectorEnabled: false },
+    };
+    const rCodexErr = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: codexCfg, hostSource: 'codex',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { geminiKeys: [], recentCalls: [] },
+      cliToolsOverride: installedAgy,
+      fetchImpl: mkFetch(),
+    });
+    const aiCdx = rCodexErr.checks.find((c) => c.id === 'ai_providers');
+    assert.equal(aiCdx.status, 'error');
+    assert.equal(aiCdx.summaryParams.issues[0].key, 'diagProvCliSignIn');
+    assert.equal(aiCdx.summaryParams.issues[0].params.cmd, 'codex login');
+    recordCliAuthStatus('codex', true);
+
+    // 5) Ollama offline vs missing model vs installed model
+    const ollamaCfg = {
+      chronicle: { provider: 'ollama', liveModel: 'qwen3:14b', recordEnabled: true, routing: { enabled: false } },
+      search: { vectorEnabled: false },
+    };
+    const rOlOff = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: ollamaCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { ollamaUrl: 'http://127.0.0.1:11434', recentCalls: [] },
+      fetchImpl: mkFetch({ ollamaFail: true }),
+    });
+    assert.equal(rOlOff.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvOllamaOffline');
+
+    const rOlNoModel = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: ollamaCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { ollamaUrl: 'http://127.0.0.1:11434', recentCalls: [] },
+      fetchImpl: mkFetch({ ollamaModels: [{ name: 'llama3.1:8b' }] }),
+    });
+    assert.equal(rOlNoModel.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvOllamaNoModel');
+
+    const rOlOk = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: ollamaCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { ollamaUrl: 'http://127.0.0.1:11434', recentCalls: [] },
+      fetchImpl: mkFetch({ ollamaModels: [{ name: 'qwen3:14b' }] }),
+    });
+    assert.equal(rOlOk.checks.find((c) => c.id === 'ai_providers').status, 'ok');
+
+    // 6) OpenAI-compat: missing Base URL, missing remote API key, local URL without key OK, and recent 401 auth error
+    const oaiCfg = {
+      chronicle: { provider: 'openai-compat', liveModel: 'gpt-4.1-mini', recordEnabled: true, routing: { enabled: false } },
+      search: { vectorEnabled: false },
+    };
+    const rNoUrl = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: oaiCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { openaiBaseUrl: '', openaiApiKey: '', recentCalls: [] },
+      fetchImpl: mkFetch(),
+    });
+    assert.equal(rNoUrl.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvMissingUrl');
+
+    const rNoKey = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: oaiCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { openaiBaseUrl: 'https://api.example.com/v1', openaiApiKey: '', recentCalls: [] },
+      fetchImpl: mkFetch(),
+    });
+    assert.equal(rNoKey.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvMissingKey');
+
+    const rLocalOk = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: oaiCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: { openaiBaseUrl: 'http://127.0.0.1:1234/v1', openaiApiKey: '', recentCalls: [] },
+      fetchImpl: mkFetch(),
+    });
+    assert.equal(rLocalOk.checks.find((c) => c.id === 'ai_providers').status, 'ok');
+
+    const rAuth401 = await runSelfDiagnostics({
+      db, dbPath: ':memory:', cfg: oaiCfg, hostSource: 'webui',
+      autoHeal: false, skipCodexTrustProbe: true,
+      providersOverride: {
+        openaiBaseUrl: 'https://api.example.com/v1',
+        openaiApiKey: 'sk-test-123456',
+        recentCalls: [{ ts: Date.now() - 10_000, model: 'openai-compat:gpt-4.1-mini', ok: false, status: 401, error: 'Unauthorized' }],
+      },
+      fetchImpl: mkFetch(),
+    });
+    assert.equal(rAuth401.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvAuthErr');
+
+    // 7) UI parity contract: header snapshot dismiss sig uses formatDiagSummary (identical to settings banner!)
+    const uniSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'unified_ui.js'), 'utf8');
+    assert.ok(uniSrc.includes("formatDiagSummary(pri, t('diagAlertBanner'))"), 'unified_ui.js must compute dismiss signature via formatDiagSummary');
+    const setSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'ui', 'settings.js'), 'utf8');
+    assert.ok(setSrc.includes('diag-item-models-'), 'settings.js diagnostics list must expose inline open_models button');
+    assert.ok(setSrc.includes('data-cli-auth-warn'), 'settings.js CLI cards must surface authRequired warning badge');
+  } finally {
+    resetCliAuthStateForTests();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    db.close();
+  }
+});

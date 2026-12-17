@@ -1601,7 +1601,13 @@
                     try {
                       if (typeof adapter.testProvider === 'function') {
                         const probe = await adapter.testProvider({ provider: 'cli:' + bestCliId, targetIde: host });
-                        if (probe && !probe.ok) { showToast(probe.error || t('prefSaveError'), true); return; }
+                        if (probe && !probe.ok) {
+                          const msg = probe.authRequired
+                            ? t('cliAuthRequiredHint', { cmd: probe.authCommand || bestCliId })
+                            : (probe.error || t('prefSaveError'));
+                          showToast(msg, true);
+                          return;
+                        }
                       }
                       const res = await adapter.saveConfig({
                         targetIde: host,

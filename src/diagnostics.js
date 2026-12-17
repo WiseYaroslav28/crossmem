@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getOpenCodeAsarPatchStatus } from './asar_patcher.js';
-import { detectInstalledClis } from './cli_pool.js';
+import { CLI_LOGIN_COMMANDS, detectInstalledClis, getCliAuthStatus, isCliAuthErrorMessage } from './cli_pool.js';
 import { getPaths, loadConfig, loadProvidersSafe, resolveEffectiveConfig } from './config.js';
+import { openDatabase } from './db.js';
 import { getGeminiUsageReport, resolveTaskEngineChain } from './providers.js';
 import { countRedactions, redactText } from './redactor.js';
 import { IDE_CAPABILITIES, IDE_IDS, normalizeIdeId } from './ide_registry.js';
@@ -19,7 +20,7 @@ import {
   syncBundledCrossmemSkills,
 } from './setup.js';
 import { getCurrentCrossmemVersion } from './updater.js';
-import { getVectorStatus } from './vectors.js';
+import { getVectorStatus, syncVectorIndex } from './vectors.js';
 
 export const DEFAULT_GITHUB_REPO = 'https://github.com/WiseYaroslav28/crossmem';
 export const DEFAULT_AGY_GITHUB_REPO = 'https://github.com/WiseYaroslav28/antigravity-features-v2';
@@ -213,6 +214,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
   const seenFiles = new Set();
   const hits = [];
   const active = new Set(), critical = new Set();
+  let agySignInTs = 0;
 
   for (const c of candidates) {
     if (!c.file) continue;
@@ -244,6 +246,12 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
     }
     for (let idx = 0; idx < tail.length; idx++) {
       const line = tail[idx];
+      if (/\[Quota\]\s+(?:agy\s+usage\s+failed.*(?:please\s+sign\s+in|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in)|Local\s+agy\s+CLI\s+is\s+not\s+signed\s+in\s+yet)/i.test(line)) {
+        const tsM = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
+        const parsedTs = tsM ? Date.parse(tsM[1]) : nextDatedTsAfter[idx];
+        const eff = Number.isFinite(parsedTs) ? parsedTs : nowMs;
+        if (nowMs - eff <= 6 * 60 * 60_000 && eff > agySignInTs) agySignInTs = eff;
+      }
       if (!LOG_ERROR_RE.test(line)) continue;
       if (/\b0\s+errors?\b|no\s+errors?\b/i.test(line)) continue;
       // Normal multi-window handoff notice (secondary AntiGravity/Core instance yields port to primary daemon)
@@ -266,8 +274,9 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
         latestPatcherOkIdx > idx
         && /(?:Auto-patcher\s+error|Unable\s+to\s+extract\s+some\s+files|app\.asar\.unpacked)/i.test(line)
       );
-      // Non-fatal optional quota notice from older agy CLI builds without the `agy usage` subcommand (Issue #25)
-      const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?)/i.test(line);
+      // Non-fatal optional quota notice from older agy CLI builds without `agy usage` (Issue #25)
+      // or an agy CLI that is not signed in yet for optional account quota polling (Issue #32).
+      const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?|please\s+sign\s+in\s+to\s+view\s+account\s+usage|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in)/i.test(line);
       // Issue #29: transient background AutoUpdater network timeout/DNS failure behind VPN/proxy/offline
       // is non-fatal (local memory, search, and hooks keep working); retain in history without raising active warn.
       const optionalUpdaterNetworkNotice = /\[AutoUpdater\]\s+Check\/update\s+error:.*(?:Timeout\s+fetching|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|socket\s+hang\s+up)/i.test(line);
@@ -294,7 +303,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
     deduped.push(ln);
   }
   return { lines: deduped.reverse(), criticalCount: critical.size, active: [...active],
-    historicalCount: new Set(hits).size - active.size };
+    historicalCount: new Set(hits).size - active.size, agySignInTs };
 }
 
 function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
@@ -357,20 +366,31 @@ function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
       };
     }
     const vecEnabled = Boolean(cfg?.search?.vectorEnabled);
-    const vecPath = getPaths().vectorsDbPath;
+    const vecPath = opts.vectorsDbPath || getPaths().vectorsDbPath;
     const vecExists = vecEnabled ? fs.existsSync(vecPath) : true;
+    const vecSt = (vecEnabled && !vecExists)
+      ? (opts.vectorStatus || getVectorStatus({
+          embeddingProvider: cfg?.search?.embeddingProvider,
+          modelProfile: cfg?.search?.vectorModel,
+          ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+          geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+        }))
+      : null;
+    const vecBuilding = Boolean(vecEnabled && !vecExists && vecSt?.busy);
+    const missingVectors = Boolean(vecEnabled && !vecExists && !vecBuilding);
     return {
       id: 'sqlite',
-      status: vecEnabled && !vecExists ? 'warn' : 'ok',
-      summary: vecEnabled && !vecExists
+      status: missingVectors ? 'warn' : 'ok',
+      summary: missingVectors
         ? `SQLite OK (${dbMb} MB) · vectors.db not built yet`
         : `SQLite OK (${dbMb} MB · ${sessCount} chats · ${topicCount} cards)`,
-      summaryKey: vecEnabled && !vecExists ? 'diagSumSqlNoVec' : 'diagSumSqlOk',
+      summaryKey: missingVectors ? 'diagSumSqlNoVec' : 'diagSumSqlOk',
       summaryParams: { dbMb, chats: sessCount, cards: topicCount },
-      detail: `quick_check=ok · wal=${walMb}MB · settings=${settingsCount}`,
-      fixable: walMb >= 16,
-      repairAction: walMb >= 16 ? 'wal_checkpoint' : '',
-      metrics: { dbMb, walMb, sessCount, topicCount, settingsCount, vecExists },
+      detail: `quick_check=ok · wal=${walMb}MB · settings=${settingsCount}${vecBuilding ? ` · vector=${vecSt?.phase || 'indexing'}` : ''}`,
+      fixable: walMb >= 16 || missingVectors,
+      repairAction: walMb >= 16 ? 'wal_checkpoint' : (missingVectors ? 'build_vectors' : ''),
+      actionKind: (walMb >= 16 || missingVectors) ? 'repair' : '',
+      metrics: { dbMb, walMb, sessCount, topicCount, settingsCount, vecExists, vecBuilding },
     };
   } catch (err) {
     return {
@@ -437,7 +457,64 @@ function checkSearchIndexHealth(db, cfg) {
   }
 }
 
-function checkAiProvidersHealth(cfg) {
+function isLocalBaseUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' || h === '0.0.0.0';
+  } catch {
+    return false;
+  }
+}
+
+function ollamaModelInstalled(requestedModel, installedNames) {
+  const req = String(requestedModel || '').trim().toLowerCase();
+  if (!req || req === 'auto') return true;
+  if (!Array.isArray(installedNames) || installedNames.length === 0) return false;
+  const norm = installedNames.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean);
+  if (norm.includes(req)) return true;
+  if (!req.includes(':')) {
+    return norm.some((n) => n === `${req}:latest` || n.split(':')[0] === req);
+  }
+  return false;
+}
+
+function inspectRecentProviderCalls(recentCalls, matcher, nowMs = Date.now()) {
+  const matched = [];
+  for (const c of (Array.isArray(recentCalls) ? recentCalls : [])) {
+    if (!c || typeof c !== 'object') continue;
+    if (!matcher(String(c.model || ''))) continue;
+    matched.push(c);
+    if (matched.length >= 4) break;
+  }
+  if (!matched.length) return { latestOkTs: 0, latestAuthErr: null, recentFailStreak: 0, latestError: '' };
+  const latest = matched[0];
+  const latestTs = Number(latest.ts || 0);
+  if (latest.ok) return { latestOkTs: latestTs, latestAuthErr: null, recentFailStreak: 0, latestError: '' };
+  const errText = String(latest.error || '');
+  const status = Number(latest.status || 0);
+  const ageMs = latestTs > 0 ? Math.max(0, nowMs - latestTs) : 0;
+  const isAuth = ageMs <= 24 * 60 * 60_000 && (
+    status === 401
+    || status === 403
+    || isCliAuthErrorMessage(errText)
+    || /\b(?:401|403|api_key_invalid|permission_denied|invalid_api_key)\b/i.test(errText)
+  );
+  let failStreak = 0;
+  for (const m of matched) {
+    if (m.ok) break;
+    const mTs = Number(m.ts || 0);
+    if (mTs <= 0 || (nowMs - mTs) <= 30 * 60_000) failStreak++;
+  }
+  return {
+    latestOkTs: 0,
+    latestAuthErr: isAuth ? { status, error: errText, ts: latestTs } : null,
+    recentFailStreak: failStreak,
+    latestError: errText,
+  };
+}
+
+function checkAiProvidersHealth(cfg, opts = {}) {
   try {
     const ch = cfg?.chronicle || {};
     // Recording and compaction can use different primary engines. Checking
@@ -456,39 +533,176 @@ function checkAiProvidersHealth(cfg) {
         repairAction: '',
       };
     }
+    const nowMs = Date.now();
+    const prov = opts.providers || opts.providersOverride || loadProvidersSafe();
+    const recentCalls = Array.isArray(prov?.recentCalls) ? prov.recentCalls : [];
     const issues = [];
     const notes = [];
     const primary = new Set([compact[0], record[0]].filter(Boolean));
+    const pushIssue = (eng, text, key, params = null, forceLevel = '') => {
+      issues.push({
+        level: forceLevel || (primary.has(eng) ? 'error' : 'warn'),
+        text,
+        key,
+        params,
+      });
+    };
+
     if (chain.includes('byok-gemini')) {
-      const prov = loadProvidersSafe();
       const keys = Array.isArray(prov?.geminiKeys) ? prov.geminiKeys : [];
       const enabledKeys = keys.filter((k) => k && !k.disabled && String(k.key || '').trim().length > 0);
-      const usage = getGeminiUsageReport(cfg);
-      if (enabledKeys.length === 0) {
-        issues.push({ level: primary.has('byok-gemini') ? 'error' : 'warn', text: 'No enabled Gemini API keys' });
-      } else {
-        const errored = enabledKeys.filter((k) => k.lastError && /401|403|invalid|expired/i.test(String(k.lastError)));
+      const hasEnvKey = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
+      const usage = opts.hasProvidersOverride ? null : getGeminiUsageReport(cfg);
+      if (enabledKeys.length === 0 && !hasEnvKey) {
+        pushIssue('byok-gemini', 'No enabled Gemini API keys', 'diagProvNoGeminiKeys');
+      } else if (enabledKeys.length > 0) {
+        const errored = enabledKeys.filter((k) => k.lastError && /401|403|invalid|expired|api_key_invalid|permission_denied/i.test(String(k.lastError)));
         if (errored.length === enabledKeys.length) {
-          issues.push({ level: primary.has('byok-gemini') ? 'error' : 'warn', text: 'All Gemini keys returned auth errors (401/403)' });
+          pushIssue('byok-gemini', 'All Gemini keys returned auth errors (401/403)', 'diagProvGeminiAuthErr');
         } else {
-          notes.push(`Gemini keys: ${enabledKeys.length} active (${Number(usage?.totalRequestsToday || 0)} req today)`);
+          const softRpd = Math.max(100, Number(cfg?.chronicle?.softRpd || 9500));
+          const allCooling = enabledKeys.every((k) => Number(k.cooldownUntil || 0) > nowMs || Number(k.rpdUsed || 0) >= softRpd);
+          if (allCooling) {
+            pushIssue('byok-gemini', 'All Gemini keys hit rate or daily limits', 'diagProvGeminiQuota', null, 'warn');
+          } else {
+            notes.push(`Gemini keys: ${enabledKeys.length} active (${Number(usage?.totalRequestsToday || 0)} req today)`);
+          }
         }
+      } else {
+        notes.push('Gemini key: env');
       }
     }
+
     const cliChain = chain.filter((e) => e.startsWith('cli:'));
     if (cliChain.length > 0) {
-      const cliTools = detectInstalledClis({ fetchModels: false });
+      const cliTools = opts.cliToolsOverride || detectInstalledClis({ fetchModels: false });
+      const liveAuth = opts.cliAuthStatus || getCliAuthStatus();
+      const agyDaemonAuthState = String(
+        opts.agyProbe?.data?.agyCliAuthState
+        || (opts.agyProbe?.data?.agyCliAuthRequired === true ? 'sign_in_required' : 'unknown')
+      );
+      const agyLogSignInTs = Number(opts.agySignInLogTs || 0);
       for (const eng of cliChain) {
         const cid = eng.slice(4);
         const info = cliTools?.[cid];
+        const cliUpper = cid.toUpperCase();
+        const cmd = CLI_LOGIN_COMMANDS[cid] || cid;
         if (!info?.installed) {
-          issues.push({ level: primary.has(eng) ? 'error' : 'warn', text: `${cid.toUpperCase()} CLI binary not found` });
-        } else {
-          const m = routing.cliModels?.[cid] || info.defaultModel || 'default';
-          notes.push(`${cid.toUpperCase()} CLI (${m})`);
+          pushIssue(eng, `${cliUpper} CLI binary not found`, 'diagProvCliMissing', { cli: cliUpper });
+          continue;
         }
+        const recent = inspectRecentProviderCalls(recentCalls, (m) => m.toLowerCase().startsWith(`cli:${cid}:`), nowMs);
+        const poolAuth = liveAuth?.[cid];
+        const agyDaemonSignIn = cid === 'agy' && agyDaemonAuthState === 'sign_in_required';
+        const agyDaemonVerifiedOk = cid === 'agy' && agyDaemonAuthState === 'ok';
+        const poolSignIn = Boolean(poolAuth?.authRequired || info?.authRequired);
+        const poolVerifiedAfterLog = Boolean(poolAuth && !poolAuth.authRequired && Number(poolAuth.at || 0) >= agyLogSignInTs);
+        const logSignIn = cid === 'agy'
+          && agyLogSignInTs > 0
+          && !agyDaemonVerifiedOk
+          && !poolVerifiedAfterLog
+          && (!recent.latestOkTs || recent.latestOkTs < agyLogSignInTs);
+        const recentSignIn = Boolean(recent.latestAuthErr && !agyDaemonVerifiedOk && !(poolAuth && !poolAuth.authRequired && Number(poolAuth.at || 0) > Number(recent.latestAuthErr.ts || 0)));
+
+        if (agyDaemonSignIn || poolSignIn || recentSignIn || logSignIn) {
+          pushIssue(
+            eng,
+            `${cliUpper} CLI not signed in (run "${cmd}" in terminal)`,
+            'diagProvCliSignIn',
+            { cli: cliUpper, cmd },
+          );
+          continue;
+        }
+        if (recent.recentFailStreak >= 2) {
+          pushIssue(
+            eng,
+            `${cliUpper} CLI recent calls failing`,
+            'diagProvRecentFail',
+            { provider: `${cliUpper} CLI` },
+            'warn',
+          );
+        }
+        const m = routing.cliModels?.[cid] || info.defaultModel || 'default';
+        notes.push(`${cliUpper} CLI (${m})`);
       }
     }
+
+    if (chain.includes('ollama')) {
+      const ollamaUrl = String(prov?.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+      const ollamaModel = String(ch.liveModel || ch.model || 'qwen2.5:7b').trim() || 'qwen2.5:7b';
+      const probe = opts.ollamaProbe;
+      if (probe && !probe.ok) {
+        pushIssue('ollama', `Ollama server unreachable (${ollamaUrl})`, 'diagProvOllamaOffline', { url: ollamaUrl });
+      } else if (probe?.ok && Array.isArray(probe.data?.models)) {
+        const names = probe.data.models.map((m) => String(m?.name || m?.model || '')).filter(Boolean);
+        if (!ollamaModelInstalled(ollamaModel, names)) {
+          pushIssue(
+            'ollama',
+            `Ollama model "${ollamaModel}" not installed (run "ollama pull ${ollamaModel}")`,
+            'diagProvOllamaNoModel',
+            { model: ollamaModel },
+          );
+        } else {
+          notes.push(`Ollama (${ollamaModel})`);
+        }
+      } else {
+        const recent = inspectRecentProviderCalls(recentCalls, (m) => m.toLowerCase().startsWith('ollama:'), nowMs);
+        if (recent.recentFailStreak >= 2) {
+          pushIssue('ollama', 'Ollama recent calls failing', 'diagProvRecentFail', { provider: 'Ollama' }, 'warn');
+        }
+        notes.push(`Ollama (${ollamaModel})`);
+      }
+    }
+
+    for (const apiMode of ['openai-compat', 'openrouter', 'anthropic']) {
+      if (!chain.includes(apiMode)) continue;
+      const conns = Array.isArray(prov?.connections) ? prov.connections : [];
+      const wantedIds = [
+        routing?.connectionByTask?.compact,
+        routing?.connectionByTask?.chronicle,
+        ch.activeConnectionId,
+      ].map((x) => String(x || '').trim()).filter(Boolean);
+      const proto = apiMode === 'anthropic' ? 'anthropic' : 'openai-compat';
+      const activeConn = wantedIds
+        .map((id) => conns.find((c) => c && c.id === id && c.protocol === proto))
+        .find(Boolean) || null;
+      const isOR = apiMode === 'openrouter' && !activeConn;
+      const label = activeConn?.label || (apiMode === 'anthropic' ? 'Anthropic' : (isOR ? 'OpenRouter' : 'OpenAI-compat'));
+      const base = apiMode === 'anthropic'
+        ? String(activeConn?.baseUrl || prov?.anthropicBaseUrl || 'https://api.anthropic.com').trim()
+        : (activeConn
+          ? String(activeConn.baseUrl || '').trim()
+          : (isOR
+            ? String(prov?.openrouterBaseUrl || 'https://openrouter.ai/api/v1').trim()
+            : String(prov?.openaiBaseUrl || process.env.CROSSMEM_OPENAI_BASE_URL || '').trim()));
+      const key = apiMode === 'anthropic'
+        ? String(activeConn?.apiKey || prov?.anthropicApiKey || process.env.ANTHROPIC_API_KEY || '').trim()
+        : (activeConn
+          ? String(activeConn.apiKey || '').trim()
+          : (isOR
+            ? String(prov?.openrouterApiKey || process.env.OPENROUTER_API_KEY || '').trim()
+            : String(prov?.openaiApiKey || process.env.CROSSMEM_OPENAI_API_KEY || '').trim()));
+      const hasCustomAuth = Boolean(activeConn?.customHeaders && Object.keys(activeConn.customHeaders).some((h) => /^(authorization|x-api-key)$/i.test(h)));
+      if (!base) {
+        pushIssue(apiMode, `${label}: Base URL not configured`, 'diagProvMissingUrl', { provider: label });
+        continue;
+      }
+      if (!key && !hasCustomAuth && (apiMode === 'anthropic' || isOR || !isLocalBaseUrl(base))) {
+        pushIssue(apiMode, `${label}: API key not configured`, 'diagProvMissingKey', { provider: label });
+        continue;
+      }
+      const recent = inspectRecentProviderCalls(recentCalls, (m) => m.toLowerCase().startsWith(`${apiMode}:`), nowMs);
+      if (recent.latestAuthErr) {
+        pushIssue(apiMode, `${label}: authentication error (401/403)`, 'diagProvAuthErr', { provider: label });
+        continue;
+      }
+      if (recent.recentFailStreak >= 2) {
+        pushIssue(apiMode, `${label}: recent calls failing`, 'diagProvRecentFail', { provider: label }, 'warn');
+      }
+      const effModel = String(activeConn?.liveModel || activeConn?.backgroundModel || ch.liveModel || ch.model || '').trim() || 'default';
+      notes.push(`${label} (${effModel})`);
+    }
+
     const hasErr = issues.some((i) => i.level === 'error');
     const hasWarn = issues.length > 0;
     return {
@@ -497,8 +711,13 @@ function checkAiProvidersHealth(cfg) {
       summary: hasWarn
         ? issues.map((i) => i.text).join(' · ')
         : `Active route: ${[...primary].join(' · ')}${notes.length ? ` (${notes[0]})` : ''}`,
-      summaryKey: hasWarn ? '' : 'diagSumProvRoute',
-      summaryParams: hasWarn ? {} : { route: [...primary].join(' · '), note: notes.length ? ` (${notes[0]})` : '' },
+      summaryKey: hasWarn ? 'diagSumProvIssues' : 'diagSumProvRoute',
+      summaryParams: hasWarn
+        ? {
+            issue: issues.map((i) => i.text).join(' · '),
+            issues: issues.map(({ text, key, params }) => ({ text, key, params })),
+          }
+        : { route: [...primary].join(' · '), note: notes.length ? ` (${notes[0]})` : '' },
       detail: `compact=[${compact.join(' → ')}] · chronicle=[${record.join(' → ')}]${notes.length ? ` · ${notes.join('; ')}` : ''}`,
       fixable: false,
       repairAction: '',
@@ -849,10 +1068,35 @@ async function tryStartAgyFeaturesDaemon({ agyDir, agyPort = DEFAULT_AGY_DAEMON_
   return { ok: false, reason: 'start_timeout' };
 }
 
+function startDetachedVectorBuild(cfg, dbPath, syncImpl = syncVectorIndex) {
+  const vecOpts = {
+    embeddingProvider: cfg?.search?.embeddingProvider,
+    modelProfile: cfg?.search?.vectorModel,
+    ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+    geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+  };
+  if (syncImpl !== syncVectorIndex) {
+    void Promise.resolve().then(() => syncImpl(null, { ...vecOpts, dbPath })).catch(() => {});
+    return true;
+  }
+  if (!dbPath || dbPath === ':memory:') return false;
+  void (async () => {
+    let bgDb = null;
+    try {
+      bgDb = openDatabase(dbPath);
+      await syncVectorIndex(bgDb, vecOpts);
+    } catch {} finally {
+      try { bgDb?.close?.(); } catch {}
+    }
+  })();
+  return true;
+}
+
 async function runSafeAutoHealPass({
   db, dbPath, rawCfg, cfg, hostSource, hostNorm, apps, codexVerification, locksDir,
   daemonCheck, sqliteCheck, ideCheck, searchCheck, deep,
   agyInst, agyPort, corePort, coreProbe, fetchImpl, spawnImpl, skipDaemonSpawn,
+  vectorsDbPath, vectorStatus, syncVectorIndexImpl,
 }) {
   const actions = [];
   const resolvedIds = [];
@@ -913,8 +1157,36 @@ async function runSafeAutoHealPass({
     const cp = checkpointSqliteWal(db);
     if (cp.ok) {
       actions.push(`Auto-checkpointed SQLite WAL (${cp.mode})`);
-      nextSqlite = checkSqliteHealth(db, dbPath, cfg, { deep });
+      nextSqlite = checkSqliteHealth(db, dbPath, cfg, { deep, vectorsDbPath, vectorStatus });
       if (nextSqlite.status === 'ok') resolvedIds.push('sqlite');
+    }
+  }
+
+  // 2b. Auto-build missing vectors.db ONLY when local ONNX runtime + model are already cached (zero surprise download)
+  if (
+    nextSqlite?.status === 'warn'
+    && nextSqlite?.repairAction === 'build_vectors'
+    && cfg?.search?.vectorEnabled
+    && dbPath && dbPath !== ':memory:'
+    && canAttemptAutoHeal(`${hostSource}:vectors`)
+  ) {
+    const vecSt = vectorStatus || getVectorStatus({
+      embeddingProvider: cfg?.search?.embeddingProvider,
+      modelProfile: cfg?.search?.vectorModel,
+      ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+      geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+    });
+    if (!vecSt?.busy && vecSt?.runtimeInstalled && vecSt?.modelCached) {
+      attempted = true;
+      if (startDetachedVectorBuild(cfg, dbPath, syncVectorIndexImpl || syncVectorIndex)) {
+        actions.push('Auto-started local semantic vector index build (vectors.db)');
+        nextSqlite = checkSqliteHealth(db, dbPath, cfg, {
+          deep,
+          vectorsDbPath,
+          vectorStatus: { ...vecSt, busy: true, phase: 'indexing' },
+        });
+        if (nextSqlite.status === 'ok') resolvedIds.push('sqlite');
+      }
     }
   }
 
@@ -998,9 +1270,16 @@ export async function runSelfDiagnostics(opts = {}) {
 
   const apps = opts.apps || detectDesktopApps(rawCfg) || {};
 
-  // 1. Probe local daemons + live Codex hooks/list trust status in parallel (cached 20s)
+  // 1. Probe local daemons, Ollama (only if configured in active AI chain), and Codex hooks in parallel
+  const provSnapshot = opts.providersOverride || loadProvidersSafe();
+  const aiChainEarly = [
+    ...resolveTaskEngineChain(cfg, 'compact').chain,
+    ...(cfg?.chronicle?.recordEnabled === false ? [] : resolveTaskEngineChain(cfg, 'chronicle').chain),
+  ];
+  const needsOllamaProbe = aiChainEarly.includes('ollama');
+  const ollamaBase = String(provSnapshot?.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
   const codexProbeNeeded = Boolean(apps.codex?.detected || opts.codexHookProbe || hostNorm === 'codex');
-  const [coreProbe, agyProbe, codexVerification] = await Promise.all([
+  const [coreProbe, agyProbe, codexVerification, ollamaProbe] = await Promise.all([
     opts.inCoreDaemon
       ? Promise.resolve({ ok: true, status: 200, elapsedMs: 0, data: { ok: true, daemon: 'crossmem-core', version: getCurrentCrossmemVersion() } })
       : probeLocalJson(`http://127.0.0.1:${corePort}/api/daemon/health`, probeTimeoutMs, fetchImpl),
@@ -1014,6 +1293,9 @@ export async function runSelfDiagnostics(opts = {}) {
           hooksPath: opts.codexHooksPath,
           locksDir: opts.locksDir,
         }).catch(() => null)
+      : Promise.resolve(null),
+    needsOllamaProbe
+      ? probeLocalJson(`${ollamaBase}/api/tags`, Math.min(probeTimeoutMs, 1000), fetchImpl)
       : Promise.resolve(null),
   ]);
 
@@ -1090,10 +1372,23 @@ export async function runSelfDiagnostics(opts = {}) {
     }
   }
 
-  // 2–5. Synchronous fast checks
-  let sqliteCheck = checkSqliteHealth(db, dbPath, cfg, { deep: Boolean(opts.deep) });
+  // 2–6. Synchronous fast checks (scan logs first so AGY CLI sign-in hints feed into ai_providers)
+  const logScan = collectRecentSanitizedLogErrors(opts.extraLogPaths || []);
+  let sqliteCheck = checkSqliteHealth(db, dbPath, cfg, {
+    deep: Boolean(opts.deep),
+    vectorsDbPath: opts.vectorsDbPath,
+    vectorStatus: opts.vectorStatus,
+  });
   let ideCheck = checkIdeIntegrationHealth(rawCfg, hostSource, { apps, codexVerification, locksDir: opts.locksDir });
-  const aiCheck = checkAiProvidersHealth(cfg);
+  const aiCheck = checkAiProvidersHealth(cfg, {
+    agyProbe,
+    ollamaProbe,
+    providers: provSnapshot,
+    hasProvidersOverride: Boolean(opts.providersOverride),
+    cliToolsOverride: opts.cliToolsOverride,
+    cliAuthStatus: opts.cliAuthStatus,
+    agySignInLogTs: logScan.agySignInTs,
+  });
   let searchCheck = checkSearchIndexHealth(db, cfg);
 
   // Level 1: Safe, rate-limited background auto-heal for non-destructive local issues
@@ -1123,6 +1418,9 @@ export async function runSelfDiagnostics(opts = {}) {
       fetchImpl,
       spawnImpl: opts.spawnImpl || spawn,
       skipDaemonSpawn: Boolean(opts.skipDaemonSpawn || (opts.fetchImpl && !opts.spawnImpl)),
+      vectorsDbPath: opts.vectorsDbPath,
+      vectorStatus: opts.vectorStatus,
+      syncVectorIndexImpl: opts.syncVectorIndexImpl,
     });
     if (healOutcome.attempted) {
       autoHeal.attempted = true;
@@ -1135,8 +1433,7 @@ export async function runSelfDiagnostics(opts = {}) {
     }
   }
 
-  // 6. Recent sanitized log error scan
-  const logScan = collectRecentSanitizedLogErrors(opts.extraLogPaths || []);
+  // 6. Recent sanitized log error summary
   const logsCheck = {
     id: 'recent_logs',
     status: logScan.criticalCount >= 3 ? 'error' : (logScan.active.length ? 'warn' : 'ok'),
@@ -1269,6 +1566,23 @@ export async function runSelfRepair(opts = {}) {
       actions.push(`SQLite WAL checkpoint completed (${cp.mode})`);
     } else {
       actions.push('SQLite WAL checkpoint skipped (database busy)');
+    }
+  }
+
+  // 2b. Build missing semantic vectors.db in the background on explicit 1-click Repair (Issue #32)
+  if (cfg?.search?.vectorEnabled && opts.skipVectorBuild !== true) {
+    const vecPath = opts.vectorsDbPath || getPaths().vectorsDbPath;
+    const targetDbPath = opts.dbPath || getPaths().dbPath;
+    if (!fs.existsSync(vecPath) && targetDbPath && targetDbPath !== ':memory:') {
+      const vecSt = opts.vectorStatus || getVectorStatus({
+        embeddingProvider: cfg?.search?.embeddingProvider,
+        modelProfile: cfg?.search?.vectorModel,
+        ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+        geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+      });
+      if (!vecSt?.busy && startDetachedVectorBuild(cfg, targetDbPath, opts.syncVectorIndexImpl || syncVectorIndex)) {
+        actions.push('Started background semantic vector index build (vectors.db)');
+      }
     }
   }
 

@@ -107,10 +107,10 @@ test('i18n Guard 2: zero half-measures (no binary isRu/lang==="ru" bypasses, no 
   assert.deepEqual(violations, [], `i18n zero-half-measures contract violations:\n${violations.join('\n')}`);
   assert.deepEqual([...new Set(missingKeyRefs)], [], `Missing UI_STRINGS keys referenced in source:\n${[...new Set(missingKeyRefs)].join('\n')}`);
 
-  // 4. Verify every diagSum* and diagIde* key referenced in src/diagnostics.js exists in UI_STRINGS.en
+  // 4. Verify every diagSum*, diagIde*, and diagProv* key referenced in src/diagnostics.js exists in UI_STRINGS.en
   const diagSrc = fs.readFileSync(path.join(ROOT, 'src', 'diagnostics.js'), 'utf8');
-  const diagKeys = [...diagSrc.matchAll(/'(diag(?:Sum|Ide)[A-Za-z0-9_]+)'/g)].map((m) => m[1]);
-  assert.ok(diagKeys.length >= 25, `Expected >= 25 localized diagnostic keys, got ${diagKeys.length}`);
+  const diagKeys = [...diagSrc.matchAll(/'(diag(?:Sum|Ide|Prov)[A-Za-z0-9_]+)'/g)].map((m) => m[1]);
+  assert.ok(diagKeys.length >= 35, `Expected >= 35 localized diagnostic keys, got ${diagKeys.length}`);
   const unknown = [...new Set(diagKeys)].filter((k) => !(k in UI_STRINGS.en));
   assert.deepEqual(unknown, [], `Unknown diagnostic keys in diagnostics.js: ${unknown.join(', ')}`);
   assert.ok(!/summaryKey\s*:\s*[^,\n]*:\s*''/.test(diagSrc), 'diagnostics.js must never emit an empty summaryKey fallback');

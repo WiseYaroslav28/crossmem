@@ -26,6 +26,51 @@ import { findClientExecutable, getPaths, isCodexDesktopLauncher, systemMemoryPre
 
 export const SUPPORTED_CLI_RUNNERS = Object.freeze(['agy', 'codex', 'gemini', 'claude']);
 
+export const CLI_LOGIN_COMMANDS = Object.freeze({
+  agy: 'agy login',
+  codex: 'codex login',
+  claude: 'claude login',
+  gemini: 'gemini',
+});
+
+const CLI_AUTH_ERROR_RE = /(?:please\s+sign\s+in|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|not\s+(?:signed|logged)\s+in|sign\s+in\s+required|login\s+required|please\s+(?:run\s+)?\/?login|run\s+(?:agy|codex|claude|gemini)\s+login|unauthenticated|authentication[_\s]+(?:required|failed|error)|unauthorized|invalid[_\s]+(?:api[_\s]+key|x-api-key|credentials|token)|credentials?\s+expired|oauth\s+(?:token\s+)?(?:expired|required|failed)|\bhttp\s*401\b|\bstatus[:\s]*401\b)/i;
+
+export function isCliAuthErrorMessage(msg) {
+  const s = String(msg || '').trim();
+  if (!s) return false;
+  return CLI_AUTH_ERROR_RE.test(s);
+}
+
+const cliAuthStatus = new Map(); // runner -> { authRequired: boolean, detail: string, at: number }
+
+export function recordCliAuthStatus(runner, ok, detail = '') {
+  const cid = String(runner || '').replace(/^cli:/i, '').trim().toLowerCase();
+  if (!SUPPORTED_CLI_RUNNERS.includes(cid)) return;
+  if (ok) {
+    cliAuthStatus.set(cid, { authRequired: false, detail: '', at: Date.now() });
+  } else {
+    cliAuthStatus.set(cid, { authRequired: true, detail: String(detail || '').slice(0, 220), at: Date.now() });
+  }
+}
+
+export function getCliAuthStatus() {
+  const out = {};
+  for (const cid of SUPPORTED_CLI_RUNNERS) {
+    const st = cliAuthStatus.get(cid);
+    out[cid] = {
+      authRequired: Boolean(st?.authRequired),
+      detail: String(st?.detail || ''),
+      at: Number(st?.at || 0),
+      authCommand: CLI_LOGIN_COMMANDS[cid] || cid,
+    };
+  }
+  return out;
+}
+
+export function resetCliAuthStateForTests() {
+  cliAuthStatus.clear();
+}
+
 export const DEFAULT_CLI_MODELS = Object.freeze({
   agy: 'gemini-4-hydrogen-low',
   codex: '',
@@ -250,13 +295,17 @@ function requestAgyModels(resolvedBin, force = false) {
       timeout: 6000,
       encoding: 'utf8',
       env: runnerEnvironment(),
-    }, (err, stdout) => resolve(err ? '' : stdout));
-  }).catch(() => '').then(output => {
-    const parsed = parseAgyModelsOutput(output);
+    }, (err, stdout, stderr) => resolve({ err, stdout: err ? '' : stdout, stderr: String(stderr || err?.message || '') }));
+  }).catch(() => ({ err: null, stdout: '', stderr: '' })).then(({ err, stdout, stderr }) => {
+    if (err && isCliAuthErrorMessage(stderr)) {
+      recordCliAuthStatus('agy', false, stderr.trim().split(/\r?\n/)[0]);
+    }
+    const parsed = parseAgyModelsOutput(stdout);
     if (parsed.length < 2) {
       agyRetryAfter = Date.now() + 60_000;
       return;
     }
+    recordCliAuthStatus('agy', true);
     liveModelsCache.set('agy', { models: parsed, defaultModel: parsed[0].id, live: true, source: 'agy models', at: Date.now() });
     agyRetryAfter = 0;
     cachedCliDetection = null;
@@ -410,12 +459,27 @@ function fetchGeminiCliLiveModels() {
   return { models, defaultModel: '', live: Boolean(configured), source: configured ? 'settings.json' : 'curated', at: Date.now() };
 }
 
+function overlayLiveCliAuth(map) {
+  const out = {};
+  for (const runner of SUPPORTED_CLI_RUNNERS) {
+    const base = map?.[runner];
+    if (!base) continue;
+    const st = cliAuthStatus.get(runner);
+    out[runner] = {
+      ...base,
+      authRequired: Boolean(st?.authRequired),
+      authCommand: CLI_LOGIN_COMMANDS[runner] || runner,
+    };
+  }
+  return out;
+}
+
 export function detectInstalledClis(opts = {}) {
   const now = Date.now();
   const wantModels = opts.fetchModels !== false;
   if (!opts.force && cachedCliDetection && (now - cachedCliDetectionAt) < 60_000) {
     if (wantModels && cachedCliDetection.agy?.installed) void requestAgyModels(resolveExecutable('agy'));
-    return cachedCliDetection;
+    return overlayLiveCliAuth(cachedCliDetection);
   }
   const out = {};
   for (const runner of SUPPORTED_CLI_RUNNERS) {
@@ -445,7 +509,7 @@ export function detectInstalledClis(opts = {}) {
   }
   cachedCliDetection = out;
   cachedCliDetectionAt = now;
-  return out;
+  return overlayLiveCliAuth(out);
 }
 
 function getIsolatedSandboxDir() {
@@ -1222,8 +1286,20 @@ class HotCliPool {
       }
       const parsed = extractJsonObject(res.text);
       if (!parsed || typeof parsed !== 'object') {
+        if (isCliAuthErrorMessage(res.text)) {
+          recordCliAuthStatus(cleanRunner, false, res.text.slice(0, 180));
+          return {
+            ok: false,
+            authRequired: true,
+            authCommand: CLI_LOGIN_COMMANDS[cleanRunner] || cleanRunner,
+            reason: `cli_${cleanRunner}_auth_required: ${res.text.slice(0, 180)}`,
+            ...metrics(),
+            rawPreview: res.text.slice(0, 180),
+          };
+        }
         return { ok: false, reason: `cli_${cleanRunner}_invalid_json`, ...metrics(), rawPreview: res.text.slice(0, 180) };
       }
+      recordCliAuthStatus(cleanRunner, true);
       return {
         ok: true,
         json: parsed,
@@ -1234,7 +1310,17 @@ class HotCliPool {
         warm: Boolean(res.warm),
       };
     } catch (err) {
-      return { ok: false, ...metrics(), reason: `cli_${cleanRunner}_error: ${String(err?.message || err).slice(0, 200)}`,
+      const workerStderr = (cleanRunner === 'agy' || cleanRunner === 'codex')
+        ? String(this.workers.get(cleanRunner)?.worker?.stderrTail || '')
+        : '';
+      const rawErr = String(err?.message || err);
+      const authFailed = isCliAuthErrorMessage(rawErr) || isCliAuthErrorMessage(workerStderr);
+      if (authFailed) {
+        const detailLine = (isCliAuthErrorMessage(workerStderr) ? workerStderr : rawErr).trim().split(/\r?\n/)[0];
+        recordCliAuthStatus(cleanRunner, false, detailLine);
+      }
+      return { ok: false, ...metrics(), reason: `cli_${cleanRunner}_error: ${rawErr.slice(0, 200)}`,
+        ...(authFailed ? { authRequired: true, authCommand: CLI_LOGIN_COMMANDS[cleanRunner] || cleanRunner } : {}),
         ...(timing.generating ? { deliveryUnknown: true } : {}),
         ...(/^cli_(busy|cancelled|low_memory)$/.test(err?.message) ? { noFallback: true } : {}) };
     }
@@ -1374,7 +1460,7 @@ async function openBroker(epoch) {
     }
     if (req.method === 'GET' && (req.url === '/status' || req.url === '/health')) {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, pid: process.pid, brokerPort: brokerInfo?.port || 0, workers: singletonPool.getStatus() }));
+      res.end(JSON.stringify({ ok: true, pid: process.pid, brokerPort: brokerInfo?.port || 0, workers: singletonPool.getStatus(), authStatus: getCliAuthStatus() }));
       return;
     }
     if (req.method === 'POST' && req.url === '/invoke') {
@@ -1547,7 +1633,12 @@ export async function callCliJson(opts = {}) {
             tid = arm(reserved + TRANSPORT_GRACE_MS);
           }
           const j = await r.json();
-          if (typeof j?.ok === 'boolean') return { ...j, viaBroker: true };
+          if (typeof j?.ok === 'boolean') {
+            const cleanR = String(runner || '').replace(/^cli:/i, '').toLowerCase();
+            if (j.ok) recordCliAuthStatus(cleanR, true);
+            else if (j.authRequired || isCliAuthErrorMessage(j.reason)) recordCliAuthStatus(cleanR, false, j.reason || '');
+            return { ...j, viaBroker: true };
+          }
           return { ok: false, viaBroker: true, deliveryUnknown: true, elapsedMs: Date.now() - start, reason: 'cli_broker_invalid_output' };
         }
         return { ok: false, viaBroker: true, reason: 'cli_broker_rejected', elapsedMs: Date.now() - start };

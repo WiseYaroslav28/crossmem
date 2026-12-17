@@ -1328,11 +1328,19 @@
         );
 
         const cliLabels = { agy: 'AntiGravity CLI (agy)', codex: 'Codex CLI', gemini: 'Gemini CLI', claude: 'Claude CLI' };
+        const cliCmdDefaults = { agy: 'agy login', codex: 'codex login', claude: 'claude login', gemini: 'gemini' };
+        const diagCliSignInSet = new Set(
+          (state.diagData?.checks?.find((c) => c.id === 'ai_providers')?.summaryParams?.issues || [])
+            .filter((it) => it?.key === 'diagProvCliSignIn' && it?.params?.cli)
+            .map((it) => String(it.params.cli).toLowerCase())
+        );
         const cliChecks = {};
         const cliModelSels = {};
         for (const cid of ['agy', 'codex', 'gemini', 'claude']) {
           const info = cliTools[cid] || { id: cid, installed: false, models: [] };
           const installed = Boolean(info.installed);
+          const authRequired = Boolean(installed && (info.authRequired || diagCliSignInSet.has(cid)));
+          const authCmd = String(info.authCommand || cliCmdDefaults[cid] || cid);
           const curEnabled = Array.isArray(routing.cliEnabled) && routing.cliEnabled.includes(cid);
           const curModel = String(routing.cliModels?.[cid] || info.defaultModel || '');
           const models = Array.isArray(info.models) && info.models.length
@@ -1347,18 +1355,36 @@
           cliModelSels[cid] = sel;
           cliBox.append(
             el('div', { class: 'cm-cli-card' },
-              el('label', { class: 'cm-chk', title: installed ? (info.path || t('cliFound')) : t('cliMissing') },
+              el('label', { class: 'cm-chk', title: installed ? (authRequired ? t('cliAuthRequiredHint', { cmd: authCmd }) : (info.path || t('cliFound'))) : t('cliMissing') },
                 chk,
-                el('span', { class: 'cm-dot-sm' + (installed ? ' ok' : '') }),
+                el('span', { class: 'cm-dot-sm' + (authRequired ? ' warn' : (installed ? ' ok' : '')) }),
                 el('span', { style: installed ? 'font-weight:600;' : 'color:var(--cm-muted);', text: cliLabels[cid] }),
               ),
+              authRequired
+                ? el('div', {
+                    class: 'cm-muted',
+                    'data-cli-auth-warn': cid,
+                    style: 'font-size:10.8px;color:var(--cm-amber);line-height:1.35;',
+                    text: `⚠ ${t('cliAuthRequiredHint', { cmd: authCmd })}`,
+                  })
+                : null,
               el('div', { class: 'cm-cli-card-bottom' },
                 sel,
                 el('button', {
                   type: 'button', class: 'cm-btn sm', disabled: !installed, text: t('testBtn'),
                   onclick: async () => {
                     const r = await adapter.testProvider({ provider: `cli:${cid}`, model: sel.value });
-                    showToast(r?.ok ? `✓ ${cid} OK (${r.elapsedMs || 0}ms)` : (r?.error || 'Failed'), !r?.ok);
+                    if (r?.ok) {
+                      showToast(`✓ ${cid} OK (${r.elapsedMs || 0}ms)`, false);
+                      await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                      render();
+                    } else if (r?.authRequired) {
+                      showToast(t('cliAuthRequiredHint', { cmd: r.authCommand || authCmd }), true);
+                      await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                      render();
+                    } else {
+                      showToast(r?.error || 'Failed', true);
+                    }
                   },
                 }),
               ),
@@ -2080,6 +2106,28 @@
                 const detail = typeof template === 'string' && template !== c.detailKey
                     && [...template.matchAll(/\{(\w+)\}/g)].every(([, key]) => c.metrics?.codexOverview?.[key] != null)
                   ? t(c.detailKey, c.metrics?.codexOverview) : c.detail;
+                const actKind = c.status !== 'ok' ? (c.actionKind || (c.fixable ? 'repair' : '')) : '';
+                let inlineAction = null;
+                if (actKind === 'open_models') {
+                  inlineAction = el('button', {
+                    type: 'button', class: 'cm-btn sm', 'data-action': `diag-item-models-${c.id}`,
+                    style: 'margin-top:5px;', text: t('diagBannerOpenModels'),
+                    onclick: () => navigate('models'),
+                  });
+                } else if (actKind === 'open_connections') {
+                  inlineAction = el('button', {
+                    type: 'button', class: 'cm-btn sm', 'data-action': `diag-item-connections-${c.id}`,
+                    style: 'margin-top:5px;', text: t('diagBannerOpenConnections'),
+                    onclick: () => navigate('connections'),
+                  });
+                } else if (actKind === 'repair' && c.fixable && typeof adapter.repairDiagnostics === 'function') {
+                  inlineAction = el('button', {
+                    type: 'button', class: 'cm-btn sm primary', 'data-action': `diag-item-fix-${c.id}`,
+                    style: 'margin-top:5px;', disabled: state.diagRepairing || state.diagLoading,
+                    text: state.diagRepairing ? t('diagRepairing') : t('diagBannerFixNow'),
+                    onclick: () => { state.diagDismissedSig = ''; void runDiagnosticsRepair(); },
+                  });
+                }
                 return el('div', { class: 'cm-diag-item', 'data-diag-check': c.id, 'data-diag-status': c.status },
                   el('span', { class: `cm-diag-dot ${c.status || 'ok'}` }),
                   el('div', { class: 'cm-grow', style: 'min-width:0;' },
@@ -2089,6 +2137,7 @@
                     detail && c.status !== 'ok'
                       ? el('div', { class: 'cm-muted', style: 'font-size:10.4px;opacity:0.8;word-break:break-word;', text: detail })
                       : null,
+                    inlineAction,
                   ),
                 );
               }))]

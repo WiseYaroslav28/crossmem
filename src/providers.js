@@ -3,7 +3,7 @@ import { classifyMemoryInput, memoryGuide, selectMemoryModel, orderAvailableEngi
 import { readCliWorkload } from './cli_pool.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { callCliJson, DEFAULT_CLI_MODELS, detectInstalledClis, getHotCliPoolStatus, SUPPORTED_CLI_RUNNERS } from './cli_pool.js';
+import { callCliJson, CLI_LOGIN_COMMANDS, DEFAULT_CLI_MODELS, detectInstalledClis, getHotCliPoolStatus, isCliAuthErrorMessage, SUPPORTED_CLI_RUNNERS } from './cli_pool.js';
 import { getPaths, isSourceDisabledForProject, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchIdeProfile, resolveChronicleMemoryPolicy, resolveEffectiveConfig, saveConfig, saveProviders } from './config.js';
 import {
   autoCoolStaleCards,
@@ -1125,6 +1125,7 @@ export async function testProviderConnection(cfg = null, opts = {}) {
       timeoutMs: Number(opts.timeoutMs || 45_000),
       keepWarm: routing.keepWarm !== false,
     });
+    const authRequired = Boolean(!res.ok && (res.authRequired || isCliAuthErrorMessage(res.detail || res.reason)));
     return res.ok
       ? {
           ok: true,
@@ -1135,7 +1136,14 @@ export async function testProviderConnection(cfg = null, opts = {}) {
           workerSlot: res.workerSlot,
           viaBroker: Boolean(res.viaBroker),
         }
-      : { ok: false, provider: mode, error: res.detail || res.reason || 'cli_failed', elapsedMs: Date.now() - t0 };
+      : {
+          ok: false,
+          provider: mode,
+          authRequired,
+          ...(authRequired ? { authCommand: res.authCommand || CLI_LOGIN_COMMANDS[runner] || runner } : {}),
+          error: res.detail || res.reason || 'cli_failed',
+          elapsedMs: Date.now() - t0,
+        };
   }
   const testCfg = structuredClone(c);
   testCfg.chronicle = {

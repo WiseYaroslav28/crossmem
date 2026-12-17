@@ -127,6 +127,10 @@
           const r = await adapter.testProvider({ provider: `cli:${cid}` });
           if (r?.ok) {
             state.wizardCliTests[cid] = { busy: false, ok: true, msg: `✓ ${t('wizS2TestOk', { ms: Number(r.elapsedMs || 0) })}` };
+            await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+          } else if (r?.authRequired) {
+            state.wizardCliTests[cid] = { busy: false, ok: false, msg: `⚠ ${t('cliAuthRequiredHint', { cmd: r.authCommand || cid })}` };
+            await Promise.all([loadOverview(true), loadDiagnostics(true)]);
           } else {
             state.wizardCliTests[cid] = { busy: false, ok: false, msg: `✕ ${String(r?.error || 'Failed').slice(0, 100)}` };
           }
@@ -935,9 +939,17 @@
             el('div', { style: 'font-size:11.6px;font-weight:700;color:var(--cm-fg);', text: t('wizS3PickClisLbl') }),
             el('div', { class: 'cm-warn-callout', style: 'padding:7px 9px;font-size:11.2px;', text: `⚠️ ${t('wizS3CliQuotaWarn')}` }),
           );
+          const wizDiagCliSignIn = new Set(
+            (state.diagData?.checks?.find((c) => c.id === 'ai_providers')?.summaryParams?.issues || [])
+              .filter((it) => it?.key === 'diagProvCliSignIn' && it?.params?.cli)
+              .map((it) => String(it.params.cli).toLowerCase())
+          );
+          const wizCliCmds = { agy: 'agy login', codex: 'codex login', claude: 'claude login', gemini: 'gemini' };
           for (const cd of cliDefs) {
             const info = cliToolsMap[cd.id] || { installed: false };
             const isInst = Boolean(info.installed);
+            const authReq = Boolean(isInst && (info.authRequired || wizDiagCliSignIn.has(cd.id)));
+            const authCmd = String(info.authCommand || wizCliCmds[cd.id] || cd.id);
             const isSel = routingOn && enabledClis.includes(cd.id);
             const tst = state.wizardCliTests[cd.id] || null;
             const cRow = el('div', { class: 'cm-key-row' + (isSel ? ' ok' : '') },
@@ -949,10 +961,10 @@
                     disabled: !isInst || state.wizardBusy,
                     onchange: (e) => void toggleCliSelection(cd.id, Boolean(e.target.checked)),
                   }),
-                  el('span', { class: 'cm-dot-sm' + (isInst ? ' ok' : '') }),
+                  el('span', { class: 'cm-dot-sm' + (authReq ? ' warn' : (isInst ? ' ok' : '')) }),
                   el('span', { style: isInst ? 'font-weight:600;color:var(--cm-fg);' : 'color:var(--cm-muted);', text: cd.label }),
                   el('span', {
-                    class: 'cm-mod-req' + (isInst ? ' ok' : ''),
+                    class: 'cm-mod-req' + (isInst && !authReq ? ' ok' : ''),
                     text: isInst ? t('wizS3Detected') : t('wizS3CliNotFound'),
                   }),
                 ),
@@ -964,6 +976,16 @@
                 }),
               ),
             );
+            if (authReq && (!tst || tst.ok !== true)) {
+              cRow.append(
+                el('span', {
+                  class: 'cm-muted',
+                  'data-wiz-cli-auth': cd.id,
+                  style: 'font-size:10.8px;color:var(--cm-amber);align-self:flex-start;',
+                  text: `⚠ ${t('cliAuthRequiredHint', { cmd: authCmd })}`,
+                }),
+              );
+            }
             if (tst && tst.msg && !tst.busy) {
               cRow.append(
                 el('span', { class: 'cm-test-badge ' + (tst.ok ? 'ok' : 'err'), style: 'align-self:flex-start;', text: tst.msg }),

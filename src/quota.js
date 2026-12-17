@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverSourceLocations, loadConfig, resolveCodexHome } from './config.js';
+import { isCliAuthErrorMessage, recordCliAuthStatus } from './cli_pool.js';
 import { readOpencodeContextUsage } from './parsers/opencode.js';
 import { resolveCodexCliExecutable } from './setup.js';
 
@@ -135,7 +136,12 @@ function extractRpcRateLimits(result) {
 }
 
 function pickFresherCodexQuota(rolloutVal, rpcEntry, nowMs = Date.now()) {
-  if (!rpcEntry?.rl) return rolloutVal;
+  if (!rpcEntry?.rl) {
+    if (rpcEntry?.authRequired && !rolloutVal?.available) {
+      return { ...rolloutVal, reason: 'codex_sign_in_required', lastError: rpcEntry.error || 'Codex CLI sign-in required' };
+    }
+    return rolloutVal;
+  }
   const rpcVal = buildCodexQuotaSnapshot(rpcEntry.rl, nowMs, new Date(rpcEntry.fetchedAtMs).toISOString(), 'live_rpc');
   if (!rpcVal.available) return rolloutVal;
   if (!rolloutVal?.available) return rpcVal;
@@ -265,12 +271,16 @@ async function fetchCodexRateLimitsRpc(codexHome, opts = {}) {
       const rl = rpc?.rl ? rpc.rl : extractRpcRateLimits(rpc?.result || rpc);
       if (rl && (rl.primary || rl.secondary)) {
         const fetchedAtMs = Date.now();
-        const entry = { rl, fetchedAtMs, failTs: 0 };
+        const entry = { rl, fetchedAtMs, failTs: 0, authRequired: false, error: '' };
         _codexRpcCache.set(codexHome, entry);
+        recordCliAuthStatus('codex', true);
         return entry;
       }
+      const rpcErr = String(rpc?.error || '');
+      const authRequired = isCliAuthErrorMessage(rpcErr);
+      if (authRequired) recordCliAuthStatus('codex', false, rpcErr);
       const prev = _codexRpcCache.get(codexHome);
-      _codexRpcCache.set(codexHome, { ...(prev || {}), failTs: Date.now() });
+      _codexRpcCache.set(codexHome, { ...(prev || {}), failTs: Date.now(), authRequired, error: rpcErr });
       return null;
     } catch {
       const prev = _codexRpcCache.get(codexHome);

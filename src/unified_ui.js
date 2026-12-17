@@ -3044,7 +3044,7 @@
             const d = state.diagData;
             const checks = Array.isArray(d?.checks) ? d.checks : [];
             const pri = checks.find(c => c.status === 'error') || checks.find(c => c.status === 'warn' && !c.secondaryOnly);
-            const sumTxt = pri ? (pri.summaryKey && t(pri.summaryKey) !== pri.summaryKey ? t(pri.summaryKey) : String(pri.summary || t('diagAlertBanner'))) : '';
+            const sumTxt = pri ? formatDiagSummary(pri, t('diagAlertBanner')) : '';
             const sig = pri ? `${pri.id}:${pri.status}:${sumTxt}` : '';
             const muted = Boolean(sig && state.diagDismissedSig && state.diagDismissedSig === sig);
             return {
@@ -3119,6 +3119,8 @@
             quotaCodexTitle: t('quotaCodexTitle'),
             quotaOpencodeTitle: t('quotaOpencodeTitle'),
             quotaContextOnlyNote: t('quotaContextOnlyNote'),
+            quotaSignInCodex: t('quotaSignInCodex'),
+            quotaUnavailableHint: t('quotaUnavailableHint'),
             quotaRefreshBtn: t('quotaRefreshBtn'),
             quotaUnitD: t('quotaUnitD'),
             quotaUnitH: t('quotaUnitH'),

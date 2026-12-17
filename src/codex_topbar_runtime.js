@@ -2007,13 +2007,20 @@
       const lbl = lastSnap.labels || {};
       const q = pickNewestQuota(liveQuota, controller.state?.overview?.quota);
       const isOc = hostSource === 'opencode';
-      const hint = isOc && q?.limitMode === 'context_limit'
-        ? (lbl.quotaContextOnlyNote || 'The provider only reports context usage.') : '';
+      const wins = quotaWindows(q);
+      const hint = !wins.length
+        ? (q?.reason === 'codex_sign_in_required'
+          ? (lbl.quotaSignInCodex || 'Sign in to Codex CLI (run "codex login" in terminal) to view limits.')
+          : (isOc && q?.limitMode === 'context_limit'
+            ? (lbl.quotaContextOnlyNote || 'The provider only reports context usage.')
+            : (lbl.quotaUnavailableHint || 'Quota data is currently unavailable.')))
+        : (isOc && q?.limitMode === 'context_limit'
+          ? (lbl.quotaContextOnlyNote || 'The provider only reports context usage.') : '');
       const plan = String(q?.planType || '').trim();
       desktop.quotaPanel(quotaPop, {
         title: isOc ? (lbl.quotaOpencodeTitle || 'OpenCode limits') : (lbl.quotaCodexTitle || 'Codex limits'),
         badge: plan.toLowerCase() === hostSource ? '' : plan.slice(0,26).toUpperCase(), lang, labels: lbl, hint,
-        groups: [{ windows:quotaWindows(q) }],
+        groups: [{ windows: wins }],
         refresh: { label: lbl.quotaRefreshBtn || 'Refresh', run:() => refreshQuota(true) },
         close: { label: lbl.close || 'Close', run: closeSubPop },
       });
