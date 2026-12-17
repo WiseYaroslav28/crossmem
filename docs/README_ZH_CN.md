@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.12 — 面向所有 AI 编程应用的统一本地大脑
+# 🧠 CrossMem — 面向所有 AI 编程应用的统一本地大脑
 
-[![Version](https://img.shields.io/badge/version-v1.12.18-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-597%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Release](https://img.shields.io/github/v/release/WiseYaroslav28/crossmem?color=10b981&label=release)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/WiseYaroslav28/crossmem/ci.yml?branch=main&label=CI%20tests&color=10b981)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-平台与-ide-支持真实状态)
@@ -32,22 +32,23 @@
 
 ## 🧭 AntiGravity Features 还是 CrossMem —— 应该安装哪一个？
 
-- **日常主力是 Google AntiGravity 2.0？** 请安装 [**AntiGravity Features v5.8.8**](https://github.com/WiseYaroslav28/antigravity-features-v2) —— **内部已内置完整的 CrossMem v1.12.18**，同时提供 12 语言 AntiGravity 界面与插件翻译、实时「原生 IDE 主题 / CrossMem 默认」切换器、双 `5h/1w` 额度条、对话宽度预设、Wrapped 2026 以及免重启 Hot Backend Handoff。
-- **使用 OpenAI Codex Desktop / CLI、Claude Code / Desktop、OpenCode Desktop / CLI、Kiro IDE 或 Cursor** *(或需要在它们与 AntiGravity 之间共享记忆)*？请安装下方的 **CrossMem v1.12.18**。两款工具共用完全相同的 `~/.crossmem/memory.db` 大脑与 1-in-1 统一界面。
+- **日常主力是 Google AntiGravity 2.0？** 请安装 [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) —— **内部已内置完整的 CrossMem**，同时提供 12 语言 AntiGravity 界面与插件翻译、实时「原生 IDE 主题 / CrossMem 默认」切换器、双 `5h/1w` 额度条、对话宽度预设、Wrapped 2026 以及免重启 Hot Backend Handoff。
+- **使用 OpenAI Codex Desktop / CLI、Claude Code / Desktop、OpenCode Desktop / CLI、Kiro IDE 或 Cursor** *(或需要在它们与 AntiGravity 之间共享记忆)*？请安装下方的 **CrossMem**。两款工具共用完全相同的 `~/.crossmem/memory.db` 大脑与 1-in-1 统一界面。
 
-### ✨ v1.12.15 – v1.12.18 更新亮点
-- **macOS `ChatGPT.app` Codex 检测与原生快捷键（`v1.12.18`，[@MrRay57](https://github.com/MrRay57) 提交的 [PR #10](https://github.com/WiseYaroslav28/crossmem/pull/10)）：** 自动检测并启动打包在 `ChatGPT.app` 内的最新版 macOS OpenAI Codex，加固 AppleScript 应用名称转义，在 macOS 全 5 款 IDE 中显示原生 `⌘⇧F` 搜索快捷键，并新增与 AntiGravity Features 同步的 12 语言小组件主题偏好（`IDE 主题 / CrossMem 默认`）。
-- **本地 ONNX 推理代理、流式 CLI 看门狗与 100% 统一 12 语言界面（`v1.12.16`）：** 来自全部 5 款 IDE 的并发语义搜索请求在 Core Daemon（`127.0.0.1:39229`，上限 64 项，排队期间暂停计时器以确保排队查询永不超时）中共用同一条 FIFO 队列；CLI 提供方改用流式活动心跳取代死板的挂钟超时；Claude Code/Desktop 从 Beta 晋升为主力支持；CI 检查器保障全部 12 种 UI 语言的 100% 翻译覆盖。
-- **60 秒激活、睡眠整合（「Tidy Memory」）、矛盾守卫与离线 PDF/Office 搜索（`v1.12.11` – `v1.12.15`）：** 在任意位置填入免费的 Gemini API 密钥即可自动开启 `every_turn` 记忆与 `gemini-decision-1` 重排；空的「项目记忆」会展示快速上手卡片并支持一键 **「从最近 5 个对话构建（约 20 秒）」**；**Tidy Memory** 可安全归档过期计划、合并重复卡片、标记缺失的 `linked_files` 并支持**一键撤销**；**矛盾守卫**可拦截与已置顶规则相冲突的决策（精准率约 `98–99%`）；纯离线 CPU 解析器无需任何 API 密钥即可索引 **PDF、DOCX、XLSX、HTML、CSV 与 Markdown/Obsidian** 文件。
+### ✨ 最新亮点 *(完整更新日志见 [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
+- **Day-1 首发支持 `Gemini Decision 2` + 双模型 20K 免费每日限额与按 IDE 独立控制：** 将雷达（`When2Call`）、搜索重排（Top-24）、智能 `/compact`（`choice` + 校准后的 `confidence`）、多模态 **Media Gate** 以及睡眠整合中的矛盾/过期缺陷审计全部升级至 **`gemini-decision-2`**（实测 106 张卡片耗时 `665 ms` 对比 `1,175 ms`，提速 `1.77x`），并支持自动回退至 **`gemini-decision-1`**（每把密钥每日最高 **20,000 次免费请求**）；新增按 IDE 独立的模块开关及支持 12 种语言的按任务 **`关闭（Off）`** 选项（[@Vldmrkh](https://github.com/Vldmrkh) 提交的 [Issue #12](https://github.com/WiseYaroslav28/crossmem/issues/12)）、再次点击快捷方式从托盘恢复窗口，以及 `vectors.db` 自动修复。
+- **macOS `ChatGPT.app` Codex 检测与原生快捷键（[@MrRay57](https://github.com/MrRay57) 提交的 [PR #10](https://github.com/WiseYaroslav28/crossmem/pull/10)）：** 自动检测并启动打包在 `ChatGPT.app` 内的最新版 macOS OpenAI Codex，加固 AppleScript 应用名称转义，在 macOS 全 5 款 IDE 中显示原生 `⌘⇧F` 搜索快捷键，并新增与 AntiGravity Features 同步的 12 语言小组件主题偏好（`IDE 主题 / CrossMem 默认`）。
+- **本地 ONNX 推理代理、流式 CLI 看门狗与 100% 统一 12 语言界面：** 来自全部 5 款 IDE 的并发语义搜索请求在 Core Daemon（`127.0.0.1:39229`，上限 64 项，排队期间暂停计时器以确保排队查询永不超时）中共用同一条 FIFO 队列；CLI 提供方改用流式活动心跳取代死板的挂钟超时；Claude Code/Desktop 从 Beta 晋升为主力支持；CI 检查器保障全部 12 种 UI 语言的 100% 翻译覆盖。
+- **60 秒激活、睡眠整合（「Tidy Memory」）、矛盾守卫与离线 PDF/Office 搜索：** 在任意位置填入免费的 Gemini API 密钥即可自动开启 `every_turn` 记忆与 `gemini-decision-2` 重排；空的「项目记忆」会展示快速上手卡片并支持一键 **「从最近 5 个对话构建（约 20 秒）」**；**Tidy Memory** 可安全归档过期计划、合并重复卡片、审计矛盾与过期缺陷、标记缺失的 `linked_files` 并支持**一键撤销**；**矛盾守卫**可拦截与已置顶规则相冲突的决策（精准率约 `98–99%`）；纯离线 CPU 解析器无需任何 API 密钥即可索引 **PDF、DOCX、XLSX、HTML、CSV 与 Markdown/Obsidian** 文件。
 - **实测真实效果（盲测 A/B 基准）：** 在真实多 IDE 项目中，CrossMem 项目记忆将准确事实召回率从 **0%**（无辅助时的幻觉）提升至 **~90%**，Smart `/compact` 相比默认 `/compact` 取得了 **38.5/40 vs 14/40** 的成绩，同时搜索延迟保持在 **`<50 ms`** 以内。
 
 <details>
-<summary>📜 更早版本的重点更新（v1.10 – v1.12.10）</summary>
+<summary>📜 早期里程碑</summary>
 
-- **EmbeddingGemma 2 (Gemma 4 · 8K) 与 BGE-M3 1024d（`v1.12.8`）：** 将默认离线 CPU 语义搜索升级为 `EmbeddingGemma 2`（`~180 MB` `q4`，`768d`，`8,192` tokens，后台自动准备就绪）和 `BGE-M3 568M`（`~545 MB` `q8`，`1,024d`），正式淘汰 `e5-small`。
-- **完整上下文 Smart `/compact` 与实时 `/smartcompact` 斜杠菜单（`v1.12.6` – `v1.12.7`）：** 无截断地交付完整的 AI 精选 `KEEP / BRIEF / SILENTLY OMIT` 提示词，自动将超长 Codex 交接摘要溢出保存到 `.crossmem/compact-handoff.md`，并支持使用 Ollama GPU 对 Chronicle 卡片执行向量搜索（[@Vldmrkh](https://github.com/Vldmrkh) 提交的 [Issue #8](https://github.com/WiseYaroslav28/crossmem/issues/8)）。
-- **可选自检诊断与双向匿名回复（`v1.12.9` – `v1.12.11`）：** 6 大子系统离线自愈 + 严格自愿开启的双重脱敏错误报告，可在 IDE 设置内直接接收带有匿名 `#reportId` 的开发者回复。
-- **5 IDE 同等体验、Kiro 解析器与本地知识镜像（`v1.10` – `v1.12.2`）：** [@Vldmrkh](https://github.com/Vldmrkh) 贡献的 Kiro IDE 增量解析器（[PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)）与 Claude `Stop` 钩子修复（[PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)）、Codex `hooks/list` 四态实时 Trust 验证、Obsidian `.md` 实时监听与可选 Git/Obsidian 镜像（`_kb-index.md`）、无悬浮层纯 MCP + WebUI 模式（`--no-overlay`）以及一键 `claude-mem` / Markdown 导入器。
+- **EmbeddingGemma 2 (Gemma 4 · 8K) 与 BGE-M3 1024d：** 将默认离线 CPU 语义搜索升级为 `EmbeddingGemma 2`（`~180 MB` `q4`，`768d`，`8,192` tokens，后台自动准备就绪）和 `BGE-M3 568M`（`~545 MB` `q8`，`1,024d`），正式淘汰 `e5-small`。
+- **完整上下文 Smart `/compact` 与实时 `/smartcompact` 斜杠菜单：** 无截断地交付完整的 AI 精选 `KEEP / BRIEF / SILENTLY OMIT` 提示词，自动将超长 Codex 交接摘要溢出保存到 `.crossmem/compact-handoff.md`，并支持使用 Ollama GPU 对 Chronicle 卡片执行向量搜索（[@Vldmrkh](https://github.com/Vldmrkh) 提交的 [Issue #8](https://github.com/WiseYaroslav28/crossmem/issues/8)）。
+- **可选自检诊断与双向匿名回复：** 6 大子系统离线自愈 + 严格自愿开启的双重脱敏错误报告，可在 IDE 设置内直接接收带有匿名 `#reportId` 的开发者回复。
+- **5 IDE 同等体验、Kiro 解析器与本地知识镜像：** [@Vldmrkh](https://github.com/Vldmrkh) 贡献的 Kiro IDE 增量解析器（[PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)）与 Claude `Stop` 钩子修复（[PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)）、Codex `hooks/list` 四态实时 Trust 验证、Obsidian `.md` 实时监听与可选 Git/Obsidian 镜像（`_kb-index.md`）、无悬浮层纯 MCP + WebUI 模式（`--no-overlay`）以及一键 `claude-mem` / Markdown 导入器。
 
 </details>
 
@@ -81,12 +82,12 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 | 层级 | 是否需要 API 密钥 / AI？ | 立即可用能力 |
 | :--- | :---: | :--- |
 | **开箱即用（立即生效）** | **否（`0` 密钥）** | `<50 ms` 跨 IDE 搜索（`FTS5 BM25+` + 关系图谱 + 本地 CPU `EmbeddingGemma 2` 向量）、本地 **PDF/DOCX/XLSX/Markdown** 索引、实时 Context X-Ray（`%`）、本地对话书签、Codex `5h/1w` 额度 HUD、12 语言界面、Wrapped 2026 以及离线自检诊断。 |
-| **AI 记忆与压缩（60 秒配置）** | **是** *（免费 Gemini API、IDE CLI 或本地 Ollama）* | **自动项目记忆（「Chronicle」）**自动提取并注入项目卡片、**睡眠整合（「Tidy Memory」）**、**主动矛盾守卫**、**交互式智能 `/compact`**，以及约 `0.3 s` **精准搜索重排**（`gemini-decision-1`）。 |
+| **AI 记忆与压缩（60 秒配置）** | **是** *（免费 Gemini API、IDE CLI 或本地 Ollama）* | **自动项目记忆（「Chronicle」）**自动提取并注入项目卡片、**睡眠整合（「Tidy Memory」）**、**主动矛盾守卫**、**交互式智能 `/compact`**，以及约 `0.3 s` **精准搜索重排**（`gemini-decision-2` + `gemini-decision-1` 备用）。 |
 
 ### 首次启动步骤
 1. **运行一次安装脚本：** 它会自动检测已安装的 IDE（`AntiGravity`、`Codex`、`Claude`、`OpenCode`、`Kiro`），写入只读 MCP 配置与钩子（自动备份原文件），构建初始离线 SQLite 索引，启动本地 Core Daemon（`127.0.0.1:39229`），并在全新安装时打开 **Setup Wizard（设置向导）**。
 2. **在设置向导中选择你的工作方式：**
-   - **自动记忆 *（推荐）*：** 粘贴一个**免费的 Google Gemini API 密钥**（消耗 `0%` IDE 额度，30 秒内即可解锁自动记忆 + 每日 `10,000` 次免费的 `gemini-decision-1` 重排与矛盾守卫），或选择检测到的 **IDE CLI 订阅**（`agy`、`codex`、`claude`、`gemini`），或连接**本地 Ollama / LM Studio**（推荐 `>= 8B`，100% 离线）。
+   - **自动记忆 *（推荐）*：** 粘贴一个**免费的 Google Gemini API 密钥**（消耗 `0%` IDE 额度，30 秒内即可解锁自动记忆 + 通过 `gemini-decision-2` 与 `gemini-decision-1` 备用获得每日最高 `20,000 req/day` 的免费重排、`When2Call` 雷达与矛盾守卫），或选择检测到的 **IDE CLI 订阅**（`agy`、`codex`、`claude`、`gemini`），或连接**本地 Ollama / LM Studio**（推荐 `>= 8B`，100% 离线）。
    - **按需加载：** 记忆绝不会自动注入；仅当你通过 MCP 明确要求时，Agent 才会读取卡片。
    - **仅搜索与小组件（`0` 密钥）：** 保留本地 CPU `EmbeddingGemma 2` 搜索与顶栏小组件运行，同时隐藏所有 AI 记忆提示，绝不打扰。
 
@@ -126,7 +127,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
   - **100% 离线 CPU（默认）：** `EmbeddingGemma 2`（`~180 MB` `q4`，`768d`，`8K` 上下文，自动准备）或 `BGE-M3 568M`（`~545 MB` `q8`，`1,024d`）。
   - **100% 离线 GPU：** `Ollama`（`bge-m3`、`qwen3-embedding`、`nomic-embed-text`、`mxbai-embed-large`）。
   - **云端 API：** `Gemini API`（`gemini-embedding-001`，`768d`）。
-- **第 4 层 — 精准重排（Top-12 提权）：** 通过**免费的 `gemini-decision-1`（`~0.3 s`，`0` 输出 token）**、**离线 `Ollama`** 或高速 **API LLM** 对头部候选结果重新排序 —— 绝不消耗 `5h/1w` CLI 额度。
+- **第 4 层 — 精准重排（Top-24 提权）：** 通过**免费的 `gemini-decision-2`（`~0.3 s`，`0` 输出 token，自动回退至 `gemini-decision-1`）**、**离线 `Ollama`** 或高速 **API LLM** 对前 24 条候选结果重新排序 —— 绝不消耗 `5h/1w` CLI 额度。
 
 ---
 
@@ -140,12 +141,12 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 增量钩子（`PreInvocation` + `Stop`）在记忆未变化的轮次注入 **0 额外 token**，并在最终回复后于后台更新卡片。
 
 ![CrossMem 项目记忆 Chronicle (zh-CN)](../assets/previews/zh-CN/memory.webp)
-*全新设计的项目记忆（`v1.12.18`）：实时「自动记忆」状态、「AI 视角所见」预览、`项目 / 当前对话` 切换开关、`Focus / Background / Later / Archive` 平面计数、5 IDE 来源筛选、置顶规则以及「合并分支」。*
+*全新设计的项目记忆：实时「自动记忆」状态、「AI 视角所见」预览、`项目 / 当前对话` 切换开关、`Focus / Background / Later / Archive` 平面计数、5 IDE 来源筛选、置顶规则以及「合并分支」。*
 
 ### 专为真实多项目与多 IDE 工程打造
 - **原生 IDE 项目实体与严格独立隔离：** 读取 `AntiGravity`、`Codex`、`Claude`、`OpenCode` 与 `Kiro` 的真实项目 ID（妥善处理零文件夹、多文件夹及共享文件夹项目）。无归属项目的对话会严格保持隔离（`🔒 独立对话`），直到你手动绑定为止。
 - **支持一键撤销的睡眠整合（「Tidy Memory」）：** 可手动或在空闲时段自动安全地预览并清理记忆（归档已完成计划、合并重复卡片、精简冗长摘要、检测磁盘上已缺失的 `linked_files`），完全不触碰订阅制 CLI 额度。
-- **主动矛盾守卫：** 使用 `gemini-decision-1`（精准率约 `98–99%`），当新决策与已置顶规则冲突或重蹈先前失败方案的覆辙时及时发出警告。
+- **主动矛盾守卫：** 使用 `gemini-decision-2`（精准率约 `98–99%`，自动使用 `gemini-decision-1` 备用），当新决策与已置顶规则冲突或重蹈先前失败方案的覆辙时及时发出警告。
 - **私有对话分支与 `↗ 合并分支`：** 在私有的 **对话分支** 中放心试验，避免污染共享记忆；准备就绪后，可逐张卡片审核冲突（`替换`、`保留两者`、`保留项目版本`、`跳过`）并保留完整修订历史。
 - **可选 Git / Obsidian 镜像：** 自动将卡片镜像为整洁的 Markdown（`cards/*.md` + 含 `[[wikilinks]]` 的 `_kb-index.md`，`crossmem kb mirror --target .crossmem-kb --auto on`），且绝不会覆盖你的手写笔记。
 
@@ -173,7 +174,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 | 预设 | 需要连接 | IDE 额度消耗 | 获得能力 |
 | :--- | :--- | :---: | :--- |
 | **1. 零密钥离线** *（默认）* | 无需任何配置 | `0%` | `<50 ms` FTS5 + 图谱 + CPU `EmbeddingGemma 2` 搜索、本地 PDF/DOCX/XLSX/Markdown 索引、Context X-Ray、书签、12 语言界面。 |
-| **2. 免费云端（`0%` IDE 额度）** | 免费 Google Gemini API 密钥 | **`0%`** | 包含以上全部 + Chronicle 项目记忆、Tidy Memory、矛盾守卫、智能 `/compact`、约 `0.3 s` `gemini-decision-1` 重排（`10,000 req/day`）、SSE 实时心跳与多密钥轮换。 |
+| **2. 免费云端（`0%` IDE 额度）** | 免费 Google Gemini API 密钥 | **`0%`** | 包含以上全部 + Chronicle 项目记忆、Tidy Memory、矛盾守卫、智能 `/compact`、约 `0.3 s` `gemini-decision-2` 重排（含 `gemini-decision-1` 备用，最高 `20,000 req/day`）、SSE 实时心跳与多密钥轮换。 |
 | **3. 100% 私有本地 PC** | 本地 `Ollama` / `LM Studio`（`>= 8B`） | `0%` | 完整 AI 记忆、GPU 语义向量（`bge-m3` / `qwen3-embedding`）、离线重排与智能 `/compact` —— **0 字节离开本机**。 |
 | **4. 组合搭档 *（推荐）*** | 免费 `Gemini Decision` + 订阅制 CLI（`agy`/`codex`/`claude`）或 API（`NVIDIA NIM` / OpenAI / Anthropic） | 极少 | 免费 `0.4 s` 雷达负责筛选与重排；仅在真正重要的架构轮次才通过常驻复用的 CLI 代理池（最多 8 个并发会话）调用你的最强模型。 |
 
@@ -267,7 +268,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **无遥测、无云端数据库：** 一切数据均保留在 `~/.crossmem/` 内（API 密钥存放在 `0600` 权限的 `providers.json` 中，绝不回显）。
 - **内置密钥脱敏器：** 自动遮蔽 `AIza...`、`sk-...`、`ghp_...`、URL 凭据、私钥以及超长 `base64` 载荷。
 - **零动态代码执行原语：** 不使用 `eval`、`new Function`、`node:vm` 或 `shell: true`。
-- **完整 CI 验证：** `597+` 项自动化单元测试 + 6 套无头 Chromium Playwright 端到端测试 + **Linux、Windows 与 macOS**（Node 22 & 24）资源泄漏审计。
+- **完整 CI 验证：** `600+` 项自动化单元测试 + 6 套无头 Chromium Playwright 端到端测试 + **Linux、Windows 与 macOS**（Node 22 & 24）资源泄漏审计。
 
 ---
 

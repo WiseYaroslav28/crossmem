@@ -1,7 +1,7 @@
-# 🧠 CrossMem v1.12 — Ein lokales Gehirn für alle deine KI-Coding-Apps
+# 🧠 CrossMem — Ein lokales Gehirn für alle deine KI-Coding-Apps
 
-[![Version](https://img.shields.io/badge/version-v1.12.18-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/releases)
-[![CI](https://img.shields.io/badge/tests-597%2B%20passing-10b981.svg)](https://github.com/WiseYaroslav28/crossmem/actions)
+[![Release](https://img.shields.io/github/v/release/WiseYaroslav28/crossmem?color=10b981&label=release)](https://github.com/WiseYaroslav28/crossmem/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/WiseYaroslav28/crossmem/ci.yml?branch=main&label=CI%20tests&color=10b981)](https://github.com/WiseYaroslav28/crossmem/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D%2022.5-339933.svg)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-plattform--und-ide-unterstützung-ehrlicher-status)
@@ -32,22 +32,23 @@
 
 ## 🧭 AntiGravity Features vs. CrossMem — Was solltest du installieren?
 
-- **Arbeitest du hauptsächlich in Google AntiGravity 2.0?** Installiere [**AntiGravity Features v5.8.8**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem v1.12.18 ist dort bereits integriert**, dazu kommen 12-sprachige Übersetzung der AntiGravity-UI und Plugins, Live-Umschalter „IDE-Theme / CrossMem-Standard“, duale `5h/1w`-Kontingentbalken, Chat-Breiten-Presets, Wrapped 2026 und nahtlose Updates per Hot Backend Handoff ohne Neustart.
-- **Arbeitest du in OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE oder Cursor** *(oder teilst du Speicher zwischen ihnen und AntiGravity)*? Installiere **CrossMem v1.12.18** unten. Beide Tools teilen sich exakt dieselbe lokale Datenbank `~/.crossmem/memory.db` und dieselbe 1-zu-1-Oberfläche.
+- **Arbeitest du hauptsächlich in Google AntiGravity 2.0?** Installiere [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem ist dort bereits integriert**, dazu kommen 12-sprachige Übersetzung der AntiGravity-UI und Plugins, Live-Umschalter „IDE-Theme / CrossMem-Standard“, duale `5h/1w`-Kontingentbalken, Chat-Breiten-Presets, Wrapped 2026 und nahtlose Updates per Hot Backend Handoff ohne Neustart.
+- **Arbeitest du in OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE oder Cursor** *(oder teilst du Speicher zwischen ihnen und AntiGravity)*? Installiere **CrossMem** unten. Beide Tools teilen sich exakt dieselbe lokale Datenbank `~/.crossmem/memory.db` und dieselbe 1-zu-1-Oberfläche.
 
-### ✨ Neu in v1.12.15 – v1.12.18
-- **macOS `ChatGPT.app`-Codex-Erkennung & native Tastenkürzel (`v1.12.18`, [PR #10](https://github.com/WiseYaroslav28/crossmem/pull/10) von [@MrRay57](https://github.com/MrRay57)):** Erkennt und startet neuere macOS-Builds von OpenAI Codex innerhalb von `ChatGPT.app`, härtet das AppleScript-Escaping für App-Namen ab, zeigt native `⌘⇧F`-Suchkürzel unter macOS in allen 5 IDEs und ergänzt eine 12-sprachige Widget-Design-Einstellung (`IDE-Theme / CrossMem-Standard`), synchronisiert mit AntiGravity Features.
-- **Lokaler ONNX-Inferenz-Broker, Streaming-CLI-Watchdog & 100 % einheitliche 12-Sprachen-UI (`v1.12.16`):** Parallele semantische Suchanfragen über alle 5 IDEs nutzen eine gemeinsame FIFO-Warteschlange im Core Daemon (`127.0.0.1:39229`, Limit 64 Einträge, pausierte Queue-Timer verhindern Timeouts wartender Anfragen), CLI-Anbieter nutzen Streaming-Aktivitäts-Heartbeats statt blinder Zeitlimits, Claude Code / Desktop steigt von Beta zur primären Umgebung auf, und CI-Linter sichern 100 % Abdeckung in allen 12 UI-Sprachen.
-- **Aktivierung in 60 Sekunden, Schlafkonsolidierung („Speicher aufräumen“), Widerspruchsschutz & Offline-PDF/Office-Suche (`v1.12.11` – `v1.12.15`):** Das Hinzufügen eines kostenlosen Gemini-API-Schlüssels aktiviert automatisch `every_turn`-Speicher und `gemini-decision-1`-Reranking; ein leerer Projektspeicher zeigt eine Schnellstart-Karte + **„Aus den letzten 5 Chats erstellen (~20 Sek.)“** per 1-Klick; **„Speicher aufräumen“** archiviert abgeschlossene Pläne, führt Duplikate zusammen und markiert fehlende `linked_files` mit **1-Klick-Rückgängig**; der **Widerspruchsschutz** erkennt Verstöße gegen angepinnte Regeln (`~98–99 %` Präzision); und Offline-CPU-Parsing indiziert **PDF, DOCX, XLSX, HTML, CSV und Markdown/Obsidian** ganz ohne API-Schlüssel.
+### ✨ Aktuelle Highlights *(vollständiges Changelog in den [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
+- **Day-1 `Gemini Decision 2` + duales 20K-Gratis-Tageslimit & Steuerung pro IDE:** Aktualisiert Radar (`When2Call`), Such-Rerank (Top-24), Smart `/compact` (`choice` + kalibrierte `confidence`), multimodales **Media Gate** sowie Widerspruchs- und veraltete Defekt-Audits im Schlaf auf **`gemini-decision-2`** (`665 ms` statt `1.175 ms` bei 106 Live-Karten, `1,77x` schneller) mit automatischem Fallback auf **`gemini-decision-1`** (bis zu **20.000 kostenlose Anfragen/Tag pro Key**); ergänzt Modul-Schalter pro IDE + 12-sprachige Option **`Aus`** (`Off`) pro Aufgabe ([Issue #12](https://github.com/WiseYaroslav28/crossmem/issues/12) von [@Vldmrkh](https://github.com/Vldmrkh)), Fenster-Wiederherstellung aus dem Tray bei erneutem Shortcut-Klick und automatische Reparatur von `vectors.db`.
+- **macOS `ChatGPT.app`-Codex-Erkennung & native Tastenkürzel ([PR #10](https://github.com/WiseYaroslav28/crossmem/pull/10) von [@MrRay57](https://github.com/MrRay57)):** Erkennt und startet neuere macOS-Builds von OpenAI Codex innerhalb von `ChatGPT.app`, härtet das AppleScript-Escaping für App-Namen ab, zeigt native `⌘⇧F`-Suchkürzel unter macOS in allen 5 IDEs und ergänzt eine 12-sprachige Widget-Design-Einstellung (`IDE-Theme / CrossMem-Standard`), synchronisiert mit AntiGravity Features.
+- **Lokaler ONNX-Inferenz-Broker, Streaming-CLI-Watchdog & 100 % einheitliche 12-Sprachen-UI:** Parallele semantische Suchanfragen über alle 5 IDEs nutzen eine gemeinsame FIFO-Warteschlange im Core Daemon (`127.0.0.1:39229`, Limit 64 Einträge, pausierte Queue-Timer verhindern Timeouts wartender Anfragen), CLI-Anbieter nutzen Streaming-Aktivitäts-Heartbeats statt blinder Zeitlimits, Claude Code / Desktop steigt von Beta zur primären Umgebung auf, und CI-Linter sichern 100 % Abdeckung in allen 12 UI-Sprachen.
+- **Aktivierung in 60 Sekunden, Schlafkonsolidierung („Speicher aufräumen“), Widerspruchsschutz & Offline-PDF/Office-Suche:** Das Hinzufügen eines kostenlosen Gemini-API-Schlüssels aktiviert automatisch `every_turn`-Speicher und `gemini-decision-2`-Reranking; ein leerer Projektspeicher zeigt eine Schnellstart-Karte + **„Aus den letzten 5 Chats erstellen (~20 Sek.)“** per 1-Klick; **„Speicher aufräumen“** archiviert abgeschlossene Pläne, führt Duplikate zusammen, prüft Widersprüche und veraltete Defekte und markiert fehlende `linked_files` mit **1-Klick-Rückgängig**; der **Widerspruchsschutz** erkennt Verstöße gegen angepinnte Regeln (`~98–99 %` Präzision); und Offline-CPU-Parsing indiziert **PDF, DOCX, XLSX, HTML, CSV und Markdown/Obsidian** ganz ohne API-Schlüssel.
 - **Gemessene Praxiswirkung (Blinde A/B-Benchmarks):** In realen Multi-IDE-Projekten steigerte der CrossMem-Projektspeicher die korrekte Faktenwiedergabe von **0 %** (ununterstützte Halluzinationen) auf **~90 %**, und Smart `/compact` erreichte **38,5/40 vs. 14/40** gegenüber dem Standard-`/compact` bei einer Suchlatenz von **`<50 ms`**.
 
 <details>
-<summary>📜 Frühere Highlights (v1.10 – v1.12.10)</summary>
+<summary>📜 Frühere Meilensteine</summary>
 
-- **EmbeddingGemma 2 (Gemma 4 · 8K) & BGE-M3 1024d (`v1.12.8`):** Standard-Offline-CPU-Semantiksuche auf `EmbeddingGemma 2` (`~180 MB` `q4`, `768d`, `8.192` Tokens, automatische Hintergrundvorbereitung) und `BGE-M3 568M` (`~545 MB` `q8`, `1.024d`) umgestellt; `e5-small` wurde entfernt.
-- **Vollkontext-Smart-`/compact` & Live-Slash-Menü `/smartcompact` (`v1.12.6` – `v1.12.7`):** Übergibt den vollständigen KI-kuratierten `KEEP / BRIEF / SILENTLY OMIT`-Prompt ohne Kürzung, lagert übergroße Codex-Übergaben automatisch in `.crossmem/compact-handoff.md` aus und unterstützt Ollama-GPU-Vektorsuche auf Chronik-Karten ([Issue #8](https://github.com/WiseYaroslav28/crossmem/issues/8) von [@Vldmrkh](https://github.com/Vldmrkh)).
-- **Opt-in-Selbstdiagnose & anonyme Zwei-Wege-Antworten (`v1.12.9` – `v1.12.11`):** Offline-Selbstheilung für 6 Subsysteme + strikt freiwillige, doppelt bereinigte Fehlerberichte mit anonymen Entwicklerantworten unter `#reportId` direkt in den IDE-Einstellungen.
-- **5-IDE-Parität, Kiro-Parser & lokaler Wissensspiegel (`v1.10` – `v1.12.2`):** Inkrementeller Kiro-IDE-Parser ([PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)) und Fix für den Claude-`Stop`-Hook ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)) von [@Vldmrkh](https://github.com/Vldmrkh), Live-4-Status-Vertrauensprüfung für Codex `hooks/list`, Live-Überwachung von `.md`/Obsidian-Ordnern + optionaler Git/Obsidian-Spiegel (`_kb-index.md`), Overlay-freier MCP + WebUI-Modus (`--no-overlay`) und Einmal-Importer für `claude-mem` & Markdown.
+- **EmbeddingGemma 2 (Gemma 4 · 8K) & BGE-M3 1024d:** Standard-Offline-CPU-Semantiksuche auf `EmbeddingGemma 2` (`~180 MB` `q4`, `768d`, `8.192` Tokens, automatische Hintergrundvorbereitung) und `BGE-M3 568M` (`~545 MB` `q8`, `1.024d`) umgestellt; `e5-small` wurde entfernt.
+- **Vollkontext-Smart-`/compact` & Live-Slash-Menü `/smartcompact`:** Übergibt den vollständigen KI-kuratierten `KEEP / BRIEF / SILENTLY OMIT`-Prompt ohne Kürzung, lagert übergroße Codex-Übergaben automatisch in `.crossmem/compact-handoff.md` aus und unterstützt Ollama-GPU-Vektorsuche auf Chronik-Karten ([Issue #8](https://github.com/WiseYaroslav28/crossmem/issues/8) von [@Vldmrkh](https://github.com/Vldmrkh)).
+- **Opt-in-Selbstdiagnose & anonyme Zwei-Wege-Antworten:** Offline-Selbstheilung für 6 Subsysteme + strikt freiwillige, doppelt bereinigte Fehlerberichte mit anonymen Entwicklerantworten unter `#reportId` direkt in den IDE-Einstellungen.
+- **5-IDE-Parität, Kiro-Parser & lokaler Wissensspiegel:** Inkrementeller Kiro-IDE-Parser ([PR #2](https://github.com/WiseYaroslav28/crossmem/pull/2)) und Fix für den Claude-`Stop`-Hook ([PR #1](https://github.com/WiseYaroslav28/crossmem/pull/1)) von [@Vldmrkh](https://github.com/Vldmrkh), Live-4-Status-Vertrauensprüfung für Codex `hooks/list`, Live-Überwachung von `.md`/Obsidian-Ordnern + optionaler Git/Obsidian-Spiegel (`_kb-index.md`), Overlay-freier MCP + WebUI-Modus (`--no-overlay`) und Einmal-Importer für `claude-mem` & Markdown.
 
 </details>
 
@@ -81,12 +82,12 @@ Für 100 % Transparenz teilt sich CrossMem sauber in **zwei Ebenen**:
 | Ebene | API-Key / KI nötig? | Was funktioniert |
 | :--- | :---: | :--- |
 | **Out of the Box (Sofort)** | **Nein (`0` Keys)** | IDE-übergreifende Suche in `<50 ms` (`FTS5 BM25+` + Relationsgraph + lokale CPU-Vektoren `EmbeddingGemma 2`), lokale **PDF/DOCX/XLSX/Markdown**-Indizierung, Live-Kontext-Röntgen (`%`), lokale Chat-Lesezeichen, Codex `5h/1w`-Kontingent-HUD, 12-Sprachen-UI, Wrapped 2026 und Offline-Selbstdiagnose. |
-| **KI-Speicher & Komprimierung (60s-Setup)** | **Ja** *(Kostenlose Gemini API, IDE-CLI oder lokales Ollama)* | **Automatischer Projektspeicher („Chronik“)** mit Erfassung & Injektion von Projektkarten, **Schlafkonsolidierung („Speicher aufräumen“)**, **Proaktiver Widerspruchsschutz**, **Interaktives Smart `/compact`** und `~0,3 s` **Präzisions-Such-Rerank** (`gemini-decision-1`). |
+| **KI-Speicher & Komprimierung (60s-Setup)** | **Ja** *(Kostenlose Gemini API, IDE-CLI oder lokales Ollama)* | **Automatischer Projektspeicher („Chronik“)** mit Erfassung & Injektion von Projektkarten, **Schlafkonsolidierung („Speicher aufräumen“)**, **Proaktiver Widerspruchsschutz**, **Interaktives Smart `/compact`** und `~0,3 s` **Präzisions-Such-Rerank** (`gemini-decision-2` + `gemini-decision-1`-Reserve). |
 
 ### Schritt-für-Schritt zum ersten Start
 1. **Installer einmal ausführen:** Er erkennt installierte IDEs automatisch (`AntiGravity`, `Codex`, `Claude`, `OpenCode`, `Kiro`), schreibt schreibgeschützte MCP-Configs + Hooks (mit Backups), baut den initialen Offline-SQLite-Index, startet den lokalen Core Daemon (`127.0.0.1:39229`) und öffnet bei Neuinstallation den **Einrichtungsassistenten**.
 2. **Arbeitsmodus im Einrichtungsassistenten wählen:**
-   - **Automatischer Speicher *(Empfohlen)*:** Füge einen **kostenlosen Google-Gemini-API-Key** ein (`0 %` IDE-Kontingent, schaltet in 30 Sekunden Auto-Speicher + `10.000 Anfragen/Tag` kostenloses `gemini-decision-1` für Reranking & Widerspruchsschutz frei), ODER wähle deine erkannte **IDE-Abo-CLI** (`agy`, `codex`, `claude`, `gemini`), ODER verbinde **lokales Ollama / LM Studio** (`>= 8B` empfohlen, 100 % offline).
+   - **Automatischer Speicher *(Empfohlen)*:** Füge einen **kostenlosen Google-Gemini-API-Key** ein (`0 %` IDE-Kontingent, schaltet in 30 Sekunden Auto-Speicher + bis zu `20.000 Anfragen/Tag` kostenlos über `gemini-decision-2` + `gemini-decision-1`-Reserve für Reranking, `When2Call`-Radar & Widerspruchsschutz frei), ODER wähle deine erkannte **IDE-Abo-CLI** (`agy`, `codex`, `claude`, `gemini`), ODER verbinde **lokales Ollama / LM Studio** (`>= 8B` empfohlen, 100 % offline).
    - **Auf Anfrage:** Speicher wird nie automatisch injiziert; dein Agent liest Karten nur auf ausdrückliche MCP-Anfrage.
    - **Nur Suche & Widgets (`0` Keys):** Hält die lokale CPU-Suche `EmbeddingGemma 2` und Kopfleisten-Widgets aktiv und blendet KI-Speicherhinweise aus, damit dich nichts stört.
 
@@ -126,7 +127,7 @@ Für 100 % Transparenz teilt sich CrossMem sauber in **zwei Ebenen**:
   - **100 % Offline-CPU (Standard):** `EmbeddingGemma 2` (`~180 MB` `q4`, `768d`, `8K`-Kontext, automatisch vorbereitet) oder `BGE-M3 568M` (`~545 MB` `q8`, `1.024d`).
   - **100 % Offline-GPU:** `Ollama` (`bge-m3`, `qwen3-embedding`, `nomic-embed-text`, `mxbai-embed-large`).
   - **Cloud-API:** `Gemini API` (`gemini-embedding-001`, `768d`).
-- **Ebene 4 — Präzisions-Rerank (Top-12-Boost):** Sortiert Top-Kandidaten neu über **kostenloses `gemini-decision-1` (`~0,3 s`, `0` Ausgabe-Tokens)**, **Offline-`Ollama`** oder schnelle **API-LLMs** — verbraucht garantiert nie `5h/1w`-CLI-Kontingente.
+- **Ebene 4 — Präzisions-Rerank (Top-24-Boost):** Sortiert Top-24-Kandidaten neu über **kostenloses `gemini-decision-2` (`~0,3 s`, `0` Ausgabe-Tokens, automatischer Fallback auf `gemini-decision-1`)**, **Offline-`Ollama`** oder schnelle **API-LLMs** — verbraucht garantiert nie `5h/1w`-CLI-Kontingente.
 
 ---
 
@@ -140,12 +141,12 @@ Für 100 % Transparenz teilt sich CrossMem sauber in **zwei Ebenen**:
 Delta-Hooks (`PreInvocation` + `Stop`) injizieren **0 zusätzliche Tokens** bei unveränderten Zügen und aktualisieren Karten im Hintergrund nach der finalen Antwort.
 
 ![CrossMem Projektspeicher Chronik (de)](../assets/previews/de/memory.webp)
-*Überarbeiteter Projektspeicher (`v1.12.18`): Live-Status „Auto-Speicher“, Vorschau „Was die KI sieht“, Umschalter `Projekt / Dieser Chat`, Zähler für `Fokus / Hintergrund / Später / Archiv`, 5-IDE-Quellenfilter, angeheftete Regeln und „Zweig zusammenführen“.*
+*Überarbeiteter Projektspeicher: Live-Status „Auto-Speicher“, Vorschau „Was die KI sieht“, Umschalter `Projekt / Dieser Chat`, Zähler für `Fokus / Hintergrund / Später / Archiv`, 5-IDE-Quellenfilter, angeheftete Regeln und „Zweig zusammenführen“.*
 
 ### Gemacht für echtes Multi-Projekt- und Multi-IDE-Engineering
 - **Native IDE-Projektentitäten & strikte Isolation einzelner Chats:** Liest echte Projekt-IDs aus `AntiGravity`, `Codex`, `Claude`, `OpenCode` und `Kiro` (beherrscht 0-Ordner-, Multi-Ordner- und Shared-Folder-Projekte). Projektlose Chats bleiben strikt isoliert (`🔒 Eigenständiger Chat`), bis du sie explizit verknüpfst.
 - **Schlafkonsolidierung („Speicher aufräumen“) mit 1-Klick-Rückgängig:** Zeigt eine sichere Vorschau und bereinigt den Speicher (archiviert erledigte Pläne, führt doppelte Karten zusammen, strafft lange Zusammenfassungen, erkennt fehlende `linked_files` auf dem Datenträger) manuell oder automatisch im Leerlauf — ohne Abo-CLI-Kontingente anzutasten.
-- **Proaktiver Widerspruchsschutz:** Nutzt `gemini-decision-1` (`~98–99 %` Präzision), um zu warnen, wenn eine neue Entscheidung einer angehefteten Regel widerspricht oder einen zuvor gescheiterten Ansatz wiederholt.
+- **Proaktiver Widerspruchsschutz:** Nutzt `gemini-decision-2` (`~98–99 %` Präzision, automatische `gemini-decision-1`-Reserve), um zu warnen, wenn eine neue Entscheidung einer angehefteten Regel widerspricht oder einen zuvor gescheiterten Ansatz wiederholt.
 - **Private Chat-Zweige & `↗ Zweig zusammenführen`:** Experimentiere in einem privaten **Chat-Zweig**, ohne den gemeinsamen Projektspeicher zu verschmutzen; wenn du bereit bist, löse Konflikte Karte für Karte (`Ersetzen`, `Beide behalten`, `Projektversion behalten`, `Überspringen`) mit vollständiger Versionshistorie.
 - **Optionaler Git- / Obsidian-Spiegel:** Spiegelt Karten automatisch in sauberes Markdown (`cards/*.md` + `_kb-index.md` mit `[[wikilinks]]`, `crossmem kb mirror --target .crossmem-kb --auto on`), ohne jemals deine eigenen Notizen zu überschreiben.
 
@@ -173,7 +174,7 @@ Delta-Hooks (`PreInvocation` + `Stop`) injizieren **0 zusätzliche Tokens** bei 
 | Preset | Was du verbindest | Genutztes IDE-Kontingent | Was du bekommst |
 | :--- | :--- | :---: | :--- |
 | **1. Zero-Key Offline** *(Standard)* | Nichts | `0 %` | `<50 ms` FTS5 + Graph + CPU-Suche `EmbeddingGemma 2`, lokale PDF/DOCX/XLSX/Markdown-Indizierung, Kontext-Röntgen, Lesezeichen, 12-Sprachen-UI. |
-| **2. Kostenlose Cloud (`0 %` IDE-Kontingent)** | Kostenlose(r) Google-Gemini-API-Key(s) | **`0 %`** | Alles oben + Chronik-Projektspeicher, Speicher aufräumen, Widerspruchsschutz, Smart `/compact`, `~0,3 s` `gemini-decision-1`-Rerank (`10.000 Anfragen/Tag`), SSE-Live-Heartbeat & Multi-Key-Rotation. |
+| **2. Kostenlose Cloud (`0 %` IDE-Kontingent)** | Kostenlose(r) Google-Gemini-API-Key(s) | **`0 %`** | Alles oben + Chronik-Projektspeicher, Speicher aufräumen, Widerspruchsschutz, Smart `/compact`, `~0,3 s` `gemini-decision-2`-Rerank (bis zu `20.000 Anfragen/Tag` mit `gemini-decision-1`-Reserve), SSE-Live-Heartbeat & Multi-Key-Rotation. |
 | **3. 100 % Privater lokaler PC** | Lokales `Ollama` / `LM Studio` (`>= 8B`) | `0 %` | Voller KI-Speicher, semantische GPU-Vektoren (`bge-m3` / `qwen3-embedding`), Offline-Rerank & Smart `/compact` — **0 Bytes verlassen deinen Rechner**. |
 | **4. Kombi-Tandem *(Empfohlen)*** | Kostenloses `Gemini Decision` + Abo-CLI (`agy`/`codex`/`claude`) oder API (`NVIDIA NIM` / OpenAI / Anthropic) | Minimal | Das kostenlose `0,4 s`-Radar übernimmt Filterung & Reranking; dein stärkstes Modell läuft nur bei wichtigen Architektur-Zügen über einen vorgewärmten gemultiplexten CLI-Broker (bis zu 8 parallele Sitzungen). |
 
@@ -267,7 +268,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **Keine Telemetrie, keine Cloud-Datenbank:** Alles bleibt in `~/.crossmem/` (API-Schlüssel mit `0600`-Rechten in `providers.json`, werden niemals zurückgespiegelt).
 - **Integrierter Geheimnis-Filter:** Maskiert `AIza...`, `sk-...`, `ghp_...`, URL-Zugangsdaten, private Schlüssel und riesige `base64`-Payloads.
 - **Keine Code-Ausführungsprimitive:** Kein `eval`, `new Function`, `node:vm` oder `shell: true`.
-- **Verifizierte CI:** `597+` automatisierte Unit-Tests + 6 Headless-Chromium-Playwright-E2E-Suites + Ressourcenleck-Audit auf **Linux, Windows und macOS** (Node 22 & 24).
+- **Verifizierte CI:** `600+` automatisierte Unit-Tests + 6 Headless-Chromium-Playwright-E2E-Suites + Ressourcenleck-Audit auf **Linux, Windows und macOS** (Node 22 & 24).
 
 ---
 
