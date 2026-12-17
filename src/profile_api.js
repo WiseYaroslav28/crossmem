@@ -11,6 +11,7 @@ import { getCachedUpdateState } from './updater.js';
 
 export function hasCompactProvider(cfg, ps = getProviderStatus(cfg), cp = getCustomProviderSettings(cfg)) {
   const {chain, routing} = resolveTaskEngineChain(cfg, 'compact');
+  if (routing.byTask.compact === 'off') return false;
   const pin = routing.connectionByTask.compact;
   if (pin && ['openai-compat','anthropic'].includes(routing.byTask.compact)) {
     return Boolean(cp?.connections?.some(c => c.id === pin && c.protocol === chain[0] && c.baseUrl &&
@@ -18,7 +19,8 @@ export function hasCompactProvider(cfg, ps = getProviderStatus(cfg), cp = getCus
   }
   if (routing.byTask.compact === 'ollama') return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
   if (chain.some(e => e.startsWith('cli:'))) return true;
-  switch (ps?.mode || 'off') {
+  if (!chain.length) return false;
+  switch (chain[0] || ps?.mode || 'off') {
     case 'off': return false;
     case 'byok-gemini': return Number(ps.geminiKeyCount || 0) > 0;
     case 'ollama': return Boolean(ps.ollamaUrl || cp?.ollamaUrl);
@@ -51,7 +53,7 @@ export function getRecordingProfiles(cfg = loadConfig(), status = getProviderSta
     }) || '';
     return [id, {
       engine,
-      recordEnabled: profile.chronicle?.recordEnabled !== false,
+      recordEnabled: profile.chronicle?.recordEnabled !== false && profile.modules?.projectMemoryEnabled !== false,
       sourceEnabled: !Array.isArray(profile.enabledSources) || profile.enabledSources.includes(id),
     }];
   }));
@@ -140,7 +142,7 @@ export function saveUiProfile(input = {}, host = '') {
 // different profile in the wizard. Preserve an explicit on-demand selection.
 export function chronicleProfilePatch(input = {}, previous = {}) {
   const patch = {};
-  for (const key of ['decisionGate', 'recordEnabled', 'twoPhase', 'realtimeStopHook', 'waitForFreshMemory', 'radarEnabled']) {
+  for (const key of ['decisionGate', 'recordEnabled', 'twoPhase', 'realtimeStopHook', 'waitForFreshMemory', 'radarEnabled', 'autoSleepDeep']) {
     if (typeof input[key] === 'boolean') patch[key] = input[key];
   }
   if (['off', 'byok-gemini', 'native-light', 'openai-compat', 'anthropic', 'ollama', 'openrouter',

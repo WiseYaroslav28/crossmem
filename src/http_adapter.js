@@ -1,11 +1,17 @@
 // Browser transport shared by Web UI and host bridges. No host globals required on load.
 function createCrossmemHttpAdapter(api, origin = '') {
+  const VALID_HOSTS = new Set(['agy', 'codex', 'claude', 'opencode', 'kiro']);
+  let lastHost = '';
   const adapter = {
     getOverview: (d) => {
       const p = new URLSearchParams();
       if (d?.sessionUid) p.set('session', d.sessionUid);
       if (d?.isNewEmptyChat) p.set('isNewEmptyChat', '1');
-      if (d?.hostSource) p.set('host', d.hostSource);
+      if (d?.hostSource) {
+        p.set('host', d.hostSource);
+        const norm = String(d.hostSource).trim().toLowerCase();
+        if (VALID_HOSTS.has(norm)) lastHost = norm;
+      }
       const qs = p.toString();
       return api('/api/status' + (qs ? '?' + qs : ''));
     },
@@ -59,7 +65,8 @@ function createCrossmemHttpAdapter(api, origin = '') {
     compactCompile: (d) => api('/api/compact/compile', 'POST', d),
     saveConfig: (patch) => {
       const body = {};
-      if (patch.targetIde) body.targetIde = patch.targetIde;
+      const effTarget = patch.targetIde || lastHost;
+      if (effTarget) body.targetIde = effTarget;
       if (patch.enabledSources) body.enabledSources = patch.enabledSources;
       if (typeof patch.strictWorkspace === 'boolean') body.strictWorkspace = patch.strictWorkspace;
       for (const sk of ['smartSearch', 'graphEnabled', 'vectorEnabled', 'vectorModel', 'embeddingProvider', 'ollamaEmbedModel', 'geminiEmbedModel', 'rerankEnabled', 'rerankEngine']) {
@@ -67,8 +74,9 @@ function createCrossmemHttpAdapter(api, origin = '') {
       }
       if (patch.modules && typeof patch.modules === 'object') body.modules = patch.modules;
       const ch = {};
-      for (const k of ['provider', 'model', 'recordEnabled', 'injectMode', 'waitForFreshMemory', 'decisionGate', 'decisionCap', 'keyRotation', 'twoPhase', 'routing', 'activeConnectionId', 'realtimeStopHook', 'radarEnabled']) {
-        if (patch[k] !== undefined) ch[k] = patch[k];
+      const chSrc = patch.chronicle && typeof patch.chronicle === 'object' ? { ...patch.chronicle, ...patch } : patch;
+      for (const k of ['provider', 'model', 'recordEnabled', 'injectMode', 'waitForFreshMemory', 'decisionGate', 'decisionCap', 'keyRotation', 'twoPhase', 'routing', 'activeConnectionId', 'realtimeStopHook', 'radarEnabled', 'autoSleepDeep']) {
+        if (chSrc[k] !== undefined) ch[k] = chSrc[k];
       }
       if (Object.keys(ch).length) body.chronicle = ch;
       return api('/api/config', 'POST', body);
@@ -106,7 +114,7 @@ function createCrossmemHttpAdapter(api, origin = '') {
     },
     setupIde: (target) => api('/api/setup', 'POST', { targets: [target] }),
     reindex: () => api('/api/index', 'POST', {}),
-    saveUiPrefs: (patch) => api('/api/ui-prefs', 'POST', patch),
+    saveUiPrefs: (patch) => api('/api/ui-prefs', 'POST', (patch && !patch.targetIde && lastHost) ? { ...patch, targetIde: lastHost } : patch),
     applyProfileToAll: (d) => api('/api/profile/apply-all', 'POST', d || {}),
     getKbStatus: () => api('/api/kb/status'),
     kbManageDir: (d) => api('/api/kb/dirs', 'POST', d || {}),

@@ -32,7 +32,7 @@ async function recordTurn(cm, openDb, root, state, paths, sources, active, notif
   let outcome = 'record_disabled';
   for (const source of sources) {
     const profile = resolveEffectiveConfig(root, source);
-    if (profile.chronicle?.recordEnabled === false) continue;
+    if (profile.chronicle?.recordEnabled === false || profile.modules?.projectMemoryEnabled === false) continue;
     outcome = 'provider_off';
     if (cm.resolveTaskEngineChain(profile, 'chronicle').chain.length) profiles.set(source, profile);
   }

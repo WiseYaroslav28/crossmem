@@ -852,7 +852,7 @@
               onchange: async (e) => {
                 const v = Boolean(e.target.checked);
                 if (state.overview?.config?.chronicle) state.overview.config.chronicle.autoSleepDeep = v;
-                try { await adapter.saveConfig({ chronicle: { autoSleepDeep: v } }); } catch {}
+                try { await adapter.saveConfig({ autoSleepDeep: v }); } catch {}
               },
             }),
           ));

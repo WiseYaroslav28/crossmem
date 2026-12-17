@@ -1303,8 +1303,9 @@ export function evaluateIdleConsolidation(db, cfg, opts = {}) {
     else if (sinceDeepMs < Number(opts.minDeepIntervalMs ?? MIN_DEEP_INTERVAL_MS)) deepSkipReason = 'deep_cooldown';
     else if (changedSinceDeep < Number(opts.minChangedDeep ?? MIN_CHANGED_CARDS_DEEP)) deepSkipReason = 'below_card_threshold';
     else {
-      const { chain } = resolveTaskEngineChain(cfg, 'chronicle');
-      const primary = String(chain?.[0] || cfg?.chronicle?.provider || 'off').toLowerCase();
+      const { chain, routing } = resolveTaskEngineChain(cfg, 'chronicle');
+      const taskDisabled = cfg?.modules?.projectMemoryEnabled === false || routing?.byTask?.chronicle === 'off';
+      const primary = taskDisabled ? 'off' : String(chain?.[0] || cfg?.chronicle?.provider || 'off').toLowerCase();
       if (!primary || primary === 'off') {
         deepSkipReason = 'provider_off';
       } else if (primary.startsWith('cli:') && cfg?.chronicle?.autoSleepAllowCli !== true) {

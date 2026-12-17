@@ -99,7 +99,8 @@ export function sanitizeTurnForHistorySync(rawText, role = 'user') {
 function resolveConnectionAndModel(cfg, providers, opts = {}) {
   const ch = cfg?.chronicle || {};
   const { chain, routing } = resolveTaskEngineChain(cfg, 'history-sync');
-  const preferred = opts.provider || chain[0] || ch.provider || 'off';
+  const historyOff = !opts.provider && routing?.byTask?.historySync === 'off';
+  const preferred = historyOff ? 'off' : (opts.provider || chain[0] || ch.provider || 'off');
   const connId = String(opts.connectionId ?? (preferred !== 'off' && preferred === ch.provider ? ch.activeConnectionId : '') ?? '').trim();
   const conns = Array.isArray(providers?.connections) ? providers.connections : [];
   const conn = connId ? conns.find((c) => c.id === connId) || null : null;

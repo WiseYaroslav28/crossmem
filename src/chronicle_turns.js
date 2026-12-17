@@ -64,6 +64,7 @@ export async function processCompletedTurns(db, cfg, opts) {
   const { sessionUid, source, origin = 'manual', stopTurnId = '', locksDir = getPaths().locksDir,
     analyze = runAsyncCrystallizer, retryTurnId = '' } = opts;
   if (!sessionUid || !sessionUid.startsWith(source + ':') || cfg.chronicle?.recordEnabled === false ||
+      cfg.modules?.projectMemoryEnabled === false ||
       (Array.isArray(cfg.enabledSources) && !cfg.enabledSources.includes(source))) return incomplete('record_disabled');
   const session = db.prepare('SELECT project_key,is_subagent,turn_count FROM sessions WHERE session_uid=? AND source=?').get(sessionUid, source);
   if (!session) return incomplete('awaiting_final');

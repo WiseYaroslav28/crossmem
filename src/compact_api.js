@@ -97,7 +97,8 @@ export async function analyzeCompact(db, cfg, input = {}, { fetchImpl, providers
   // Never let a request supply provider credentials or executable transport options.
   try {
     const effective = hostSource ? resolveEffectiveConfig(cfg, hostSource) : cfg;
-    const base = options.useAi
+    const effectiveUseAi = Boolean(options.useAi && effective?.modules?.smartCompactEnabled !== false);
+    const base = effectiveUseAi
       ? await runCompactJob(db, effective, options, { fetchImpl, providersOverride, onProgress },
           report => extractSmartCompactPlan(db, effective, { ...options, fetchImpl, providersOverride, onProgress: report }))
       : offlinePlan(db, effective, options);
@@ -117,14 +118,14 @@ export async function analyzeCompact(db, cfg, input = {}, { fetchImpl, providers
     const model = plan.modelLabel || plan.modelUsed || plan.engine || '';
     const stats = plan.stats || {};
     return {
-      ...plan, plan, theses, mode: options.useAi ? (plan.usedLlm ? 'ai' : 'no_ai') : 'offline',
+      ...plan, plan, theses, mode: effectiveUseAi ? (plan.usedLlm ? 'ai' : 'no_ai') : 'offline',
       providerMode: plan.providerMode || effective?.chronicle?.provider || 'off', providerError: plan.providerError || '',
       modelUsed: plan.modelUsed || plan.engine || '', modelLabel: model, summaryHeadline: plan.headline || '',
       beforeTokens: Number(stats.totalOrigTokens ?? plan.window?.totalOrigTokens ?? plan.window?.windowTextTokens ?? 0),
       afterTokens: Number(stats.afterTokens || 0), savedPct: Number(stats.savedPct || 0),
       compiled: String(plan.compactPrompt || plan.rendered || ''),
       summaryLine: plan.usedLlm ? `AI (${model || 'auto'}) · ${theses.length} theses`
-        : options.useAi ? 'Local telemetry only (connect AI or CLI)' : `Offline · ${theses.length} key items`,
+        : effectiveUseAi ? 'Local telemetry only (connect AI or CLI)' : `Offline · ${theses.length} key items`,
     };
   } catch (err) {
     return { ok: false, error: err.message };

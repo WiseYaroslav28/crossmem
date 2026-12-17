@@ -920,3 +920,101 @@ test('Systemic Diagnostics Audit: CLI auth required (agy/codex/claude), Ollama h
     db.close();
   }
 });
+
+test('Issue #12: per-IDE module toggles persist & halt Chronicle/Compact, and task routing supports Off for every role', async () => {
+  const { normalizeRoutingConfig, resolveTaskEngineChain, runAsyncCrystallizer } = await import('../src/providers.js');
+  const { hasCompactProvider } = await import('../src/profile_api.js');
+  const { processCompletedTurns } = await import('../src/chronicle_turns.js');
+  const { evaluateIdleConsolidation } = await import('../src/chronicle_sleep.js');
+  const { patchIdeProfile, resolveEffectiveConfig, loadConfig } = await import('../src/config.js');
+  const { analyzeCompact } = await import('../src/compact_api.js');
+
+  // 1) Task routing "Off" stops the selected role without falling through to priority/CLI/base provider
+  const norm = normalizeRoutingConfig({
+    enabled: false,
+    cliEnabled: ['claude'],
+    priority: ['cli:claude', 'byok-gemini'],
+    byTask: { chronicle: 'off', compact: 'cli:claude', historySync: 'off', radar: 'off' },
+  });
+  assert.equal(norm.enabled, true);
+  assert.equal(norm.byTask.chronicle, 'off');
+  assert.equal(norm.byTask.historySync, 'off');
+  assert.equal(norm.byTask.radar, 'off');
+  assert.equal(norm.byTask.compact, 'cli:claude');
+
+  const cfgOffChr = {
+    chronicle: {
+      provider: 'cli:claude',
+      recordEnabled: true,
+      autoSleepDeep: true,
+      routing: norm,
+    },
+    modules: { projectMemoryEnabled: true, smartCompactEnabled: true },
+  };
+  assert.deepEqual(resolveTaskEngineChain(cfgOffChr, 'chronicle').chain, []);
+  assert.deepEqual(resolveTaskEngineChain(cfgOffChr, 'history-sync').chain, []);
+  assert.deepEqual(resolveTaskEngineChain(cfgOffChr, 'radar').chain, []);
+  assert.deepEqual(resolveTaskEngineChain(cfgOffChr, 'compact').chain, ['cli:claude', 'byok-gemini']);
+  assert.equal(hasCompactProvider(cfgOffChr), true);
+
+  // Turning compact off disables hasCompactProvider even when base provider is set
+  const cfgOffCmp = {
+    ...cfgOffChr,
+    chronicle: { ...cfgOffChr.chronicle, routing: { ...norm, byTask: { ...norm.byTask, compact: 'off' } } },
+  };
+  assert.deepEqual(resolveTaskEngineChain(cfgOffCmp, 'compact').chain, []);
+  assert.equal(hasCompactProvider(cfgOffCmp), false);
+
+  // 2) Module toggles persist per-IDE (e.g. Claude Code profile) and override top-level true defaults
+  patchIdeProfile('claude', { modules: { projectMemoryEnabled: true, smartCompactEnabled: true } });
+  patchIdeProfile('claude', { modules: { projectMemoryEnabled: false, smartCompactEnabled: false } });
+  const claudeEff = resolveEffectiveConfig(loadConfig(), 'claude');
+  assert.equal(claudeEff.modules.projectMemoryEnabled, false);
+  assert.equal(claudeEff.modules.smartCompactEnabled, false);
+
+  // 3) Disabling projectMemoryEnabled halts crystallizer, turn processor, and deep sleep
+  const db = openDatabase(':memory:');
+  try {
+    const cfgModOff = {
+      chronicle: { provider: 'cli:claude', recordEnabled: true, autoSleepDeep: true, routing: { enabled: true, cliEnabled: ['claude'], priority: ['cli:claude'] } },
+      modules: { projectMemoryEnabled: false, smartCompactEnabled: false },
+    };
+    const crystRes = await runAsyncCrystallizer(db, cfgModOff, { projectKey: 'proj-1', sessionUid: 'claude:s1', source: 'claude' });
+    assert.equal(crystRes.ok, false);
+    assert.equal(crystRes.skipped, 'record_disabled');
+
+    const turnRes = await processCompletedTurns(db, cfgModOff, { sessionUid: 'claude:s1', source: 'claude' });
+    assert.equal(turnRes.ok, false);
+    assert.equal(turnRes.reason, 'record_disabled');
+
+    const sleepPlan = evaluateIdleConsolidation(db, cfgModOff, {
+      nowMs: Date.now() + 3_600_000,
+      uptimeMs: 3_600_000,
+      idleMs: 3_600_000,
+      minIdleDeepMs: 1,
+      minChangedDeep: 0,
+      minDeepIntervalMs: 1,
+    });
+    assert.equal(sleepPlan.runDeep, false);
+    assert.equal(sleepPlan.deepSkipReason, 'provider_off');
+
+    // Disabling smartCompactEnabled prevents AI calls in analyzeCompact (falls back cleanly to offline)
+    db.prepare(`INSERT INTO projects (project_key, label, updated_at) VALUES ('proj-1', 'Proj', ?)`).run(new Date().toISOString());
+    db.prepare(`INSERT INTO sessions (session_uid, source, native_id, project_key, title, file_path, turn_count, is_subagent, last_activity_at) VALUES ('claude:s1', 'claude', 's1', 'proj-1', 'Test', '/tmp/s1.jsonl', 2, 0, ?)`).run(new Date().toISOString());
+    db.prepare(`INSERT INTO messages (session_uid, turn_index, role, text, created_at) VALUES ('claude:s1', 0, 'user', 'Hello', ?), ('claude:s1', 1, 'assistant', 'Hi there', ?)`).run(new Date().toISOString(), new Date().toISOString());
+    const cmpRes = await analyzeCompact(db, cfgModOff, { sessionUid: 'claude:s1', hostSource: 'claude', useAi: true });
+    assert.equal(cmpRes.ok, true);
+    assert.equal(Boolean(cmpRes.usedLlm), false);
+    assert.equal(cmpRes.mode, 'offline');
+  } finally {
+    db.close();
+  }
+
+  // 4) UI + transport contract: Modules/Search pass targetIde, task selectors include roleOff, http_adapter preserves lastHost
+  const setSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'ui', 'settings.js'), 'utf8');
+  assert.ok(setSrc.includes("['off', t('roleOff')]"), 'settings.js task selectors must offer Off option');
+  assert.ok(setSrc.includes('const targetPatch = ideNames[activeHostKey] ? { targetIde: activeHostKey } : {};'),
+    'settings.js Modules toggles must pass targetIde for per-IDE persistence');
+  const httpSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'http_adapter.js'), 'utf8');
+  assert.ok(httpSrc.includes('const effTarget = patch.targetIde || lastHost;'), 'http_adapter.js must forward active host as default targetIde');
+});

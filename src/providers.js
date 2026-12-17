@@ -756,6 +756,7 @@ export function normalizeRoutingConfig(raw) {
   const bt = (r.byTask && typeof r.byTask === 'object') ? r.byTask : {};
   const cleanRole = (v) => {
     const s = String(v || '').trim().toLowerCase();
+    if (s === 'off') return 'off';
     return validEngine(s) ? s : '';
   };
   return {
@@ -796,8 +797,8 @@ export function resolveTaskEngineChain(cfg, taskName = '') {
 
   if (routing.enabled) {
     const pin = routing.byTask[role];
-    // The ONNX radar is an index query only. It must never fall through to a cloud call.
-    if (pin === 'local-index') return { role, routing, chain };
+    // Explicit per-task "off" or ONNX-only radar must never fall through to any cloud/CLI engine.
+    if (pin === 'off' || pin === 'local-index') return { role, routing, chain };
     if (pin === 'ollama' || (routing.connectionByTask[role] && ['openai-compat','anthropic'].includes(pin))) {
       return { role, routing, chain:[pin] };
     }
@@ -4032,8 +4033,9 @@ export async function runAsyncCrystallizer(db, cfg, params = {}) {
     skipGate = false,
   } = params;
   const hasCrystEngine = resolveTaskEngineChain(cfg, 'chronicle').chain.length > 0;
-  if (!projectKey || !hasCrystEngine || cfg?.chronicle?.recordEnabled === false) {
-    return { ok: false, skipped: cfg?.chronicle?.recordEnabled === false ? 'record_disabled' : 'provider_off' };
+  const recordingOff = cfg?.chronicle?.recordEnabled === false || cfg?.modules?.projectMemoryEnabled === false;
+  if (!projectKey || !hasCrystEngine || recordingOff) {
+    return { ok: false, skipped: recordingOff ? 'record_disabled' : 'provider_off' };
   }
 
   // Non-overlapping worker lock per project

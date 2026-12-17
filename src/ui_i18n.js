@@ -11450,3 +11450,20 @@ for (const [locale, row] of Object.entries({
 })) {
   row.split('|').forEach((label, i) => { UI_STRINGS[locale][diagProvAndQuota12LangKeys[i]] = label; });
 }
+
+for (const [locale, label] of Object.entries({
+  en: 'Off',
+  ru: 'Выключено',
+  uk: 'Вимкнено',
+  de: 'Aus',
+  es: 'Desactivado',
+  fr: 'Désactivé',
+  'pt-BR': 'Desativado',
+  tr: 'Kapalı',
+  'zh-CN': '关闭',
+  'zh-TW': '關閉',
+  ja: 'オフ',
+  ko: '꺼짐',
+})) {
+  UI_STRINGS[locale].roleOff = label;
+}

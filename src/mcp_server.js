@@ -1340,6 +1340,7 @@ export function createCrossmemServer(opts = {}) {
         decisionGate: z.boolean().optional(),
         recordEnabled: z.boolean().optional(),
         radarEnabled: z.boolean().optional(),
+        autoSleepDeep: z.boolean().optional(),
         injectMode: z.enum(['every_turn', 'session_start', 'on_demand']).optional(),
         twoPhase: z.boolean().optional(),
         activeConnectionId: z.string().optional(),

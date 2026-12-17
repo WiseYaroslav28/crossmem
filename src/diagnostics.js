@@ -519,8 +519,12 @@ function checkAiProvidersHealth(cfg, opts = {}) {
     const ch = cfg?.chronicle || {};
     // Recording and compaction can use different primary engines. Checking
     // only compact can report offline/healthy even when recording is broken.
-    const { chain: compact, routing } = resolveTaskEngineChain(cfg, 'compact');
-    const record = ch.recordEnabled === false ? [] : resolveTaskEngineChain(cfg, 'chronicle').chain;
+    const compactRes = resolveTaskEngineChain(cfg, 'compact');
+    const routing = compactRes.routing;
+    const compact = cfg?.modules?.smartCompactEnabled === false ? [] : compactRes.chain;
+    const record = (ch.recordEnabled === false || cfg?.modules?.projectMemoryEnabled === false)
+      ? []
+      : resolveTaskEngineChain(cfg, 'chronicle').chain;
     const chain = [...new Set([...compact, ...record])];
     if (chain.length === 0) {
       return {
@@ -758,7 +762,7 @@ export function describeIdeReadiness(cfg, apps, hooks, health, verification = nu
       : !h?.injectEnabled || v === 'not_installed' ? 'missing'
       : evidence?.error ? 'failed'
       : (v ? v === 'active_verified' : evidence?.ts) ? 'sent' : 'waiting';
-    const write = ch.recordEnabled === false ? 'off' : v === 'awaiting_trust' ? 'permission'
+    const write = (ch.recordEnabled === false || profile.modules?.projectMemoryEnabled === false) ? 'off' : v === 'awaiting_trust' ? 'permission'
       : !h?.hasStop ? 'missing' : !model ? 'model' : 'installed';
     readiness[ide] = { detected: true, mcp: !!(claude ? app.codeMcpConfigured : app.mcpConfigured),
       history: !!(claude ? app.codeHistoryAvailable : app.historyAvailable), model, read, write, ...(evidence || {}) };
@@ -1208,12 +1212,14 @@ async function runSafeAutoHealPass({
 
   // 4. Re-sync hooks ONLY for the active host IDE when auto-injection or background recording is enabled
   // (never silently touch unconfigured neighbor IDEs, manually disabled hooks, or Codex trust-gated hooks).
-  const activeProfile = hostNorm ? resolveEffectiveConfig(rawCfg, hostNorm)?.chronicle : null;
+  const activeEff = hostNorm ? resolveEffectiveConfig(rawCfg, hostNorm) : null;
+  const activeProfile = activeEff?.chronicle || null;
   const activeWantInject = Boolean(hostNorm && activeProfile?.injectMode !== 'on_demand');
   const activeWantRecord = Boolean(
     hostNorm
     && hostNorm !== 'codex'
     && activeProfile?.recordEnabled !== false
+    && activeEff?.modules?.projectMemoryEnabled !== false
   );
   if (
     nextIde?.status !== 'ok'
@@ -1273,8 +1279,8 @@ export async function runSelfDiagnostics(opts = {}) {
   // 1. Probe local daemons, Ollama (only if configured in active AI chain), and Codex hooks in parallel
   const provSnapshot = opts.providersOverride || loadProvidersSafe();
   const aiChainEarly = [
-    ...resolveTaskEngineChain(cfg, 'compact').chain,
-    ...(cfg?.chronicle?.recordEnabled === false ? [] : resolveTaskEngineChain(cfg, 'chronicle').chain),
+    ...(cfg?.modules?.smartCompactEnabled === false ? [] : resolveTaskEngineChain(cfg, 'compact').chain),
+    ...((cfg?.chronicle?.recordEnabled === false || cfg?.modules?.projectMemoryEnabled === false) ? [] : resolveTaskEngineChain(cfg, 'chronicle').chain),
   ];
   const needsOllamaProbe = aiChainEarly.includes('ollama');
   const ollamaBase = String(provSnapshot?.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');

@@ -192,7 +192,14 @@
       const usage = ov.usage || {};
       const keys = ov.keys || [];
       const curProv = String(cfgCh.provider || ov.provider?.mode || 'off');
-      const hasAi = Boolean(ov.hasAiProvider || (curProv && curProv !== 'off'));
+      const hasRoutedEngine = Boolean(
+        routing.enabled && (
+          (Array.isArray(routing.cliEnabled) && routing.cliEnabled.length > 0)
+          || (Array.isArray(routing.priority) && routing.priority.length > 0)
+          || Object.values(routing.byTask || {}).some((v) => v && v !== 'off' && v !== 'local-index')
+        )
+      );
+      const hasAi = Boolean(ov.hasAiProvider || hasRoutedEngine || (curProv && curProv !== 'off'));
       const hasGeminiKey = Boolean(keys.length > 0 || (Array.isArray(usage.keys) && usage.keys.length > 0));
       const features = typeof adapter.renderAgyChatSettings === 'function' && state.hostSource === 'agy';
       const activeHostKey = String(ov.hostSource || state.hostSource || opts.hostSource || '').toLowerCase();
@@ -754,7 +761,10 @@
             state.overview.config.search = { ...(state.overview.config.search || {}), ...patch };
           }
           render();
-          await adapter.saveConfig(patch);
+          await adapter.saveConfig({
+            ...patch,
+            ...(ideNames[activeHostKey] ? { targetIde: activeHostKey } : {}),
+          });
           showToast(t('saved'));
           await loadOverview(true);
         };
@@ -1394,6 +1404,7 @@
 
         const taskOpts = [
           ['auto', t('roleAuto')],
+          ['off', t('roleOff')],
           ['byok-gemini', 'Gemini API'],
           ...namedConns.map(c => ['connection:' + c.id, [c.label, c.liveModel || c.backgroundModel || c.protocol].filter(Boolean).join(' · ')]),
           ['ollama', 'Ollama'],
@@ -1736,11 +1747,15 @@
                   navigate('models');
                   return;
                 }
-                if (state.overview?.config) {
-                  state.overview.config.modules = { ...(state.overview.config.modules || {}), [m.key]: v };
+                if (state.overview) {
+                  state.overview.modules = { ...(state.overview.modules || {}), [m.key]: v };
+                  if (state.overview.config) {
+                    state.overview.config.modules = { ...(state.overview.config.modules || {}), [m.key]: v };
+                  }
                 }
-                await adapter.saveConfig({ modules: { [m.key]: v } });
-                if (m.key === 'quotaEnabled') await adapter.saveUiPrefs({ quotaEnabled: v });
+                const targetPatch = ideNames[activeHostKey] ? { targetIde: activeHostKey } : {};
+                await adapter.saveConfig({ ...targetPatch, modules: { [m.key]: v } });
+                if (m.key === 'quotaEnabled') await adapter.saveUiPrefs({ ...targetPatch, quotaEnabled: v });
                 showToast(t('saved'));
                 await loadOverview(true);
               }, { 'data-module-key': m.key }),
