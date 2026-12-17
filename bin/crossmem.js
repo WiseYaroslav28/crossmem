@@ -25,7 +25,7 @@ import { indexAllSources } from '../src/parsers/index.js';
 import { getLinkedProjectGroupKeys, loadCodexNativeProjects, normalizeFsPathSafe } from '../src/projects.js';
 import { lookupAntigravityLiveSessionMeta, lookupAntigravitySideParent } from '../src/parsers/antigravity.js';
 import { stopHotCliBroker } from '../src/cli_pool.js';
-import { detectProactiveContradictions, diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runPreTurnRadar } from '../src/providers.js';
+import { classifyTurnRetrievalNeedsWithDecisions, detectProactiveContradictions, diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
 import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar, maybeCreateCodexShortcutIfDetected } from '../src/codex_launcher.js';
@@ -1557,7 +1557,20 @@ Usage:
                 timeoutMs: remainingMs,
                 persist: true,
               });
-              if (refined?.ok && refined.semanticUsed) radarInfo = refined;
+              if (refined?.ok && refined.semanticUsed) {
+                radarInfo = refined;
+                const w2cBudget = semanticBudgetMs - elapsed(semanticStart);
+                if (w2cBudget >= 350 && !radarInfo.when2Call) {
+                  try {
+                    const w2c = await classifyTurnRetrievalNeedsWithDecisions(cfg, {
+                      queryText,
+                      prevAssistantText: prevAsst,
+                      timeoutMs: Math.min(1200, w2cBudget),
+                    });
+                    if (w2c?.ok && w2c.when2Call) radarInfo = { ...radarInfo, when2Call: w2c.when2Call };
+                  } catch {}
+                }
+              }
               else fallbackReason = String(refined?.fallbackReason || '').toLowerCase() === 'timeout' ? 'timeout' : 'semantic_unavailable';
             } catch { fallbackReason = 'semantic_error'; } finally { hookTiming.semanticMs = elapsed(semanticStart); }
           } else if (!radarInfo && !fallbackReason && explicitCliRadar) {

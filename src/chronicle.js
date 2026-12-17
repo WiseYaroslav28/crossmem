@@ -3699,7 +3699,7 @@ function checkpointEvidence(item, left, cost, overflowFile = '') {
   return fileNote && cost(header.trimEnd() + useOmit + fileNote) <= left ? (header.trimEnd() + useOmit + fileNote) : '';
 }
 
-function packHookCards({limit,measure}, items, titleMap, { delta = false, note = '', extras = [], exact = null, checkpointOverflowFile = '' } = {}) {
+function packHookCards({limit,measure}, items, titleMap, { delta = false, note = '', extras = [], exact = null, checkpointOverflowFile = '', detailShare = 0.55 } = {}) {
   const header = '# CrossMem ' + (delta ? 'Memory Delta' : 'Project Memory') +
     '\n> Latest user instructions take precedence. Verify unverified facts. Use memory_showcase(focusItemId="ID") for full cards. If important details are missing, load them together with memory_showcase(focusItemIds=["ID", ...]) before relying on a reference.' + note;
   const blocks = [header];
@@ -3762,7 +3762,8 @@ function packHookCards({limit,measure}, items, titleMap, { delta = false, note =
     // Let a high-confidence match carry complete evidence where it fits.
     // Allocate a share of spare space by size, never by a number of topics.
     if (rank === 1 && preserveAll) {
-      const detailBudget = left * 0.55;
+      const share = Math.max(0.35, Math.min(0.75, Number(detailShare) || 0.55));
+      const detailBudget = left * share;
       let spent = 0;
       for (const item of group) {
         if (item.level < 2) continue;
@@ -4297,7 +4298,16 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
   const scopeLabel = policy.isChatIsolated
     ? ' · scope=chat-only (isolated)'
     : (!policy.allSourcesEnabled ? ` · sources=${policy.allowedSources.join(',')}` : '');
-  const header = `# CrossMem Chronicle Showcase (preset=${preset} · project=${projectKey || 'all'}${scopeLabel} · open=${plane1.length + plane2.length + plane3.length + handoffs.length} · quarantine=${quarantine.length} · archived=${archivedToc.length})\n> Tip: When citing a fact from this project memory, mention the source briefly & naturally (e.g. «из памяти проекта»); skip if irrelevant. Verify unverified cards against live files before editing. Latest turns in THIS live chat always supersede earlier background cards if a task/fix was just completed.`;
+  const w2c = params.radarOverride?.when2Call || null;
+  const w2cLines = [];
+  if (w2c?.needsRawTurns) {
+    w2cLines.push('> Radar When2Call: verbatim prior chat turns or exact logs are likely needed; call memory_read_turns / memory_search if details are missing.');
+  }
+  if (w2c?.needsMediaLookup) {
+    w2cLines.push('> Radar When2Call: prior screenshots, PDFs, or media files are likely relevant; call memory_media(action="search") to inspect them.');
+  }
+  const w2cNote = w2cLines.length ? '\n' + w2cLines.join('\n') : '';
+  const header = `# CrossMem Chronicle Showcase (preset=${preset} · project=${projectKey || 'all'}${scopeLabel} · open=${plane1.length + plane2.length + plane3.length + handoffs.length} · quarantine=${quarantine.length} · archived=${archivedToc.length})\n> Tip: When citing a fact from this project memory, mention the source briefly & naturally (e.g. «из памяти проекта»); skip if irrelevant. Verify unverified cards against live files before editing. Latest turns in THIS live chat always supersede earlier background cards if a task/fix was just completed.${w2cNote}`;
   let rendered = renderForAgent(sections.length
     ? `${header}\n\n${sections.join('\n\n')}`
     : `${header}\n\n(No Chronicle cards saved yet for this ${policy.isChatIsolated ? 'isolated chat' : 'project'}.)`);
@@ -4332,12 +4342,16 @@ export function buildChronicleShowcase(db, cfg, params = {}) {
     ];
     const extras = sections.filter(s => /^## (Local Knowledge|Recently Closed|Parallel Active Chats|Deep Archive)/.test(s));
     const checkpointOverflowFile = String(params.checkpointOverflowFile || '').trim();
-    let packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact, checkpointOverflowFile });
+    const detailShare = w2c?.depth === 'full' && (w2c.depthConfidence ?? 1) >= 0.65
+      ? 0.68
+      : (w2c?.depth === 'minimal' && (w2c.depthConfidence ?? 1) >= 0.75 ? 0.40 : 0.55);
+    const packedNote = (w2cNote ? w2cNote : '') + planNote;
+    let packed = packHookCards(transport, cards, titleMap, { extras, note: packedNote, exact, checkpointOverflowFile, detailShare });
     if (restoreRefs.size && !packed.full.has(approvedCheckpoint.topicId)) {
       // Short pipes may carry only selected checkpoint facts. In that case
       // its presence cannot justify reducing other cards to references.
       for (const item of cards) if (restoreRefs.has(item.card.topicId)) item.level = 3;
-      packed = packHookCards(transport, cards, titleMap, { extras, note:planNote, exact, checkpointOverflowFile });
+      packed = packHookCards(transport, cards, titleMap, { extras, note: packedNote, exact, checkpointOverflowFile, detailShare });
     }
     rendered = packed.rendered;
     coverage = packed.coverage;

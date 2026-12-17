@@ -575,6 +575,12 @@
             metaLines.push(t('scRecDecisionScore', { score }));
           }
         }
+        if (meta.decisionUncertain || item.decisionUncertain) {
+          const confPct = typeof meta.decisionConfidence === 'number'
+            ? meta.decisionConfidence
+            : (typeof item.decisionConfidence === 'number' ? item.decisionConfidence : 65);
+          metaLines.push(t('scRecDecisionUncertain', { conf: confPct }));
+        }
         if (chosenMode && chosenMode !== recMode) {
           metaLines.push(t('scRecUserOverride', { mode: modeLabel(chosenMode) }));
         }

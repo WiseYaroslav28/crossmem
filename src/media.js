@@ -102,7 +102,9 @@ export function registerMedia(db, params = {}) {
   let l0 = params.l0Summary ? redactText(String(params.l0Summary).trim(), { maxLen: 1600 }) : '';
   let l1 = params.l1Structure && typeof params.l1Structure === 'object' ? params.l1Structure : null;
   let extractedMd = params.extractedMd ? redactText(String(params.extractedMd).trim(), { maxLen: 120_000 }) : '';
-  let status = l0 ? (params.providerUsed ? 'indexed_vision' : 'indexed_text') : 'pending';
+  let status = params.status
+    ? String(params.status)
+    : (l0 ? (params.providerUsed ? 'indexed_vision' : 'indexed_text') : 'pending');
   let providerUsed = String(params.providerUsed || '');
 
   // Free offline CPU extraction for PDF / DOCX / XLSX / PPTX / HTML / CSV / TSV (5–150ms, zero Python/GPU)

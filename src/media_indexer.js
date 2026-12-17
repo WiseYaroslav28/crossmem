@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { discoverSourceLocations, isPathExcluded } from './config.js';
 import { registerMedia } from './media.js';
-import { describeMediaBatchWithProvider, describeMediaWithProvider, hasVisionQuotaReserve, MAX_MULTIMODAL_BYTES } from './providers.js';
+import { describeMediaBatchWithProvider, describeMediaWithProvider, gateMediaItemsWithDecisions, hasVisionQuotaReserve, MAX_MULTIMODAL_BYTES } from './providers.js';
 
 const SUPPORTED_SCAN_EXTS = new Set([
   '.png', '.jpg', '.jpeg', '.webp', '.gif',
@@ -421,7 +421,7 @@ export function scanMediaSources(db, cfg, opts = {}) {
  */
 export async function enrichMediaItemsParallel(db, cfg, rows = [], opts = {}) {
   const mode = String(cfg?.chronicle?.provider || 'off');
-  const out = { enriched: 0, failed: 0, requestsMade: 0, enrichedShas: [], items: [], errors: [], stopReason: '' };
+  const out = { enriched: 0, failed: 0, gatedLowValue: 0, requestsMade: 0, enrichedShas: [], items: [], errors: [], stopReason: '' };
   if (mode !== 'byok-gemini' && mode !== 'openrouter' && mode !== 'openai-compat' && mode !== 'ollama') {
     out.stopReason = 'provider_off';
     return out;
@@ -448,11 +448,66 @@ export async function enrichMediaItemsParallel(db, cfg, rows = [], opts = {}) {
   }
   if (!eligible.length) return out;
 
+  // Decision 2 Zero-Output-Token Multimodal Media Gate:
+  // Filters out blank frames / decorative icons / noise using the 10,000-RPD Decisions bucket
+  // BEFORE consuming scarce 500-RPD generative Vision requests. Fails open gracefully.
+  let toEnrich = eligible;
+  const runMediaGate = mode === 'byok-gemini'
+    && cfg?.chronicle?.decisionGate !== false
+    && opts.useMediaGate !== false
+    && (eligible.length >= 2 || opts.forceMediaGate === true);
+  if (runMediaGate) {
+    const kept = [];
+    for (let i = 0; i < eligible.length; i += 6) {
+      const slice = eligible.slice(i, i + 6);
+      try {
+        const gRes = await gateMediaItemsWithDecisions(cfg, slice, {
+          fetchImpl: opts.fetchImpl,
+          providersOverride: opts.providersOverride,
+          timeoutMs: Number(opts.gateTimeoutMs || 9000),
+          minReserveRpd: Number(opts.minReserveRpd ?? 30),
+        });
+        if (gRes?.ok) {
+          kept.push(...gRes.keep);
+          for (const sk of gRes.skip || []) {
+            const row = sk.item;
+            const summaryNote = `[Media Gate] Skipped low-value visual asset (${Math.round((sk.confidence || 0) * 100)}% conf)`;
+            registerMedia(db, {
+              filePath: row.file_path,
+              projectKey: row.project_key || String(opts.projectKey || ''),
+              l0Summary: summaryNote,
+              l1Structure: { gatedBy: gRes.model || 'gemini-decision-2', decisionChoice: 'low_value', confidence: sk.confidence },
+              providerUsed: `decision-gate:${gRes.model || 'gemini-decision-2'}`,
+              status: 'skipped_low_value',
+            });
+            row.l0_summary = summaryNote;
+            row.status = 'skipped_low_value';
+            row.provider_used = `decision-gate:${gRes.model || 'gemini-decision-2'}`;
+            out.gatedLowValue++;
+            out.items.push({
+              shaPrefix: String(row.sha256 || '').slice(0, 12),
+              kind: row.kind,
+              fileName: row.file_name,
+              status: 'skipped_low_value',
+              l0Summary: summaryNote,
+            });
+          }
+        } else {
+          kept.push(...slice);
+        }
+      } catch {
+        kept.push(...slice);
+      }
+    }
+    toEnrich = kept;
+    if (!toEnrich.length) return out;
+  }
+
   const batchSize = mode === 'byok-gemini' ? Math.max(1, Math.min(8, Number(opts.batchSize ?? 6))) : 1;
   const concurrency = Math.max(1, Math.min(3, Number(opts.concurrency ?? 2)));
   const batches = [];
-  for (let i = 0; i < eligible.length; i += batchSize) {
-    batches.push(eligible.slice(i, i + batchSize));
+  for (let i = 0; i < toEnrich.length; i += batchSize) {
+    batches.push(toEnrich.slice(i, i + batchSize));
   }
 
   let nextIdx = 0;

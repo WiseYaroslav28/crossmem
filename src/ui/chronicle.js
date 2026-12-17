@@ -727,6 +727,8 @@
           merge_semantic_duplicate: t('pmTidyPassMerge'),
           merge_exact_duplicate: t('pmTidyPassMerge'),
           distill_summary: t('pmTidyPassDistill'),
+          resolve_stale_defect: t('pmTidyPassStaleDefect'),
+          flag_contradiction: t('pmTidyPassContradiction'),
         }[p] || t('pmTidyPassStale'));
         box.append(
           el('strong', { text: t('pmTidyTitle') }),

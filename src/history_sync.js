@@ -15,6 +15,7 @@ import {
   callJsonLlm,
   describeMediaBatchWithProvider,
   estimateModelChunkBudget,
+  extractAnswerConfidence,
   GEMINI_MODEL_CATALOG,
   resolveTaskEngineChain,
 } from './providers.js';
@@ -644,17 +645,20 @@ async function runDecisionHybridVerification(drafts, tailExcerpt, cfg, opts = {}
       else if (typeof ans.score === 'number' && Number.isFinite(ans.score)) pFloat = ans.score > 1 ? ans.score / 3 : ans.score;
       else if (ans.answer === true || String(ans.answer || '').toLowerCase() === 'yes') pFloat = 0.9;
       else if (ans.answer === false || String(ans.answer || '').toLowerCase() === 'no') pFloat = 0.1;
+      const ansConf = extractAnswerConfidence(ans);
       d.decisionProbClosed = Math.max(0, Math.min(100, Math.round(pFloat * 100)));
       d.decisionProbActive = 100 - d.decisionProbClosed;
+      if (ansConf !== null) d.decisionConfidence = Math.round(ansConf * 100);
       const llmSaysClosed = d.state.endsWith('_archived');
       if (d.openDefects.length > 0 && llmSaysClosed) {
         d.state = 'active_defect_subtask';
         d.group = d.existingTopicId ? 'update' : 'new';
         d.recommendedAction = 'keep';
       }
+      const lowModelConf = ansConf !== null && ansConf < 0.72;
       const inGrayZone = d.decisionProbClosed >= 40 && d.decisionProbClosed <= 72;
       const contradicts = (llmSaysClosed && d.decisionProbClosed < 45) || (!llmSaysClosed && d.decisionProbClosed > 78 && d.openDefects.length === 0);
-      d.uncertain = Boolean(inGrayZone || contradicts);
+      d.uncertain = Boolean(lowModelConf || inGrayZone || contradicts);
       if (d.uncertain) {
         d.decisionNote = `Уверенность закрытия: ${d.decisionProbClosed}% — проверьте статус`;
       } else if (d.decisionProbClosed >= 78 && d.openDefects.length === 0) {

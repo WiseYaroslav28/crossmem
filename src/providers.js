@@ -32,15 +32,17 @@ import { redactText } from './redactor.js';
  * - `off`           : 100% offline, zero external calls, zero fake regex cards
  * - `byok-gemini`   : Google AI Studio key pool (Failover/Round-robin) + Pacific Time RPD
  *                     + 60s sliding-window RPM/TPM guard
- *                     (`gemini-2.5-flash-lite` / `gemini-2.5-flash` for JSON diff & vision/PDF/audio
- *                      + `gemini-decision-1` for 0-output-token gate, filter & rerank)
+ *                     (`gemini-3.5-flash-lite` / `gemma-4-31b-it` for JSON diff & vision/PDF/audio
+ *                      + `gemini-decision-2` with `gemini-decision-1` fallback for 0-output-token gate, filter, rerank & media gate)
  * - `openai-compat` : Any OpenAI-compatible chat completions endpoint (OpenRouter, DeepSeek, GPT-mini, etc.)
  * - `ollama`        : 100% local generative LLM (4B-9B+, NOT 90MB ONNX embeddings!)
  * - `native-light`  : Cheap model inside user's existing subscription (`Hydrogen` / `Luna` / `Haiku`) with anti-recursion guard
  */
 
 export const DECISIONS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/decisions';
-export const DECISIONS_MODEL = 'gemini-decision-1';
+export const DECISIONS_MODEL = 'gemini-decision-2';
+export const DECISIONS_FALLBACK_MODEL = 'gemini-decision-1';
+export const DECISIONS_CASCADE = Object.freeze([DECISIONS_MODEL, DECISIONS_FALLBACK_MODEL]);
 export const DEFAULT_SOFT_RPD = 9500;
 export const DEFAULT_RPM_LIMIT = 180;
 export const DEFAULT_TPM_LIMIT = 45000;
@@ -121,6 +123,19 @@ export const GEMINI_MODEL_CATALOG = Object.freeze({
     maxSafePromptChars: 24_000,
     selectable: false,
   }),
+  'gemini-decision-2': Object.freeze({
+    id: 'gemini-decision-2',
+    label: 'Gemini Decision 2',
+    category: 'decisions',
+    rpm: 200,
+    tpm: 50_000,
+    rpd: 10_000,
+    supportsVision: true,
+    supportsJsonMode: false,
+    supportsSystemInstruction: false,
+    maxSafePromptChars: 24_000,
+    selectable: false,
+  }),
   'gemini-decision-1': Object.freeze({
     id: 'gemini-decision-1',
     label: 'Gemini Decision 1',
@@ -128,7 +143,7 @@ export const GEMINI_MODEL_CATALOG = Object.freeze({
     rpm: 200,
     tpm: 50_000,
     rpd: 10_000,
-    supportsVision: false,
+    supportsVision: true,
     supportsJsonMode: false,
     supportsSystemInstruction: false,
     maxSafePromptChars: 24_000,
@@ -1446,15 +1461,18 @@ export function getGeminiUsageReport(cfg, providersOverride = null) {
 
     enabledEntries.forEach(({ k, origIdx }) => {
       const b = k.models && k.models[spec.id] && k.models[spec.id].usageDay === ptDay ? k.models[spec.id] : null;
-      const isDec = spec.id === DECISIONS_MODEL;
+      const isDecPrimary = spec.id === DECISIONS_MODEL;
+      const hasAnyDecBucket = Boolean(k.models && (k.models[DECISIONS_MODEL]?.usageDay === ptDay || k.models[DECISIONS_FALLBACK_MODEL]?.usageDay === ptDay));
       const dUsed = b
         ? Number(b.rpdUsed || 0)
-        : (isDec && k.usageDay === ptDay ? Number(k.rpdUsed || 0) : 0);
+        : (isDecPrimary && !hasAnyDecBucket && k.usageDay === ptDay ? Number(k.rpdUsed || 0) : 0);
       const dTok = b
         ? Number(b.tokensUsedToday || 0)
-        : (isDec && k.usageDay === ptDay ? Number(k.tokensUsedToday || 0) : 0);
-      const exhausted = Boolean((b && b.exhaustedPtDate === ptDay) || dUsed >= spec.rpd || (isDec && k.exhaustedPtDate === ptDay));
-      const cdUntil = isDec ? Math.max(Number(b?.cooldownUntil || 0), Number(k.cooldownUntil || 0)) : Number(b?.cooldownUntil || 0);
+        : (isDecPrimary && !hasAnyDecBucket && k.usageDay === ptDay ? Number(k.tokensUsedToday || 0) : 0);
+      const exhausted = Boolean((b && b.exhaustedPtDate === ptDay) || dUsed >= spec.rpd || (isDecPrimary && !hasAnyDecBucket && k.exhaustedPtDate === ptDay));
+      const cdUntil = isDecPrimary
+        ? Math.max(Number(b?.cooldownUntil || 0), !hasAnyDecBucket ? Number(k.cooldownUntil || 0) : 0)
+        : Number(b?.cooldownUntil || 0);
       const inCd = cdUntil > now;
       if (inCd) {
         const rem = cdUntil - now;
@@ -1462,7 +1480,7 @@ export function getGeminiUsageReport(cfg, providersOverride = null) {
       }
       const lbl = k.label || `key#${origIdx + 1}`;
       const slotKey = getSlotKey(k, origIdx);
-      const winKey = isDec ? slotKey : `${slotKey}::${spec.id}`;
+      const winKey = isDecPrimary ? slotKey : `${slotKey}::${spec.id}`;
       const win = getEffectiveMinuteStats(p, winKey, spec.id, {
         slotKey,
         keyLabel: lbl,
@@ -1570,7 +1588,7 @@ export function getGeminiUsageReport(cfg, providersOverride = null) {
           }
         }
       }
-      if (!(k?.models && k.models[DECISIONS_MODEL]?.usageDay === ptDay) && k?.usageDay === ptDay) {
+      if (!(k?.models && (k.models[DECISIONS_MODEL]?.usageDay === ptDay || k.models[DECISIONS_FALLBACK_MODEL]?.usageDay === ptDay)) && k?.usageDay === ptDay) {
         keyUsedToday += Number(k.rpdUsed || 0);
       }
       return {
@@ -1637,6 +1655,7 @@ export function getProviderStatus(cfg, providersOverride = null) {
     mode,
     model: cfg?.chronicle?.model || defaultModelForMode(mode),
     decisionsModel: DECISIONS_MODEL,
+    decisionsFallbackModel: DECISIONS_FALLBACK_MODEL,
     decisionGateEnabled: cfg?.chronicle?.decisionGate !== false,
     radarEnabled: Boolean(cfg?.chronicle?.radarEnabled),
     geminiKeyCount: keys.filter((k) => k?.key && !k.disabled).length + (envKey && keys.length === 0 ? 1 : 0),
@@ -1764,21 +1783,23 @@ function computeRemainingRpd(providers) {
   return total;
 }
 
-function pickGeminiKey(providers, estTokens = 100, triedSlots = new Set(), now = Date.now()) {
+function pickGeminiKey(providers, estTokens = 100, triedSlots = new Set(), now = Date.now(), modelId = DECISIONS_MODEL) {
   const ptDay = getPacificDateKey();
   const softLimit = Number(providers.softRpdLimit || DEFAULT_SOFT_RPD);
   const rpmLimit = Number(providers.rpmLimit || DEFAULT_RPM_LIMIT);
   const tpmLimit = Number(providers.tpmLimit || DEFAULT_TPM_LIMIT);
   const keys = Array.isArray(providers.geminiKeys) ? providers.geminiKeys : [];
+  const isPrimary = modelId === DECISIONS_MODEL;
 
   if (keys.length === 0) {
     const envK = (process.env.GEMINI_API_KEY || '').trim();
-    if (!envK || triedSlots.has('env:gemini')) return null;
-    const win = getEffectiveMinuteStats(providers, 'env:gemini', DECISIONS_MODEL, { slotKey: 'env:gemini', keyLabel: 'env', now });
+    const envWinKey = isPrimary ? 'env:gemini' : `env:gemini::${modelId}`;
+    if (!envK || triedSlots.has(envWinKey)) return null;
+    const win = getEffectiveMinuteStats(providers, envWinKey, modelId, { slotKey: 'env:gemini', keyLabel: 'env', now });
     if (win.rpmUsed >= rpmLimit || (win.tpmUsed > 0 && win.tpmUsed + estTokens > tpmLimit)) {
       return null;
     }
-    return { apiKey: envK, label: 'env', index: -1, slotKey: 'env:gemini', masked: maskApiKey(envK) };
+    return { apiKey: envK, label: 'env', index: -1, slotKey: 'env:gemini', winKey: envWinKey, modelId, masked: maskApiKey(envK) };
   }
 
   for (const k of keys) {
@@ -1799,11 +1820,25 @@ function pickGeminiKey(providers, estTokens = 100, triedSlots = new Set(), now =
     const item = keys[idx];
     if (!item?.key || item.disabled) continue;
     const slotKey = getSlotKey(item, idx);
-    if (triedSlots.has(slotKey)) continue;
-    if (item.exhaustedPtDate === ptDay || Number(item.rpdUsed || 0) >= softLimit) continue;
-    if (item.cooldownUntil && now < item.cooldownUntil) continue;
+    const winKey = isPrimary ? slotKey : `${slotKey}::${modelId}`;
+    if (triedSlots.has(winKey)) continue;
+    const mb = item.models && item.models[modelId] && item.models[modelId].usageDay === ptDay ? item.models[modelId] : null;
+    const hasPrimaryBucket = Boolean(item.models && item.models[DECISIONS_MODEL]?.usageDay === ptDay);
+    const modelRpdUsed = mb
+      ? Number(mb.rpdUsed || 0)
+      : (isPrimary && !hasPrimaryBucket ? Number(item.rpdUsed || 0) : 0);
+    const modelExhausted = Boolean(
+      (mb && mb.exhaustedPtDate === ptDay)
+      || modelRpdUsed >= softLimit
+      || (isPrimary && !hasPrimaryBucket && item.exhaustedPtDate === ptDay)
+    );
+    if (modelExhausted) continue;
+    const modelCooldown = isPrimary
+      ? Math.max(Number(mb?.cooldownUntil || 0), !hasPrimaryBucket ? Number(item.cooldownUntil || 0) : 0)
+      : Math.max(Number(mb?.cooldownUntil || 0), Number(item.authCooldownUntil || 0));
+    if (modelCooldown && now < modelCooldown) continue;
     const lbl = item.label || `key#${idx + 1}`;
-    const win = getEffectiveMinuteStats(providers, slotKey, DECISIONS_MODEL, {
+    const win = getEffectiveMinuteStats(providers, winKey, modelId, {
       slotKey,
       keyLabel: lbl,
       allowLabelFallback: (decLabelCounts.get(lbl) || 0) <= 1,
@@ -1819,6 +1854,8 @@ function pickGeminiKey(providers, estTokens = 100, triedSlots = new Set(), now =
       label: lbl,
       index: idx,
       slotKey,
+      winKey,
+      modelId,
       masked: maskApiKey(item.key),
     };
   }
@@ -1833,40 +1870,86 @@ function recordGeminiUsage(providers, picked, opts = {}) {
     isAuthError = false,
     error = '',
     persist = true,
+    modelId = picked?.modelId || DECISIONS_MODEL,
   } = opts;
   const now = Date.now();
   const ptDay = getPacificDateKey();
   const softLimit = Number(providers.softRpdLimit || DEFAULT_SOFT_RPD);
+  const isPrimary = modelId === DECISIONS_MODEL;
+  const winKey = picked.winKey || (isPrimary ? picked.slotKey : `${picked.slotKey}::${modelId}`);
 
   if (!isRateLimited && !isAuthError) {
-    recordMinuteWindowEvent(picked.slotKey, tokens, now);
+    recordMinuteWindowEvent(winKey, tokens, now);
   }
 
   if (picked.index < 0 || !Array.isArray(providers.geminiKeys) || !providers.geminiKeys[picked.index]) return;
   const k = providers.geminiKeys[picked.index];
-  k.usageDay = ptDay;
+  const mb = getOrResetModelBucket(k, modelId, ptDay);
+  const safeErr = error ? sanitizeErrorMessage(error, picked.apiKey) : '';
+
   if (isDailyLimit) {
-    k.exhaustedPtDate = ptDay;
-    k.rpdUsed = Math.max(Number(k.rpdUsed || 0), softLimit);
+    mb.exhaustedPtDate = ptDay;
+    mb.rpdUsed = Math.max(Number(mb.rpdUsed || 0), softLimit);
   } else if (isRateLimited) {
-    k.cooldownUntil = now + 65_000;
+    mb.cooldownUntil = now + 65_000;
   } else if (isAuthError) {
-    k.cooldownUntil = now + 5 * 60_000;
+    mb.cooldownUntil = now + 5 * 60_000;
+    k.authCooldownUntil = now + 5 * 60_000;
   } else {
-    k.rpdUsed = Number(k.rpdUsed || 0) + 1;
-    k.tokensUsedToday = Number(k.tokensUsedToday || 0) + Math.max(0, Math.round(Number(tokens) || 0));
-    k.cooldownUntil = 0;
+    mb.rpdUsed = Number(mb.rpdUsed || 0) + 1;
+    mb.tokensUsedToday = Number(mb.tokensUsedToday || 0) + Math.max(0, Math.round(Number(tokens) || 0));
+    mb.cooldownUntil = 0;
   }
-  k.lastUsedAt = now;
-  k.lastError = error ? sanitizeErrorMessage(error, picked.apiKey) : '';
+  mb.lastUsedAt = now;
+  mb.lastError = safeErr;
+
+  if (isPrimary || isAuthError) {
+    k.usageDay = ptDay;
+    if (isDailyLimit) {
+      k.exhaustedPtDate = ptDay;
+      k.rpdUsed = Math.max(Number(k.rpdUsed || 0), softLimit);
+    } else if (isRateLimited) {
+      k.cooldownUntil = now + 65_000;
+    } else if (isAuthError) {
+      k.cooldownUntil = now + 5 * 60_000;
+    } else {
+      k.rpdUsed = Number(k.rpdUsed || 0) + 1;
+      k.tokensUsedToday = Number(k.tokensUsedToday || 0) + Math.max(0, Math.round(Number(tokens) || 0));
+      k.cooldownUntil = 0;
+    }
+    k.lastUsedAt = now;
+    k.lastError = safeErr;
+  }
   if (persist) {
     try { saveProviders(providers); } catch {}
   }
 }
 
+function shouldFallbackToDecision1(providers, softLimit, now, primaryFailed404) {
+  if (primaryFailed404) return true;
+  const keys = Array.isArray(providers.geminiKeys) ? providers.geminiKeys.filter((k) => k?.key && !k.disabled) : [];
+  if (!keys.length) return false;
+  const ptDay = getPacificDateKey();
+  // Trigger Decision 1 reserve bucket ONLY when EVERY enabled key is exhausted or 429-cooled
+  // on Decision 2 (never to bypass a local per-key RPM cap when healthy Decision 2 keys exist!).
+  let sawDecision2Limit = false;
+  for (const k of keys) {
+    if (Number(k.authCooldownUntil || 0) > now) continue;
+    const mb = k.models && k.models[DECISIONS_MODEL] && k.models[DECISIONS_MODEL].usageDay === ptDay ? k.models[DECISIONS_MODEL] : null;
+    const hasMb = Boolean(mb);
+    const d2Used = hasMb ? Number(mb.rpdUsed || 0) : (k.usageDay === ptDay ? Number(k.rpdUsed || 0) : 0);
+    const d2Exhausted = Boolean((mb && mb.exhaustedPtDate === ptDay) || d2Used >= softLimit || (!hasMb && k.exhaustedPtDate === ptDay));
+    const d2Cooldown = Math.max(Number(mb?.cooldownUntil || 0), !hasMb ? Number(k.cooldownUntil || 0) : 0) > now;
+    if (!d2Exhausted && !d2Cooldown) return false;
+    sawDecision2Limit = true;
+  }
+  return sawDecision2Limit;
+}
+
 /**
  * Direct zero-output-token structured classification & scoring via Google's
- * `gemini-decision-1` endpoint (`POST /v1beta/decisions`).
+ * `gemini-decision-2` endpoint (`POST /v1beta/decisions`) with independent
+ * `gemini-decision-1` reserve fallback (up to 20K free RPD per key!).
  * Multi-key pool failover + Pacific Time RPD + 60s sliding-window RPM/TPM guard.
  */
 export async function callGeminiDecisions(cfg, opts = {}) {
@@ -1884,9 +1967,22 @@ export async function callGeminiDecisions(cfg, opts = {}) {
   }
 
   const rawInput = opts.input;
-  const safeInput = typeof rawInput === 'string'
-    ? redactText(rawInput.trim(), { maxLen: opts.requireWholePrompt ? 0 : DECISION_INPUT_CHARS })
-    : rawInput;
+  let safeInput;
+  if (typeof rawInput === 'string') {
+    safeInput = redactText(rawInput.trim(), { maxLen: opts.requireWholePrompt ? 0 : DECISION_INPUT_CHARS });
+  } else if (Array.isArray(rawInput)) {
+    safeInput = rawInput
+      .map((part) => {
+        if (typeof part === 'string') return { type: 'text', text: redactText(part.trim(), { maxLen: 12_000 }) };
+        if (part && typeof part === 'object' && part.type === 'text') {
+          return { type: 'text', text: redactText(String(part.text || '').trim(), { maxLen: 12_000 }) };
+        }
+        return part;
+      })
+      .filter((part) => part && (part.type !== 'text' || part.text));
+  } else {
+    safeInput = rawInput;
+  }
   if (opts.requireWholePrompt && typeof safeInput === 'string' && safeInput.length > DECISION_INPUT_CHARS) {
     return { ok: false, code: 'INPUT_TOO_LARGE', elapsedMs: Date.now() - t0 };
   }
@@ -1917,111 +2013,128 @@ export async function callGeminiDecisions(cfg, opts = {}) {
   const softRpdLimit = Number(providers.softRpdLimit || DEFAULT_SOFT_RPD);
   const rpmLimit = Number(providers.rpmLimit || DEFAULT_RPM_LIMIT);
   const tpmLimit = Number(providers.tpmLimit || DEFAULT_TPM_LIMIT);
-  const payload = {
-    model: DECISIONS_MODEL,
-    input: safeInput,
-    questions: cleanQuestions,
-  };
+  const requestedModel = String(opts.model || '').trim();
+  const candidateModels = requestedModel
+    ? [requestedModel]
+    : (opts.allowFallback === false ? [DECISIONS_MODEL] : DECISIONS_CASCADE);
 
   const triedSlots = new Set();
-  const maxAttempts = Math.min(Math.max(1, providers.geminiKeys?.length || 1), 5);
+  const maxAttemptsPerModel = Math.min(Math.max(1, providers.geminiKeys?.length || 1), 5);
   let lastCode = 'QUOTA_EXHAUSTED';
   let lastError = 'All configured Gemini keys reached RPD, RPM, TPM, or cooldown limits.';
+  let primaryFailed404 = false;
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const picked = pickGeminiKey(providers, estTokens, triedSlots);
-    if (!picked) break;
-    triedSlots.add(picked.slotKey);
-
-    const remaining = opts.deadlineMs ? Math.min(timeoutMs, opts.deadlineMs - Date.now()) : timeoutMs;
-    if (remaining <= 0) return { ok: false, code: 'TIMEOUT', elapsedMs: Date.now() - t0 };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), remaining);
-    try {
-      const resp = await fetchImpl(DECISIONS_ENDPOINT, {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': picked.apiKey,
-        },
-        body: JSON.stringify(payload),
-      });
-      const text = await resp.text();
-      let json = null;
-      try { json = JSON.parse(text); } catch {}
-
-      if (resp.ok && json && json.answers) {
-        const realTokens = Number(json?.usage?.total_input_tokens || estTokens);
-        recordGeminiUsage(providers, picked, { tokens: realTokens, persist: false });
-        if (picked.index >= 0 && providers.geminiKeys?.[picked.index]) {
-          const mb = getOrResetModelBucket(providers.geminiKeys[picked.index], DECISIONS_MODEL, getPacificDateKey());
-          mb.rpdUsed = Number(mb.rpdUsed || 0) + 1;
-          mb.tokensUsedToday = Number(mb.tokensUsedToday || 0) + realTokens;
-          mb.lastUsedAt = Date.now();
-          mb.lastError = '';
-        }
-        appendRecentCall(providers, { model: DECISIONS_MODEL, keyLabel: picked.label, slotKey: picked.slotKey || '', task: opts.task || 'decision', ok: true, status: 200, tokens: realTokens, ms: Date.now() - t0 });
-        if (persistUsage) { try { saveProviders(providers); } catch {} }
-        const win = getMinuteWindowStats(picked.slotKey);
-        const resetInfo = getPacificResetInfo();
-        const usedRpd = picked.index >= 0 ? Number(providers.geminiKeys[picked.index]?.rpdUsed || 0) : 1;
-        return {
-          ok: true,
-          model: DECISIONS_MODEL,
-          answers: json.answers,
-          usage: json.usage || { total_input_tokens: realTokens, total_output_tokens: 0 },
-          elapsedMs: Date.now() - t0,
-          keyUsed: {
-            label: picked.label,
-            masked: picked.masked,
-            rpdUsed: usedRpd,
-            rpdLimit: softRpdLimit,
-            rpmUsed: win.rpmUsed,
-            rpmLimit,
-            tpmUsed: win.tpmUsed,
-            tpmLimit,
-            resetInLabel: resetInfo.resetInLabel,
-          },
-        };
-      }
-
-      const rawErr = json?.error?.message || `HTTP ${resp.status}`;
-      const safeErr = sanitizeErrorMessage(rawErr, picked.apiKey);
-
-      if (resp.status === 429) {
-        const isDaily = /per\s*day|daily|rpd|requestsperday/i.test(rawErr);
-        recordGeminiUsage(providers, picked, {
-          isRateLimited: true,
-          isDailyLimit: isDaily,
-          error: safeErr,
-          persist: persistUsage,
-        });
-        lastCode = 'RATE_LIMITED';
-        lastError = `Key "${picked.label}" hit 429 (${safeErr})`;
-        continue;
-      }
-
-      if (resp.status === 401 || resp.status === 403) {
-        recordGeminiUsage(providers, picked, {
-          isAuthError: true,
-          error: safeErr,
-          persist: persistUsage,
-        });
-        lastCode = 'AUTH_ERROR';
-        lastError = `Key "${picked.label}" auth error (${safeErr})`;
-        continue;
-      }
-
-      recordGeminiUsage(providers, picked, { tokens: estTokens, error: safeErr, persist: persistUsage });
-      return { ok: false, code: `HTTP_${resp.status}`, error: safeErr, elapsedMs: Date.now() - t0 };
-    } catch (err) {
-      const safeErr = sanitizeErrorMessage(err?.message || err, picked.apiKey);
-      lastCode = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
-      lastError = safeErr;
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    const activeModel = candidateModels[mIdx];
+    if (mIdx > 0 && !shouldFallbackToDecision1(providers, softRpdLimit, Date.now(), primaryFailed404)) {
       break;
-    } finally {
-      clearTimeout(timer);
+    }
+    const payload = {
+      model: activeModel,
+      input: safeInput,
+      questions: cleanQuestions,
+    };
+
+    for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
+      const picked = pickGeminiKey(providers, estTokens, triedSlots, Date.now(), activeModel);
+      if (!picked) break;
+      triedSlots.add(picked.winKey);
+
+      const remaining = opts.deadlineMs ? Math.min(timeoutMs, opts.deadlineMs - Date.now()) : timeoutMs;
+      if (remaining <= 0) return { ok: false, code: 'TIMEOUT', elapsedMs: Date.now() - t0 };
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), remaining);
+      try {
+        const resp = await fetchImpl(DECISIONS_ENDPOINT, {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': picked.apiKey,
+          },
+          body: JSON.stringify(payload),
+        });
+        const text = await resp.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+
+        if (resp.ok && json && json.answers) {
+          const realTokens = Number(json?.usage?.total_input_tokens || estTokens);
+          recordGeminiUsage(providers, picked, { tokens: realTokens, persist: false, modelId: activeModel });
+          appendRecentCall(providers, { model: activeModel, keyLabel: picked.label, slotKey: picked.slotKey || '', task: opts.task || 'decision', ok: true, status: 200, tokens: realTokens, ms: Date.now() - t0 });
+          if (persistUsage) { try { saveProviders(providers); } catch {} }
+          const win = getMinuteWindowStats(picked.winKey);
+          const resetInfo = getPacificResetInfo();
+          const ptDay = getPacificDateKey();
+          const mb = picked.index >= 0 ? providers.geminiKeys?.[picked.index]?.models?.[activeModel] : null;
+          const usedRpd = mb && mb.usageDay === ptDay ? Number(mb.rpdUsed || 0) : 1;
+          return {
+            ok: true,
+            model: activeModel,
+            fallbackUsed: mIdx > 0,
+            answers: json.answers,
+            usage: json.usage || { total_input_tokens: realTokens, total_output_tokens: 0 },
+            elapsedMs: Date.now() - t0,
+            keyUsed: {
+              label: picked.label,
+              masked: picked.masked,
+              rpdUsed: usedRpd,
+              rpdLimit: softRpdLimit,
+              rpmUsed: win.rpmUsed,
+              rpmLimit,
+              tpmUsed: win.tpmUsed,
+              tpmLimit,
+              resetInLabel: resetInfo.resetInLabel,
+            },
+          };
+        }
+
+        const rawErr = json?.error?.message || `HTTP ${resp.status}`;
+        const safeErr = sanitizeErrorMessage(rawErr, picked.apiKey);
+
+        if (resp.status === 404 && mIdx === 0 && candidateModels.length > 1) {
+          primaryFailed404 = true;
+          lastCode = 'HTTP_404';
+          lastError = safeErr;
+          break;
+        }
+
+        if (resp.status === 429) {
+          const isDaily = /per\s*day|daily|rpd|requestsperday/i.test(rawErr);
+          recordGeminiUsage(providers, picked, {
+            isRateLimited: true,
+            isDailyLimit: isDaily,
+            error: safeErr,
+            persist: persistUsage,
+            modelId: activeModel,
+          });
+          lastCode = 'RATE_LIMITED';
+          lastError = `Key "${picked.label}" hit 429 (${safeErr})`;
+          continue;
+        }
+
+        if (resp.status === 401 || resp.status === 403) {
+          recordGeminiUsage(providers, picked, {
+            isAuthError: true,
+            error: safeErr,
+            persist: persistUsage,
+            modelId: activeModel,
+          });
+          lastCode = 'AUTH_ERROR';
+          lastError = `Key "${picked.label}" auth error (${safeErr})`;
+          continue;
+        }
+
+        recordGeminiUsage(providers, picked, { tokens: estTokens, error: safeErr, persist: persistUsage, modelId: activeModel });
+        return { ok: false, code: `HTTP_${resp.status}`, error: safeErr, elapsedMs: Date.now() - t0 };
+      } catch (err) {
+        const safeErr = sanitizeErrorMessage(err?.message || err, picked.apiKey);
+        lastCode = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
+        lastError = safeErr;
+        return { ok: false, code: lastCode, error: safeErr, elapsedMs: Date.now() - t0 };
+      } finally {
+        clearTimeout(timer);
+      }
     }
   }
 
@@ -2032,6 +2145,18 @@ export async function callGeminiDecisions(cfg, opts = {}) {
     error: `${lastError} (Resets at 00:00 PT in ${resetInfo.resetInLabel})`,
     elapsedMs: Date.now() - t0,
   };
+}
+
+/**
+ * Extract calibrated spread-aware confidence (0..1) returned by Gemini Decision 2
+ * on `noul`, `choice`, and `score` answers; returns `null` when unavailable.
+ */
+export function extractAnswerConfidence(ans) {
+  if (!ans || typeof ans !== 'object') return null;
+  if (typeof ans.confidence === 'number' && Number.isFinite(ans.confidence)) {
+    return Math.max(0, Math.min(1, ans.confidence));
+  }
+  return null;
 }
 
 function hasValidNoulAnswer(ans) {
@@ -2108,14 +2233,21 @@ export async function callGeminiDecisionGate(cfg, opts = {}) {
   }
 
   const score = Number(res.answers?.meaningful_delta?.score ?? 0);
+  const deltaConf = extractAnswerConfidence(res.answers?.meaningful_delta);
   const confirms = extractNoulConfidence(res.answers?.confirms_existing_topic);
-  const meaningful = score >= 1.4 || confirms >= 0.65;
+  // Decision 2 spread-aware confidence escalation: when the model is genuinely unsure
+  // (confidence < 0.68) on a borderline turn, fail-safe open so subtle decisions are never dropped.
+  const lowConfAmbiguous = deltaConf !== null && deltaConf < 0.68 && score >= 0.5;
+  const meaningful = score >= 1.4 || confirms >= 0.65 || lowConfAmbiguous;
 
   return {
     ok: true,
     meaningful,
+    escalatedLowConfidence: Boolean(lowConfAmbiguous && !(score >= 1.4 || confirms >= 0.65)),
     gateScore: Number(score.toFixed(2)),
+    gateConfidence: deltaConf !== null ? Number(deltaConf.toFixed(3)) : null,
     confirmsExistingConfidence: Number(confirms.toFixed(2)),
+    model: res.model || DECISIONS_MODEL,
     elapsedMs: res.elapsedMs,
     tokensUsed: Number(res.usage?.total_input_tokens || 0),
     keyUsed: res.keyUsed,
@@ -2128,7 +2260,7 @@ export async function callGeminiDecisionGate(cfg, opts = {}) {
 export async function rerankSearchHitsWithDecisions(cfg, opts = {}) {
   const query = String(opts.query || '').trim();
   const hits = Array.isArray(opts.hits) ? opts.hits : [];
-  const maxCandidates = Math.max(2, Math.min(16, Number(opts.maxCandidates || 12)));
+  const maxCandidates = Math.max(2, Math.min(32, Number(opts.maxCandidates || 24)));
   const limit = Math.max(1, Math.min(50, Number(opts.limit || hits.length)));
 
   if (!query || hits.length < 2) {
@@ -2173,10 +2305,16 @@ export async function rerankSearchHitsWithDecisions(cfg, opts = {}) {
   }
 
   const scored = head.map((item, idx) => {
-    const rawScore = Number(dec.answers[`c${idx}`]?.score ?? 0);
+    const ans = dec.answers[`c${idx}`];
+    const rawScore = Number(ans?.score ?? 0);
+    const conf = extractAnswerConfidence(ans);
     const tiebreak = (1 - idx / (head.length + 5)) * 0.14;
     return {
-      item: { ...item, rerankScore: Number(rawScore.toFixed(2)) },
+      item: {
+        ...item,
+        rerankScore: Number(rawScore.toFixed(2)),
+        ...(conf !== null ? { rerankConfidence: Number(conf.toFixed(3)) } : {}),
+      },
       blended: rawScore + tiebreak,
     };
   });
@@ -2185,6 +2323,7 @@ export async function rerankSearchHitsWithDecisions(cfg, opts = {}) {
   return {
     ok: true,
     engine: 'decision',
+    model: dec.model || DECISIONS_MODEL,
     hits: scored.map((s) => s.item).concat(tail).slice(0, limit),
     elapsedMs: dec.elapsedMs,
     tokensUsed: Number(dec.usage?.total_input_tokens || 0),
@@ -2344,6 +2483,103 @@ export function createPipelineDecideFilter(cfg, opts = {}) {
       }))
       .filter((item) => item.decisionConfidence >= cutoff)
       .sort((a, b) => b.decisionConfidence - a.decisionConfidence);
+  };
+}
+
+/**
+ * Zero-output-token multimodal Media Gate powered by `gemini-decision-2` (native Vision/PDF/Audio/Video).
+ * Evaluates up to 6 pending files in ONE single 1-RPD pass from the 10,000-RPD Decisions bucket
+ * BEFORE spending scarce generative Vision RPD (500/day). Conservative fail-open: only skips
+ * obvious decorative icons/blank/noise assets when `choice === 'low_value' && confidence >= 0.80`.
+ */
+export async function gateMediaItemsWithDecisions(cfg, items = [], opts = {}) {
+  const list = Array.isArray(items) ? items.slice(0, Math.max(1, Math.min(6, Number(opts.maxItems || 6)))) : [];
+  if (!list.length) return { ok: true, keep: [], skip: [], skippedCount: 0 };
+
+  const DECISIONS_MEDIA_TYPE = {
+    image: 'image',
+    pdf: 'document',
+    audio: 'audio',
+    video: 'video',
+  };
+  const inputParts = [
+    { type: 'text', text: 'Evaluate each attached project media asset to decide whether it contains substantive project value worth Vision indexing or is low-value decorative/empty noise.' },
+  ];
+  const questions = {};
+  const indexed = [];
+  const passthrough = [];
+
+  for (const item of list) {
+    const fp = String(item?.filePath || item?.file_path || '');
+    const kind = String(item?.kind || '').toLowerCase();
+    const partType = DECISIONS_MEDIA_TYPE[kind];
+    if (!fp || !partType) { passthrough.push(item); continue; }
+    let buf;
+    try {
+      const st = fs.statSync(fp);
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_MULTIMODAL_BYTES) { passthrough.push(item); continue; }
+      buf = fs.readFileSync(fp);
+    } catch { passthrough.push(item); continue; }
+    const idx = indexed.length;
+    const extMimeMap = {
+      '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+      '.pdf': 'application/pdf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
+      '.mp4': 'video/mp4', '.webm': 'video/webm',
+    };
+    const mime = String(item?.mime || extMimeMap[path.extname(fp).toLowerCase()] || '').toLowerCase();
+    if (!mime) { passthrough.push(item); continue; }
+    const name = path.basename(fp);
+    inputParts.push({ type: 'text', text: `[Asset ${idx}] ${name} (${kind}, ${mime})` });
+    inputParts.push({ type: partType, data: buf.toString('base64'), mime_type: mime });
+    questions[`m_${idx}`] = {
+      type: 'choice',
+      instructions: `Does [Asset ${idx}] (${name}) contain useful project/technical information worth Vision indexing, or is it low-value decorative/blank/trivial noise?`,
+      criteria: {
+        valuable: 'Contains UI/layout screenshot, code, error/stacktrace, diagram, document/PDF text, chart, product mockup, or meaningful voice/video info',
+        low_value: 'Purely decorative tiny icon, avatar, blank/black frame, generic emoji/sticker, or accidental empty capture with zero actionable project content',
+      },
+    };
+    indexed.push(item);
+  }
+
+  if (!indexed.length) return { ok: true, keep: passthrough, skip: [], skippedCount: 0 };
+
+  const dec = await callGeminiDecisions(cfg, {
+    input: inputParts,
+    questions,
+    task: 'media:decision_gate',
+    timeoutMs: Number(opts.timeoutMs || 9000),
+    minReserveRpd: Number(opts.minReserveRpd ?? 30),
+    fetchImpl: opts.fetchImpl,
+    providersOverride: opts.providersOverride,
+  });
+
+  if (!dec.ok || !dec.answers) {
+    return { ok: false, skipped: dec.code || 'gate_unavailable', keep: list, skip: [], skippedCount: 0 };
+  }
+
+  const skipThreshold = Math.max(0.65, Math.min(0.98, Number(opts.skipConfidenceThreshold ?? 0.80)));
+  const keep = [...passthrough];
+  const skip = [];
+  indexed.forEach((item, idx) => {
+    const ans = dec.answers[`m_${idx}`];
+    const choice = String(ans?.choice || '').trim().toLowerCase();
+    const conf = extractAnswerConfidence(ans);
+    if (choice === 'low_value' && conf !== null && conf >= skipThreshold) {
+      skip.push({ item, confidence: Number(conf.toFixed(3)), choice });
+    } else {
+      keep.push(item);
+    }
+  });
+
+  return {
+    ok: true,
+    model: dec.model || DECISIONS_MODEL,
+    keep,
+    skip,
+    skippedCount: skip.length,
+    elapsedMs: dec.elapsedMs,
+    tokensUsed: Number(dec.usage?.total_input_tokens || 0),
   };
 }
 
@@ -4358,7 +4594,9 @@ export async function runAsyncCrystallizer(db, cfg, params = {}) {
             });
             if (coh.ok && hasValidNoulAnswer(coh.answers?.same_topic)) {
               const prob = extractNoulConfidence(coh.answers.same_topic);
-              if (prob < 0.45) {
+              const cohConf = extractAnswerConfidence(coh.answers.same_topic);
+              // Detach on clear mismatch (<0.45) OR low-confidence borderline (<0.58 & conf <0.68) to avoid merging unrelated cards
+              if (prob < 0.45 || (prob < 0.58 && cohConf !== null && cohConf < 0.68)) {
                 rejectedTargetIds.add(targetId);
                 seenTargets.delete(targetId);
                 targetId = '';
@@ -4833,15 +5071,22 @@ function readRadarCards(db, groupKeys, policy, checkpoint = false) {
   return filterRowsByChroniclePolicy(rows, policy);
 }
 
-async function evaluateCardPages(cfg, opts, { rows, header, lineFor, questionsFor, questionsPerRow, task, deadlineMs }) {
+async function evaluateCardPages(cfg, opts, { rows, header, lineFor, questionsFor, questionsPerRow, extraQuestions = null, task, deadlineMs }) {
   const answers = new Map();
+  const extraAnswers = {};
+  let modelUsed = DECISIONS_MODEL;
   try {
-    const pages = radarPages(rows, DECISION_INPUT_CHARS - header.length, lineFor, questionsPerRow);
-    for (const page of pages) {
+    let pIdx = 0;
+    for (const page of radarPages(rows, DECISION_INPUT_CHARS - header.length, lineFor, questionsPerRow)) {
+      const currentPageIdx = pIdx++;
       const timeoutMs = deadlineMs - Date.now();
       if (timeoutMs <= 0) return { ok: false, code: 'TIMEOUT' };
       const questions = {};
       for (const { row, index } of page) Object.assign(questions, questionsFor(row, index));
+      const extraKeys = (currentPageIdx === 0 && extraQuestions && typeof extraQuestions === 'object') ? Object.keys(extraQuestions) : [];
+      if (extraKeys.length && (Object.keys(questions).length + extraKeys.length) <= MAX_QUESTIONS_PER_CALL) {
+        Object.assign(questions, extraQuestions);
+      }
       const result = await callGeminiDecisions(cfg, {
         input: header + '\n' + page.map(p => p.line).join('\n'),
         questions, task, timeoutMs, deadlineMs, requireWholePrompt: true,
@@ -4849,17 +5094,95 @@ async function evaluateCardPages(cfg, opts, { rows, header, lineFor, questionsFo
         fetchImpl: opts.fetchImpl, providersOverride: opts.providersOverride,
       });
       if (!result.ok) return result;
+      if (result.model) modelUsed = result.model;
       if (Date.now() > deadlineMs) return { ok: false, code: 'TIMEOUT' };
+      const extraKeySet = new Set(extraKeys);
       for (const key of Object.keys(questions)) {
         const answer = result.answers?.[key];
+        if (extraKeySet.has(key)) {
+          if (answer && typeof answer === 'object') extraAnswers[key] = answer;
+          continue;
+        }
         if (!hasValidNoulAnswer(answer)) return { ok: false, code: 'INCOMPLETE_ANSWERS' };
         answers.set(key, extractNoulConfidence(answer));
       }
     }
-    return { ok: true, answers };
+    return { ok: true, answers, extraAnswers, modelUsed };
   } catch (err) {
     return { ok: false, code: err instanceof RangeError ? 'INPUT_TOO_LARGE' : 'exception' };
   }
+}
+
+const WHEN2CALL_SIGNAL_RE = /(?:screenshot|screen\s*shot|image|photo|picture|pdf|audio|voice|video|clip|recording|transcript|verbatim|exact\s+(?:error|log|quote|line|command|diff)|stack\s*trace|traceback|error\s+log|earlier\s+(?:chat|turn|message|file)|скрин|скриншот|картинк|фото|изображен|пдф|pdf|аудио|голос|видео|запис|расшифров|дословн|точн\w*\s+(?:ошибк|лог|цитат|строк|текст)|цитат|трейс|стектрейс|лог\w*\s+ошибк|присылал|скидывал|вложени|файл\w*\s+(?:из|раньше|ранее))/iu;
+
+/**
+ * Fast 0ms pre-filtered Gemini Decision 2 When2Call classifier (91.8% When2Call):
+ * decides memory detail depth (`full` / `summary` / `minimal`) and whether verbatim chat turns
+ * or indexed screenshots/PDFs/media are likely needed for this turn.
+ */
+export async function classifyTurnRetrievalNeedsWithDecisions(cfg, opts = {}) {
+  const qTrim = String(opts.queryText || '').trim();
+  if (!qTrim) return { ok: true, skipped: 'empty_query', when2Call: null };
+  if (!opts.force && !WHEN2CALL_SIGNAL_RE.test(qTrim)) {
+    return { ok: true, skipped: 'no_retrieval_signal', when2Call: null };
+  }
+  const prevSafe = String(opts.prevAssistantText || '').trim();
+  const input = [
+    `USER MESSAGE:\n${redactText(qTrim, { maxLen: 1800 })}`,
+    ...(prevSafe ? ['', `PREVIOUS ASSISTANT CONTEXT (tail):\n${redactText(prevSafe.slice(-500))}`] : []),
+  ].join('\n');
+  const dec = await callGeminiDecisions(cfg, {
+    input,
+    questions: {
+      __w2c_depth: {
+        type: 'choice',
+        instructions: 'What memory detail depth does answering the USER MESSAGE require?',
+        criteria: {
+          full: 'Implementation, debugging, refactoring, strict rules, or release steps needing complete L3 details and exact constraints',
+          summary: 'Quick status check, high-level overview, or simple follow-up where concise L1/L2 summaries suffice',
+          minimal: 'Trivial acknowledgment, greeting, or unrelated chat needing minimal background memory',
+        },
+      },
+      __w2c_raw_turns: {
+        type: 'noul',
+        instructions: 'Does the USER MESSAGE require reading verbatim original chat turns, exact error logs, or code quotes beyond topic card summaries?',
+      },
+      __w2c_media: {
+        type: 'noul',
+        instructions: 'Does the USER MESSAGE reference or depend on a previously shared screenshot, image, PDF document, video, or audio recording?',
+      },
+    },
+    task: 'chronicle:when2call',
+    timeoutMs: Math.max(800, Math.min(3000, Number(opts.timeoutMs || 1500))),
+    minReserveRpd: Number(opts.minReserveRpd ?? 30),
+    fetchImpl: opts.fetchImpl,
+    providersOverride: opts.providersOverride,
+  });
+  if (!dec?.ok || !dec.answers) {
+    return { ok: false, skipped: dec?.code || 'unavailable', when2Call: null };
+  }
+  const depthAns = dec.answers.__w2c_depth;
+  const rawTurnsAns = dec.answers.__w2c_raw_turns;
+  const mediaAns = dec.answers.__w2c_media;
+  const depthChoice = ['full', 'summary', 'minimal'].includes(String(depthAns?.choice || '').toLowerCase())
+    ? String(depthAns.choice).toLowerCase()
+    : 'summary';
+  const depthConfidence = extractAnswerConfidence(depthAns);
+  const rawTurnsProb = hasValidNoulAnswer(rawTurnsAns) ? extractNoulConfidence(rawTurnsAns) : 0;
+  const mediaProb = hasValidNoulAnswer(mediaAns) ? extractNoulConfidence(mediaAns) : 0;
+  return {
+    ok: true,
+    model: dec.model || DECISIONS_MODEL,
+    elapsedMs: dec.elapsedMs,
+    when2Call: {
+      depth: depthChoice,
+      depthConfidence: depthConfidence !== null ? Number(depthConfidence.toFixed(3)) : null,
+      needsRawTurns: rawTurnsProb >= 0.72,
+      needsRawTurnsProb: Number(rawTurnsProb.toFixed(3)),
+      needsMediaLookup: mediaProb >= 0.72,
+      needsMediaLookupProb: Number(mediaProb.toFixed(3)),
+    },
+  };
 }
 
 // Scan every eligible topic, including older archives and linked projects.
@@ -4867,7 +5190,7 @@ async function evaluateCardPages(cfg, opts, { rows, header, lineFor, questionsFo
 export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
   const {
     projectKey = '', sessionUid = '', queryText = '', prevAssistantText = '',
-    localReport = null, timeoutMs = 2200, persist = true,
+    localReport = null, timeoutMs = 2200, persist = true, includeWhen2Call = false,
   } = opts;
   const startedAt = Date.now();
   const base = localReport || {
@@ -4896,8 +5219,28 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
     ...(includePrev && prevSafe ? ['', `PREVIOUS ASSISTANT CONTEXT (tail):\n${redactText(prevSafe.slice(-500))}`] : []),
     '', 'PROJECT MEMORY CARDS (evaluate every card for direct relevance, including synonyms):',
   ].join('\n');
+  // Optional zero-extra-RPD When2Call hints piggybacked onto page 0 when requested explicitly
+  const w2cQuestions = includeWhen2Call ? {
+    __w2c_depth: {
+      type: 'choice',
+      instructions: 'What memory detail depth does answering the USER MESSAGE require?',
+      criteria: {
+        full: 'Implementation, debugging, refactoring, strict rules, or release steps needing complete L3 details and exact constraints',
+        summary: 'Quick status check, high-level overview, or simple follow-up where concise L1/L2 summaries suffice',
+        minimal: 'Trivial acknowledgment, greeting, or unrelated chat needing minimal background memory',
+      },
+    },
+    __w2c_raw_turns: {
+      type: 'noul',
+      instructions: 'Does the USER MESSAGE require reading verbatim original chat turns, exact error logs, or code quotes beyond topic card summaries?',
+    },
+    __w2c_media: {
+      type: 'noul',
+      instructions: 'Does the USER MESSAGE reference or depend on a previously shared screenshot, image, PDF document, video, or audio recording?',
+    },
+  } : null;
   const result = await evaluateCardPages(cfg, opts, {
-    rows, header, questionsPerRow: 1, task: 'chronicle:radar_semantic',
+    rows, header, questionsPerRow: 1, extraQuestions: w2cQuestions, task: 'chronicle:radar_semantic',
     deadlineMs: startedAt + Math.min(4000, Number(timeoutMs || 2200)),
     lineFor(r, i) {
       const tag = CLOSED_STATES.has(r.state) ? 'ARCHIVED' : 'OPEN';
@@ -4917,6 +5260,27 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
   });
   if (!result.ok) return fallback(result.code || 'decision_unavailable');
 
+  let when2Call = null;
+  if (includeWhen2Call) {
+    const depthAns = result.extraAnswers?.__w2c_depth;
+    const rawTurnsAns = result.extraAnswers?.__w2c_raw_turns;
+    const mediaAns = result.extraAnswers?.__w2c_media;
+    const depthChoice = ['full', 'summary', 'minimal'].includes(String(depthAns?.choice || '').toLowerCase())
+      ? String(depthAns.choice).toLowerCase()
+      : '';
+    const depthConfidence = extractAnswerConfidence(depthAns);
+    const rawTurnsProb = hasValidNoulAnswer(rawTurnsAns) ? extractNoulConfidence(rawTurnsAns) : 0;
+    const mediaProb = hasValidNoulAnswer(mediaAns) ? extractNoulConfidence(mediaAns) : 0;
+    when2Call = {
+      depth: depthChoice || 'summary',
+      depthConfidence: depthConfidence !== null ? Number(depthConfidence.toFixed(3)) : null,
+      needsRawTurns: rawTurnsProb >= 0.72,
+      needsRawTurnsProb: Number(rawTurnsProb.toFixed(3)),
+      needsMediaLookup: mediaProb >= 0.72,
+      needsMediaLookupProb: Number(mediaProb.toFixed(3)),
+    };
+  }
+
   const accepted = [];
   rows.forEach((row, i) => {
     const isClosed = CLOSED_STATES.has(row.state);
@@ -4931,16 +5295,17 @@ export async function refinePreTurnRadarWithDecisions(db, cfg, opts = {}) {
   const liftedBySynonym = activated.filter(id => !localActive.has(id));
   const droppedIds = [...localActive].filter(id => !actSet.has(id));
   const semanticMs = Date.now() - startedAt;
+  const usedModel = result.modelUsed || DECISIONS_MODEL;
   const report = expandRadarGroups(db, groupKeys, new Set(rows.map(row => row.topic_id)), {
     activated, revivedIds, shiftedAway: [],
     indirectP2: accepted.map(hit => hit.row.parent_topic_id).filter(Boolean),
     indirectP3: [], excluded: [...excluded],
-    rationale: `Semantic radar (${DECISIONS_MODEL}, ${rows.length} cards, ${semanticMs}ms): ${activated.length} active`,
+    rationale: `Semantic radar (${usedModel}, ${rows.length} cards, ${semanticMs}ms${when2Call ? `, depth:${when2Call.depth}` : ''}): ${activated.length} active`,
   });
   if (sessionUid && persist !== false) setEphemeralRadarState(db, sessionUid, report);
   return {
     ok: true, ...report, revivedCount: revivedIds.length, evaluatedCount: rows.length, segmentCount,
-    semanticUsed: true, semanticMs, liftedBySynonym, droppedIds,
+    semanticUsed: true, semanticMs, modelUsed: usedModel, ...(when2Call ? { when2Call } : {}), liftedBySynonym, droppedIds,
   };
 }
 

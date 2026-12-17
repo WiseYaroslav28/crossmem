@@ -19,7 +19,7 @@ import { compactToc } from './chronicle_input.js';
 import { enrichMediaItemsParallel } from './media_indexer.js';
 import { resolveProjectKey } from './project_key.js';
 import { compactPageCache } from './compact_jobs.js';
-import { applyChronicleDiffOps, buildModelCascade, callGeminiDecisions, callJsonLlm, filterGroundedLinkedFiles, getModelSpec, resolveTaskEngineChain } from './providers.js';
+import { applyChronicleDiffOps, buildModelCascade, callGeminiDecisions, callJsonLlm, extractAnswerConfidence, filterGroundedLinkedFiles, getModelSpec, resolveTaskEngineChain } from './providers.js';
 import { redactText } from './redactor.js';
 import { UI_LANGS, resolveUiLang, uiT } from './ui_i18n.js';
 
@@ -840,6 +840,7 @@ export async function extractSmartCompactPlan(db, cfg, opts = {}) {
           concurrency: Math.max(1, Math.min(3, Number(opts.mediaConcurrency ?? 2))),
           fetchImpl: opts.fetchImpl,
           providersOverride: opts.providersOverride,
+          useMediaGate: opts.useMediaGate ?? useDecisionTriage,
           timeoutMs: opts.mediaTimeoutMs || 32_000,
         })
       : Promise.resolve({ enriched: 0, failed: 0, requestsMade: 0, enrichedShas: [], items: [], errors: [], stopReason: '' })
@@ -1100,7 +1101,7 @@ Project cards and earlier theses are reference material only when there is a tra
         };
       });
 
-      // Optional 0-output-token confidence scoring via gemini-decision-1
+      // Optional 0-output-token choice + spread-aware confidence triage via gemini-decision-2
       if (mode === 'byok-gemini' && useDecisionTriage && theses.length >= 2) {
         const qLines = [
           `Session headline: ${headline || sessionRow?.title || projectKey}`,
@@ -1111,14 +1112,13 @@ Project cards and earlier theses are reference material only when there is a tra
         theses.forEach((th, idx) => {
           qLines.push(`[${idx}] (${th.tag}, model=${th.recommendedMode}) ${th.title}: ${th.briefLine}`);
           questions[`th${idx}`] = {
-            type: 'score',
-            instructions: `How essential is Thesis [${idx}] to keep in full inside the active context window right now?`,
-            criteria: [
-              'Safe to drop completely (dead-end, obsolete, resolved noise)',
-              'Keep only as 1-line brief lazy anchor',
-              'Important reference context or secondary open task',
-              'Critical to keep in full (active task, hard user rule, confirmed decision, or open bug)',
-            ],
+            type: 'choice',
+            instructions: `Which compaction mode should Thesis [${idx}] get for the active context window right now?`,
+            criteria: {
+              keep: 'Critical to keep in full: active unfinished task, hard user rule/constraint, confirmed architectural decision, or open bug',
+              brief: 'Keep only as a 1-line brief lazy anchor: resolved work, secondary reference context, or completed milestone',
+              drop: 'Safe to drop completely: dead-end experiment, superseded draft, or redundant noise',
+            },
           };
         });
         const dec = await callGeminiDecisions(cfg, {
@@ -1134,33 +1134,70 @@ Project cards and earlier theses are reference material only when there is a tra
         if (dec.ok && dec.answers) {
           requestsMade++;
           decisionTriaged = true;
+          const modeRank = { drop: 0, brief: 1, keep: 2 };
           theses.forEach((th, idx) => {
-            const sc = dec.answers[`th${idx}`]?.score;
-            if (typeof sc === 'number') {
-              const score = Number(sc.toFixed(2));
-              th.decisionScore = score;
-              const meta = th.recommendationMeta && typeof th.recommendationMeta === 'object'
-                ? th.recommendationMeta
-                : (th.recommendationMeta = { source: 'llm', modelMode: th.recommendedMode });
-              meta.decisionScore = score;
-              // Calibrate only strong overrides (never drop rules/pinned items blindly)
-              if (th.review || th.superseded) return;
-              const beforeDecision = th.recommendedMode;
-              let decisionProposed = beforeDecision;
+            const ans = dec.answers[`th${idx}`];
+            if (!ans || typeof ans !== 'object') return;
+            const choiceVal = ['keep', 'brief', 'drop'].includes(String(ans.choice || '').toLowerCase())
+              ? String(ans.choice).toLowerCase()
+              : '';
+            const conf = extractAnswerConfidence(ans);
+            let sc = null;
+            if (choiceVal) {
+              const probs = ans.probabilities && typeof ans.probabilities === 'object' ? ans.probabilities : null;
+              if (probs && (typeof probs.keep === 'number' || typeof probs.brief === 'number')) {
+                sc = 3 * Number(probs.keep || 0) + 1.5 * Number(probs.brief || 0);
+              } else {
+                sc = choiceVal === 'keep' ? 2.8 : (choiceVal === 'brief' ? 1.5 : 0.2);
+              }
+            } else if (typeof ans.score === 'number' && Number.isFinite(ans.score)) {
+              sc = ans.score;
+            }
+            if (typeof sc !== 'number' || !Number.isFinite(sc)) return;
+
+            const score = Number(Math.max(0, Math.min(3, sc)).toFixed(2));
+            th.decisionScore = score;
+            if (conf !== null) th.decisionConfidence = Math.round(conf * 100);
+            const meta = th.recommendationMeta && typeof th.recommendationMeta === 'object'
+              ? th.recommendationMeta
+              : (th.recommendationMeta = { source: 'llm', modelMode: th.recommendedMode });
+            meta.decisionScore = score;
+            if (choiceVal) meta.decisionChoice = choiceVal;
+            if (conf !== null) meta.decisionConfidence = Math.round(conf * 100);
+            // Calibrate only strong overrides (never drop rules/pinned items blindly)
+            if (th.review || th.superseded) return;
+            const beforeDecision = th.recommendedMode;
+            let decisionProposed = beforeDecision;
+            if (choiceVal) {
+              if (choiceVal === 'keep') decisionProposed = 'keep';
+              else if (choiceVal === 'drop' && th.tag !== 'rule' && th.tag !== 'active') decisionProposed = 'drop';
+              else if (choiceVal === 'brief' && th.tag !== 'rule' && th.tag !== 'dead_end') decisionProposed = 'brief';
+            } else {
               if (sc >= 2.25) decisionProposed = 'keep';
               else if (sc <= 0.65 && th.tag !== 'rule' && th.tag !== 'active') decisionProposed = 'drop';
               else if (sc > 0.65 && sc < 2.25 && th.tag !== 'rule' && th.tag !== 'dead_end') decisionProposed = 'brief';
-              const protectedAfter = evaluateCompactModeProtection(th, decisionProposed);
-              th.recommendedMode = protectedAfter.mode;
-              if (decisionProposed !== beforeDecision) {
-                meta.decisionChanged = true;
-                meta.decisionFrom = beforeDecision;
-                meta.decisionTo = decisionProposed;
+            }
+            // Decision 2 spread-aware confidence gate: when confidence < 72%, flag ambiguous/disputed
+            // thesis for user review instead of silently downgrading it to brief/drop!
+            const isUncertain = conf !== null && conf < 0.72;
+            if (isUncertain) {
+              meta.decisionUncertain = true;
+              th.decisionUncertain = true;
+              const wouldDowngrade = (modeRank[decisionProposed] ?? 1) < (modeRank[beforeDecision] ?? 1);
+              if (wouldDowngrade) {
+                decisionProposed = beforeDecision;
               }
-              if (protectedAfter.guard) {
-                meta.guard = protectedAfter.guard;
-                meta.guardFrom = decisionProposed;
-              }
+            }
+            const protectedAfter = evaluateCompactModeProtection(th, decisionProposed);
+            th.recommendedMode = protectedAfter.mode;
+            if (decisionProposed !== beforeDecision) {
+              meta.decisionChanged = true;
+              meta.decisionFrom = beforeDecision;
+              meta.decisionTo = decisionProposed;
+            }
+            if (protectedAfter.guard) {
+              meta.guard = protectedAfter.guard;
+              meta.guardFrom = decisionProposed;
             }
           });
         }

@@ -6,7 +6,7 @@ import { OPEN_STATES } from './chronicle.js';
 import { resolveCardVectorSpec } from './card_vectors.js';
 import { getPaths } from './config.js';
 import { getLinkedProjectGroupKeys } from './projects.js';
-import { assessOllamaModelQuality, callJsonLlm, resolveTaskEngineChain } from './providers.js';
+import { assessOllamaModelQuality, callGeminiDecisions, callJsonLlm, DECISIONS_MODEL, extractAnswerConfidence, resolveTaskEngineChain } from './providers.js';
 
 const DEFAULT_IDLE_INTERVAL_MS = 6 * 3600_000;
 const MIN_STARTUP_GRACE_MS = 5 * 60_000;
@@ -89,8 +89,14 @@ function extractCanonFactTexts(l3) {
   return facts.map((f) => String(f?.text || f || '').trim()).filter(Boolean);
 }
 
+function getL3DefectsList(l3) {
+  if (Array.isArray(l3?.knownDefects) && l3.knownDefects.length) return l3.knownDefects;
+  if (Array.isArray(l3?.defects) && l3.defects.length) return l3.defects;
+  return [];
+}
+
 function countOpenDefectsInL3(l3) {
-  const defects = Array.isArray(l3?.defects) ? l3.defects : [];
+  const defects = getL3DefectsList(l3);
   return defects.filter((d) => {
     const st = String(d?.status || 'open').toLowerCase();
     return st !== 'resolved' && st !== 'closed' && st !== 'wontfix';
@@ -740,10 +746,10 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
           updatedAt: r.updated_at,
           summary: String(r.layer2_summary || '').slice(0, 240),
           facts: extractCanonFactTexts(l3).slice(0, 5).map((f) => f.slice(0, 150)),
-          openDefects: (Array.isArray(l3.defects) ? l3.defects : [])
+          openDefects: getL3DefectsList(l3)
             .filter((d) => !['resolved', 'closed', 'wontfix'].includes(String(d?.status || 'open').toLowerCase()))
             .slice(0, 3)
-            .map((d) => String(d?.text || d?.summary || d || '').slice(0, 130)),
+            .map((d) => String(d?.text || d?.title || d?.summary || d || '').slice(0, 130)),
         });
       }
     }
@@ -965,6 +971,156 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
       const remainingDistills = Math.max(0, allDistillCandidates.length - batchesRun * DISTILL_PER_BATCH);
       remainingUnaudited = remainingPlans + remainingPairs + remainingDistills;
     }
+
+    // 4. Zero-output-token Gemini Decision 2 Audit: stale open defects + rule/decision contradictions (1 single RPD!)
+    const canRunDecisionAudit = opts.useDecisionAudit !== false && (
+      typeof opts.decisionFn === 'function'
+      || resolveTaskEngineChain(cfg, 'chronicle').chain.includes('byok-gemini')
+      || Boolean(opts.providersOverride)
+    );
+    if (canRunDecisionAudit && openRows.length >= 1) {
+      const defectCandidates = [];
+      for (const r of prioritizedOpen) {
+        if (defectCandidates.length >= 16) break;
+        if (Number(r.pinned || 0) === 1 || claimedTopicIds.has(r.topic_id)) continue;
+        const l3 = safeJson(r.layer3_json, {});
+        const openDefs = getL3DefectsList(l3)
+          .filter((d) => !['resolved', 'closed', 'wontfix'].includes(String(d?.status || 'open').toLowerCase()));
+        if (!openDefs.length) continue;
+        defectCandidates.push({
+          row: r,
+          openDefects: openDefs.slice(0, 3).map((d) => String(d?.text || d?.title || d?.summary || d || '').slice(0, 140)),
+        });
+      }
+
+      const contradictionPairs = [];
+      const seenCtr = new Set();
+      const ruleOrDecisionRows = prioritizedOpen.filter((r) => (
+        ['decision', 'topic', 'exploration'].includes(String(r.kind || ''))
+        || String(r.epistemic_status || '') === 'user_canon'
+      )).slice(0, 40);
+      for (let i = 0; i < ruleOrDecisionRows.length && contradictionPairs.length < 16; i++) {
+        for (let j = i + 1; j < ruleOrDecisionRows.length && contradictionPairs.length < 16; j++) {
+          const a = ruleOrDecisionRows[i];
+          const b = ruleOrDecisionRows[j];
+          if (a.project_key !== b.project_key) continue;
+          if (String(a.scope_session_uid || '') !== String(b.scope_session_uid || '')) continue;
+          const pk = pairKey(a.topic_id, b.topic_id);
+          if (seenCtr.has(pk) || pairMap.has(pk)) continue;
+          const sameMod = a.module_tag && b.module_tag && String(a.module_tag).toLowerCase() === String(b.module_tag).toLowerCase();
+          const aFiles = new Set(safeJson(a.linked_files_json, []).map((f) => String(f || '').toLowerCase()));
+          const sharedFile = safeJson(b.linked_files_json, []).some((f) => aFiles.has(String(f || '').toLowerCase()));
+          if (!sameMod && !sharedFile) continue;
+          seenCtr.add(pk);
+          contradictionPairs.push({ a, b });
+        }
+      }
+
+      if (defectCandidates.length || contradictionPairs.length) {
+        const inputLines = [];
+        if (evidenceCards.length) {
+          inputLines.push('RECENT COMPLETED / UPDATED PROJECT EVIDENCE:');
+          for (const ev of evidenceCards.slice(0, 16)) {
+            inputLines.push(`- [${ev.topicId}] (${ev.state}, ${String(ev.updatedAt || '').slice(0, 10)}) ${ev.title}: ${ev.summary}`);
+          }
+          inputLines.push('');
+        }
+        const questions = {};
+        if (defectCandidates.length) {
+          inputLines.push('CARDS WITH OPEN DEFECTS TO AUDIT:');
+          defectCandidates.forEach((dc, idx) => {
+            inputLines.push(`D${idx} [${dc.row.topic_id}] ${dc.row.title} | Open defects: ${dc.openDefects.join('; ')}`);
+            questions[`def_${idx}`] = {
+              type: 'noul',
+              instructions: `Do the RECENT COMPLETED / UPDATED PROJECT EVIDENCE cards clearly prove that the open defect(s) on D${idx} (${dc.row.topic_id}) have ALREADY been fixed or resolved? Answer NO if unconfirmed or still failing.`,
+            };
+          });
+          inputLines.push('');
+        }
+        if (contradictionPairs.length) {
+          inputLines.push('OPEN CARD PAIRS TO CHECK FOR CONTRADICTORY RULES OR DECISIONS:');
+          contradictionPairs.forEach(({ a, b }, idx) => {
+            const sumA = String(a.layer2_summary || '').slice(0, 180);
+            const sumB = String(b.layer2_summary || '').slice(0, 180);
+            inputLines.push(`P${idx}A [${a.topic_id}] (${a.kind}/${a.epistemic_status}) ${a.title}: ${sumA}`);
+            inputLines.push(`P${idx}B [${b.topic_id}] (${b.kind}/${b.epistemic_status}) ${b.title}: ${sumB}`);
+            questions[`ctr_${idx}`] = {
+              type: 'noul',
+              instructions: `Do open cards P${idx}A (${a.topic_id}) and P${idx}B (${b.topic_id}) state directly contradictory active rules, mutually incompatible technical decisions, or conflicting targets? Answer NO if they are complementary, sequential updates, or merely related.`,
+            };
+          });
+        }
+
+        try {
+          const decRes = typeof opts.decisionFn === 'function'
+            ? await opts.decisionFn(inputLines.join('\n'), questions)
+            : await callGeminiDecisions(cfg, {
+                input: inputLines.join('\n'),
+                questions,
+                task: 'chronicle:sleep_decision_audit',
+                timeoutMs: Number(opts.decisionTimeoutMs || 8000),
+                minReserveRpd: Number(opts.minReserveRpd ?? 30),
+                fetchImpl: opts.fetchImpl,
+                providersOverride: opts.providersOverride,
+              });
+          if (decRes?.ok && decRes.answers) {
+            deepUsed = true;
+            if (!llmModel) llmModel = decRes.model || DECISIONS_MODEL;
+            defectCandidates.forEach((dc, idx) => {
+              const ans = decRes.answers[`def_${idx}`];
+              const prob = typeof ans?.noul === 'number' ? ans.noul : Number(ans?.probability ?? 0);
+              const conf = extractAnswerConfidence(ans);
+              if (prob >= 0.80 && (conf === null || conf >= 0.75) && !claimedTopicIds.has(dc.row.topic_id)) {
+                claimedTopicIds.add(dc.row.topic_id);
+                auditedTopicIds.add(dc.row.topic_id);
+                proposals.push({
+                  actionId: nextId(),
+                  phase: 'decision',
+                  pass: 'resolve_stale_defect',
+                  topicId: dc.row.topic_id,
+                  title: dc.row.title,
+                  reason: `Decision 2 verified defect resolved (${Math.round(prob * 100)}% prob${conf !== null ? `, ${Math.round(conf * 100)}% conf` : ''}): ${dc.openDefects[0]}`,
+                  before: `${dc.openDefects.length} open defect(s)`,
+                  after: 'defects resolved',
+                  decisionProb: Number(prob.toFixed(3)),
+                  decisionConfidence: conf !== null ? Number(conf.toFixed(3)) : null,
+                  selected: true,
+                });
+              }
+            });
+            contradictionPairs.forEach(({ a, b }, idx) => {
+              const ans = decRes.answers[`ctr_${idx}`];
+              const prob = typeof ans?.noul === 'number' ? ans.noul : Number(ans?.probability ?? 0);
+              const conf = extractAnswerConfidence(ans);
+              if (prob >= 0.80 && (conf === null || conf >= 0.75)) {
+                const older = (Date.parse(a.updated_at || '') || 0) <= (Date.parse(b.updated_at || '') || 0) ? a : b;
+                const newer = older === a ? b : a;
+                const target = Number(older.pinned || 0) === 1 && Number(newer.pinned || 0) !== 1 ? newer : older;
+                const other = target === a ? b : a;
+                if (Number(target.pinned || 0) === 1) return;
+                auditedTopicIds.add(target.topic_id);
+                auditedTopicIds.add(other.topic_id);
+                proposals.push({
+                  actionId: nextId(),
+                  phase: 'decision',
+                  pass: 'flag_contradiction',
+                  topicId: target.topic_id,
+                  title: target.title,
+                  supersededBy: other.topic_id,
+                  supersededByTitle: other.title,
+                  reason: `Decision 2 detected active contradiction with [${other.topic_id}] (${Math.round(prob * 100)}% prob${conf !== null ? `, ${Math.round(conf * 100)}% conf` : ''})`,
+                  before: target.epistemic_status || 'unverified',
+                  after: `disputed (conflicts with ${other.topic_id})`,
+                  decisionProb: Number(prob.toFixed(3)),
+                  decisionConfidence: conf !== null ? Number(conf.toFixed(3)) : null,
+                  selected: false,
+                });
+              }
+            });
+          }
+        } catch {}
+      }
+    }
   }
 
   const byPass = (p) => proposals.filter((x) => x.pass === p).length;
@@ -991,6 +1147,8 @@ export async function planDeepConsolidation(db, cfg = null, opts = {}) {
       proposedArchiveCompleted: byPass('archive_completed'),
       proposedSemanticMerges: byPass('merge_semantic_duplicate'),
       proposedSummaryDistills: byPass('distill_summary'),
+      proposedStaleDefects: byPass('resolve_stale_defect'),
+      proposedContradictions: byPass('flag_contradiction'),
     },
     actions: proposals,
     missingFiles: det.missingFiles,
@@ -1038,6 +1196,15 @@ export function applyConsolidationPlan(db, cfg = null, opts = {}) {
   const insertSupersedesLink = db.prepare(
     `INSERT OR IGNORE INTO chronicle_links(from_topic_id, to_topic_id, relation) VALUES (?, ?, 'supersedes')`
   );
+  const insertContradictsLink = db.prepare(
+    `INSERT OR IGNORE INTO chronicle_links(from_topic_id, to_topic_id, relation) VALUES (?, ?, 'contradicts_parallel')`
+  );
+  const updateDefectsState = db.prepare(
+    `UPDATE chronicle_topics SET state = ?, layer3_json = ?, version = version + 1, updated_at = ? WHERE topic_id = ? AND pinned = 0`
+  );
+  const markDisputed = db.prepare(
+    `UPDATE chronicle_topics SET epistemic_status = 'disputed', version = version + 1, updated_at = ? WHERE topic_id = ? AND pinned = 0`
+  );
 
   const applied = [];
   let skippedCount = 0;
@@ -1065,13 +1232,13 @@ export function applyConsolidationPlan(db, cfg = null, opts = {}) {
       if (pass === 'archive_completed') {
         const supId = act.supersededBy && getRow.get(String(act.supersededBy)) ? String(act.supersededBy) : null;
         const l3 = safeJson(row.layer3_json, {});
-        if (Array.isArray(l3.defects)) {
-          l3.defects = l3.defects.map((d) => {
-            const st = String(d?.status || 'open').toLowerCase();
-            if (st === 'resolved' || st === 'closed' || st === 'wontfix') return d;
-            return { ...d, status: 'resolved', resolvedBy: `sleep:${runId}`, resolutionNote: String(act.reason || 'completed').slice(0, 180) };
-          });
-        }
+        const markResolved = (arr) => arr.map((d) => {
+          const st = String(d?.status || 'open').toLowerCase();
+          if (st === 'resolved' || st === 'closed' || st === 'wontfix') return d;
+          return { ...d, status: 'resolved', resolvedBy: `sleep:${runId}`, resolutionNote: String(act.reason || 'completed').slice(0, 180) };
+        });
+        if (Array.isArray(l3.knownDefects)) l3.knownDefects = markResolved(l3.knownDefects);
+        if (Array.isArray(l3.defects)) l3.defects = markResolved(l3.defects);
         const nextState = supId ? 'superseded_archived' : 'completed_archived';
         ensureBaselineRevision(db, row, runId, nowIso);
         markState.run(nextState, supId, JSON.stringify(l3), nowIso, tid);
@@ -1119,6 +1286,46 @@ export function applyConsolidationPlan(db, cfg = null, opts = {}) {
         updateSummary.run(newSum, nowIso, tid);
         recordSleepRevision(db, tid, runId, pass, nowIso);
         applied.push({ actionId: act.actionId, pass, topicId: tid, beforeLen: String(row.layer2_summary || '').length, afterLen: newSum.length });
+        continue;
+      }
+
+      if (pass === 'resolve_stale_defect') {
+        const l3 = safeJson(row.layer3_json, {});
+        const hasKnown = Array.isArray(l3.knownDefects) && l3.knownDefects.length > 0;
+        const hasLegacy = Array.isArray(l3.defects) && l3.defects.length > 0;
+        if (!hasKnown && !hasLegacy) {
+          skippedCount++;
+          continue;
+        }
+        let changed = 0;
+        const resolveList = (arr) => arr.map((d) => {
+          const st = String(d?.status || 'open').toLowerCase();
+          if (st === 'resolved' || st === 'closed' || st === 'wontfix') return d;
+          changed++;
+          return { ...d, status: 'resolved', resolvedBy: `sleep:${runId}`, resolutionNote: String(act.reason || 'verified resolved').slice(0, 180) };
+        });
+        if (hasKnown) l3.knownDefects = resolveList(l3.knownDefects);
+        if (hasLegacy) l3.defects = resolveList(l3.defects);
+        if (!changed) {
+          skippedCount++;
+          continue;
+        }
+        const nextState = row.state === 'active_defect_subtask' ? 'parked_needs_return' : row.state;
+        ensureBaselineRevision(db, row, runId, nowIso);
+        updateDefectsState.run(nextState, JSON.stringify(l3), nowIso, tid);
+        recordSleepRevision(db, tid, runId, pass, nowIso);
+        applied.push({ actionId: act.actionId, pass, topicId: tid, resolvedDefects: changed, state: nextState });
+        continue;
+      }
+
+      if (pass === 'flag_contradiction') {
+        const otherId = String(act.supersededBy || '').trim();
+        const other = otherId && otherId !== tid ? getRow.get(otherId) : null;
+        ensureBaselineRevision(db, row, runId, nowIso);
+        markDisputed.run(nowIso, tid);
+        if (other) insertContradictsLink.run(tid, otherId);
+        recordSleepRevision(db, tid, runId, pass, nowIso);
+        applied.push({ actionId: act.actionId, pass, topicId: tid, contradicts: otherId || null });
         continue;
       }
 
