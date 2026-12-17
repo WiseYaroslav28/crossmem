@@ -62,7 +62,7 @@ function agyPanel(dir = __dirname) {
   });
   const body = [...desktopModules.map(file => read(dir, file)), 'function installCrossmemUi() {',
     i18n, unifiedSource(dir), '}', read(dir, 'http_adapter.js'), read(dir, 'agy_adapter.js')].join('\n');
-  for (const entry of ['mountCrossmemUnifiedUi','mountAgyCrossmemPanel','createCrossmemHttpAdapter','bindCrossmemTopbar','createCrossmemBookmarks','createCrossmemBookmarkStore','createCrossmemBookmarkMirror','createButtons','contextAlert','quotaPanel']) {
+  for (const entry of ['mountCrossmemUnifiedUi','mountAgyCrossmemPanel','createCrossmemHttpAdapter','bindCrossmemTopbar','createCrossmemBookmarks','createCrossmemBookmarkStore','createCrossmemBookmarkMirror','createButtons','contextAlert','quotaPanel','panelController','smartCompactSlash','welcomeToast','starToast']) {
     if (!body.includes('function ' + entry + '(')) throw Error('Missing panel entry: ' + entry);
   }
   const hash = crypto.createHash('sha256').update(body).digest('hex');

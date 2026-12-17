@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { UI_STRINGS } from '../src/ui_i18n.js';
 
 const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
-const source = read('../src/http_adapter.js') + '\n' + read('../src/agy_adapter.js');
+const source = read('../src/desktop_ui.js') + '\n' + read('../src/http_adapter.js') + '\n' + read('../src/agy_adapter.js');
 const topbar = new URL('../../antigravity-features-v2/src/topbar-ui.js', import.meta.url);
 
 async function mount(kind, argv = []) {

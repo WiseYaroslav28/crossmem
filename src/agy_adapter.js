@@ -97,12 +97,31 @@ function mountAgyCrossmemPanel(native) {
     const compactJobs = new WeakMap();
     let compactRequest;
     let chatRevision = 0;
-    let generation = 0;
     const sessionUid = () => {
         const id = getActiveConversationId();
         return id ? 'agy:' + id : '';
     };
-    const isOpen = view => !host.hidden && (!view || controller?.state.view === view);
+    const OWNED_TRIGGER_IDS = new Set([
+        'agy-search-topbar-btn',
+        'agy-chronicle-topbar-btn',
+        'agy-ctx-mini-bar',
+        'antigravity-version-btn',
+    ]);
+    const isOwnedTrigger = (target, path) => {
+        if (Array.isArray(path) && path.some((el) => el?.id && OWNED_TRIGGER_IDS.has(el.id))) return true;
+        let cur = target;
+        while (cur && cur.nodeType === 1) {
+            if (cur.id && OWNED_TRIGGER_IDS.has(cur.id)) return true;
+            cur = cur.parentElement;
+        }
+        return false;
+    };
+    const syncCtxExpanded = (expanded) => {
+        const mini = document.getElementById('agy-ctx-mini-bar');
+        if (mini) mini.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    };
+    let shell = null;
+    const isOpen = view => Boolean(shell?.isOpen(view));
     let compactReturnGeneration = null;
     function setCompactBusy(busy) {
         const mini = document.getElementById('agy-ctx-mini-bar');
@@ -113,32 +132,25 @@ function mountAgyCrossmemPanel(native) {
     }
     function close() {
         compactReturnGeneration = null;
-        if (host.hidden) return;
-        generation++;
-        host.hidden = true;
-        if (anchor?.id === 'agy-ctx-mini-bar') anchor.setAttribute('aria-expanded', 'false');
-        window.__agy_sync_portal_overlay?.();
+        shell?.close();
     }
     function onSharedClose() {
-        const pending = isOpen('compact') && controller.state.compactLoading;
+        const pending = isOpen('compact') && controller?.state.compactLoading;
         close();
         // Only the shared controller knows if the user opted in to reopening.
         // Any further navigation or explicit dismissal invalidates this close.
-        if (pending) compactReturnGeneration = generation;
+        if (pending && shell) compactReturnGeneration = shell.getGeneration();
     }
     function onCompactReady() {
-        if (compactReturnGeneration !== generation) return;
+        if (!shell || compactReturnGeneration !== shell.getGeneration()) return;
         compactReturnGeneration = null;
         if (!host.hidden || !host.isConnected || events.signal.aborted ||
             !activeUid || activeUid !== sessionUid() || controller?.state.view !== 'compact' ||
             !toolkit.canRevealCompact()) return;
         // Reveal the already rendered result. Calling setView/open here could
         // repeat the provider request or dismiss a menu the user just opened.
-        host.hidden = false;
         root.scrollTop = 0;
-        if (anchor?.id === 'agy-ctx-mini-bar') anchor.setAttribute('aria-expanded', 'true');
-        position();
-        window.__agy_sync_portal_overlay?.();
+        shell.restore(anchor);
     }
     function position() {
         if (host.hidden) return;
@@ -548,12 +560,7 @@ function mountAgyCrossmemPanel(native) {
                             : undefined,
                     };
                 }
-                if (wasOpen) {
-                    host.hidden = false;
-                    if (anchor?.id === 'agy-ctx-mini-bar') anchor.setAttribute('aria-expanded', 'true');
-                    position();
-                    window.__agy_sync_portal_overlay?.();
-                }
+                if (wasOpen) shell?.restore(anchor);
             }
             await navigator.clipboard.writeText(toolkit.formatAgySlashCompactPaste(meta?.fullPromptText || text));
             return { ok: true, message: strings().copied };
@@ -610,21 +617,20 @@ function mountAgyCrossmemPanel(native) {
         activeUid = sessionUid();
         controller.setContext({ sessionUid: activeUid, isNewEmptyChat: !activeUid, hostSource: 'agy' });
     }
-    async function open(view, trigger, options = {}) {
-        onRouteChange();
-        if (!options.forceOpen && isOpen(view) && trigger === anchor && (!options.settingsTab || options.settingsTab === controller.state.settingsTab)) { close(); return; }
-        toolkit.closePopovers();
-        anchor = trigger || document.getElementById('antigravity-version-btn');
-        host.hidden = false;
-        host.dataset.view = view;
-        if (anchor?.id === 'agy-ctx-mini-bar') anchor.setAttribute('aria-expanded', 'true');
-        position();
-        window.__agy_sync_portal_overlay?.();
-        const requestId = ++generation;
-        if (!controller) {
+    shell = window.crossmemDesktop.panelController({
+        getView: () => controller?.state.view || '',
+        getSubTab: () => controller?.state.settingsTab || '',
+        beforeCheck: () => {
+            onRouteChange();
+        },
+        beforeOpen: () => {
+            toolkit.closePopovers({ keepPanel: true });
+        },
+        ensureMounted: (view, options) => {
+            if (controller) return { mountedNow: false };
             activeUid = sessionUid();
             controller = window.mountCrossmemUnifiedUi(adapter, {
-                hostSource: 'agy', styleRoot: shadow, root, initialView: view === 'context' ? 'context' : 'settings',
+                hostSource: 'agy', styleRoot: shadow, root, initialView: view || 'chronicle',
                 initialSessionUid: activeUid, allowSessionPicker: false, hideTopbar: true,
                 onClose: onSharedClose,
                 onCompactReady,
@@ -638,34 +644,75 @@ function mountAgyCrossmemPanel(native) {
                     position();
                 },
             });
+            if (options?.settingsTab) controller.state.settingsTab = options.settingsTab;
             syncLanguage();
             if (view === 'context') {
                 void controller.init(nativeOverview(activeUid));
+            } else {
+                controller.render?.();
+            }
+            root.scrollTop = 0;
+            return { mountedNow: true };
+        },
+        setView: (view, options) => {
+            const res = controller.setView(view, options);
+            if (res === false) return false;
+            root.scrollTop = 0;
+            return true;
+        },
+        show: (view, trigger) => {
+            anchor = trigger || document.getElementById('antigravity-version-btn');
+            if (view) host.dataset.view = view;
+            host.hidden = false;
+            syncCtxExpanded(anchor?.id === 'agy-ctx-mini-bar');
+            window.__agy_sync_portal_overlay?.();
+        },
+        hide: () => {
+            host.hidden = true;
+            syncCtxExpanded(false);
+            window.__agy_sync_portal_overlay?.();
+        },
+        position: () => position(),
+        afterShow: async (view, options, ctx) => {
+            if (view === 'search') root.querySelector?.('input')?.focus();
+            if (ctx.mountedNow) {
+                if (view === 'context') {
+                    void controller.loadOverview(true);
+                    return;
+                }
+                await controller.init();
+                if (!ctx.isFresh() || activeUid !== sessionUid()) return;
+                if (view === 'compact' && (options?.autoSubmit || options?.forceRefresh) && !controller.state.compactLoading) {
+                    controller.setView(view, options);
+                } else if (view === 'settings' && options?.settingsTab && controller.state.settingsTab !== options.settingsTab) {
+                    controller.setView(view, options);
+                }
+                if (view === 'search') root.querySelector?.('input')?.focus();
+                ctx.reposition();
+                return;
+            }
+            if (view === 'context') {
                 void controller.loadOverview(true);
                 return;
             }
-            await controller.init();
-        } else if (view !== 'context') {
             await controller.loadOverview(true);
-        }
-        if (generation !== requestId || !isOpen() || activeUid !== sessionUid()) return;
-        controller.setView(view, options);
-        if (view === 'context') void controller.loadOverview(true);
-        root.scrollTop = 0;
-        if (view === 'search') root.querySelector('input')?.focus();
+            if (!ctx.isFresh() || activeUid !== sessionUid()) return;
+            ctx.reposition();
+        },
+        canClose: () => !(isOpen('compact') && controller?.state.compactLoading),
+        isInsidePanel: (_target, path) => Array.isArray(path) && path.includes(host),
+        isOwnedTrigger,
+        onEscapeCheck: () => !controller?.state.showTour && !controller?.state.langMenuOpen,
+        focusOnEscape: true,
+        signal: events.signal,
+    });
+
+    async function open(view, trigger, options = {}) {
+        const nextTrigger = trigger || document.getElementById('antigravity-version-btn');
+        return shell.open(view, nextTrigger, options);
     }
 
     window.addEventListener('resize', position, { signal: events.signal });
-    document.addEventListener('pointerdown', e => {
-        if (isOpen('compact') && controller.state.compactLoading) return;
-        if (isOpen() && !e.composedPath().includes(host) && !anchor?.contains(e.target)) close();
-    }, { capture: true, signal: events.signal });
-    document.addEventListener('keydown', e => {
-        if (!e.defaultPrevented && isOpen() && e.key === 'Escape' && !controller.state.showTour && !controller.state.langMenuOpen) {
-            close();
-            anchor?.focus();
-        }
-    }, { signal: events.signal });
     return { open, close, isOpen, onRouteChange, syncLanguage, refreshContext,
         remoteSsh: !!remoteSsh, setHostReachable: available => setReachable(hostOrigin, available),
         knownTitle: id => titleParent === getUrlConversationId() && knownTitles.get(id),

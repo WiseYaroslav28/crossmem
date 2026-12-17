@@ -1594,84 +1594,31 @@
     langPop.className = 'cm-lang-pop';
     langPop.setAttribute('role', 'menu');
 
-    // One-time usage-driven GitHub Star prompt floating cleanly in bottom-right of Codex / OpenCode Desktop
-    const starToastEl = document.createElement('div');
-    starToastEl.className = 'cm-codex-star-toast';
-    starToastEl.setAttribute('role', 'dialog');
-    starToastEl.setAttribute('data-cm-codex-star-toast', '1');
-    const cstHead = document.createElement('div');
-    cstHead.className = 'cm-cst-head';
-    const cstTitle = document.createElement('span');
-    cstTitle.className = 'cm-cst-title';
-    const cstTitleTxt = document.createElement('span');
-    cstTitle.append(
-      (() => { const sp = document.createElement('span'); sp.style.color = '#fbbf24'; sp.textContent = '★'; return sp; })(),
-      cstTitleTxt,
-    );
-    const cstX = document.createElement('button');
-    cstX.type = 'button';
-    cstX.className = 'cm-cst-x';
-    cstX.setAttribute('aria-label', 'Close');
-    cstX.textContent = '✕';
-    cstHead.append(cstTitle, cstX);
-    const cstBody = document.createElement('div');
-    cstBody.className = 'cm-cst-body';
-    const cstActions = document.createElement('div');
-    cstActions.className = 'cm-cst-actions';
-    cstActions.style.flexWrap = 'wrap';
-    const cstStarBothBtn = document.createElement('button');
-    cstStarBothBtn.type = 'button';
-    cstStarBothBtn.className = 'cm-cst-btn star';
-    cstStarBothBtn.style.display = 'none';
-    const cstStarBtn = document.createElement('button');
-    cstStarBtn.type = 'button';
-    cstStarBtn.className = 'cm-cst-btn star';
-    const cstStarAgyBtn = document.createElement('button');
-    cstStarAgyBtn.type = 'button';
-    cstStarAgyBtn.className = 'cm-cst-btn';
-    cstStarAgyBtn.style.display = 'none';
-    const cstAlreadyBtn = document.createElement('button');
-    cstAlreadyBtn.type = 'button';
-    cstAlreadyBtn.className = 'cm-cst-btn';
-    cstActions.append(cstStarBothBtn, cstStarBtn, cstStarAgyBtn, cstAlreadyBtn);
-    starToastEl.append(cstHead, cstBody, cstActions);
+    // Shared one-time GitHub Star & first-run Welcome toasts from desktop_ui.js
+    const starCard = desktop.starToast({
+      className: 'cm-codex-star-toast',
+      primaryRepoUrl: 'https://github.com/WiseYaroslav28/crossmem',
+      secondaryRepoUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2',
+      primaryRepoLabel: 'CrossMem',
+      secondaryRepoLabel: 'AntiGravity Features',
+      onDismiss: ({ openRepo, openBoth, repoUrl, showThanks }) => {
+        starCard.hide();
+        controller.dismissStarPrompt?.({ openRepo, openBoth, repoUrl, showThanks });
+      },
+    });
+    const starToastEl = starCard.el;
 
-    // Non-blocking first-run onboarding welcome card (shown once when CrossMem is not yet configured)
-    const welcomeToastEl = document.createElement('div');
-    welcomeToastEl.className = 'cm-codex-star-toast';
-    welcomeToastEl.setAttribute('role', 'dialog');
-    welcomeToastEl.setAttribute('data-cm-codex-welcome-toast', '1');
-    welcomeToastEl.style.borderColor = 'rgba(52, 211, 153, 0.38)';
-    const wltHead = document.createElement('div');
-    wltHead.className = 'cm-cst-head';
-    const wltTitle = document.createElement('span');
-    wltTitle.className = 'cm-cst-title';
-    const wltTitleTxt = document.createElement('span');
-    wltTitle.append(
-      (() => { const sp = document.createElement('span'); sp.style.color = '#34d399'; sp.textContent = '✦'; return sp; })(),
-      wltTitleTxt,
-    );
-    const wltX = document.createElement('button');
-    wltX.type = 'button';
-    wltX.className = 'cm-cst-x';
-    wltX.setAttribute('aria-label', 'Close');
-    wltX.textContent = '✕';
-    wltHead.append(wltTitle, wltX);
-    const wltBody = document.createElement('div');
-    wltBody.className = 'cm-cst-body';
-    const wltActions = document.createElement('div');
-    wltActions.className = 'cm-cst-actions';
-    const wltStartBtn = document.createElement('button');
-    wltStartBtn.type = 'button';
-    wltStartBtn.className = 'cm-cst-btn star';
-    wltStartBtn.style.borderColor = 'rgba(52, 211, 153, 0.48)';
-    wltStartBtn.style.background = 'rgba(16, 185, 129, 0.16)';
-    wltStartBtn.style.color = '#34d399';
-    const wltLaterBtn = document.createElement('button');
-    wltLaterBtn.type = 'button';
-    wltLaterBtn.className = 'cm-cst-btn';
-    wltActions.append(wltStartBtn, wltLaterBtn);
-    welcomeToastEl.append(wltHead, wltBody, wltActions);
+    const welcomeCard = desktop.welcomeToast({
+      className: 'cm-codex-star-toast',
+      onStart: () => {
+        dismissWelcomeToast(false);
+        openOrToggleView('wizard', btnChr, { forceOpen: true });
+      },
+      onDismiss: () => {
+        dismissWelcomeToast(true);
+      },
+    });
+    const welcomeToastEl = welcomeCard.el;
 
     const meterAlert = desktop.contextAlert(null, () => openOrToggleView('compact', btnCtx), false,
       hostSource === 'codex' ? uid => !chatSwitching && uid === lastSnap.sessionUid
@@ -1950,11 +1897,10 @@
       updateHeaderButtons();
     }
 
+    let panelShell = null;
     function closePopover() {
-      popoverOpen = false;
-      popCard.classList.remove('open');
+      panelShell?.close();
       closeSubPop();
-      updateHeaderButtons();
     }
 
     function updateBookmarkCount() {
@@ -2074,7 +2020,7 @@
     function toggleSubPop(kind, anchorEl) {
       langMenuOpen = false;
       langPop.classList.remove('open');
-      if (popoverOpen) { popoverOpen = false; popCard.classList.remove('open'); }
+      if (popoverOpen) panelShell?.close();
       if (activeSubPop === kind) {
         closeSubPop();
         return;
@@ -2096,23 +2042,43 @@
       updateHeaderButtons();
     }
 
+    panelShell = desktop.panelController({
+      getView: () => lastSnap.view,
+      getSubTab: () => controller?.state?.settingsTab || '',
+      toggleRequiresSameAnchor: false,
+      listenOutside: false,
+      listenEscape: false,
+      beforeOpen: () => {
+        langMenuOpen = false;
+        langPop.classList.remove('open');
+        if (activeSubPop) closeSubPop();
+      },
+      setView: (view, viewOpts, trigger) => {
+        activeAnchorEl = trigger || strip;
+        syncTheme();
+        return controller.setView(view, view === 'settings'
+          ? { settingsTab: lastSnap.defaultSettingsTab || 'memory', ...(viewOpts || {}) }
+          : { fromContext: view === 'compact' && activeAnchorEl === btnCtx && !viewOpts?.fromSlashCommand, ...(viewOpts || {}) });
+      },
+      show: (_view, trigger) => {
+        popoverOpen = true;
+        activeAnchorEl = trigger || strip;
+        syncTheme();
+        popCard.classList.add('open');
+        updateHeaderButtons();
+      },
+      hide: () => {
+        popoverOpen = false;
+        popCard.classList.remove('open');
+        updateHeaderButtons();
+      },
+      position: (_view, trigger) => {
+        positionCard(trigger || strip, popCard, 560);
+      },
+    });
+
     function openOrToggleView(view, anchorEl, viewOpts = null) {
-      langMenuOpen = false;
-      langPop.classList.remove('open');
-      if (activeSubPop) closeSubPop();
-      if (!viewOpts?.forceOpen && popoverOpen && lastSnap.view === view) {
-        closePopover();
-        return;
-      }
-      popoverOpen = true;
-      activeAnchorEl = anchorEl || strip;
-      syncTheme();
-      controller.setView(view, view === 'settings'
-        ? { settingsTab: lastSnap.defaultSettingsTab || 'memory', ...(viewOpts || {}) }
-        : { fromContext: view === 'compact' && anchorEl === btnCtx && !viewOpts?.fromSlashCommand, ...(viewOpts || {}) });
-      positionCard(activeAnchorEl, popCard, 560);
-      popCard.classList.add('open');
-      updateHeaderButtons();
+      void panelShell.open(view, anchorEl || strip, viewOpts || {});
     }
 
     // 3. Mount Unified CrossMem UI inside the floating Shadow-DOM popover
@@ -2161,11 +2127,7 @@
           onRestore: () => {
             if (popoverOpen || activeSubPop || globalScope.__crossmemCodexMountEpoch !== mountEpoch) return;
             // Keep the mounted view and its scroll position, including the setup wizard.
-            popoverOpen = true;
-            activeAnchorEl = anchor?.isConnected ? anchor : btnInfo;
-            positionCard(activeAnchorEl, popCard, 560);
-            popCard.classList.add('open');
-            updateHeaderButtons();
+            panelShell.restore(anchor?.isConnected ? anchor : btnInfo);
           },
         });
       } : undefined,
@@ -2247,7 +2209,7 @@
 
     const dismissWelcomeToast = (deferWizard = true) => {
       welcomeDismissedLocal = true;
-      welcomeToastEl.classList.remove('open');
+      welcomeCard.hide();
       if (typeof wrappedAdapter.saveUiPrefs === 'function') {
         void Promise.resolve(wrappedAdapter.saveUiPrefs({
           targetIde: hostSource,
@@ -2263,59 +2225,18 @@
         && !popoverOpen
         && !activeSubPop
         && lastSnap?.uiPrefs?.overlayEnabled !== false;
-      if (!show) {
-        welcomeToastEl.classList.remove('open');
-        return;
-      }
-      const lbl = lastSnap.labels || {};
-      wltTitleTxt.textContent = lbl.welcomeTitle || 'Welcome to CrossMem';
-      wltBody.textContent = lbl.welcomeBody || 'Local EmbeddingGemma 2 semantic search is preparing in the background. Connect a free Gemini API key or IDE CLI for automatic Project Memory.';
-      wltStartBtn.textContent = lbl.welcomeStartBtn || 'Set up (30s)';
-      wltLaterBtn.textContent = lbl.later || lbl.prefLater || 'Later';
-      wltX.setAttribute('aria-label', lbl.close || 'Close');
-      welcomeToastEl.classList.add('open');
-    };
-    wltX.addEventListener('click', (e) => { e.stopPropagation(); dismissWelcomeToast(true); });
-    wltLaterBtn.addEventListener('click', (e) => { e.stopPropagation(); dismissWelcomeToast(true); });
-    wltStartBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      dismissWelcomeToast(false);
-      openOrToggleView('wizard', btnChr, { forceOpen: true });
-    });
+      welcomeCard.update({ show, labels: lastSnap.labels || {} });
+    }
 
     const syncStarToast = () => {
       const due = Boolean(lastSnap?.starPromptDue) && lastSnap?.uiPrefs?.overlayEnabled !== false;
-      if (!due) {
-        starToastEl.classList.remove('open');
-        return;
-      }
-      welcomeToastEl.classList.remove('open');
-      const lbl = lastSnap.labels || {};
-      const both = Boolean(lastSnap.starBothRepos);
-      cstTitleTxt.textContent = lbl.starToastTitle || 'Enjoying CrossMem?';
-      cstBody.textContent = lbl.starToastBody || 'If shared cross-IDE memory saves you time, a quick GitHub Star helps keep this open-source tool growing!';
-      if (both) {
-        cstStarBothBtn.style.display = '';
-        cstStarBothBtn.textContent = `★ ${lbl.starBothBtn || 'Star both projects'}`;
-        cstStarBtn.className = 'cm-cst-btn';
-        cstStarBtn.textContent = '★ CrossMem';
-        cstStarAgyBtn.style.display = '';
-        cstStarAgyBtn.textContent = '★ AntiGravity Features';
-      } else {
-        cstStarBothBtn.style.display = 'none';
-        cstStarAgyBtn.style.display = 'none';
-        cstStarBtn.className = 'cm-cst-btn star';
-        cstStarBtn.textContent = `★ ${lbl.starCta || 'Star on GitHub'}`;
-      }
-      cstAlreadyBtn.textContent = `✓ ${lbl.starAlready || 'Already starred'}`;
-      cstX.setAttribute('aria-label', lbl.close || 'Close');
-      starToastEl.classList.add('open');
+      if (due) welcomeCard.hide();
+      starCard.update({
+        show: due,
+        both: Boolean(lastSnap?.starBothRepos),
+        labels: lastSnap.labels || {},
+      });
     };
-    cstX.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: false }); });
-    cstStarBothBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, openBoth: true, showThanks: true }); });
-    cstStarBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, repoUrl: 'https://github.com/WiseYaroslav28/crossmem', showThanks: true }); });
-    cstStarAgyBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: true, repoUrl: 'https://github.com/WiseYaroslav28/antigravity-features-v2', showThanks: true }); });
-    cstAlreadyBtn.addEventListener('click', (e) => { e.stopPropagation(); starToastEl.classList.remove('open'); controller.dismissStarPrompt?.({ openRepo: false, showThanks: true }); });
 
     const controller = globalScope.mountCrossmemUnifiedUi(wrappedAdapter, {
       root: popInner,
@@ -2330,13 +2251,8 @@
             || globalScope.__crossmemCodexMountEpoch !== mountEpoch) return;
         // The controller has already rendered the finished plan or the retry action.
         // Showing it must not call setView/compactAnalyze a second time.
-        popoverOpen = true;
-        activeAnchorEl = btnCtx;
-        syncTheme();
-        positionCard(activeAnchorEl, popCard);
+        panelShell.restore(btnCtx);
         popCard.scrollTop = 0;
-        popCard.classList.add('open');
-        updateHeaderButtons();
       },
       onStateSync: (snap) => {
         const changed = lastSnap.view !== snap.view;
@@ -2757,20 +2673,6 @@
         updateHeaderButtons();
       }
     };
-    const SMART_COMPACT_CMD_RE = /^\/smart-?compact(?:\s+(auto|now|fast|авто))?\s*$/i;
-    function matchSmartCompactSlashPrefix(rawText) {
-      const s = String(rawText || '').replace(/\u200B/g, '').trim();
-      if (!s.startsWith('/') || s.length < 3 || /\r|\n/.test(s)) return null;
-      const parts = s.slice(1).split(/\s+/);
-      if (parts.length > 2) return null;
-      const cmd = parts[0].toLowerCase().replace(/-/g, '');
-      if (!cmd.startsWith('sm') || !'smartcompact'.startsWith(cmd)) return null;
-      if (parts.length === 1) return { exact: cmd === 'smartcompact', defaultIdx: 0 };
-      const arg = parts[1].toLowerCase();
-      const autoWords = ['auto', 'авто', 'now', 'fast'];
-      if (!autoWords.some((w) => w.startsWith(arg))) return null;
-      return { exact: cmd === 'smartcompact' && autoWords.includes(arg), defaultIdx: 1 };
-    }
     function readRawEditorText(ed) {
       if (!ed || lastSnap.modules?.smartCompactEnabled === false) return null;
       if (ed.closest('#crossmem-codex-popover-host, [data-crossmem-popover], #crossmem-codex-topbar-host')) return null;
@@ -2781,33 +2683,6 @@
         return String(content.text || '');
       }
       return typeof ed.value === 'string' ? ed.value : String(ed.innerText || ed.textContent || '');
-    }
-    function readSlashCommandFromEditor(ed) {
-      const raw = readRawEditorText(ed);
-      if (raw == null) return null;
-      const m = raw.replace(/\u200B/g, '').trim().match(SMART_COMPACT_CMD_RE);
-      return m ? { auto: Boolean(m[1]) } : null;
-    }
-    const slashMenuEl = document.createElement('div');
-    slashMenuEl.setAttribute('role', 'listbox');
-    slashMenuEl.setAttribute('data-cm-slash-menu', '1');
-    slashMenuEl.style.cssText = [
-      'position:fixed', 'z-index:2147483647', 'display:none', 'flex-direction:column', 'gap:3px',
-      'padding:6px', 'border-radius:12px', 'background:#141822', 'color:#e6edf3',
-      'border:1px solid rgba(52,211,153,0.42)', 'box-shadow:0 16px 40px rgba(0,0,0,0.55)',
-      'font:12.5px/1.38 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
-      'box-sizing:border-box', 'pointer-events:auto', 'user-select:none',
-    ].join(';');
-    popShadow.appendChild(slashMenuEl);
-    let slashMenuVisible = false;
-    let slashMenuIdx = 0;
-    let slashDismissedRaw = '';
-    let slashLastRaw = '';
-    let slashTargetEd = null;
-    function hideSlashMenu() {
-      slashMenuVisible = false;
-      slashTargetEd = null;
-      slashMenuEl.style.display = 'none';
     }
     function clearComposerEditor(ed) {
       if (!ed) return;
@@ -2843,236 +2718,41 @@
         }
       } catch {}
     }
-    const runSlashSmartCompact = (ed, autoMode) => {
-      hideSlashMenu();
-      slashDismissedRaw = '';
-      clearComposerEditor(ed);
-      const anchor = (btnCtx && btnCtx.style.display !== 'none') ? btnCtx : strip;
-      openOrToggleView('compact', anchor, {
-        forceOpen: true,
-        fromSlashCommand: true,
-        autoSubmit: Boolean(autoMode),
-      });
-    };
-    function renderSlashMenu(ed) {
-      slashTargetEd = ed;
-      const lbl = lastSnap.labels || {};
-      const items = [
-        {
-          icon: '✂',
-          cmd: '/smartcompact',
-          desc: lbl.slashSmartCompactDesc || 'CrossMem Smart Compact (review theses & compact in 1 click)',
-          auto: false,
-        },
-        {
-          icon: '⚡',
-          cmd: '/smartcompact auto',
-          desc: lbl.slashSmartCompactAutoDesc || 'Analyze and automatically compact this chat immediately',
-          auto: true,
-        },
-      ];
-      slashMenuEl.replaceChildren();
-      items.forEach((it, idx) => {
-        const active = idx === slashMenuIdx;
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.setAttribute('role', 'option');
-        row.setAttribute('aria-selected', String(active));
-        row.setAttribute('data-cm-slash-opt', it.auto ? 'auto' : 'review');
-        row.style.cssText = [
-          'display:flex', 'align-items:center', 'justify-content:space-between', 'gap:10px',
-          'width:100%', 'padding:7px 10px', 'border-radius:8px', 'border:none', 'cursor:pointer',
-          'text-align:left', 'font:inherit', 'color:#e6edf3',
-          active ? 'background:rgba(16,185,129,0.18);outline:1px solid rgba(52,211,153,0.42)' : 'background:transparent',
-        ].join(';');
-        const left = document.createElement('span');
-        left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;';
-        const badge = document.createElement('span');
-        badge.textContent = it.icon;
-        badge.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;background:rgba(16,185,129,0.16);color:#34d399;font-size:11.5px;flex-shrink:0;';
-        const title = document.createElement('strong');
-        title.textContent = it.cmd;
-        title.style.cssText = 'color:#ecfdf5;font-weight:600;white-space:nowrap;flex-shrink:0;';
-        const desc = document.createElement('span');
-        desc.textContent = it.desc;
-        desc.style.cssText = 'color:#94a3b8;font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        left.append(badge, title, desc);
-        const kbd = document.createElement('span');
-        kbd.textContent = active ? '↵' : '';
-        kbd.style.cssText = 'color:#34d399;font-size:11.5px;font-weight:700;flex-shrink:0;';
-        row.append(left, kbd);
-        row.addEventListener('pointerenter', () => {
-          if (slashMenuIdx !== idx) { slashMenuIdx = idx; renderSlashMenu(ed); }
-        });
-        row.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
-        row.addEventListener('click', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          runSlashSmartCompact(ed, it.auto);
-        });
-        slashMenuEl.appendChild(row);
-      });
-      const frame = ed.closest('[data-codex-composer-root], ' + CODEX_FORM + ', form') || ed;
-      const anchorRect = frame.getBoundingClientRect();
-      let topEdge = anchorRect.top;
-      for (const pop of document.querySelectorAll('[role="listbox"], [role="menu"]')) {
-        if (pop.closest('#crossmem-codex-popover-host, [data-crossmem-popover]')) continue;
-        const r = pop.getBoundingClientRect();
-        if (r.width > 180 && r.height > 24 && r.bottom <= anchorRect.top + 18 && r.bottom >= anchorRect.top - 48) {
-          topEdge = Math.min(topEdge, r.top);
-        }
-      }
-      const width = Math.min(540, Math.max(300, Math.round(anchorRect.width)));
-      const leftPx = Math.max(10, Math.min(Math.round(anchorRect.left), window.innerWidth - width - 10));
-      const bottomPx = Math.max(12, Math.round(window.innerHeight - topEdge + 6));
-      slashMenuEl.style.width = `${width}px`;
-      slashMenuEl.style.left = `${leftPx}px`;
-      slashMenuEl.style.bottom = `${bottomPx}px`;
-      slashMenuEl.style.top = 'auto';
-      slashMenuEl.style.display = 'flex';
-      slashMenuVisible = true;
-    }
-    const syncComposerSlashMenu = (targetEl = null) => {
-      if (bmDisposed || lastSnap.modules?.smartCompactEnabled === false) { hideSlashMenu(); return; }
-      const sel = hostSource === 'codex' ? CODEX_INPUT : 'textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]';
-      const ed = targetEl?.closest?.(sel)
+    const composerSelector = hostSource === 'codex'
+      ? CODEX_INPUT
+      : 'textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]';
+    const slashMenu = desktop.smartCompactSlash({
+      mountTarget: popShadow,
+      ensureMounted: () => {
+        if (document.body && popHost.parentElement !== document.body) document.body.appendChild(popHost);
+      },
+      isActive: () => !bmDisposed && lastSnap.modules?.smartCompactEnabled !== false,
+      getLabels: () => lastSnap.labels || {},
+      getEditor: (targetEl) => targetEl?.closest?.(composerSelector)
+        || targetEl?.closest?.('form')?.querySelector(composerSelector)
         || (hostSource === 'codex'
           ? compactEditor(currentRoute().isSideChat ? selectedSidePane : null)
-          : [...document.querySelectorAll(sel)].find(isVisibleElement));
-      const raw = readRawEditorText(ed);
-      if (raw == null) { hideSlashMenu(); return; }
-      const trimmed = raw.replace(/\u200B/g, '').trim();
-      if (slashDismissedRaw && trimmed !== slashDismissedRaw) slashDismissedRaw = '';
-      if (slashDismissedRaw && trimmed === slashDismissedRaw) { hideSlashMenu(); return; }
-      const hit = matchSmartCompactSlashPrefix(raw);
-      if (!hit) { slashLastRaw = ''; hideSlashMenu(); return; }
-      if (trimmed !== slashLastRaw) { slashLastRaw = trimmed; slashMenuIdx = hit.defaultIdx; }
-      if (document.body && popHost.parentElement !== document.body) document.body.appendChild(popHost);
-      renderSlashMenu(ed);
-    };
-    const triggerInterceptedSmartCompact = (e, ed, cmd) => {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation?.();
-      runSlashSmartCompact(ed, Boolean(cmd.auto));
-    };
-    const onComposerSlashInput = (e) => syncComposerSlashMenu(e?.target || null);
-    const onComposerSlashKeyDown = (e) => {
-      if (bmDisposed || !e || e.isComposing || e.keyCode === 229) return;
-      if (slashMenuVisible && slashTargetEd) {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation?.();
-          slashMenuIdx = slashMenuIdx === 0 ? 1 : 0;
-          renderSlashMenu(slashTargetEd);
-          return;
-        }
-        if (e.key === 'Escape') {
-          const raw = readRawEditorText(slashTargetEd);
-          slashDismissedRaw = String(raw || '').replace(/\u200B/g, '').trim();
-          hideSlashMenu();
-          return;
-        }
-        if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          triggerInterceptedSmartCompact(e, slashTargetEd, { auto: slashMenuIdx === 1 });
-          return;
-        }
-      }
-      if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
-      const sel = hostSource === 'codex' ? CODEX_INPUT : 'textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]';
-      const ed = e.target?.closest?.(sel);
-      if (!ed) return;
-      const cmd = readSlashCommandFromEditor(ed);
-      if (cmd) triggerInterceptedSmartCompact(e, ed, cmd);
-    };
-    const NATIVE_SMART_COMPACT_OPT_RE = /^(?:smartcompact|mcp:crossmem:crossmem-compact|crossmem-compact|prompts:smartcompact)(?:\s|$)/i;
-    let lastNativeSmartCompactInterceptAt = 0;
-    let lastNativeSmartCompactTarget = null;
-    const findNativeSmartCompactOption = (target, ed) => {
-      if (!target || typeof target.closest !== 'function' || !ed) return null;
-      if (ed.contains(target)) return null;
-      const directOpt = target.closest('[role="option"], [role="menuitem"], button, li');
-      if (directOpt && !directOpt.contains(ed)) {
-        const txt = String(directOpt.textContent || '').replace(/\s+/g, ' ').trim();
-        if (txt && txt.length <= 320 && NATIVE_SMART_COMPACT_OPT_RE.test(txt)) return directOpt;
-      }
-      let el = target.nodeType === 1 ? target : target.parentElement;
-      for (let depth = 0; el && el !== document.body && depth < 6; depth++, el = el.parentElement) {
-        if (el.contains(ed)) break;
-        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!txt || txt.length > 320 || !NATIVE_SMART_COMPACT_OPT_RE.test(txt)) continue;
-        const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-        if (!r || (r.height > 14 && r.height < 96 && r.width > 80) || (r.width === 0 && r.height === 0)) return el;
-      }
-      return null;
-    };
-    const onNativeSmartCompactOptionPointer = (e) => {
-      if (bmDisposed || !e || !e.target?.closest) return;
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      if (path.includes(slashMenuEl) || path.includes(barHost) || path.includes(popHost) || path.includes(composerQuotaHost) || path.includes(bmStageHost)) return;
-      const now = Date.now();
-      if (now - lastNativeSmartCompactInterceptAt < 450 && e.type !== 'pointerdown') {
-        const sameTarget = lastNativeSmartCompactTarget && (e.target === lastNativeSmartCompactTarget || lastNativeSmartCompactTarget.contains?.(e.target));
-        if (sameTarget) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation?.();
-          return;
-        }
-      }
-      const ed = slashTargetEd || (hostSource === 'codex'
-        ? compactEditor(currentRoute().isSideChat ? selectedSidePane : null)
-        : [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"]')].find(isVisibleElement));
-      if (!ed) return;
-      const raw = String(readRawEditorText(ed) || '').replace(/\u200B/g, '').trim();
-      if (!raw.startsWith('/')) return;
-      const nativeOpt = findNativeSmartCompactOption(e.target, ed);
-      if (!nativeOpt) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation?.();
-      lastNativeSmartCompactTarget = nativeOpt;
-      if (now - lastNativeSmartCompactInterceptAt >= 450) {
-        lastNativeSmartCompactInterceptAt = now;
-        runSlashSmartCompact(ed, false);
-      }
-    };
-    const onComposerSendClick = (e) => {
-      if (bmDisposed || !e || !e.target?.closest) return;
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      if (path.includes(slashMenuEl)) return;
-      if (path.includes(barHost) || path.includes(popHost) || path.includes(composerQuotaHost) || path.includes(bmStageHost)) return;
-      if (Date.now() - lastNativeSmartCompactInterceptAt < 450 && lastNativeSmartCompactTarget
-        && (e.target === lastNativeSmartCompactTarget || lastNativeSmartCompactTarget.contains?.(e.target))) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation?.();
-        return;
-      }
-      const btn = e.target.closest('button, [role="button"]');
-      if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
-        if (slashMenuVisible && slashTargetEd && !slashTargetEd.contains(e.target)) hideSlashMenu();
-        return;
-      }
-      const lbl = [btn.getAttribute('aria-label'), btn.title, btn.getAttribute('data-testid')].filter(Boolean).join(' ');
-      const isSend = btn.matches('button[type="submit"], [data-composer-navigation-target="send"], [data-testid*="send" i], [data-testid*="submit" i]')
-        || /^(?:send|submit|отправить)\b/i.test(lbl.trim());
-      if (!isSend || /stop|cancel|voice|dictat|record|останов|отмен|диктов|запис/i.test(lbl)) return;
-      const ed = hostSource === 'codex'
-        ? compactEditor(currentRoute().isSideChat ? selectedSidePane : null)
-        : (btn.closest('form')?.querySelector('textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]')
-          || [...document.querySelectorAll('textarea, [contenteditable="true"][role="textbox"]')].find(isVisibleElement));
-      const cmd = readSlashCommandFromEditor(ed) || (slashMenuVisible ? { auto: slashMenuIdx === 1 } : null);
-      if (cmd && ed) triggerInterceptedSmartCompact(e, ed, cmd);
-    };
-    window.addEventListener('input', onComposerSlashInput, true);
-    window.addEventListener('keyup', onComposerSlashInput, true);
-    window.addEventListener('keydown', onComposerSlashKeyDown, true);
-    window.addEventListener('pointerdown', onNativeSmartCompactOptionPointer, true);
-    window.addEventListener('mousedown', onNativeSmartCompactOptionPointer, true);
-    window.addEventListener('click', onNativeSmartCompactOptionPointer, true);
-    window.addEventListener('click', onComposerSendClick, true);
+          : [...document.querySelectorAll(composerSelector)].find(isVisibleElement)),
+      readText: readRawEditorText,
+      clearEditor: clearComposerEditor,
+      getAnchorRect: (ed) => (ed.closest('[data-codex-composer-root], ' + CODEX_FORM + ', form') || ed).getBoundingClientRect(),
+      isIgnoredPopup: (pop) => Boolean(pop.closest('#crossmem-codex-popover-host, [data-crossmem-popover]')),
+      isIgnoredTarget: (_target, path) => path.includes(barHost) || path.includes(popHost) || path.includes(composerQuotaHost) || path.includes(bmStageHost),
+      isSendButton: (btn) => {
+        const lbl = [btn.getAttribute('aria-label'), btn.title, btn.getAttribute('data-testid')].filter(Boolean).join(' ');
+        const isSend = btn.matches('button[type="submit"], [data-composer-navigation-target="send"], [data-testid*="send" i], [data-testid*="submit" i]')
+          || /^(?:send|submit|отправить)\b/i.test(lbl.trim());
+        return isSend && !/stop|cancel|voice|dictat|record|останов|отмен|диктов|запис/i.test(lbl);
+      },
+      onExecute: (_ed, autoMode) => {
+        const anchor = (btnCtx && btnCtx.style.display !== 'none') ? btnCtx : strip;
+        openOrToggleView('compact', anchor, {
+          forceOpen: true,
+          fromSlashCommand: true,
+          autoSubmit: Boolean(autoMode),
+        });
+      },
+    });
 
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || '').toLowerCase() === 'f') {
@@ -3480,13 +3160,8 @@
       document.removeEventListener('input', onComposerInput, true);
       document.removeEventListener('pointerdown', onPaneFocus, true);
       document.removeEventListener('focusin', onPaneFocus, true);
-      window.removeEventListener('input', onComposerSlashInput, true);
-      window.removeEventListener('keyup', onComposerSlashInput, true);
-      window.removeEventListener('keydown', onComposerSlashKeyDown, true);
-      window.removeEventListener('pointerdown', onNativeSmartCompactOptionPointer, true);
-      window.removeEventListener('mousedown', onNativeSmartCompactOptionPointer, true);
-      window.removeEventListener('click', onNativeSmartCompactOptionPointer, true);
-      window.removeEventListener('click', onComposerSendClick, true);
+      slashMenu.dispose();
+      starCard.cancelTimers();
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       barResize?.disconnect();

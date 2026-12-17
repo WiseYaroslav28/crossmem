@@ -205,7 +205,7 @@ test('AntiGravity keeps progress, plan and backend per conversation but only han
       getElementById: () => null, createElement: () => ({ setAttribute: noop, style: { setProperty: noop }, dataset: {},
         attachShadow: () => ({ append: noop }), remove: noop, offsetWidth: 500 }) },
   });
-  const mount = vm.runInNewContext([transport, read('http_adapter.js'), read('agy_adapter.js'), 'mountAgyCrossmemPanel'].join('\n'), ctx);
+  const mount = vm.runInNewContext([transport, read('desktop_ui.js'), read('http_adapter.js'), read('agy_adapter.js'), 'mountAgyCrossmemPanel'].join('\n'), ctx);
   const panel = mount({ getActiveConversationId: () => active, getSavedLanguage: () => 'en', toolkit: { closePopovers: noop } });
   t.after(() => panel.dispose());
   await panel.open('compact');

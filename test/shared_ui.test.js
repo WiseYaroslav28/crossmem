@@ -1338,6 +1338,323 @@ if (process.env.CROSSMEM_REQUIRE_AGY || (fs.existsSync(new URL(snapshot, import.
   });
 }
 
+test('Desktop hosts share panelController and switch views synchronously before reveal (zero flicker)', async () => {
+  const desktopSrc = read('../src/desktop_ui.js');
+  const httpSrc = read('../src/http_adapter.js');
+  const agySrc = read('../src/agy_adapter.js');
+  const codexSrc = read('../src/codex_topbar_runtime.js');
+
+  assert.match(agySrc, /window\.crossmemDesktop\.panelController\(/, 'agy_adapter.js must delegate panel lifecycle to desktop_ui.panelController');
+  assert.match(codexSrc, /desktop\.panelController\(/, 'codex_topbar_runtime.js must delegate panel lifecycle to desktop_ui.panelController');
+  if (fs.existsSync(new URL(sibling + 'src/topbar-ui.js', import.meta.url))) {
+    const topbar = read(sibling + 'src/topbar-ui.js');
+    const handlers = topbar.match(/handlers:\s*\{[\s\S]*?\n\s*\},/)?.[0] || '';
+    assert.ok(handlers, 'topbar-ui.js must define topbar action handlers');
+    assert.doesNotMatch(handlers, /chronicle\([^)]*\)\s*\{[^}]*closePopup\(/, 'chronicle handler must not close the shared panel before switching views');
+    assert.doesNotMatch(handlers, /search\([^)]*\)\s*\{[^}]*closePopup\(/, 'search handler must not close the shared panel before switching views');
+  }
+
+  const events = [];
+  const docListeners = new Map();
+  let resolveOverview = null;
+  let hostEl = null;
+  let hiddenValue = true;
+  const makeBtn = (id) => ({
+    id,
+    nodeType: 1,
+    attrs: {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    contains(t) { return t === this; },
+    getBoundingClientRect: () => ({ left: 400, right: 440, bottom: 32, top: 4, width: 40, height: 28 }),
+    focus() {},
+  });
+  const btnCtx = makeBtn('agy-ctx-mini-bar');
+  const btnChronicle = makeBtn('agy-chronicle-topbar-btn');
+  const btnOutside = makeBtn('unrelated-node');
+
+  const document = {
+    getElementById(id) {
+      if (id === 'agy-ctx-mini-bar') return btnCtx;
+      if (id === 'agy-chronicle-topbar-btn') return btnChronicle;
+      return null;
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    body: { appendChild() {} },
+    documentElement: { classList: { contains: () => false } },
+    createElement(tag) {
+      const el = {
+        tag,
+        style: { setProperty() {} },
+        dataset: {},
+        attrs: {},
+        scrollTop: 0,
+        offsetWidth: 560,
+        setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+        attachShadow() { return { append() {} }; },
+        querySelector() { return null; },
+        remove() {},
+      };
+      if (tag === 'div' && !hostEl) {
+        hostEl = el;
+        Object.defineProperty(el, 'hidden', {
+          get() { return hiddenValue; },
+          set(v) {
+            hiddenValue = Boolean(v);
+            events.push(`hidden:${hiddenValue}:dom=${state.renderedView}:dataset=${el.dataset.view || ''}`);
+          },
+        });
+      }
+      return el;
+    },
+  };
+
+  const state = { view: '', renderedView: '', lang: 'ru', settingsTab: 'memory', compactLoading: false };
+  const window = {
+    addEventListener() {},
+    CROSSMEM_I18N: { strings: UI_STRINGS },
+    mountCrossmemUnifiedUi(_adapter, opts) {
+      state.view = opts.initialView;
+      events.push(`mount:${opts.initialView}`);
+      return {
+        state,
+        render() {
+          state.renderedView = state.view;
+          events.push(`render:${state.view}`);
+        },
+        init() {
+          state.renderedView = state.view;
+          events.push(`init:${state.view}`);
+          return Promise.resolve();
+        },
+        setView(v) {
+          state.view = v;
+          state.renderedView = v;
+          opts.onStateSync?.({ view: v, compactLoading: false, setupPending: false });
+          events.push(`setView:${v}`);
+          return true;
+        },
+        loadOverview() {
+          events.push(`loadOverview:start:${state.view}`);
+          return new Promise((resolve) => { resolveOverview = () => { events.push(`loadOverview:done:${state.view}`); resolve(); }; });
+        },
+        setLang(l) { state.lang = l; },
+      };
+    },
+  };
+
+  const mountAgy = vm.runInNewContext(
+    desktopSrc + '\n' + httpSrc + '\n' + agySrc + '\nmountAgyCrossmemPanel',
+    {
+      URL, URLSearchParams, window, document, AbortController,
+      fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+      installCrossmemUi() {}, innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({}),
+    },
+  );
+
+  let panel;
+  panel = mountAgy({
+    getActiveConversationId: () => 'conv-1',
+    getSavedLanguage: () => 'ru',
+    isViewingBtwBranch: () => false,
+    toolkit: {
+      closePopovers(opts) { if (!opts?.keepPanel) panel?.close(); },
+      getSettings: () => ({}),
+      getLastContextData() {},
+      usesCoreSettings: () => false,
+    },
+    updateState: () => ({}),
+    onDiagnostic() {},
+  });
+
+  // 1. First open directly to 'chronicle' must NEVER mount or show 'settings'
+  events.length = 0;
+  await panel.open('chronicle', btnChronicle);
+  assert.equal(state.renderedView, 'chronicle');
+  const firstShow = events.find((e) => e.startsWith('hidden:false:'));
+  assert.equal(firstShow, 'hidden:false:dom=chronicle:dataset=chronicle');
+  assert.ok(!events.some((e) => e.includes('settings')), `settings must never flash on first open: ${events.join(', ')}`);
+
+  // 2. Switch to 'context', then back to 'chronicle': DOM must switch synchronously BEFORE hidden=false,
+  //    even while background loadOverview() has NOT resolved yet.
+  await panel.open('context', btnCtx);
+  assert.equal(panel.isOpen('context'), true);
+  assert.equal(btnCtx.attrs['aria-expanded'], 'true');
+
+  // Pointerdown on another owned topbar button must NOT blink-close the open panel.
+  events.length = 0;
+  for (const fn of docListeners.get('pointerdown') || []) {
+    fn({ target: btnChronicle, composedPath: () => [btnChronicle] });
+  }
+  assert.equal(panel.isOpen('context'), true, 'pointerdown on chronicle button must not pre-close context panel');
+  assert.equal(hiddenValue, false);
+
+  // Now click opens chronicle while loadOverview stays pending.
+  const openChroniclePromise = panel.open('chronicle', btnChronicle);
+  assert.equal(state.view, 'chronicle');
+  assert.equal(state.renderedView, 'chronicle', 'chronicle DOM must render synchronously before loadOverview finishes');
+  assert.equal(hostEl.dataset.view, 'chronicle');
+  assert.equal(btnCtx.attrs['aria-expanded'], 'false');
+  const revealEvents = events.filter((e) => e.startsWith('hidden:false:'));
+  assert.ok(revealEvents.length >= 1 && revealEvents.every((e) => e === 'hidden:false:dom=chronicle:dataset=chronicle'),
+    `stale context must never be visible on reveal: ${events.join(', ')}`);
+  resolveOverview?.();
+  await openChroniclePromise;
+
+  // 3. Clicking the same active trigger toggles the panel closed.
+  await panel.open('chronicle', btnChronicle);
+  assert.equal(panel.isOpen(), false);
+  assert.equal(hiddenValue, true);
+
+  // 4. Reopening after close from 'context' -> 'chronicle' also reveals 'chronicle' synchronously with zero stale frame.
+  await panel.open('context', btnCtx);
+  panel.close();
+  events.length = 0;
+  const reopenPromise = panel.open('chronicle', btnChronicle);
+  assert.equal(state.renderedView, 'chronicle');
+  assert.equal(events.find((e) => e.startsWith('hidden:false:')), 'hidden:false:dom=chronicle:dataset=chronicle');
+  resolveOverview?.();
+  await reopenPromise;
+
+  // 5. Pointerdown on an unrelated outside element still closes the panel.
+  for (const fn of docListeners.get('pointerdown') || []) {
+    fn({ target: btnOutside, composedPath: () => [btnOutside] });
+  }
+  assert.equal(panel.isOpen(), false);
+  panel.dispose();
+});
+
+test('Single-source desktop UI guard: slash menu, welcome & star toasts live solely in desktop_ui.js', () => {
+  const desktopSrc = read('../src/desktop_ui.js');
+  const codexSrc = read('../src/codex_topbar_runtime.js');
+
+  assert.match(codexSrc, /desktop\.smartCompactSlash\(/, 'codex_topbar_runtime.js must reuse desktop.smartCompactSlash');
+  assert.match(codexSrc, /desktop\.welcomeToast\(/, 'codex_topbar_runtime.js must reuse desktop.welcomeToast');
+  assert.match(codexSrc, /desktop\.starToast\(/, 'codex_topbar_runtime.js must reuse desktop.starToast');
+  for (const forbidden of [
+    /function\s+matchSmartCompactSlashPrefix\s*\(/,
+    /const\s+SMART_COMPACT_CMD_RE\s*=/,
+    /const\s+NATIVE_SMART_COMPACT_OPT_RE\s*=/,
+  ]) {
+    assert.doesNotMatch(codexSrc, forbidden, `codex_topbar_runtime.js must not duplicate slash matcher (${forbidden})`);
+  }
+
+  if (fs.existsSync(new URL(sibling + 'src/toolkit-features.js', import.meta.url))) {
+    const agyFeatSrc = read(sibling + 'src/toolkit-features.js');
+    assert.match(agyFeatSrc, /desktop\.smartCompactSlash\(/, 'toolkit-features.js must reuse desktop.smartCompactSlash');
+    assert.match(agyFeatSrc, /desktop\.welcomeToast\(/, 'toolkit-features.js must reuse desktop.welcomeToast');
+    assert.match(agyFeatSrc, /desktop\.starToast\(/, 'toolkit-features.js must reuse desktop.starToast');
+    assert.match(agyFeatSrc, /desktop\.formatStarReceipt\(/, 'toolkit-features.js must reuse desktop.formatStarReceipt');
+    for (const forbidden of [
+      /function\s+matchSmartCompactSlashPrefix\s*\(/,
+      /function\s+buildAgyStarReceiptBody\s*\(/,
+      /const\s+SMART_COMPACT_CMD_RE\s*=/,
+      /const\s+NATIVE_SMART_COMPACT_OPT_RE\s*=/,
+    ]) {
+      assert.doesNotMatch(agyFeatSrc, forbidden, `toolkit-features.js must not duplicate shared desktop logic (${forbidden})`);
+    }
+  }
+
+  // Behavioral check of shared formatStarReceipt, welcomeToast, starToast, and smartCompactSlash.matchPrefix
+  const makeNode = (tag) => {
+    const classes = new Set();
+    const attrs = {};
+    const handlers = {};
+    const node = {
+      tag,
+      children: [],
+      style: {},
+      textContent: '',
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k]; },
+      append(...items) { this.children.push(...items); },
+      appendChild(item) { this.children.push(item); return item; },
+      replaceChildren(...items) { this.children = items; },
+      addEventListener(type, fn) { handlers[type] = fn; },
+      click() { handlers.click?.({ stopPropagation() {}, preventDefault() {} }); },
+      remove() {},
+      all() { return [this, ...this.children.flatMap((c) => (c.all ? c.all() : []))]; },
+    };
+    return node;
+  };
+  const winListeners = [];
+  const win = {
+    addEventListener(type, fn, opts) { winListeners.push({ type, fn, signal: opts?.signal }); },
+    innerWidth: 1200,
+    innerHeight: 800,
+  };
+  const doc = {
+    body: makeNode('body'),
+    createElement: makeNode,
+    querySelectorAll: () => [],
+  };
+  vm.runInNewContext(desktopSrc, { window: win, document: doc, AbortController, setTimeout, clearTimeout });
+  const desktop = win.crossmemDesktop;
+
+  // 1. formatStarReceipt
+  const receipt = desktop.formatStarReceipt(
+    { receipt: { searchCount: 14, avgSearchMs: 11, agentMcpCalls: 9, cardsCount: 5 } },
+    UI_STRINGS.en,
+    { includeDualHint: true, fallbackBody: 'fallback' },
+  );
+  assert.match(receipt, /14/);
+  assert.match(receipt, /11/);
+  assert.match(receipt, /9/);
+  assert.match(receipt, /5/);
+  assert.equal(desktop.formatStarReceipt(null, UI_STRINGS.en, { fallbackBody: 'fallback' }), 'fallback');
+
+  // 2. smartCompactSlash prefix matching & clean dispose
+  const slash = desktop.smartCompactSlash({ mountTarget: doc.body, id: 'test-slash' });
+  assert.deepEqual({ ...slash.matchPrefix('/sma') }, { exact: false, defaultIdx: 0 });
+  assert.deepEqual({ ...slash.matchPrefix('/smartcompact') }, { exact: true, defaultIdx: 0 });
+  assert.deepEqual({ ...slash.matchPrefix('/smartcompact au') }, { exact: false, defaultIdx: 1 });
+  assert.deepEqual({ ...slash.matchPrefix('/smartcompact auto') }, { exact: true, defaultIdx: 1 });
+  assert.equal(slash.matchPrefix('/other'), null);
+  assert.equal(slash.matchPrefix('/sm\nline2'), null);
+  assert.equal(winListeners.length, 7);
+  slash.dispose();
+  assert.ok(winListeners.every((l) => l.signal?.aborted), 'slash.dispose() must abort all 7 capture listeners');
+
+  // 3. welcomeToast & starToast shared lifecycle
+  const started = [];
+  const dismissed = [];
+  const welcome = desktop.welcomeToast({
+    agy: true,
+    onStart: () => started.push(true),
+    onDismiss: (defer) => dismissed.push(defer),
+  });
+  welcome.update({ show: true, labels: UI_STRINGS.ru });
+  assert.equal(welcome.isOpen(), true);
+  const wStartBtn = welcome.el.all().find((n) => n.id === 'agy-wlt-start');
+  assert.ok(wStartBtn);
+  wStartBtn.click();
+  assert.equal(started.length, 1);
+  assert.equal(welcome.isOpen(), false);
+
+  const starActions = [];
+  const star = desktop.starToast({
+    agy: false,
+    onDismiss: (payload) => starActions.push(payload),
+  });
+  star.update({ show: true, both: true, labels: UI_STRINGS.en });
+  assert.equal(star.isOpen(), true);
+  star.showThanks('Thanks!', 5000);
+  assert.equal(star.isShowingThanks(), true);
+  star.hide();
+  assert.equal(star.isShowingThanks(), false);
+  assert.equal(star.isOpen(), false);
+});
+
 // Only opt in with an explicit native CLI path. Never search a real installation,
 // read user credentials or exercise a permission-changing command.
 const nativeBin = process.env.CROSSMEM_TEST_CODEX_BIN;
