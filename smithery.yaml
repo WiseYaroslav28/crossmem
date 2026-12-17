@@ -1,0 +1,31 @@
+# Smithery.ai configuration for CrossMem MCP Server
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      geminiApiKey:
+        type: string
+        title: Optional Google Gemini API Key
+        description: Optional free Google AI Studio key for Chronicle auto-memory, Smart /compact, and gemini-decision-2 reranking/contradiction checks (leave empty for 100% offline FTS5 + EmbeddingGemma 2 search).
+      ollamaHost:
+        type: string
+        title: Optional Ollama Host URL
+        description: Optional local Ollama URL (e.g. http://127.0.0.1:11434) for 100% offline GPU embeddings, Chronicle cards, and Smart /compact.
+      crossmemHome:
+        type: string
+        title: Optional CrossMem Data Directory
+        description: Optional override for the local SQLite database and config directory (defaults to ~/.crossmem).
+  commandFunction: |-
+    (config) => {
+      const env = {};
+      if (config.geminiApiKey) env.GEMINI_API_KEY = config.geminiApiKey;
+      if (config.ollamaHost) env.OLLAMA_HOST = config.ollamaHost;
+      if (config.crossmemHome) env.CROSSMEM_HOME = config.crossmemHome;
+      return {
+        command: 'node',
+        args: ['bin/crossmem.js'],
+        env
+      };
+    }
+  exampleConfig: {}
