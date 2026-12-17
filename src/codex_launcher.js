@@ -176,7 +176,17 @@ export function createCrossmemHostBridge(opts = {}) {
   const ownsDb = !opts.db;
   const db = opts.db || openDatabase(dbPath);
   let closed = false;
-  let activeCrystallizerCount = 0;
+  const activeCrystallizerSessions = new Set();
+  const isChronicleBusyFor = (session, hostIde) => {
+    const uid = String(session?.sessionUid || '').trim();
+    if (!uid || session?.isNewEmptyChat) return false;
+    if (activeCrystallizerSessions.has(uid)) return true;
+    return isAnyCrystallizerLockActive(getPaths().locksDir, {
+      sessionUid: uid,
+      source: session?.source || hostIde,
+      requireSession: true,
+    });
+  };
   let meterConfig;
   const contextStreams = new Set();
 
@@ -337,7 +347,7 @@ export function createCrossmemHostBridge(opts = {}) {
           recordingProfiles: getRecordingProfiles(opts.config),
           ideCapabilities: IDE_CAPABILITIES,
           lastHookInjection: activeSession?.sessionUid ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey) : null,
-          chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
+          chronicleBusy: isChronicleBusyFor(activeSession, host),
           activeSession,
           hasAiProvider: hasAi,
           submittedReports: getSubmittedBugReportsSummary(),
@@ -372,7 +382,7 @@ export function createCrossmemHostBridge(opts = {}) {
           hostSource: host,
           activeSession: active,
           lastHookInjection: sessUid ? getLastHookInjectionState(getPaths().locksDir, sessUid, pk) : null,
-          chronicleBusy: activeCrystallizerCount > 0 || isAnyCrystallizerLockActive(getPaths().locksDir),
+          chronicleBusy: isChronicleBusyFor(active, host),
           hookStatus: getIdeHookStatus(host, { cfg }),
         };
       }
@@ -487,7 +497,7 @@ export function createCrossmemHostBridge(opts = {}) {
       case 'extractChronicle': {
         const active = await resolveActive(p.sessionUid || '', host);
         if (!active?.sessionUid) return { ok: false, error: 'No active chat to analyze.' };
-        activeCrystallizerCount += 1;
+        activeCrystallizerSessions.add(active.sessionUid);
         try {
           const source = active.source || host;
           await requestIndexRefresh(db, cfg, source);
@@ -496,7 +506,7 @@ export function createCrossmemHostBridge(opts = {}) {
             projectKey: p.projectKey || active.projectKey || 'global-unassigned',
           });
         } finally {
-          activeCrystallizerCount = Math.max(0, activeCrystallizerCount - 1);
+          activeCrystallizerSessions.delete(active.sessionUid);
         }
       }
 

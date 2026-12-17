@@ -693,7 +693,14 @@ export function createWebUiServer(opts = {}) {
           hookStatus: getIdeHookStatus(reqHostSource || activeSession?.source || 'agy', { cfg }),
           allHookStatuses: getAllIdeHookStatuses({ cfg }),
           recordingProfiles: getRecordingProfiles(getCfg()),
-          chronicleBusy: isAnyCrystallizerLockActive(getPaths().locksDir),
+          chronicleBusy: Boolean(
+            activeSession?.sessionUid && !activeSession.isNewEmptyChat
+            && isAnyCrystallizerLockActive(getPaths().locksDir, {
+              sessionUid: activeSession.sessionUid,
+              source: reqHostSource || activeSession.source || '',
+              requireSession: true,
+            }),
+          ),
           lastHookInjection: activeSession?.sessionUid ? getLastHookInjectionState(getPaths().locksDir, activeSession.sessionUid, activeSession.projectKey) : null,
           activeSession,
           recentSessions,
@@ -871,7 +878,15 @@ export function createWebUiServer(opts = {}) {
         const lastHookInjection = sessionUid
           ? getLastHookInjectionState(getPaths().locksDir, sessionUid, data.filterProjectKey || projectKey)
           : null;
-        return sendJson(res, 200, { ...data, activeSession, hostSource, lastHookInjection, hookStatus: getIdeHookStatus(hostSource, { cfg }) });
+        const chronicleBusy = Boolean(
+          sessionUid && !activeSession.isNewEmptyChat
+          && isAnyCrystallizerLockActive(getPaths().locksDir, {
+            sessionUid,
+            source: hostSource,
+            requireSession: true,
+          }),
+        );
+        return sendJson(res, 200, { ...data, activeSession, hostSource, lastHookInjection, chronicleBusy, hookStatus: getIdeHookStatus(hostSource, { cfg }) });
       }
 
       if (method === 'GET' && pathname === '/api/chronicle/context-preview') {

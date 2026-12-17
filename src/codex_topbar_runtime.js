@@ -1812,7 +1812,9 @@
           btnChr.setAttribute('aria-pressed', String(popoverOpen && s.view === 'chronicle'));
           chrCountEl.textContent = '…';
         } else {
-          const isBusy = Boolean(s.chronicleBusy);
+          const route = currentRoute();
+          const onSettingsScreen = hostSource === 'codex' && /^\/settings(?:\/|$)/i.test(String(route.route || ''));
+          const isBusy = Boolean(s.chronicleBusy && !onSettingsScreen && !s.isNewEmptyChat);
           const setupNeeded = Boolean(s.setupPending && !s.awaitingMemoryReview);
           desktop.paintMemory(btnChr, {
             count: s.focusCount,

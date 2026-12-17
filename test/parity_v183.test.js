@@ -130,9 +130,43 @@ test('isAnyCrystallizerLockActive detects live PID write locks and ignores stale
     // Live lock for current process -> true
     fs.writeFileSync(path.join(tmp, 'write-live456.lock'), JSON.stringify({
       pid: process.pid,
+      sessionUid: 'agy:conv-1',
+      projectKey: 'proj-shared',
+      source: 'agy',
       startedAt: Date.now(),
     }), 'utf8');
     assert.equal(isAnyCrystallizerLockActive(tmp), true);
+
+    // Scoped check: AntiGravity lock must NEVER trigger busy hourglass in idle Codex chat or Settings screen
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: '', source: 'codex', requireSession: true }), false);
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: 'codex:thread-1', source: 'codex', requireSession: true }), false);
+    assert.equal(isAnyCrystallizerLockActive(tmp, { source: 'codex', projectKey: 'proj-shared' }), false);
+    // Same AntiGravity session matches
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: 'agy:conv-1', source: 'agy', requireSession: true }), true);
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: 'agy:conv-2', source: 'agy', requireSession: true }), false);
+
+    // Live Codex lock only activates for that exact Codex chat
+    fs.writeFileSync(path.join(tmp, 'write-codex789.lock'), JSON.stringify({
+      pid: process.pid,
+      sessionUid: 'codex:thread-1',
+      projectKey: 'proj-shared',
+      source: 'codex',
+      startedAt: Date.now(),
+    }), 'utf8');
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: 'codex:thread-1', source: 'codex', requireSession: true }), true);
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: 'codex:thread-2', source: 'codex', requireSession: true }), false);
+    assert.equal(isAnyCrystallizerLockActive(tmp, { sessionUid: '', source: 'codex', requireSession: true }), false);
+
+    // Contract guard: every isAnyCrystallizerLockActive() call in codex_launcher.js and webui.js must pass requireSession: true
+    for (const rel of ['../src/codex_launcher.js', '../src/webui.js']) {
+      const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+      const calls = [...src.matchAll(/isAnyCrystallizerLockActive\(/g)];
+      assert.ok(calls.length >= 1, `${rel} must call isAnyCrystallizerLockActive`);
+      for (const m of calls) {
+        const snippet = src.slice(m.index, m.index + 240);
+        assert.match(snippet, /requireSession:\s*true/, `${rel} must scope isAnyCrystallizerLockActive with requireSession: true`);
+      }
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

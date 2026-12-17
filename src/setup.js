@@ -2329,8 +2329,13 @@ export function syncAllIdeHooks(mode = 'on_demand', opts = {}) {
 /**
  * Checks whether any detached `crossmem crystallize-turn` worker currently holds a live write lock.
  */
-export function isAnyCrystallizerLockActive(locksDir = '') {
+export function isAnyCrystallizerLockActive(locksDir = '', scope = null) {
   try {
+    const filter = scope && typeof scope === 'object' ? scope : null;
+    const wantSession = String(filter?.sessionUid || '').trim();
+    const wantSource = String(filter?.source || '').trim().toLowerCase();
+    const wantProject = String(filter?.projectKey || '').trim();
+    if (filter?.requireSession && !wantSession) return false;
     const dir = locksDir || path.join((process.env.CROSSMEM_HOME || '').trim() || path.join(os.homedir(), '.crossmem'), 'locks');
     if (!fs.existsSync(dir)) return false;
     const now = Date.now();
@@ -2341,6 +2346,20 @@ export function isAnyCrystallizerLockActive(locksDir = '') {
         const j = JSON.parse(fs.readFileSync(fp, 'utf8') || '{}');
         const age = now - Number(j.startedAt || 0);
         if (age < 0 || age > 25_000) continue;
+        if (filter) {
+          const lockSession = String(j.sessionUid || '').trim();
+          const lockSource = String(j.source || (lockSession.includes(':') ? lockSession.split(':')[0] : '')).trim().toLowerCase();
+          const lockProject = String(j.projectKey || '').trim();
+          if (wantSession) {
+            if (lockSession !== wantSession) continue;
+          } else if (wantSource && wantProject) {
+            if (lockSource !== wantSource || lockProject !== wantProject) continue;
+          } else if (wantSource) {
+            if (lockSource !== wantSource) continue;
+          } else if (wantProject) {
+            if (lockProject !== wantProject) continue;
+          }
+        }
         const pid = Number(j.pid || 0);
         if (pid > 0) {
           try { process.kill(pid, 0); return true; } catch {}

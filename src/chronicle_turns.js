@@ -18,7 +18,7 @@ export function nextMessage(db, locksDir, sessionUid, projectKey) {
   } catch { return 0; }
 }
 
-function claimSession(dir, sessionUid) {
+function claimSession(dir, sessionUid, { projectKey = '', source = '' } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const hash = crypto.createHash('sha1').update(sessionUid).digest('hex').slice(0, 12);
   const file = path.join(dir, 'write-' + hash + '.lock');
@@ -33,7 +33,14 @@ function claimSession(dir, sessionUid) {
       } else if (Date.now() - fs.statSync(file).mtimeMs < 25000) return null;
       fs.unlinkSync(file);
     }
-    fs.writeFileSync(file, JSON.stringify({ token, sessionUid, pid: process.pid, startedAt: Date.now() }), { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(file, JSON.stringify({
+      token,
+      sessionUid,
+      projectKey: String(projectKey || ''),
+      source: String(source || ''),
+      pid: process.pid,
+      startedAt: Date.now(),
+    }), { flag: 'wx', mode: 0o600 });
   } catch { return null; }
   return { token, release() {
     try { if (JSON.parse(fs.readFileSync(file, 'utf8')).token === token) fs.unlinkSync(file); } catch {}
@@ -63,7 +70,7 @@ export async function processCompletedTurns(db, cfg, opts) {
   const projectKey = session.project_key || 'global-unassigned';
   if (session.is_subagent || (opts.projectKey && opts.projectKey !== projectKey) ||
       isSourceDisabledForProject(cfg, projectKey, source)) return incomplete('scope_mismatch');
-  const lock = claimSession(locksDir, sessionUid);
+  const lock = claimSession(locksDir, sessionUid, { projectKey, source });
   if (!lock) return incomplete('session_locked');
   try {
     const manual = origin === 'manual';
