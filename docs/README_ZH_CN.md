@@ -7,6 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-平台与-ide-支持真实状态)
 [![Languages](https://img.shields.io/badge/UI%20语言-12-8b5cf6.svg)](#-5-书签零补丁-codex-顶栏5h1w-额度与自检诊断)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20程序文件-只读%20(零补丁)-8b5cf6.svg)](#-隐私与安全)
+[![Glama MCP](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem/badges/score.svg)](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem)
 [![Donate Tribute](https://img.shields.io/badge/💜_赞助支持-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 🧭 AntiGravity Features 还是 CrossMem —— 应该安装哪一个？
 
-- **日常主力是 Google AntiGravity 2.0？** 请安装 [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) —— **内部已内置完整的 CrossMem**，同时提供 12 语言 AntiGravity 界面与插件翻译、实时「原生 IDE 主题 / CrossMem 默认」切换器、双 `5h/1w` 额度条、对话宽度预设、Wrapped 2026 以及免重启 Hot Backend Handoff。
+- **日常主力是 Google AntiGravity 2.0？** 请安装 [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) —— **内部已内置完整的 CrossMem**，同时提供 12 语言 AntiGravity 界面、全部 **127 款 Marketplace 插件与 71 份插件 README**（`11,196` 条词条 + 11 个离线懒加载语言包）、实时「原生 IDE 主题 / CrossMem 默认」切换器、双 `5h/1w` 额度条、对话宽度预设、Wrapped 2026 以及免重启 Hot Backend Handoff。
 - **使用 OpenAI Codex Desktop / CLI、Claude Code / Desktop、OpenCode Desktop / CLI、Kiro IDE 或 Cursor** *(或需要在它们与 AntiGravity 之间共享记忆)*？请安装下方的 **CrossMem**。两款工具共用完全相同的 `~/.crossmem/memory.db` 大脑与 1-in-1 统一界面。
 
 ### ✨ 最新亮点 *(完整更新日志见 [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
@@ -156,7 +157,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 **为什么需要它：** IDE 自带压缩是一个盲盒，经常把你正需要的某个 Bug 细节、文件路径或约束规则静默删掉。
 - **实时 Context X-Ray：** 顶栏常驻的上下文仪表（`42%`）会在触发自动压缩前展示占用比例与分类明细（`Base / Chat / Tools / Media`）。
-- **交互式论点分拣（`/smartcompact`）：** 提取原子化论点**以及惰性媒体 `L0` 描述**（按 SHA-256 去重的截图、PDF、音频），让你**按主题自由选择 `保留 / 简述 / 丢弃`**，并实时预览 Token 节省效果（减少 **`75–89%`**）。
+- **交互式论点分拣（`/smartcompact`）与推荐理由（`i`）：** 提取原子化论点**以及惰性媒体 `L0` 描述**（按 SHA-256 去重的截图、PDF、音频），显示 **`i` 推荐理由徽章**来说明*为何*将各项推荐为 `保留 / 简述 / 丢弃`（支持一键点击 **「推荐不准确」** 反馈），并实时预览 Token 节省效果（减少 **`75–89%`**）。
 - **一键迁移或压缩：** 带着精选的交接简报直接开启新会话，或干净利落地发送精简 `/compact` 指令（超长的 Codex 交接内容会安全溢出写入 `<workspace>/.crossmem/compact-handoff.md`，并自动加入 `.git/info/exclude`）。
 
 ![CrossMem 交互式智能压缩 (zh-CN)](../assets/previews/zh-CN/compact.webp)
@@ -166,7 +167,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 ## 🤖 4. 模型中心与 4 套开箱即用引擎预设
 
-打开 **Models & keys（模型与密钥）**，即可按单个 IDE 或一次性为全部 5 款 IDE 灵活组合引擎。所有 API 密钥严格保存在本地（`~/.crossmem/providers.json`，`0600` 权限）。
+打开 **Models & keys（模型与密钥）**，即可按单个 IDE 或一次性为全部 5 款 IDE 灵活组合引擎、按 IDE 配置独立开关后台模块，或将任意单个任务设为 **`关闭（Off）`**（支持 12 种语言）。所有 API 密钥严格保存在本地（`~/.crossmem/providers.json`，`0600` 权限）。
 
 ![CrossMem 模型与密钥中心 (zh-CN)](../assets/previews/zh-CN/models.webp)
 *模型与密钥中心：「所有 IDE 共用设置 / 仅限 Codex」切换开关、免费 Gemini API 自动级联、本地 Ollama GPU 服务，以及常驻复用的订阅制 CLI 连接池（`agy`、`codex`、`claude`、`gemini`）。*
@@ -184,7 +185,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 - **本地单对话书签（`🔖`）：** 在对话中直接标记任意关键提示词或回复，一键直达跳转（严格限定在当前对话内，支持即时撤销）。
 - **零补丁 Codex 顶栏与 `5h/1w` 额度 HUD：** 无需修补任何 Codex 程序文件，即可在输入框旁获得完全一致的吸顶工具栏（`[🔍][📝][🔖][██%][i]`）以及实时 5 小时 / 每周 Codex 用量条。
-- **内置自检诊断与可选错误报告：** 实时检查全部 6 大子系统（守护进程、SQLite 数据库、IDE 钩子、模型、向量、脱敏日志），在本地离线运行**一键自动修复**，也可自愿提交双重脱敏报告（零密钥、零路径、零对话原文）并在设置中直接查看匿名 `#reportId` 回复。
+- **内置自检诊断、鉴权校验与可选错误报告：** 实时检查全部 6 大子系统（守护进程、SQLite 数据库、IDE 钩子、真实的 CLI 登录 / Ollama / API 密钥鉴权状态、支持一键 `vectors.db` 自动修复的向量库、脱敏日志），在本地离线运行**一键自动修复**，也可自愿提交双重脱敏报告（零密钥、零路径、零对话原文）并在设置中直接查看匿名 `#reportId` 回复。
 - **12 种原生 UI 语言（`100%` CI 守护）：** 在 `EN`、`RU`、`UK`、`DE`、`ES`、`FR`、`PT-BR`、`TR`、`ZH-CN`、`ZH-TW`、`JA`、`KO` 之间即时切换。
 
 ---
@@ -268,7 +269,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **无遥测、无云端数据库：** 一切数据均保留在 `~/.crossmem/` 内（API 密钥存放在 `0600` 权限的 `providers.json` 中，绝不回显）。
 - **内置密钥脱敏器：** 自动遮蔽 `AIza...`、`sk-...`、`ghp_...`、URL 凭据、私钥以及超长 `base64` 载荷。
 - **零动态代码执行原语：** 不使用 `eval`、`new Function`、`node:vm` 或 `shell: true`。
-- **完整 CI 验证：** `600+` 项自动化单元测试 + 6 套无头 Chromium Playwright 端到端测试 + **Linux、Windows 与 macOS**（Node 22 & 24）资源泄漏审计。
+- **完整 CI 验证：** `610+` 项自动化单元测试 + 6 套无头 Chromium Playwright 端到端测试 + **Linux、Windows 与 macOS**（Node 22 & 24）资源泄漏审计。
 
 ---
 

@@ -7,6 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-플랫폼-및-ide-지원-솔직한-현황)
 [![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-5-북마크-제로-패치-codex-상단바-5h1w-할당량-및-자가-진단)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-개인정보-보호-및-보안)
+[![Glama MCP](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem/badges/score.svg)](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 🧭 AntiGravity Features vs CrossMem — 무엇을 설치해야 할까요?
 
-- **주로 Google AntiGravity 2.0에서 작업하시나요?** [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2)를 설치하세요 — **CrossMem이 이미 기본 내장**되어 있으며, AntiGravity 12개 언어 UI 및 플러그인 번역, 실시간 네이티브 IDE 테마 / CrossMem 기본 테마 전환기, 듀얼 `5h/1w` 할당량 바, 채팅 너비 프리셋, Wrapped 2026, 재시작 없는 핫 백엔드 핸드오프(Hot Backend Handoff)까지 함께 제공됩니다.
+- **주로 Google AntiGravity 2.0에서 작업하시나요?** [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2)를 설치하세요 — **CrossMem이 이미 기본 내장**되어 있으며, AntiGravity 12개 언어 UI, **127개 Marketplace 플러그인 & 71개 플러그인 README** 전체(`11,196`개 키 + 11개 지연 오프라인 팩), 실시간 네이티브 IDE 테마 / CrossMem 기본 테마 전환기, 듀얼 `5h/1w` 할당량 바, 채팅 너비 프리셋, Wrapped 2026, 재시작 없는 핫 백엔드 핸드오프(Hot Backend Handoff)까지 함께 제공됩니다.
 - **OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE 또는 Cursor에서 작업하시나요** *(또는 이들과 AntiGravity 간에 메모리를 공유하고 싶으신가요)*? 아래의 **CrossMem**을 설치하세요. 두 도구 모두 정확히 동일한 `~/.crossmem/memory.db` 브레인과 1:1 동일한 인터페이스를 공유합니다.
 
 ### ✨ 최신 주요 하이라이트 *(전체 변경 이력은 [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases) 참고)*
@@ -156,7 +157,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 **왜 필요한가요?** 기본 IDE 압축은 내부를 볼 수 없는 블랙박스여서 아직 필요한 버그 세부 정보, 파일 경로, 규칙까지 지워버리는 경우가 많습니다.
 - **실시간 Context X-Ray:** 상단바에 항상 표시되는 컨텍스트 미터(`42%`)가 자동 압축이 실행되기 전에 점유율과 항목별 비중(`Base / Chat / Tools / Media`)을 보여줍니다.
-- **대화형 핵심 명제 분류(`/smartcompact`):** 원자적 핵심 명제와 **지연 미디어 `L0` 설명**(SHA-256으로 중복 제거된 스크린샷, PDF, 오디오)을 추출하여 실시간 토큰 절감 미리보기(**`75–89%`** 감소)를 보면서 **주제별로 `유지 / 요약 / 제외`를 직접 선택**할 수 있습니다.
+- **대화형 핵심 명제 분류(`/smartcompact`) & 추천 근거(`i`):** 원자적 핵심 명제와 **지연 미디어 `L0` 설명**(SHA-256으로 중복 제거된 스크린샷, PDF, 오디오)을 추출하고, 각 항목이 *왜* `유지 / 요약 / 제외`로 추천되었는지 설명하는 **`i` 추천 근거 배지**(원클릭 **«잘못된 추천»** 피드백 포함)를 제공하며, 실시간 토큰 절감 미리보기(**`75–89%`** 감소)를 보여줍니다.
 - **원클릭 전송 또는 압축:** 엄선한 핸드오프 브리프로 새 세션을 시작하거나 간결한 `/compact` 명령을 깔끔하게 전송합니다(용량이 큰 Codex 핸드오프는 `<workspace>/.crossmem/compact-handoff.md`에 안전하게 분리 저장되며 `.git/info/exclude`에 자동 등록됩니다).
 
 ![CrossMem 대화형 스마트 Compact (ko)](../assets/previews/ko/compact.webp)
@@ -166,7 +167,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 ## 🤖 4. 모델 허브 & 4가지 즉시 사용 가능한 엔진 프리셋
 
-**모델 및 키**를 열어 IDE별로 또는 5개 IDE 전체에 엔진을 자유롭게 조합해 보세요. 모든 API 키는 엄격히 로컬에만 저장됩니다(`~/.crossmem/providers.json`, `0600` 권한).
+**모델 및 키**를 열어 IDE별 또는 5개 IDE 전체에 엔진을 자유롭게 조합하고, IDE 프로필별로 백그라운드 모듈을 켜고 끄거나, 개별 작업을 **`Off`**로 설정할 수 있습니다(12개 언어 지원). 모든 API 키는 엄격히 로컬에만 저장됩니다(`~/.crossmem/providers.json`, `0600` 권한).
 
 ![CrossMem 모델 및 키 허브 (ko)](../assets/previews/ko/models.webp)
 *모델 및 키 허브: «모든 IDE 공용 설정 / Codex 전용» 토글, 무료 Gemini API 자동 캐스케이드, 로컬 Ollama GPU 서버, 웜 멀티플렉싱 구독 CLI 풀(`agy`, `codex`, `claude`, `gemini`).*
@@ -184,7 +185,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 - **로컬 채팅별 북마크(`🔖`):** 대화 내 중요한 프롬프트나 답변을 표시해 두고 원클릭으로 바로 점프하세요(채팅별 엄격 격리, 즉시 실행 취소 지원).
 - **제로 패치 Codex 상단바 & `5h/1w` 할당량 HUD:** Codex 바이너리를 전혀 패치하지 않고 채팅 입력창 바로 옆에 동일한 고정 상단바(`[🔍][📝][🔖][██%][i]`)와 실시간 5시간 / 주간 Codex 사용량 바를 표시합니다.
-- **내장 자가 진단 & 옵트인 버그 리포트:** 6개 하위 시스템(데몬, SQLite DB, IDE 훅, 모델, 벡터, 정제된 로그)을 실시간 점검하고 로컬 오프라인으로 **원클릭 자동 복구**를 실행하거나, 선택적으로 이중 마스킹된 리포트(키, 경로, 채팅 텍스트 0%)를 제출해 설정 화면 내에서 익명 `#reportId` 답변을 받아볼 수 있습니다.
+- **내장 자가 진단, 인증 상태 확인 & 옵트인 버그 리포트:** 6개 하위 시스템(데몬, SQLite DB, IDE 훅, 실제 CLI 로그인 / Ollama / API 키 인증 상태, 원클릭 `vectors.db` 자동 복구가 포함된 벡터, 정제된 로그)을 실시간 점검하고 로컬 오프라인으로 **원클릭 자동 복구**를 실행하거나, 선택적으로 이중 마스킹된 리포트(키, 경로, 채팅 텍스트 0%)를 제출해 설정 화면 내에서 익명 `#reportId` 답변을 받아볼 수 있습니다.
 - **12개 네이티브 UI 언어 (`100%` CI 보호):** `EN`, `RU`, `UK`, `DE`, `ES`, `FR`, `PT-BR`, `TR`, `ZH-CN`, `ZH-TW`, `JA`, `KO` 간 즉시 전환.
 
 ---
@@ -268,7 +269,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **텔레메트리 없음, 클라우드 DB 없음:** 모든 데이터는 `~/.crossmem/`에 보관됩니다(API 키는 `0600` 권한의 `providers.json`에 저장되며 절대 외부로 반환되지 않습니다).
 - **내장 시크릿 마스킹:** `AIza...`, `sk-...`, `ghp_...`, URL 자격 증명, 개인 키 및 대용량 `base64` 페이로드를 자동으로 가립니다.
 - **코드 실행 프리미티브 제로:** `eval`, `new Function`, `node:vm`, `shell: true`를 전혀 사용하지 않습니다.
-- **검증된 CI:** **Linux, Windows, macOS** (Node 22 & 24)에서 `600+`개 자동화 단위 테스트 + 6개 헤드리스 Chromium Playwright E2E 스위트 + 리소스 누수 감사를 통과했습니다.
+- **검증된 CI:** **Linux, Windows, macOS** (Node 22 & 24)에서 `610+`개 자동화 단위 테스트 + 6개 헤드리스 Chromium Playwright E2E 스위트 + 리소스 누수 감사를 통과했습니다.
 
 ---
 

@@ -7,6 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-plattform--und-ide-unterstützung-ehrlicher-status)
 [![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-5-lesezeichen-zero-patch-codex-kopfleiste-5h1w-kontingente--diagnose)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-datenschutz--sicherheit)
+[![Glama MCP](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem/badges/score.svg)](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 🧭 AntiGravity Features vs. CrossMem — Was solltest du installieren?
 
-- **Arbeitest du hauptsächlich in Google AntiGravity 2.0?** Installiere [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem ist dort bereits integriert**, dazu kommen 12-sprachige Übersetzung der AntiGravity-UI und Plugins, Live-Umschalter „IDE-Theme / CrossMem-Standard“, duale `5h/1w`-Kontingentbalken, Chat-Breiten-Presets, Wrapped 2026 und nahtlose Updates per Hot Backend Handoff ohne Neustart.
+- **Arbeitest du hauptsächlich in Google AntiGravity 2.0?** Installiere [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem ist dort bereits integriert**, dazu kommen die 12-sprachige Übersetzung der AntiGravity-UI, aller **127 Marketplace-Plugins & 71 Plugin-READMEs** (`11.196` Keys + 11 Lazy-Offline-Pakete), Live-Umschalter „IDE-Theme / CrossMem-Standard“, duale `5h/1w`-Kontingentbalken, Chat-Breiten-Presets, Wrapped 2026 und nahtlose Updates per Hot Backend Handoff ohne Neustart.
 - **Arbeitest du in OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE oder Cursor** *(oder teilst du Speicher zwischen ihnen und AntiGravity)*? Installiere **CrossMem** unten. Beide Tools teilen sich exakt dieselbe lokale Datenbank `~/.crossmem/memory.db` und dieselbe 1-zu-1-Oberfläche.
 
 ### ✨ Aktuelle Highlights *(vollständiges Changelog in den [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
@@ -156,7 +157,7 @@ Delta-Hooks (`PreInvocation` + `Stop`) injizieren **0 zusätzliche Tokens** bei 
 
 **Warum du das brauchst:** Die eingebaute IDE-Komprimierung ist eine blinde Blackbox, die oft genau das Bug-Detail, den Dateipfad oder die Regel wegwirft, die du noch brauchst.
 - **Live-Kontext-Röntgen:** Eine ständig sichtbare Kontextanzeige (`42%`) in der Kopfleiste zeigt den Füllstand und die Aufschlüsselung nach Kategorien (`Basis / Chat / Tools / Medien`), noch bevor Auto-Compact auslöst.
-- **Interaktive Thesen-Auswahl (`/smartcompact`):** Extrahiert atomare Thesen **plus Lazy-Media-`L0`-Beschreibungen** (Screenshots, PDFs, Audio per SHA-256 dedupliziert), sodass **du pro Thema `Behalten / Kurz / Verwerfen` wählst** — mit Live-Vorschau der Token-Ersparnis (**`75–89 %`** Reduktion).
+- **Interaktive Thesen-Auswahl (`/smartcompact`) & Begründung (`i`):** Extrahiert atomare Thesen **plus Lazy-Media-`L0`-Beschreibungen** (Screenshots, PDFs, Audio per SHA-256 dedupliziert), zeigt ein **`i`-Begründungs-Badge**, das erklärt, *warum* pro Thema `Behalten / Kurz / Verwerfen` empfohlen wird (mit 1-Klick-Feedback **„Falsche Empfehlung“**), und liefert eine Live-Vorschau der Token-Ersparnis (**`75–89 %`** Reduktion).
 - **1-Klick-Übergabe oder Compact:** Starte eine frische Sitzung mit deinem kuratierten Übergabe-Briefing oder sende sauber den kompakten `/compact`-Befehl (übergroße Codex-Übergaben werden sicher in `<workspace>/.crossmem/compact-handoff.md` ausgelagert und automatisch in `.git/info/exclude` ignoriert).
 
 ![CrossMem Interaktives Smart Compact (de)](../assets/previews/de/compact.webp)
@@ -166,7 +167,7 @@ Delta-Hooks (`PreInvocation` + `Stop`) injizieren **0 zusätzliche Tokens** bei 
 
 ## 🤖 4. Modelle-Hub & 4 sofort einsetzbare Engine-Presets
 
-Öffne **Modelle & Schlüssel**, um Engines pro IDE oder für alle 5 IDEs gemeinsam zu kombinieren. Alle API-Schlüssel bleiben strikt lokal (`0600`-Berechtigungen in `~/.crossmem/providers.json`).
+Öffne **Modelle & Schlüssel**, um Engines pro IDE oder für alle 5 IDEs gemeinsam zu kombinieren, Hintergrundmodule je IDE-Profil umzuschalten oder jede einzelne Aufgabe auf **`Aus`** (`Off`, 12 Sprachen) zu stellen. Alle API-Schlüssel bleiben strikt lokal (`0600`-Berechtigungen in `~/.crossmem/providers.json`).
 
 ![CrossMem Modelle- und Schlüssel-Hub (de)](../assets/previews/de/models.webp)
 *Modelle- & Schlüssel-Hub: Umschalter „Gemeinsame Einstellungen für alle IDEs / Nur Codex“, automatische Kaskade für kostenlose Gemini-APIs, lokaler Ollama-GPU-Server und vorgewärmter gemultiplexter Abo-CLI-Pool (`agy`, `codex`, `claude`, `gemini`).*
@@ -184,7 +185,7 @@ Delta-Hooks (`PreInvocation` + `Stop`) injizieren **0 zusätzliche Tokens** bei 
 
 - **Lokale Chat-Lesezeichen (`🔖`):** Markiere jeden wichtigen Prompt oder jede Antwort direkt im Gespräch, um per 1-Klick zurückzuspringen (strikt pro Chat, mit sofortigem Rückgängig).
 - **Zero-Patch-Codex-Kopfleiste & `5h/1w`-Kontingent-HUD:** Identische fixierte Kopfleiste (`[🔍][📝][🔖][██%][i]`) und Live-Anzeigen für 5-Stunden- / Wochen-Nutzung in Codex direkt neben dem Eingabefeld, ohne jemals Codex-Binaries zu patchen.
-- **Integrierte Selbstdiagnose & Opt-in-Fehlerberichte:** Prüfe alle 6 Subsysteme live (Daemons, SQLite-DB, IDE-Hooks, Modelle, Vektoren, bereinigte Logs), starte die **1-Klick-Selbstreparatur** lokal offline oder sende optional einen doppelt bereinigten Bericht (ohne Schlüssel, Pfade oder Chat-Texte) und erhalte anonyme `#reportId`-Antworten direkt in den Einstellungen.
+- **Integrierte Selbstdiagnose, Auth-Prüfungen & Opt-in-Fehlerberichte:** Prüfe alle 6 Subsysteme live (Daemons, SQLite-DB, IDE-Hooks, ehrlicher CLI-Login- / Ollama- / API-Key-Auth-Status, Vektoren mit 1-Klick-Selbstheilung für `vectors.db`, bereinigte Logs), starte die **1-Klick-Selbstreparatur** lokal offline oder sende optional einen doppelt bereinigten Bericht (ohne Schlüssel, Pfade oder Chat-Texte) und erhalte anonyme `#reportId`-Antworten direkt in den Einstellungen.
 - **12 native UI-Sprachen (`100 %` CI-geprüft):** Sofortiges Umschalten zwischen `EN`, `RU`, `UK`, `DE`, `ES`, `FR`, `PT-BR`, `TR`, `ZH-CN`, `ZH-TW`, `JA`, `KO`.
 
 ---
@@ -268,7 +269,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **Keine Telemetrie, keine Cloud-Datenbank:** Alles bleibt in `~/.crossmem/` (API-Schlüssel mit `0600`-Rechten in `providers.json`, werden niemals zurückgespiegelt).
 - **Integrierter Geheimnis-Filter:** Maskiert `AIza...`, `sk-...`, `ghp_...`, URL-Zugangsdaten, private Schlüssel und riesige `base64`-Payloads.
 - **Keine Code-Ausführungsprimitive:** Kein `eval`, `new Function`, `node:vm` oder `shell: true`.
-- **Verifizierte CI:** `600+` automatisierte Unit-Tests + 6 Headless-Chromium-Playwright-E2E-Suites + Ressourcenleck-Audit auf **Linux, Windows und macOS** (Node 22 & 24).
+- **Verifizierte CI:** `610+` automatisierte Unit-Tests + 6 Headless-Chromium-Playwright-E2E-Suites + Ressourcenleck-Audit auf **Linux, Windows und macOS** (Node 22 & 24).
 
 ---
 

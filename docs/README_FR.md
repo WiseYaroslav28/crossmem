@@ -7,6 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-compatibilité-des-plateformes-et-ide-état-réel)
 [![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-5-signets-barre-supérieure-codex-sans-patch-quotas-5h1w-et-diagnostics)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-confidentialité-et-sécurité)
+[![Glama MCP](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem/badges/score.svg)](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 🧭 AntiGravity Features vs CrossMem — Lequel installer ?
 
-- **Vous travaillez principalement dans Google AntiGravity 2.0 ?** Installez [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) : **CrossMem est déjà intégré**, avec en plus la traduction en 12 langues de l'interface et des plugins AntiGravity, un sélecteur en direct Thème natif de l'IDE / CrossMem par défaut, des barres doubles de quota `5h/1w`, des préréglages de largeur de chat, Wrapped 2026 et le basculement à chaud du backend sans redémarrage.
+- **Vous travaillez principalement dans Google AntiGravity 2.0 ?** Installez [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) : **CrossMem est déjà intégré**, avec en plus l'interface AntiGravity en 12 langues, l'ensemble des **127 plugins du Marketplace et 71 README de plugins** (`11 196` clés + 11 packs hors ligne à chargement paresseux), un sélecteur en direct Thème natif de l'IDE / CrossMem par défaut, des barres doubles de quota `5h/1w`, des préréglages de largeur de chat, Wrapped 2026 et le basculement à chaud du backend sans redémarrage.
 - **Vous travaillez dans OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE ou Cursor** *(ou vous partagez la mémoire entre eux et AntiGravity)* ? Installez **CrossMem** ci-dessous. Les deux outils partagent exactement le même cerveau `~/.crossmem/memory.db` et la même interface 1-en-1.
 
 ### ✨ Dernières nouveautés *(voir le journal complet dans [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
@@ -156,7 +157,7 @@ Les hooks différentiels (`PreInvocation` + `Stop`) injectent **0 token supplém
 
 **Pourquoi c'est indispensable :** Le compactage intégré des IDE est une boîte noire aveugle qui supprime souvent exactement le détail du bug, le chemin de fichier ou la règle dont vous avez encore besoin.
 - **Context X-Ray en direct :** Une jauge toujours visible (`42 %`) dans la barre supérieure affiche le taux de remplissage et la répartition par catégorie (`Base / Chat / Outils / Médias`) avant le déclenchement de l'auto-compactage.
-- **Tri interactif de thèses (`/smartcompact`) :** Extrait des thèses atomiques **ainsi que des descriptions média `L0` paresseuses** (captures d'écran, PDF et audio dédupliqués par SHA-256) afin que **vous choisissiez `Keep / Brief / Drop` par sujet** avec aperçu en direct de l'économie de tokens (**`75–89 %`** de réduction).
+- **Tri interactif de thèses (`/smartcompact`) et justification (`i`) :** Extrait des thèses atomiques **ainsi que des descriptions média `L0` paresseuses** (captures d'écran, PDF et audio dédupliqués par SHA-256), affiche un **badge de justification `i`** expliquant *pourquoi* chaque élément est recommandé en `Keep / Brief / Drop` (avec retour en 1 clic **« Recommandation incorrecte »**) et prévisualise en direct l'économie de tokens (**`75–89 %`** de réduction).
 - **Transfert ou compactage en 1 clic :** Démarrez une nouvelle session avec votre note de transfert structurée, ou envoyez proprement la commande concise `/compact` (les transferts Codex trop volumineux sont déversés sans risque dans `<workspace>/.crossmem/compact-handoff.md`, automatiquement ignoré dans `.git/info/exclude`).
 
 ![Smart Compact interactif de CrossMem (fr)](../assets/previews/fr/compact.webp)
@@ -166,7 +167,7 @@ Les hooks différentiels (`PreInvocation` + `Stop`) injectent **0 token supplém
 
 ## 🤖 4. Centre de modèles et 4 préréglages prêts à l'emploi
 
-Ouvrez **Modèles et clés** pour combiner les moteurs par IDE ou sur les 5 IDE à la fois. Toutes les clés API restent strictement locales (droits `0600` dans `~/.crossmem/providers.json`).
+Ouvrez **Modèles et clés** pour combiner les moteurs par IDE ou sur les 5 IDE à la fois, activer ou désactiver des modules d'arrière-plan par profil IDE, ou passer n'importe quelle tâche individuelle sur **`Désactivé`** (`Off`, 12 langues). Toutes les clés API restent strictement locales (droits `0600` dans `~/.crossmem/providers.json`).
 
 ![Centre de modèles et clés CrossMem (fr)](../assets/previews/fr/models.webp)
 *Centre de modèles et clés : bascule « Paramètres partagés pour tous les IDE / Uniquement Codex », cascade automatique Gemini API gratuite, serveur GPU local Ollama et pool CLI d'abonnement multiplexé à chaud (`agy`, `codex`, `claude`, `gemini`).*
@@ -184,7 +185,7 @@ Ouvrez **Modèles et clés** pour combiner les moteurs par IDE ou sur les 5 IDE 
 
 - **Signets locaux par chat (`🔖`) :** Marquez n'importe quel prompt ou réponse clé directement dans la conversation pour y revenir en 1 clic (strictement par chat, avec Annulation instantanée).
 - **Barre supérieure Codex sans patch et HUD de quotas `5h/1w` :** Barre supérieure fixe identique (`[🔍][📝][🔖][██%][i]`) et barres d'utilisation Codex en direct sur 5 heures / hebdomadaire juste à côté de la zone de saisie, sans jamais patcher les binaires de Codex.
-- **Autodiagnostic intégré et rapports de bugs facultatifs :** Vérifiez les 6 sous-systèmes en direct (daemons, base SQLite, hooks IDE, modèles, vecteurs, journaux assainis), lancez une **Réparation auto en 1 clic** localement hors ligne, ou envoyez facultativement un rapport doublement expurgé (zéro clé, chemin ou texte de chat) et recevez des réponses anonymes `#reportId` directement dans les Paramètres.
+- **Autodiagnostic intégré, vérifications d'authentification et rapports de bugs facultatifs :** Vérifiez les 6 sous-systèmes en direct (daemons, base SQLite, hooks IDE, statut réel d'authentification CLI / Ollama / clé API, vecteurs avec auto-réparation de `vectors.db` en 1 clic, journaux assainis), lancez une **Réparation auto en 1 clic** localement hors ligne, ou envoyez facultativement un rapport doublement expurgé (zéro clé, chemin ou texte de chat) et recevez des réponses anonymes `#reportId` directement dans les Paramètres.
 - **12 langues natives d'interface (`100 %` vérifiées en CI) :** Bascule instantanée entre `EN`, `RU`, `UK`, `DE`, `ES`, `FR`, `PT-BR`, `TR`, `ZH-CN`, `ZH-TW`, `JA`, `KO`.
 
 ---
@@ -268,7 +269,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **Aucune télémétrie, aucune base cloud :** tout reste dans `~/.crossmem/` (clés API dans `providers.json` en `0600`, jamais renvoyées en réponse).
 - **Masqueur de secrets intégré :** masque `AIza...`, `sk-...`, `ghp_...`, identifiants dans les URL, clés privées et charges `base64` volumineuses.
 - **Zéro primitive d'exécution de code :** pas d'`eval`, `new Function`, `node:vm` ni `shell: true`.
-- **CI vérifiée :** `600+` tests unitaires automatisés + 6 suites E2E Playwright sous Chromium headless + audit de fuites de ressources sur **Linux, Windows et macOS** (Node 22 et 24).
+- **CI vérifiée :** `610+` tests unitaires automatisés + 6 suites E2E Playwright sous Chromium headless + audit de fuites de ressources sur **Linux, Windows et macOS** (Node 22 et 24).
 
 ---
 

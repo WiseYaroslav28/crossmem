@@ -35,7 +35,7 @@
 
 ## 🧭 AntiGravity Features vs CrossMem — Which One Should You Install?
 
-- **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem is already bundled inside**, plus 12-language AntiGravity UI & plugin translation, live Native IDE Theme / CrossMem Default switcher, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
+- **Working primarily in Google AntiGravity 2.0?** Install [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) — **CrossMem is already bundled inside**, plus 12-language AntiGravity UI, all **127 Marketplace plugins & 71 plugin READMEs** (`11,196` keys + 11 lazy offline packs), live Native IDE Theme / CrossMem Default switcher, dual `5h/1w` quota bars, Chat Width presets, Wrapped 2026, and zero-restart Hot Backend Handoff.
 - **Working in OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE, or Cursor** *(or sharing memory between them and AntiGravity)*? Install **CrossMem** below. Both tools share the exact same `~/.crossmem/memory.db` brain and 1-in-1 interface.
 
 ### ✨ Latest Highlights *(see full changelog in [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
@@ -159,7 +159,7 @@ Delta hooks (`PreInvocation` + `Stop`) inject **0 extra tokens** on unchanged tu
 
 **Why you need it:** Built-in IDE compaction is a blind black box that often drops the exact bug detail, file path, or rule you still need.
 - **Live Context X-Ray:** Always-visible context meter (`42%`) in the topbar shows fill level and category breakdown (`Base / Chat / Tools / Media`) before auto-compact fires.
-- **Interactive Thesis Triage (`/smartcompact`):** Extracts atomic theses **plus lazy media `L0` descriptions** (screenshots, PDFs, audio deduplicated by SHA-256) so **you choose `Keep / Brief / Drop` per topic** with live token-savings preview (**`75–89%`** reduction).
+- **Interactive Thesis Triage (`/smartcompact`) & Rationale (`i`):** Extracts atomic theses **plus lazy media `L0` descriptions** (screenshots, PDFs, audio deduplicated by SHA-256), shows an **`i` rationale badge** explaining *why* each item is recommended as `Keep / Brief / Drop` (with 1-click **"Incorrect recommendation"** feedback), and previews live token savings (**`75–89%`** reduction).
 - **1-Click Transfer or Compact:** Start a fresh session with your curated Handoff brief, or send the concise `/compact` command cleanly (oversized Codex handoffs spill safely into `<workspace>/.crossmem/compact-handoff.md`, auto-ignored in `.git/info/exclude`).
 
 ![CrossMem Interactive Smart Compact (en)](assets/previews/en/compact.webp)
@@ -169,7 +169,7 @@ Delta hooks (`PreInvocation` + `Stop`) inject **0 extra tokens** on unchanged tu
 
 ## 🤖 4. Models Hub & 4 Ready-to-Use Engine Presets
 
-Open **Models & keys** to mix and match engines per IDE or across all 5 IDEs at once. All API keys stay strictly local (`0600` permissions in `~/.crossmem/providers.json`).
+Open **Models & keys** to mix and match engines per IDE or across all 5 IDEs at once, toggle background modules per IDE profile, or set any individual task to **`Off`** (12 languages). All API keys stay strictly local (`0600` permissions in `~/.crossmem/providers.json`).
 
 ![CrossMem Models and Keys Hub (en)](assets/previews/en/models.webp)
 *Models & keys hub: «Shared settings for all IDEs / Only Codex» toggle, free Gemini API auto-cascade, local Ollama GPU server, and warm multiplexed Subscription CLI pool (`agy`, `codex`, `claude`, `gemini`).*
@@ -187,7 +187,7 @@ Open **Models & keys** to mix and match engines per IDE or across all 5 IDEs at 
 
 - **Local Per-Chat Bookmarks (`🔖`):** Flag any key prompt or reply right inside the conversation to jump straight back in 1 click (strictly per-chat, with instant Undo).
 - **Zero-Patch Codex Topbar & `5h/1w` Quota HUD:** Identical sticky topbar (`[🔍][📝][🔖][██%][i]`) and live 5-hour / weekly Codex usage bars right next to the chat composer without ever patching Codex binaries.
-- **Built-In Self-Diagnostics & Opt-In Bug Reports:** Check all 6 subsystems live (daemons, SQLite DB, IDE hooks, models, vectors, sanitized logs), run **1-click Auto-Repair** locally offline, or optionally submit a double-redacted report (zero keys, paths, or chat text) and receive anonymous `#reportId` replies right inside Settings.
+- **Built-In Self-Diagnostics, Auth Checks & Opt-In Bug Reports:** Check all 6 subsystems live (daemons, SQLite DB, IDE hooks, honest CLI sign-in / Ollama / API key auth status, vectors with 1-click `vectors.db` auto-heal, sanitized logs), run **1-click Auto-Repair** locally offline, or optionally submit a double-redacted report (zero keys, paths, or chat text) and receive anonymous `#reportId` replies right inside Settings.
 - **12 Native UI Languages (`100%` CI-Guarded):** Instant switching across `EN`, `RU`, `UK`, `DE`, `ES`, `FR`, `PT-BR`, `TR`, `ZH-CN`, `ZH-TW`, `JA`, `KO`.
 
 ---
@@ -271,7 +271,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **No telemetry, no cloud database:** everything stays in `~/.crossmem/` (API keys in `0600` `providers.json`, never echoed back).
 - **Built-in secret redactor:** masks `AIza...`, `sk-...`, `ghp_...`, URL credentials, private keys, and giant `base64` payloads.
 - **Zero code execution primitives:** no `eval`, `new Function`, `node:vm`, or `shell: true`.
-- **Verified CI:** `600+` automated unit tests + 6 headless Chromium Playwright E2E suites + resource leak audit on **Linux, Windows, and macOS** (Node 22 & 24).
+- **Verified CI:** `610+` automated unit tests + 6 headless Chromium Playwright E2E suites + resource leak audit on **Linux, Windows, and macOS** (Node 22 & 24).
 
 ---
 

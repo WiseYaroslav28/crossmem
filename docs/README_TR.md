@@ -7,6 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-platform-ve-ide-desteği-dürüst-durum)
 [![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-5-yer-imleri-zero-patch-codex-üst-çubuğu-5h1w-kotaları-ve-tanılama)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-gizlilik-ve-güvenlik)
+[![Glama MCP](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem/badges/score.svg)](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 🧭 AntiGravity Features mı, CrossMem mi — Hangisini Kurmalısınız?
 
-- **Ağırlıklı olarak Google AntiGravity 2.0’da mı çalışıyorsunuz?** [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) kurun — **CrossMem zaten içinde yerleşik olarak gelir**; ayrıca 12 dilli AntiGravity arayüz ve eklenti çevirisi, canlı Yerel IDE Teması / CrossMem Varsayılanı geçişi, çift `5h/1w` kota çubukları, Sohbet Genişliği ön ayarları, Wrapped 2026 ve yeniden başlatmasız Hot Backend Handoff sunar.
+- **Ağırlıklı olarak Google AntiGravity 2.0’da mı çalışıyorsunuz?** [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) kurun — **CrossMem zaten içinde yerleşik olarak gelir**; ayrıca 12 dilli AntiGravity arayüzü, **127 Marketplace eklentisinin ve 71 eklenti README’sinin** tamamı (`11.196` anahtar + 11 tembel yüklenen çevrimdışı paket), canlı Yerel IDE Teması / CrossMem Varsayılanı geçişi, çift `5h/1w` kota çubukları, Sohbet Genişliği ön ayarları, Wrapped 2026 ve yeniden başlatmasız Hot Backend Handoff sunar.
 - **OpenAI Codex Desktop / CLI, Claude Code / Desktop, OpenCode Desktop / CLI, Kiro IDE veya Cursor’da mı çalışıyorsunuz** *(ya da bunlar ile AntiGravity arasında bellek paylaşmak mı istiyorsunuz)*? Aşağıdan **CrossMem**’i kurun. Her iki araç da tam olarak aynı `~/.crossmem/memory.db` beynini ve birebir aynı arayüzü paylaşır.
 
 ### ✨ Son Öne Çıkanlar *(tam değişiklik günlüğü için bkz. [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases))*
@@ -156,7 +157,7 @@ Delta kancaları (`PreInvocation` + `Stop`) değişmeyen turlarda **0 ekstra tok
 
 **Neden ihtiyacınız var:** Yerleşik IDE sıkıştırması, hâlâ ihtiyacınız olan tam hata ayrıntısını, dosya yolunu veya kuralı sık sık düşüren kör bir kara kutudur.
 - **Canlı Bağlam X-Ray’i:** Üst çubukta her zaman görünür bağlam ölçeri (`42%`), otomatik sıkıştırma tetiklenmeden önce doluluk seviyesini ve kategori dağılımını (`Temel / Sohbet / Araçlar / Medya`) gösterir.
-- **Etkileşimli Tez Triyajı (`/smartcompact`):** Atomik tezleri **ve tembel medya `L0` açıklamalarını** (SHA-256 ile tekilleştirilmiş ekran görüntüleri, PDF’ler, sesler) çıkarır; böylece canlı token tasarrufu önizlemesiyle (**`%75–89`** azalma) **konu başına `Tut / Özetle / Çıkar` seçimini siz yaparsınız**.
+- **Etkileşimli Tez Triyajı (`/smartcompact`) ve Gerekçe (`i`):** Atomik tezleri **ve tembel medya `L0` açıklamalarını** (SHA-256 ile tekilleştirilmiş ekran görüntüleri, PDF’ler, sesler) çıkarır, her öğenin neden `Tut / Özetle / Çıkar` olarak önerildiğini açıklayan bir **`i` gerekçe rozeti** gösterir (tek tıkla **"Hatalı öneri"** geri bildirimiyle) ve canlı token tasarrufunu (**`%75–89`** azalma) önizler.
 - **Tek Tıkla Aktarım veya Sıkıştırma:** Küratörlüğünü yaptığınız Devir özetiyle yeni bir oturum başlatın ya da kısa `/compact` komutunu temiz biçimde gönderin (aşırı büyük Codex devirleri güvenle `<workspace>/.crossmem/compact-handoff.md` dosyasına taşar ve `.git/info/exclude` içinde otomatik yok sayılır).
 
 ![CrossMem Etkileşimli Akıllı Compact (tr)](../assets/previews/tr/compact.webp)
@@ -166,7 +167,7 @@ Delta kancaları (`PreInvocation` + `Stop`) değişmeyen turlarda **0 ekstra tok
 
 ## 🤖 4. Modeller Merkezi ve Kullanıma Hazır 4 Motor Ön Ayarı
 
-Motorları tek tek IDE bazında veya aynı anda 5 IDE’nin tamamında karıştırıp eşleştirmek için **Modeller ve anahtarlar** bölümünü açın. Tüm API anahtarları kesinlikle yerel kalır (`~/.crossmem/providers.json` içinde `0600` izinleriyle).
+Motorları tek tek IDE bazında veya aynı anda 5 IDE’nin tamamında karıştırıp eşleştirmek, IDE profili başına arka plan modüllerini açıp kapatmak ya da herhangi bir tekil görevi **`Kapalı`** (`Off`, 12 dil) olarak ayarlamak için **Modeller ve anahtarlar** bölümünü açın. Tüm API anahtarları kesinlikle yerel kalır (`~/.crossmem/providers.json` içinde `0600` izinleriyle).
 
 ![CrossMem Modeller ve Anahtarlar Merkezi (tr)](../assets/previews/tr/models.webp)
 *Modeller ve anahtarlar merkezi: «Tüm IDE’ler için paylaşılan ayarlar / Yalnızca Codex» geçişi, ücretsiz Gemini API otomatik kademesi, yerel Ollama GPU sunucusu ve sıcak çoklanmış Abonelik CLI havuzu (`agy`, `codex`, `claude`, `gemini`).*
@@ -184,7 +185,7 @@ Motorları tek tek IDE bazında veya aynı anda 5 IDE’nin tamamında karışt�
 
 - **Sohbet Bazlı Yerel Yer İmleri (`🔖`):** Tek tıkla doğrudan geri atlamak için konuşma içindeki herhangi bir önemli istemi veya yanıtı işaretleyin (kesinlikle sohbet bazlı, anında Geri Al ile).
 - **Zero-Patch Codex Üst Çubuğu ve `5h/1w` Kota HUD’ı:** Codex ikili dosyalarını asla yamamadan, sohbet yazma alanının hemen yanında birebir sabit üst çubuk (`[🔍][📝][🔖][██%][i]`) ve canlı 5 saatlik / haftalık Codex kullanım çubukları.
-- **Yerleşik Kendi Kendini Tanılama ve İsteğe Bağlı Hata Raporları:** 6 alt sistemin tamamını (arka plan servisleri, SQLite DB, IDE kancaları, modeller, vektörler, temizlenmiş günlükler) canlı denetleyin, yerel olarak çevrimdışı **Tek Tıkla Otomatik Onarım** çalıştırın veya isteğe bağlı olarak çift sansürlü bir rapor (sıfır anahtar, yol veya sohbet metni) gönderip doğrudan Ayarlar içinde anonim `#reportId` yanıtları alın.
+- **Yerleşik Kendi Kendini Tanılama, Kimlik Doğrulama Denetimleri ve İsteğe Bağlı Hata Raporları:** 6 alt sistemin tamamını (arka plan servisleri, SQLite DB, IDE kancaları, dürüst CLI oturum açma / Ollama / API anahtarı kimlik doğrulama durumu, tek tıkla `vectors.db` otomatik onarımlı vektörler, temizlenmiş günlükler) canlı denetleyin, yerel olarak çevrimdışı **Tek Tıkla Otomatik Onarım** çalıştırın veya isteğe bağlı olarak çift sansürlü bir rapor (sıfır anahtar, yol veya sohbet metni) gönderip doğrudan Ayarlar içinde anonim `#reportId` yanıtları alın.
 - **12 Yerel Arayüz Dili (`%100` CI Korumalı):** `EN`, `RU`, `UK`, `DE`, `ES`, `FR`, `PT-BR`, `TR`, `ZH-CN`, `ZH-TW`, `JA`, `KO` arasında anında geçiş.
 
 ---
@@ -268,7 +269,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **Telemetri yok, bulut veritabanı yok:** her şey `~/.crossmem/` içinde kalır (API anahtarları `0600` izinli `providers.json` içindedir, asla geri yazdırılmaz).
 - **Yerleşik gizli bilgi sansürleyici:** `AIza...`, `sk-...`, `ghp_...`, URL kimlik bilgilerini, özel anahtarları ve dev `base64` yüklerini maskeler.
 - **Sıfır kod çalıştırma ilkeli:** `eval`, `new Function`, `node:vm` veya `shell: true` yoktur.
-- **Doğrulanmış CI:** **Linux, Windows ve macOS** üzerinde (Node 22 ve 24) `600+` otomatik birim testi + 6 başsız Chromium Playwright E2E paketi + kaynak sızıntısı denetimi.
+- **Doğrulanmış CI:** **Linux, Windows ve macOS** üzerinde (Node 22 ve 24) `610+` otomatik birim testi + 6 başsız Chromium Playwright E2E paketi + kaynak sızıntısı denetimi.
 
 ---
 

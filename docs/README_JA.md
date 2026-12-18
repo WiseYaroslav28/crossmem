@@ -7,6 +7,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)](#-対応プラットフォームと-ide正直なステータス)
 [![Languages](https://img.shields.io/badge/UI%20languages-12-8b5cf6.svg)](#-5-ブックマークゼロパッチ-codex-トップバー5h1w-クォータ自己診断)
 [![Zero Binary Patching](https://img.shields.io/badge/IDE%20Binaries-Read--Only%20(Zero%20Patching)-8b5cf6.svg)](#-プライバシーとセキュリティ)
+[![Glama MCP](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem/badges/score.svg)](https://glama.ai/mcp/servers/WiseYaroslav28/crossmem)
 [![Donate Tribute](https://img.shields.io/badge/💜_Support_/_Поддержать-Tribute-a855f7.svg)](https://web.tribute.tg/d/Wiv)
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 🧭 AntiGravity Features vs CrossMem — どちらをインストールすべき？
 
-- **メイン環境が Google AntiGravity 2.0 の方：** [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) をインストールしてください — **CrossMem がすでに同梱**されており、AntiGravity の 12 言語 UI・プラグイン翻訳、ライブ切替可能なネイティブ IDE テーマ / CrossMem デフォルトテーマ、デュアル `5h/1w` クォータバー、チャット幅プリセット、Wrapped 2026、再起動不要のホットバックエンド引き継ぎ（Hot Backend Handoff）もまとめて利用できます。
+- **メイン環境が Google AntiGravity 2.0 の方：** [**AntiGravity Features**](https://github.com/WiseYaroslav28/antigravity-features-v2) をインストールしてください — **CrossMem がすでに同梱**されており、AntiGravity の 12 言語 UI、全 **127 個のマーケットプレイスプラグイン＆ 71 個のプラグイン README**（`11,196` キー ＋ 11 個の遅延オフラインパック）、ライブ切替可能なネイティブ IDE テーマ / CrossMem デフォルトテーマ、デュアル `5h/1w` クォータバー、チャット幅プリセット、Wrapped 2026、再起動不要のホットバックエンド引き継ぎ（Hot Backend Handoff）もまとめて利用できます。
 - **OpenAI Codex Desktop / CLI、Claude Code / Desktop、OpenCode Desktop / CLI、Kiro IDE、または Cursor をお使いの方** *（またはこれらと AntiGravity 間でメモリを共有したい方）*：下の **CrossMem** をインストールしてください。両ツールはまったく同じ `~/.crossmem/memory.db` 頭脳と 1:1 の同一インターフェースを共有します。
 
 ### ✨ 最新のハイライト *（全変更履歴は [GitHub Releases](https://github.com/WiseYaroslav28/crossmem/releases) を参照）*
@@ -156,7 +157,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 **なぜ必要か：** IDE 標準の圧縮は中身の見えないブラックボックスであり、まだ必要なバグの詳細やファイルパス、ルールまで消してしまうことがよくあります。
 - **リアルタイム Context X-Ray：** トップバーに常時表示されるコンテキストメーター（`42%`）が、自動圧縮が発動する前に使用率と内訳（`Base / Chat / Tools / Media`）を可視化します。
-- **対話型テーゼ仕分け（`/smartcompact`）：** 原子的なテーゼと**遅延メディア `L0` 説明**（SHA-256 で重複排除されたスクリーンショット、PDF、音声）を抽出し、リアルタイムのトークン削減プレビュー（**`75–89%`** 削減）を見ながら**トピックごとに `保持 / 要約 / 除外` を自分で選べます**。
+- **対話型テーゼ仕分け（`/smartcompact`）＆ 推奨根拠（`i`）：** 原子的なテーゼと**遅延メディア `L0` 説明**（SHA-256 で重複排除されたスクリーンショット、PDF、音声）を抽出し、各項目がなぜ `保持 / 要約 / 除外` に推奨されたかを説明する **`i` 根拠バッジ**（1 クリックの **「不適切な推奨」** フィードバック付き）を表示しながら、リアルタイムのトークン削減プレビュー（**`75–89%`** 削減）を確認できます。
 - **1 クリック転送または圧縮：** 厳選したハンドオフ要旨で新しいセッションを開始するか、簡潔な `/compact` コマンドをクリーンに送信します（大きすぎる Codex ハンドオフは `<workspace>/.crossmem/compact-handoff.md` へ安全にスピルし、`.git/info/exclude` に自動登録されます）。
 
 ![CrossMem 対話型スマート Compact (ja)](../assets/previews/ja/compact.webp)
@@ -166,7 +167,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 ## 🤖 4. モデルハブ ＆ 4 つの即戦力エンジンプリセット
 
-**モデル＆キー**を開くと、IDE ごと、または全 5 IDE 一括でエンジンを自在に組み合わせられます。すべての API キーは厳重にローカル保存されます（`~/.crossmem/providers.json`、パーミッション `0600`）。
+**モデル＆キー**を開くと、IDE ごとまたは全 5 IDE 一括でのエンジン組み合わせ、IDE プロファイル別のバックグラウンドモジュール ON/OFF 切替、個別タスクの **`Off`** 設定（12 言語対応）を行えます。すべての API キーは厳重にローカル保存されます（`~/.crossmem/providers.json`、パーミッション `0600`）。
 
 ![CrossMem モデル＆キーハブ (ja)](../assets/previews/ja/models.webp)
 *モデル＆キーハブ：「全 IDE 共通設定 / Codex のみ」トグル、無料 Gemini API 自動カスケード、ローカル Ollama GPU サーバー、ウォーム多重化サブスクリプション CLI プール（`agy`、`codex`、`claude`、`gemini`）。*
@@ -184,7 +185,7 @@ curl -fsSL https://raw.githubusercontent.com/WiseYaroslav28/crossmem/main/instal
 
 - **ローカルチャット別ブックマーク（`🔖`）：** 会話内の重要なプロンプトや回答に目印を付け、1 クリックで直行ジャンプ（チャット単位で厳密管理、即時 Undo 対応）。
 - **ゼロパッチ Codex トップバー ＆ `5h/1w` クォータ HUD：** Codex のバイナリに一切パッチを当てず、チャット入力欄のすぐ隣に統一された固定トップバー（`[🔍][📝][🔖][██%][i]`）とリアルタイム 5 時間 / 週間 Codex 使用量バーを表示します。
-- **組み込み自己診断 ＆ オプトイン バグ報告：** 6 つのサブシステム（デーモン、SQLite DB、IDE フック、モデル、ベクトル、サニタイズ済みログ）をリアルタイム点検し、ローカルオフラインで **1 クリック自動修復** を実行。任意で二重マスク済みレポート（キー・パス・会話本文ゼロ）を送信し、設定画面内で匿名の `#reportId` 返信を受け取れます。
+- **組み込み自己診断、認証チェック ＆ オプトイン バグ報告：** 6 つのサブシステム（デーモン、SQLite DB、IDE フック、実際の CLI ログイン / Ollama / API キー認証ステータス、1 クリックの `vectors.db` 自動修復付きベクトル、サニタイズ済みログ）をリアルタイム点検し、ローカルオフラインで **1 クリック自動修復** を実行。任意で二重マスク済みレポート（キー・パス・会話本文ゼロ）を送信し、設定画面内で匿名の `#reportId` 返信を受け取れます。
 - **12 言語ネイティブ UI（`100%` CI 保護）：** `EN`、`RU`、`UK`、`DE`、`ES`、`FR`、`PT-BR`、`TR`、`ZH-CN`、`ZH-TW`、`JA`、`KO` を瞬時に切替。
 
 ---
@@ -268,7 +269,7 @@ node ~/.crossmem/app/bin/crossmem.js import --from claude-mem
 - **テレメトリなし・クラウド DB なし：** すべて `~/.crossmem/` 内に留まります（API キーは `0600` の `providers.json` に保存され、外部へ返却されることはありません）。
 - **組み込みシークレットマスク：** `AIza...`、`sk-...`、`ghp_...`、URL 認証情報、秘密鍵、巨大な `base64` ペイロードを自動マスクします。
 - **コード実行プリミティブ不使用：** `eval`、`new Function`、`node:vm`、`shell: true` は一切使用しません。
-- **CI 検証済み：** **Linux、Windows、macOS**（Node 22 & 24）上で `600+` の自動ユニットテスト ＋ 6 つのヘッドレス Chromium Playwright E2E スイート ＋ リソースリーク監査を実施済み。
+- **CI 検証済み：** **Linux、Windows、macOS**（Node 22 & 24）上で `610+` の自動ユニットテスト ＋ 6 つのヘッドレス Chromium Playwright E2E スイート ＋ リソースリーク監査を実施済み。
 
 ---
 

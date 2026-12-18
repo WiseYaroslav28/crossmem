@@ -26,7 +26,8 @@ Each model has its **own independent RPM / TPM / RPD bucket per key** (exhaustin
 
 | Display Name | Verified API Model ID | Category / Method | RPM | TPM | RPD / key | Best Use |
 |---|---|---|---|---|---|---|
-| **Gemini Decision 1** | `gemini-decision-1` | Decisions API (`createDecision`) | **200** | **50K** | **10,000** | 0-output-token gating, search reranking, relevance filtering |
+| **Gemini Decision 2** *(Primary)* | `gemini-decision-2` | Decisions API (`createDecision`) | **200** | **50K** | **10,000** | Primary 0-output-token gating, top-24 search reranking, `When2Call` radar, Smart `/compact` `choice` + confidence (`~1.77x` faster than Decision 1) |
+| **Gemini Decision 1** *(Reserve)* | `gemini-decision-1` | Decisions API (`createDecision`) | **200** | **50K** | **10,000** | Automatic reserve fallback (combined **20,000 free decision RPD/key** with Decision 2) |
 | **Gemini Embedding 2** | `gemini-embedding-2` | `embedContent` | **100** | **30K** | **1,000** | High-quality semantic embeddings (8K in) |
 | **Gemini Embedding 1** | `gemini-embedding-001` | `embedContent` | **100** | **30K** | **1,000** | Fallback semantic embeddings (2K in) |
 | **Antigravity** | — | Agents | 60 | 100K | 100 | Agent endpoint |
