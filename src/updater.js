@@ -10,6 +10,7 @@ import { readCodexSessionUsage } from './codex_context.js';
 export { readCodexSessionUsage };
 import { readLiveCodexThreads } from './hud.js';
 import { readOpencodeContextUsage } from './parsers/opencode.js';
+import { getCachedOpenCodeContextUsage } from './quota.js';
 import { detectDesktopApps, syncBundledCrossmemSkills } from './setup.js';
 
 const execFileAsync = promisify(execFile);
@@ -485,18 +486,33 @@ export function readSessionContextUsage(db, cfg, activeSession) {
   const uid = String(activeSession.sessionUid);
   const nativeId = uid.includes(':') ? uid.slice(uid.indexOf(':') + 1) : uid;
 
-  // 1b. OpenCode: exact live token counts from opencode.db `session_v2`!
+  // 1b. OpenCode: live endpoint cache first, then active assistant-turn telemetry from opencode.db!
   if (src === 'opencode') {
     try {
+      const live = getCachedOpenCodeContextUsage(nativeId);
+      if (live && live.contextWindow > 0) {
+        return {
+          available: true,
+          percent: Math.max(0, Math.min(99, Number(live.pct || 0))),
+          tokensUsed: Number(live.usedTokens || 0),
+          contextLimit: Number(live.contextWindow || 200_000),
+          modelWindow: Number(live.contextWindow || 200_000),
+          hasExactTokens: true,
+          modelName: String(live.model || ''),
+          fromLiveEndpoint: true,
+          ...(Number(live.compactionTrigger) > 0 ? { compactionTrigger: Number(live.compactionTrigger) } : {}),
+        };
+      }
       const ocLoc = discoverSourceLocations(cfg).opencode;
-      const liveOc = readOpencodeContextUsage(ocLoc?.dbPath, nativeId);
+      const liveOc = readOpencodeContextUsage(ocLoc?.dbPath, nativeId, { opencodeConfigDir: ocLoc?.configDir });
       if (liveOc && liveOc.contextWindow > 0) {
         return {
           available: true,
           percent: Math.max(0, Math.min(99, Number(liveOc.pct || 0))),
           tokensUsed: Number(liveOc.usedTokens || 0),
           contextLimit: Number(liveOc.contextWindow || 200_000),
-          hasExactTokens: true,
+          modelWindow: Number(liveOc.contextWindow || 200_000),
+          hasExactTokens: liveOc.hasExactTokens !== false,
           modelName: String(liveOc.model || ''),
         };
       }

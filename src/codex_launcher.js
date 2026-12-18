@@ -118,7 +118,7 @@ import {
   readSessionContextUsage,
 } from './updater.js';
 import { desktopBookmarkRequest, listBookmarks } from './bookmarks.js';
-import { readCodexLiveQuota, readCodexLiveQuotaAsync, scheduleCodexQuotaRpcRefresh, readOpenCodeLiveQuota } from './quota.js';
+import { mergeOpenCodeQuotaContextUsage, readCodexLiveQuota, readCodexLiveQuotaAsync, scheduleCodexQuotaRpcRefresh, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -270,23 +270,10 @@ export function createCrossmemHostBridge(opts = {}) {
             },
           });
         } else if (host === 'opencode') {
-          const ocSid = String(activeSession?.sessionUid || '').replace(/^opencode:/, '');
+          const ocSid = activeSession?.isNewEmptyChat ? '' : String(activeSession?.sessionUid || '').replace(/^opencode:/, '').trim();
           hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
           if (ocSid && hostQuota?.contextStats && hostQuota.contextStats.contextWindow > 0) {
-            contextUsage = {
-              ...(contextUsage || {}),
-              available: true,
-              source: 'opencode',
-              model: hostQuota.model || contextUsage?.model || '',
-              modelName: hostQuota.model || contextUsage?.modelName || '',
-              tokensUsed: hostQuota.contextStats.usedTokens,
-              contextLimit: hostQuota.contextStats.contextWindow,
-              modelWindow: hostQuota.contextStats.contextWindow,
-              percent: hostQuota.contextStats.usedPercent,
-              pct: hostQuota.contextStats.usedPercent,
-              hasExactTokens: true,
-              compactionTrigger: hostQuota.contextStats.compactionTrigger || 0,
-            };
+            contextUsage = mergeOpenCodeQuotaContextUsage(contextUsage, hostQuota);
           }
         }
         const activeBookmarks = activeSession?.sessionUid
@@ -760,7 +747,16 @@ export function createCrossmemHostBridge(opts = {}) {
         try { await indexForCommand(db, cfg, { sources: [host], skipGit: true }); } catch {}
         const active = await resolveActive(p.sessionUid || '', host);
         const sessUid = String(active?.sessionUid || '').trim();
-        const usage = readSessionContextUsage(db, cfg, active);
+        let usage = readSessionContextUsage(db, cfg, active);
+        if ((active?.source || host) === 'opencode' && !active?.isNewEmptyChat) {
+          const ocSid = sessUid.replace(/^opencode:/, '').trim();
+          if (ocSid) {
+            try {
+              const hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
+              usage = mergeOpenCodeQuotaContextUsage(usage, hostQuota);
+            } catch {}
+          }
+        }
         const rows = sessUid
           ? db.prepare('SELECT role, LENGTH(text) AS len FROM messages WHERE session_uid = ?').all(sessUid)
           : [];
@@ -772,6 +768,7 @@ export function createCrossmemHostBridge(opts = {}) {
           else aiMsgs++;
           totalChars += Number(r.len || 0);
         }
+        const usagePct = Number(usage?.pct ?? usage?.percent ?? 0);
         return {
           ok: true,
           title: active?.title || 'Active chat',
@@ -781,9 +778,9 @@ export function createCrossmemHostBridge(opts = {}) {
           userMsgs,
           aiMsgs,
           totalChars,
-          contextPct: Number(usage?.pct || 0),
+          contextPct: usagePct,
           tokensUsed: Number(usage?.tokensUsed || 0),
-          modelWindow: Number(usage?.modelWindow || 0),
+          modelWindow: Number(usage?.modelWindow || usage?.contextLimit || 0),
           version: getCurrentCrossmemVersion(),
           generatedAt: new Date().toISOString(),
         };

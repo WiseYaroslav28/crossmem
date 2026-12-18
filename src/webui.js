@@ -101,6 +101,7 @@ import {
   probeCodexHooksVerification,
 } from './setup.js';
 import { CROSSMEM_VERSION } from './mcp_server.js';
+import { mergeOpenCodeQuotaContextUsage, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
 import { buildWrappedStats, getWrappedProgress, IDE_META, listWrappedChats } from './wrapped.js';
 import {
@@ -661,6 +662,16 @@ export function createWebUiServer(opts = {}) {
           hostSource: effHost,
         });
         if (usageValue.alreadyDone) uiPrefs.starPromptDone = true;
+        let contextUsage = readSessionContextUsage(db, cfg, activeSession);
+        if (activeSession?.source === 'opencode' && !activeSession.isNewEmptyChat) {
+          const ocSid = String(activeSession.sessionUid || '').replace(/^opencode:/, '').trim();
+          if (ocSid) {
+            try {
+              const hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
+              contextUsage = mergeOpenCodeQuotaContextUsage(contextUsage, hostQuota);
+            } catch {}
+          }
+        }
         return sendJson(res, 200, {
           ok: true,
           version: getCurrentCrossmemVersion() || version,
@@ -670,7 +681,7 @@ export function createWebUiServer(opts = {}) {
           usageValue,
           platform: process.platform,
           hostSource: effHost,
-          contextUsage: readSessionContextUsage(db, cfg, activeSession),
+          contextUsage,
           updateState: getCachedUpdateState(cfg),
           database: dbStats,
           media: getMediaStats(db),

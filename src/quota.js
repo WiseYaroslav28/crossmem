@@ -537,18 +537,79 @@ export async function readCodexLiveQuotaAsync(cfg = null, opts = {}) {
   return pickFresherCodexQuota(rolloutVal, _codexRpcCache.get(codexHome), Date.now());
 }
 
-let _opencodeSvcCache = { ts: 0, val: null };
+let _opencodeSvcCache = { homeDir: '', ts: 0, val: null };
 let _opencodeQuotaCache = { key: '', ts: 0, val: null };
+const _opencodeLiveCtxBySession = new Map();
+const OPENCODE_LIVE_CTX_TTL_MS = 30_000;
 
-function getOpenCodeLogsDir(homeDir = os.homedir()) {
+export function resetOpenCodeQuotaCacheForTests() {
+  _opencodeSvcCache = { homeDir: '', ts: 0, val: null };
+  _opencodeQuotaCache = { key: '', ts: 0, val: null };
+  _opencodeLiveCtxBySession.clear();
+}
+
+export function getCachedOpenCodeContextUsage(sessionId = '') {
+  const sid = String(sessionId || '').replace(/^opencode:/, '').trim();
+  if (!sid) return null;
+  const entry = _opencodeLiveCtxBySession.get(sid);
+  if (!entry) return null;
+  if ((Date.now() - entry.ts) >= OPENCODE_LIVE_CTX_TTL_MS) {
+    _opencodeLiveCtxBySession.delete(sid);
+    return null;
+  }
+  return entry.val;
+}
+
+export function mergeOpenCodeQuotaContextUsage(baseUsage, hostQuota) {
+  const cs = hostQuota?.contextStats;
+  if (!cs || !(Number(cs.contextWindow) > 0)) return baseUsage;
+  const hasExact = cs.fromLiveEndpoint ? true : (cs.hasExactTokens !== false);
+  const pct = Math.max(0, Math.min(99, Number(cs.usedPercent || 0)));
+  return {
+    ...(baseUsage || {}),
+    available: true,
+    source: 'opencode',
+    model: hostQuota.model || baseUsage?.model || '',
+    modelName: hostQuota.model || baseUsage?.modelName || '',
+    tokensUsed: Number(cs.usedTokens || 0),
+    contextLimit: Number(cs.contextWindow),
+    modelWindow: Number(cs.contextWindow),
+    percent: pct,
+    pct,
+    hasExactTokens: hasExact,
+    fromLiveEndpoint: Boolean(cs.fromLiveEndpoint),
+    compactionTrigger: Number(cs.compactionTrigger || 0),
+  };
+}
+
+function getOpenCodeLogsDirs(homeDir = os.homedir()) {
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
-    return path.join(appData, 'ai.opencode.desktop', 'logs');
+    return [path.join(appData, 'ai.opencode.desktop', 'logs')];
   }
   if (process.platform === 'darwin') {
-    return path.join(homeDir, 'Library', 'Application Support', 'ai.opencode.desktop', 'logs');
+    return [
+      path.join(homeDir, 'Library', 'Logs', 'ai.opencode.desktop'),
+      path.join(homeDir, 'Library', 'Application Support', 'ai.opencode.desktop', 'logs'),
+    ];
   }
-  return path.join(homeDir, '.config', 'ai.opencode.desktop', 'logs');
+  return [
+    path.join(homeDir, '.config', 'ai.opencode.desktop', 'logs'),
+    path.join(homeDir, '.local', 'share', 'ai.opencode.desktop', 'logs'),
+  ];
+}
+
+function extractLoopbackPortFromLog(logPath) {
+  if (!logPath || !fs.existsSync(logPath)) return 0;
+  try {
+    const txt = fs.readFileSync(logPath, 'utf8');
+    const matches = [...txt.matchAll(/http:\/\/(?:127\.0\.0\.1|localhost):(\d+)/g)];
+    if (matches.length) {
+      const p = Number(matches[matches.length - 1][1] || 0);
+      if (Number.isInteger(p) && p > 0 && p <= 65535) return p;
+    }
+  } catch {}
+  return 0;
 }
 
 /**
@@ -557,49 +618,65 @@ function getOpenCodeLogsDir(homeDir = os.homedir()) {
  */
 export function discoverOpenCodeLocalService(homeDir = os.homedir(), force = false) {
   const now = Date.now();
-  if (!force && _opencodeSvcCache.val && (now - _opencodeSvcCache.ts) < 15_000) {
+  if (!force && _opencodeSvcCache.homeDir === homeDir && _opencodeSvcCache.val && (now - _opencodeSvcCache.ts) < 15_000) {
     return _opencodeSvcCache.val;
   }
   let password = '';
+  let port = 0;
+  let directBaseUrl = '';
   try {
     const svcFile = path.join(homeDir, '.config', 'opencode', 'service.json');
     if (fs.existsSync(svcFile)) {
       const obj = JSON.parse(fs.readFileSync(svcFile, 'utf8') || '{}');
       password = String(obj?.password || '').trim();
-    }
-  } catch {}
-
-  let port = 0;
-  try {
-    const logsDir = getOpenCodeLogsDir(homeDir);
-    if (fs.existsSync(logsDir)) {
-      const dirs = fs.readdirSync(logsDir, { withFileTypes: true })
-        .filter((d) => d.isDirectory())
-        .map((d) => d.name)
-        .sort()
-        .reverse();
-      for (const name of dirs.slice(0, 4)) {
-        const mainLog = path.join(logsDir, name, 'main.log');
-        if (!fs.existsSync(mainLog)) continue;
-        const txt = fs.readFileSync(mainLog, 'utf8');
-        const matches = [...txt.matchAll(/http:\/\/127\.0\.0\.1:(\d+)/g)];
-        if (matches.length) {
-          port = Number(matches[matches.length - 1][1] || 0);
-          if (port > 0) break;
-        }
+      const rawPort = Number(obj?.port || 0);
+      if (Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535) {
+        port = rawPort;
+      }
+      const rawUrl = String(obj?.url || obj?.baseUrl || '').trim();
+      if (rawUrl) {
+        try {
+          const u = new URL(rawUrl);
+          if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1') && /^https?:$/.test(u.protocol)) {
+            const uPort = Number(u.port || 0);
+            if (!port && uPort > 0 && uPort <= 65535) port = uPort;
+            directBaseUrl = `${u.protocol}//${u.host}`;
+          }
+        } catch {}
       }
     }
   } catch {}
 
-  const val = port > 0
+  if (!port && !directBaseUrl) {
+    try {
+      for (const logsDir of getOpenCodeLogsDirs(homeDir)) {
+        if (!fs.existsSync(logsDir)) continue;
+        port = extractLoopbackPortFromLog(path.join(logsDir, 'main.log'));
+        if (port > 0) break;
+        const dirs = fs.readdirSync(logsDir, { withFileTypes: true })
+          .filter((d) => d.isDirectory())
+          .map((d) => d.name)
+          .sort()
+          .reverse();
+        for (const name of dirs.slice(0, 4)) {
+          port = extractLoopbackPortFromLog(path.join(logsDir, name, 'main.log'));
+          if (port > 0) break;
+        }
+        if (port > 0) break;
+      }
+    } catch {}
+  }
+
+  const baseUrl = directBaseUrl || (port > 0 ? `http://127.0.0.1:${port}` : '');
+  const val = baseUrl
     ? {
         ok: true,
         port,
-        baseUrl: `http://127.0.0.1:${port}`,
+        baseUrl,
         authHeader: password ? `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` : '',
       }
     : { ok: false, port: 0, baseUrl: '', authHeader: '' };
-  _opencodeSvcCache = { ts: now, val };
+  _opencodeSvcCache = { homeDir, ts: now, val };
   return val;
 }
 
@@ -676,7 +753,7 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
   const sessionId = String(opts.sessionId || '').replace(/^opencode:/, '').trim();
   const opencodeDbPath = opts.opencodeDbPath || loc?.opencode?.dbPath || '';
   const nowMs = Date.now();
-  const cacheKey = `${sessionId}|${opencodeDbPath}`;
+  const cacheKey = `${sessionId}|${opencodeDbPath}|${opts.serviceOverride?.baseUrl || ''}`;
   if (!opts.force && _opencodeQuotaCache.key === cacheKey && (nowMs - _opencodeQuotaCache.ts) < 4000 && _opencodeQuotaCache.val) {
     return _opencodeQuotaCache.val;
   }
@@ -705,18 +782,38 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
   }
 
   // Fallback or supplement from local read-only opencode.db
-  const dbCtx = opencodeDbPath ? readOpencodeContextUsage(opencodeDbPath, sessionId) : null;
+  const dbCtx = opencodeDbPath
+    ? readOpencodeContextUsage(opencodeDbPath, sessionId, { opencodeConfigDir: loc?.opencode?.configDir })
+    : null;
   const liveWin = ctxResp?.data?.window || null;
   const liveModelObj = liveWin?.model || null;
   const modelName = liveModelObj
-    ? [liveModelObj.providerID, liveModelObj.id].filter(Boolean).join('/')
+    ? [liveModelObj.providerID, liveModelObj.id || liveModelObj.modelID].filter(Boolean).join('/')
     : (dbCtx?.model || '');
+  const hasLiveContext = Boolean(liveWin && Number(liveWin.limit) > 0);
   const contextWindow = Number(liveWin?.limit || dbCtx?.contextWindow || 0);
   const usedTokens = Number(liveWin?.measured ?? ctxResp?.data?.estimatedTotal ?? dbCtx?.usedTokens ?? 0);
   const compactionTrigger = Number(liveWin?.compactionTrigger || 0);
   const remainingTokens = contextWindow > 0 ? Math.max(0, contextWindow - usedTokens) : 0;
   const usedCtxPct = contextWindow > 0 ? Math.min(100, Math.round((usedTokens / contextWindow) * 100)) : 0;
   const remCtxPct = Math.max(0, 100 - usedCtxPct);
+
+  if (sessionId && hasLiveContext) {
+    _opencodeLiveCtxBySession.set(sessionId, {
+      ts: nowMs,
+      val: {
+        ok: true,
+        source: 'opencode',
+        model: modelName,
+        usedTokens,
+        contextWindow,
+        pct: usedCtxPct,
+        compactionTrigger,
+        hasExactTokens: true,
+        fromLiveEndpoint: true,
+      },
+    });
+  }
 
   const windows = [];
   const uData = usageResp?.data && typeof usageResp.data === 'object' ? usageResp.data : null;
@@ -800,6 +897,8 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
           compactionTrigger,
           usedPercent: usedCtxPct,
           remainingPercent: remCtxPct,
+          hasExactTokens: hasLiveContext || dbCtx?.hasExactTokens !== false,
+          fromLiveEndpoint: hasLiveContext,
           cost: Number(dbCtx?.cost || 0),
         }
       : null,

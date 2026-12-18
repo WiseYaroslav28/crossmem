@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverSourceLocations, findClientExecutable, getCrossmemHome, getPaths, isCodexDesktopLauncher, loadConfig, patchConfig, resolveEffectiveConfig, systemMemoryPressure } from './config.js';
+import { discoverSourceLocations, findClientExecutable, getCrossmemHome, getPaths, isCodexDesktopLauncher, loadConfig, patchConfig, resolveEffectiveConfig, stripJsoncComments, systemMemoryPressure } from './config.js';
 import { IDE_APP_KEYS, IDE_IDS, IDE_CAPABILITIES, PRIMARY_IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import { patchOpenCodeDesktopAsar, unpatchOpenCodeDesktopAsar } from './asar_patcher.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
@@ -421,38 +421,6 @@ export function syncAntigravitySidecarPlugin(opts = {}) {
  * Inspect installed Desktop apps (AntiGravity, Codex Desktop, Claude Desktop incl. Windows MSIX)
  * and optionally register `crossmem` MCP server safely (always creates a timestamped backup first).
  */
-function stripJsoncComments(raw) {
-  let out = '';
-  let inStr = false;
-  let esc = false;
-  let inLine = false;
-  let inBlock = false;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    const next = raw[i + 1] || '';
-    if (inLine) {
-      if (ch === '\n') { inLine = false; out += ch; }
-      continue;
-    }
-    if (inBlock) {
-      if (ch === '*' && next === '/') { inBlock = false; i++; }
-      continue;
-    }
-    if (inStr) {
-      out += ch;
-      if (esc) esc = false;
-      else if (ch === '\\') esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') { inStr = true; out += ch; continue; }
-    if (ch === '/' && next === '/') { inLine = true; i++; continue; }
-    if (ch === '/' && next === '*') { inBlock = true; i++; continue; }
-    out += ch;
-  }
-  return out.replace(/,\s*([}\]])/g, '$1');
-}
-
 export function detectOpenCodeDesktopExe(homeDir = os.homedir()) {
   const candidates = [];
   if (process.platform === 'win32') {

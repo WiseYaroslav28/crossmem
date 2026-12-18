@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { isPathExcluded } from '../config.js';
+import { isPathExcluded, stripJsoncComments } from '../config.js';
 import { upsertProject } from '../db.js';
 import { extractSignalsFromText, upsertSessionSignals } from '../graph.js';
 import { resolveProjectKey } from '../project_key.js';
@@ -135,22 +137,208 @@ function extractMessageFallback(rawData) {
   return { texts, tools, files, model };
 }
 
-function getContextWindowForModel(modelHint = '') {
+function positiveInt(val) {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function extractModelParts(rawModel, fallbackParsed = null) {
+  const obj = (typeof rawModel === 'string' && rawModel.trim().startsWith('{'))
+    ? safeParseJson(rawModel, null)
+    : (rawModel && typeof rawModel === 'object' ? rawModel : null);
+  let providerID = String(obj?.providerID || obj?.provider || fallbackParsed?.providerID || '').trim();
+  let modelID = String(obj?.modelID || obj?.id || obj?.model || fallbackParsed?.modelID || '').trim();
+  if ((!providerID || !modelID) && typeof rawModel === 'string' && !rawModel.trim().startsWith('{')) {
+    const trimmed = rawModel.trim();
+    const slash = trimmed.indexOf('/');
+    if (slash > 0) {
+      if (!providerID) providerID = trimmed.slice(0, slash).trim();
+      if (!modelID) modelID = trimmed.slice(slash + 1).trim();
+    } else if (!modelID && trimmed) {
+      modelID = trimmed;
+    }
+  }
+  const hint = normalizeModelHint(rawModel) || (providerID && modelID ? `${providerID}/${modelID}` : (modelID || providerID));
+  return { providerID, modelID, hint, obj };
+}
+
+function extractMessageTokenUsage(parsed) {
+  const t = parsed?.tokens && typeof parsed.tokens === 'object' ? parsed.tokens : null;
+  if (!t) return null;
+  const input = Math.max(0, Number(t.input ?? t.input_tokens ?? 0) || 0);
+  const output = Math.max(0, Number(t.output ?? t.output_tokens ?? 0) || 0);
+  const reasoning = Math.max(0, Number(t.reasoning ?? t.reasoning_tokens ?? 0) || 0);
+  const cacheRead = Math.max(0, Number(t.cache?.read ?? t.cacheRead ?? t.cache_read ?? 0) || 0);
+  const cacheWrite = Math.max(0, Number(t.cache?.write ?? t.cacheWrite ?? t.cache_write ?? 0) || 0);
+  const partSum = input + cacheRead + cacheWrite + output + reasoning;
+  const explicitTotal = Math.max(0, Number(t.total ?? t.total_tokens ?? 0) || 0);
+  const turnTokens = partSum > 0 ? partSum : explicitTotal;
+  return { input, output, reasoning, cacheRead, cacheWrite, turnTokens };
+}
+
+function modelLimitFromEntry(entry) {
+  if (!entry || typeof entry !== 'object') return 0;
+  return positiveInt(entry?.limit?.context ?? entry?.contextWindow ?? entry?.contextLimit);
+}
+
+function lookupProviderModelContextLimit(providers, providerID, modelID, modelHint = '') {
+  if (!providers || typeof providers !== 'object') return 0;
+  const provLow = String(providerID || '').toLowerCase();
+  const modLow = String(modelID || '').toLowerCase();
+  const hintLow = String(modelHint || '').toLowerCase();
+
+  // 1. Direct exact lookup by providerID + modelID (or full hint)
+  if (providerID && providers[providerID]?.models && typeof providers[providerID].models === 'object') {
+    const models = providers[providerID].models;
+    const direct = modelLimitFromEntry(models[modelID]) || modelLimitFromEntry(models[modelHint]);
+    if (direct > 0) return direct;
+  }
+
+  // 2. Scan provider entries (matching provider first, then all providers for suffix matches)
+  const ordered = Object.entries(providers).sort(([a], [b]) => {
+    const aHit = provLow && a.toLowerCase() === provLow ? 0 : 1;
+    const bHit = provLow && b.toLowerCase() === provLow ? 0 : 1;
+    return aHit - bHit;
+  });
+
+  for (const [pKey, pVal] of ordered) {
+    const models = pVal?.models;
+    if (!models || typeof models !== 'object') continue;
+    const pMatches = provLow && pKey.toLowerCase() === provLow;
+    for (const [mKey, mCfg] of Object.entries(models)) {
+      const mKeyLow = mKey.toLowerCase();
+      const exact = (modLow && mKeyLow === modLow) || (hintLow && mKeyLow === hintLow);
+      const suffix = Boolean(
+        modLow && (!provLow || pMatches) && (mKeyLow.endsWith(`/${modLow}`) || modLow.endsWith(`/${mKeyLow}`))
+      );
+      if (exact || suffix) {
+        const lim = modelLimitFromEntry(mCfg);
+        if (lim > 0) return lim;
+      }
+    }
+  }
+  return 0;
+}
+
+function readOpencodeConfigContextWindow(providerID, modelID, modelHint = '', opts = {}) {
+  const xdgConfig = (process.env.XDG_CONFIG_HOME || '').trim();
+  const homeDir = opts.homeDir || os.homedir();
+  const explicitCfg = String(opts.opencodeConfigPath || process.env.OPENCODE_CONFIG || '').trim();
+  const candDirs = [
+    opts.opencodeConfigDir,
+    (process.env.OPENCODE_CONFIG_DIR || '').trim(),
+    xdgConfig ? path.join(xdgConfig, 'opencode') : '',
+    path.join(homeDir, '.config', 'opencode'),
+  ].filter(Boolean);
+
+  const candFiles = [];
+  if (explicitCfg) candFiles.push(explicitCfg);
+  for (const dir of [...new Set(candDirs)]) {
+    candFiles.push(path.join(dir, 'opencode.json'), path.join(dir, 'opencode.jsonc'));
+  }
+
+  for (const fp of [...new Set(candFiles)]) {
+    if (!fp || !fs.existsSync(fp)) continue;
+    try {
+      const raw = fs.readFileSync(fp, 'utf8');
+      const cfgJson = JSON.parse(stripJsoncComments(raw || '{}'));
+      const lim = lookupProviderModelContextLimit(cfgJson?.provider, providerID, modelID, modelHint);
+      if (lim > 0) return lim;
+    } catch {}
+  }
+  return 0;
+}
+
+function getContextWindowForModel(modelHint = '', usedTokens = 0) {
   const m = String(modelHint || '').toLowerCase();
-  if (!m) return 200_000;
-  if (m.includes('gemini')) return 1_000_000;
-  if (m.includes('claude')) return 200_000;
-  if (m.includes('gpt-5') || m.includes('o3') || m.includes('o4') || m.includes('codex')) return 272_000;
-  if (m.includes('gpt-4.1')) return 1_000_000;
-  if (m.includes('gpt-4')) return 128_000;
-  if (m.includes('deepseek') || m.includes('qwen') || m.includes('llama')) return 128_000;
-  return 200_000;
+  let base = 200_000;
+  if (!m) base = 200_000;
+  else if (m.includes('gemini') || m.includes('gpt-4.1')) base = 1_000_000;
+  else if (m.includes('claude')) base = 200_000;
+  else if (m.includes('gpt-5') || m.includes('o3') || m.includes('o4') || m.includes('codex')) base = 272_000;
+  else if (m.includes('gpt-4') || m.includes('deepseek') || m.includes('qwen') || m.includes('llama')) base = 128_000;
+  const used = Number(usedTokens || 0);
+  if (used > base) {
+    const stepped = used > 272_000 ? 1_000_000 : (used > 200_000 ? 272_000 : 200_000);
+    if (stepped > base) return stepped;
+  }
+  return base;
+}
+
+function resolveOpencodeContextWindow({ parsedMsg, rawRowModel, providerID, modelID, modelHint, usedTokens, opts }) {
+  const explicit =
+    positiveInt(parsedMsg?.model?.limit?.context)
+    || positiveInt(parsedMsg?.limit?.context)
+    || positiveInt(parsedMsg?.contextWindow)
+    || positiveInt(parsedMsg?.contextLimit)
+    || positiveInt(rawRowModel?.limit?.context)
+    || positiveInt(rawRowModel?.contextWindow)
+    || positiveInt(rawRowModel?.contextLimit);
+  if (explicit > 0) return explicit;
+
+  const fromCfg = readOpencodeConfigContextWindow(providerID, modelID, modelHint, opts);
+  if (fromCfg > 0) return fromCfg;
+
+  return getContextWindowForModel(modelHint, usedTokens);
+}
+
+function readOpencodeSessionRow(ocdb, tableNames, sessionNativeId) {
+  if (tableNames.has('session_v2')) {
+    const sql = sessionNativeId
+      ? `SELECT id, title, directory, model, tokens_input, tokens_output, tokens_reasoning,
+                tokens_cache_read, tokens_cache_write, cost, time_updated, time_created
+         FROM session_v2 WHERE id = ? LIMIT 1`
+      : `SELECT id, title, directory, model, tokens_input, tokens_output, tokens_reasoning,
+                tokens_cache_read, tokens_cache_write, cost, time_updated, time_created
+         FROM session_v2 WHERE time_archived IS NULL ORDER BY time_updated DESC LIMIT 1`;
+    const row = sessionNativeId ? ocdb.prepare(sql).get(sessionNativeId) : ocdb.prepare(sql).get();
+    return row ? { row, isV2: true } : null;
+  }
+  if (tableNames.has('session')) {
+    const sCols = new Set(ocdb.prepare('PRAGMA table_info(session)').all().map((c) => c.name));
+    const sel = [
+      'id',
+      sCols.has('title') ? 'title' : "'' AS title",
+      sCols.has('directory') ? 'directory' : "'' AS directory",
+      sCols.has('model') ? 'model' : "'' AS model",
+      sCols.has('tokens_input') ? 'tokens_input' : '0 AS tokens_input',
+      sCols.has('tokens_output') ? 'tokens_output' : '0 AS tokens_output',
+      sCols.has('tokens_reasoning') ? 'tokens_reasoning' : '0 AS tokens_reasoning',
+      sCols.has('tokens_cache_read') ? 'tokens_cache_read' : '0 AS tokens_cache_read',
+      sCols.has('tokens_cache_write') ? 'tokens_cache_write' : '0 AS tokens_cache_write',
+      sCols.has('cost') ? 'cost' : '0 AS cost',
+      sCols.has('time_updated') ? 'time_updated' : '0 AS time_updated',
+      sCols.has('time_created') ? 'time_created' : '0 AS time_created',
+    ].join(', ');
+    const sql = sessionNativeId
+      ? `SELECT ${sel} FROM session WHERE id = ? LIMIT 1`
+      : `SELECT ${sel} FROM session ORDER BY time_updated DESC LIMIT 1`;
+    const row = sessionNativeId ? ocdb.prepare(sql).get(sessionNativeId) : ocdb.prepare(sql).get();
+    return row ? { row, isV2: false } : null;
+  }
+  return null;
+}
+
+function readRecentSessionMessages(ocdb, tableNames, sessionId, isV2) {
+  if (isV2 && tableNames.has('session_message')) {
+    return ocdb.prepare(
+      'SELECT id, type, seq, time_created, data FROM session_message WHERE session_id = ? ORDER BY seq DESC, time_created DESC LIMIT 60'
+    ).all(sessionId);
+  }
+  if (tableNames.has('message')) {
+    return ocdb.prepare(
+      'SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT 60'
+    ).all(sessionId);
+  }
+  return [];
 }
 
 /**
- * Reads live token/context usage for the active (or latest) OpenCode session directly from `opencode.db`.
+ * Reads live active context-window token usage for an OpenCode session from `opencode.db`.
+ * Uses the newest completed `assistant` turn's per-request token telemetry instead of lifetime
+ * cumulative `session_v2` columns so long cached sessions and post-compaction drops stay accurate.
  */
-export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '') {
+export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '', opts = {}) {
   if (!opencodeDbPath || !fs.existsSync(opencodeDbPath)) return null;
   let ocdb;
   try {
@@ -159,35 +347,79 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '') {
     const tableNames = new Set(
       ocdb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)
     );
-    if (!tableNames.has('session_v2')) return null;
+    const found = readOpencodeSessionRow(ocdb, tableNames, sessionNativeId);
+    if (!found) return null;
+    const { row, isV2 } = found;
 
-    let row = null;
-    if (sessionNativeId) {
-      row = ocdb.prepare(`
-        SELECT id, title, directory, model, tokens_input, tokens_output, tokens_reasoning,
-               tokens_cache_read, tokens_cache_write, cost, time_updated, time_created
-        FROM session_v2 WHERE id = ? LIMIT 1
-      `).get(sessionNativeId);
-    }
-    if (!row && !sessionNativeId) {
-      row = ocdb.prepare(`
-        SELECT id, title, directory, model, tokens_input, tokens_output, tokens_reasoning,
-               tokens_cache_read, tokens_cache_write, cost, time_updated, time_created
-        FROM session_v2
-        WHERE time_archived IS NULL
-        ORDER BY time_updated DESC LIMIT 1
-      `).get();
-    }
-    if (!row) return null;
+    const sessionInput = Number(row.tokens_input || 0);
+    const sessionCacheRead = Number(row.tokens_cache_read || 0);
+    const sessionCacheWrite = Number(row.tokens_cache_write || 0);
+    const sessionOutput = Number(row.tokens_output || 0);
+    const sessionReasoning = Number(row.tokens_reasoning || 0);
+    const sessionTotalTokens = sessionInput + sessionCacheRead + sessionCacheWrite + sessionOutput + sessionReasoning;
 
-    const input = Number(row.tokens_input || 0);
-    const cacheRead = Number(row.tokens_cache_read || 0);
-    const output = Number(row.tokens_output || 0);
-    const reasoning = Number(row.tokens_reasoning || 0);
-    const usedTokens = input + cacheRead + output + reasoning;
-    const model = normalizeModelHint(row.model);
-    const contextWindow = getContextWindowForModel(model);
+    const recentMsgs = readRecentSessionMessages(ocdb, tableNames, row.id, isV2);
+    let assistantCount = 0;
+    let matchedTurn = null;
+    let fallbackAssistantParsed = null;
+
+    for (const m of recentMsgs) {
+      const parsed = safeParseJson(m.data, null);
+      const role = normalizeRole(isV2 ? m.type : (parsed?.role || parsed?.type), parsed);
+      if (role !== 'assistant') continue;
+      assistantCount++;
+      if (!fallbackAssistantParsed && parsed) fallbackAssistantParsed = parsed;
+      if (!matchedTurn) {
+        const tok = extractMessageTokenUsage(parsed);
+        if (tok && tok.turnTokens > 0) {
+          matchedTurn = { parsed, tok };
+        }
+      }
+    }
+
+    let input = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let output = 0;
+    let reasoning = 0;
+    let usedTokens = 0;
+    let hasExactTokens = true;
+
+    if (matchedTurn) {
+      ({ input, cacheRead, cacheWrite, output, reasoning, turnTokens: usedTokens } = matchedTurn.tok);
+    } else if (assistantCount <= 1) {
+      // Single-turn fallback for fixtures/older rows where per-message tokens are omitted.
+      input = sessionInput;
+      cacheRead = sessionCacheRead;
+      cacheWrite = sessionCacheWrite;
+      output = sessionOutput;
+      reasoning = sessionReasoning;
+      usedTokens = sessionTotalTokens;
+    } else {
+      hasExactTokens = false;
+    }
+
+    const rawRowModelObj = safeParseJson(row.model, null);
+    const msgParsed = matchedTurn?.parsed || fallbackAssistantParsed || null;
+    const msgRawModel = msgParsed?.model
+      || (msgParsed?.providerID && msgParsed?.modelID ? { providerID: msgParsed.providerID, modelID: msgParsed.modelID } : null);
+    const modelParts = msgRawModel ? extractModelParts(msgRawModel, msgParsed) : extractModelParts(row.model);
+    const fallbackParts = msgRawModel ? extractModelParts(row.model) : null;
+    const providerID = modelParts.providerID || fallbackParts?.providerID || '';
+    const modelID = modelParts.modelID || fallbackParts?.modelID || '';
+    const model = modelParts.hint || fallbackParts?.hint || '';
+
+    const contextWindow = resolveOpencodeContextWindow({
+      parsedMsg: msgParsed,
+      rawRowModel: rawRowModelObj,
+      providerID,
+      modelID,
+      modelHint: model,
+      usedTokens,
+      opts,
+    });
     const pct = contextWindow > 0 ? Math.min(100, Math.round((usedTokens / contextWindow) * 100)) : 0;
+
     return {
       ok: true,
       source: 'opencode',
@@ -199,12 +431,14 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '') {
       usedTokens,
       contextWindow,
       pct,
+      hasExactTokens,
+      sessionTotalTokens,
       tokens: {
         input,
         output,
         reasoning,
         cacheRead,
-        cacheWrite: Number(row.tokens_cache_write || 0),
+        cacheWrite,
       },
       cost: Number(row.cost || 0),
       updatedAt: toIsoTimestamp(row.time_updated || row.time_created),

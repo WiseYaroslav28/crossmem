@@ -12,10 +12,16 @@ import {
   readAsarFile,
   unpatchOpenCodeDesktopAsar,
 } from '../src/asar_patcher.js';
-import { buildHttpHostTopbarBundle } from '../src/codex_launcher.js';
+import { buildHttpHostTopbarBundle, createCrossmemHostBridge } from '../src/codex_launcher.js';
 import { loadConfig, patchConfig, patchIdeProfile, resolveEffectiveConfig } from '../src/config.js';
 import { startCrossmemCoreDaemon } from '../src/core_daemon.js';
-import { readOpenCodeLiveQuota } from '../src/quota.js';
+import {
+  discoverOpenCodeLocalService,
+  getCachedOpenCodeContextUsage,
+  readOpenCodeLiveQuota,
+  resetOpenCodeQuotaCacheForTests,
+} from '../src/quota.js';
+import { readSessionContextUsage } from '../src/updater.js';
 import { openDatabase } from '../src/db.js';
 import { createOpenCodeDesktopShortcut } from '../src/opencode_launcher.js';
 import { indexOpencodeSessions, readOpencodeContextUsage } from '../src/parsers/opencode.js';
@@ -529,6 +535,265 @@ test('OpenCode ASAR surgical patcher/unpatcher + unified live host-widget.js end
     if (daemon) await daemon.shutdown();
     if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
     else process.env.CROSSMEM_HOME = prevHome;
+    try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+  }
+});
+
+test('Issue #13: OpenCode session_v2 uses latest completed assistant tokens, config limits, post-compaction drops & live service priority', async () => {
+  const http = await import('node:http');
+  const tmp = makeTmpDir('crossmem-oc-issue13-');
+  const prevHome = process.env.CROSSMEM_HOME;
+  const prevOcData = process.env.OPENCODE_DATA;
+  const prevOcCfg = process.env.OPENCODE_CONFIG_DIR;
+  const prevUserHome = process.env.HOME;
+  let webui = null;
+  let mockOcSrv = null;
+  try {
+    resetOpenCodeQuotaCacheForTests();
+    const cmHome = path.join(tmp, '.crossmem');
+    const ocData = path.join(tmp, 'opencode-data');
+    const ocCfg = path.join(tmp, 'opencode-config');
+    const projDir = path.join(tmp, 'workspace', 'Issue13App');
+    fs.mkdirSync(cmHome, { recursive: true });
+    fs.mkdirSync(ocData, { recursive: true });
+    fs.mkdirSync(ocCfg, { recursive: true });
+    fs.mkdirSync(projDir, { recursive: true });
+
+    process.env.CROSSMEM_HOME = cmHome;
+    process.env.OPENCODE_DATA = ocData;
+    process.env.OPENCODE_CONFIG_DIR = ocCfg;
+
+    const ocDbPath = path.join(ocData, 'opencode.db');
+    const ocdb = new DatabaseSync(ocDbPath);
+    ocdb.exec(`
+      CREATE TABLE project (
+        id TEXT PRIMARY KEY, worktree TEXT NOT NULL, name TEXT,
+        time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL
+      );
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, fork_session_id TEXT,
+        slug TEXT NOT NULL, directory TEXT NOT NULL, path TEXT, title TEXT, version TEXT NOT NULL,
+        cost REAL DEFAULT 0 NOT NULL, tokens_input INTEGER DEFAULT 0 NOT NULL,
+        tokens_output INTEGER DEFAULT 0 NOT NULL, tokens_reasoning INTEGER DEFAULT 0 NOT NULL,
+        tokens_cache_read INTEGER DEFAULT 0 NOT NULL, tokens_cache_write INTEGER DEFAULT 0 NOT NULL,
+        agent TEXT, model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, time_archived INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+        time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL
+      );
+    `);
+
+    const now = Date.now();
+    ocdb.prepare('INSERT INTO project VALUES (?, ?, ?, ?, ?)').run('proj_13', projDir, 'Issue13App', now - 10_000, now);
+
+    // 1. Multi-turn session_v2 with huge cumulative tokens_cache_read (6,864,852 / 7,157,944 total)
+    const sesId = 'ses_issue13_long';
+    ocdb.prepare(`
+      INSERT INTO session_v2(
+        id, project_id, parent_id, fork_session_id, slug, directory, title, version,
+        cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write,
+        agent, model, time_created, time_updated
+      ) VALUES (?, ?, NULL, NULL, 'issue13', ?, 'Long OpenCode session', '2.6.4', 1.25, 263923, 15575, 13594, 6864852, 0, 'build', ?, ?, ?)
+    `).run(sesId, 'proj_13', projDir, JSON.stringify({ providerID: 'deepseek', modelID: 'deepseek-flash' }), now - 9000, now - 1000);
+
+    const insMsg = ocdb.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)');
+    insMsg.run('m1', sesId, 'user', 1, now - 8000, now - 8000, JSON.stringify({ text: 'First prompt' }));
+    insMsg.run('m2', sesId, 'assistant', 2, now - 7000, now - 7000, JSON.stringify({
+      role: 'assistant',
+      model: { providerID: 'deepseek', modelID: 'deepseek-flash' },
+      tokens: { input: 900, output: 150, reasoning: 200, cache: { read: 45000 } },
+      finish: 'stop',
+    }));
+    insMsg.run('m3', sesId, 'user', 3, now - 5000, now - 5000, JSON.stringify({ text: 'Later prompt in long session' }));
+    insMsg.run('m4', sesId, 'assistant', 4, now - 4000, now - 4000, JSON.stringify({
+      role: 'assistant',
+      model: { providerID: 'deepseek', modelID: 'deepseek-flash' },
+      tokens: { input: 1478, output: 211, reasoning: 846, cache: { read: 178176 } },
+      finish: 'stop',
+    }));
+    // Newer partial 0/0 placeholder message should be ignored in favor of latest completed turn m4
+    insMsg.run('m5_pending', sesId, 'assistant', 5, now - 3000, now - 3000, JSON.stringify({
+      role: 'assistant',
+      model: { providerID: 'deepseek', modelID: 'deepseek-flash' },
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0 } },
+    }));
+
+    // Multi-turn session without per-message token telemetry must NOT leak cumulative millions
+    const sesNoTok = 'ses_issue13_notok';
+    ocdb.prepare(`
+      INSERT INTO session_v2(
+        id, project_id, parent_id, fork_session_id, slug, directory, title, version,
+        cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write,
+        agent, model, time_created, time_updated
+      ) VALUES (?, ?, NULL, NULL, 'notok', ?, 'Multi-turn without msg tokens', '2.6.4', 0.9, 200000, 12000, 8000, 6500000, 0, 'build', ?, ?, ?)
+    `).run(sesNoTok, 'proj_13', projDir, JSON.stringify({ providerID: 'deepseek', modelID: 'deepseek-flash' }), now - 9000, now - 2000);
+    insMsg.run('nt1', sesNoTok, 'user', 1, now - 8000, now - 8000, JSON.stringify({ text: 'Turn 1' }));
+    insMsg.run('nt2', sesNoTok, 'assistant', 2, now - 7000, now - 7000, JSON.stringify({ text: 'Answer 1' }));
+    insMsg.run('nt3', sesNoTok, 'user', 3, now - 6000, now - 6000, JSON.stringify({ text: 'Turn 2' }));
+    insMsg.run('nt4', sesNoTok, 'assistant', 4, now - 5000, now - 5000, JSON.stringify({ text: 'Answer 2' }));
+
+    // Heuristic step-up without opencode.json: 180711 > 128k deepseek baseline -> steps up to >=200k so pct < 99
+    const ctxNoCfg = readOpencodeContextUsage(ocDbPath, sesId);
+    assert.equal(ctxNoCfg?.ok, true);
+    assert.equal(ctxNoCfg.usedTokens, 180711);
+    assert.equal(ctxNoCfg.sessionTotalTokens, 7157944);
+    assert.equal(ctxNoCfg.hasExactTokens, true);
+    assert.ok(ctxNoCfg.contextWindow >= 200000, `Expected >=200000 window, got ${ctxNoCfg.contextWindow}`);
+    assert.ok(ctxNoCfg.pct < 99, `Expected pct < 99, got ${ctxNoCfg.pct}`);
+
+    // 2. Explicit model context limit from opencode.json (256000)
+    const ocJsonPath = path.join(ocCfg, 'opencode.json');
+    fs.writeFileSync(ocJsonPath, JSON.stringify({
+      provider: {
+        deepseek: {
+          models: {
+            'deepseek-flash': { limit: { context: 256000 } },
+          },
+        },
+      },
+    }, null, 2), 'utf8');
+
+    const ctxWithCfg = readOpencodeContextUsage(ocDbPath, sesId);
+    assert.equal(ctxWithCfg.usedTokens, 180711);
+    assert.equal(ctxWithCfg.contextWindow, 256000);
+    assert.equal(ctxWithCfg.pct, Math.round((180711 / 256000) * 100));
+
+    // 3. Post-compaction drop: newer completed assistant turn reports smaller active context even as cumulative cache grows
+    ocdb.prepare('UPDATE session_v2 SET tokens_cache_read = ?, time_updated = ? WHERE id = ?').run(7_050_000, now, sesId);
+    insMsg.run('m6_post_compact', sesId, 'assistant', 6, now - 500, now - 500, JSON.stringify({
+      role: 'assistant',
+      model: { providerID: 'deepseek', modelID: 'deepseek-flash' },
+      tokens: { input: 1100, output: 300, reasoning: 0, cache: { read: 12000 } },
+      finish: 'stop',
+    }));
+
+    const ctxAfterCompact = readOpencodeContextUsage(ocDbPath, sesId);
+    assert.equal(ctxAfterCompact.usedTokens, 13400);
+    assert.equal(ctxAfterCompact.contextWindow, 256000);
+    assert.equal(ctxAfterCompact.pct, Math.round((13400 / 256000) * 100));
+
+    // 4. Multi-turn session without per-message tokens -> 0 active tokens & hasExactTokens: false
+    const ctxNoTok = readOpencodeContextUsage(ocDbPath, sesNoTok);
+    assert.equal(ctxNoTok.hasExactTokens, false);
+    assert.equal(ctxNoTok.usedTokens, 0);
+    assert.equal(ctxNoTok.pct, 0);
+    assert.ok(ctxNoTok.sessionTotalTokens > 6_000_000);
+    ocdb.close();
+
+    // 5. Live OpenCode service override + service.json discovery + updater cache + WebUI /api/status
+    let liveMeasured = 42000;
+    let liveLimit = 300000;
+    mockOcSrv = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url?.includes('/usage/limits')) {
+        res.end(JSON.stringify({ data: null }));
+        return;
+      }
+      res.end(JSON.stringify({
+        data: {
+          estimatedTotal: liveMeasured,
+          window: {
+            measured: liveMeasured,
+            limit: liveLimit,
+            compactionTrigger: 255000,
+            model: { providerID: 'deepseek', id: 'deepseek-flash' },
+          },
+        },
+      }));
+    });
+    await new Promise((r) => mockOcSrv.listen(0, '127.0.0.1', r));
+    const mockPort = mockOcSrv.address().port;
+
+    // Verify service.json port discovery directly without log files
+    const svcHome = path.join(tmp, 'svc-home');
+    fs.mkdirSync(path.join(svcHome, '.config', 'opencode'), { recursive: true });
+    fs.writeFileSync(path.join(svcHome, '.config', 'opencode', 'service.json'), JSON.stringify({
+      port: mockPort,
+      password: 'secret-pass',
+    }), 'utf8');
+    const discoveredSvc = discoverOpenCodeLocalService(svcHome, true);
+    assert.equal(discoveredSvc.ok, true);
+    assert.equal(discoveredSvc.port, mockPort);
+    assert.equal(discoveredSvc.baseUrl, `http://127.0.0.1:${mockPort}`);
+
+    const db = openDatabase(path.join(cmHome, 'memory.db'));
+    const cfg = loadConfig();
+    indexOpencodeSessions(db, { dbPath: ocDbPath }, cfg, { skipGit: true });
+
+    // Before live quota fetch, readSessionContextUsage uses fixed DB reader (post-compaction 13400 / 256000)
+    const dbFallbackUsage = readSessionContextUsage(db, cfg, { sessionUid: `opencode:${sesId}`, source: 'opencode', turnCount: 4 });
+    assert.equal(dbFallbackUsage.tokensUsed, 13400);
+    assert.equal(dbFallbackUsage.contextLimit, 256000);
+    assert.equal(dbFallbackUsage.modelWindow, 256000);
+    assert.equal(dbFallbackUsage.hasExactTokens, true);
+
+    // Live quota populates short-TTL per-session cache -> readSessionContextUsage immediately prefers live endpoint
+    const svcOverride = { ok: true, port: mockPort, baseUrl: `http://127.0.0.1:${mockPort}`, authHeader: '' };
+    const qLive = await readOpenCodeLiveQuota(cfg, { force: true, sessionId: sesId, serviceOverride: svcOverride, opencodeDbPath: ocDbPath });
+    assert.equal(qLive.contextStats?.usedTokens, 42000);
+    assert.equal(qLive.contextStats?.contextWindow, 300000);
+
+    const cachedLive = getCachedOpenCodeContextUsage(sesId);
+    assert.equal(cachedLive?.fromLiveEndpoint, true);
+    assert.equal(cachedLive?.usedTokens, 42000);
+    assert.equal(cachedLive?.contextWindow, 300000);
+
+    const liveUpdaterUsage = readSessionContextUsage(db, cfg, { sessionUid: `opencode:${sesId}`, source: 'opencode', turnCount: 4 });
+    assert.equal(liveUpdaterUsage.fromLiveEndpoint, true);
+    assert.equal(liveUpdaterUsage.tokensUsed, 42000);
+    assert.equal(liveUpdaterUsage.contextLimit, 300000);
+    assert.equal(liveUpdaterUsage.modelWindow, 300000);
+    assert.equal(liveUpdaterUsage.percent, 14);
+    db.close();
+
+    // WebUI /api/status merges live OpenCode endpoint when service.json is present in os.homedir()
+    resetOpenCodeQuotaCacheForTests();
+    const prevOsHome = os.homedir();
+    const realSvcFile = path.join(prevOsHome, '.config', 'opencode', 'service.json');
+    const prevSvcBackup = fs.existsSync(realSvcFile) ? fs.readFileSync(realSvcFile, 'utf8') : null;
+    fs.mkdirSync(path.dirname(realSvcFile), { recursive: true });
+    fs.writeFileSync(realSvcFile, JSON.stringify({ url: `http://127.0.0.1:${mockPort}` }), 'utf8');
+    try {
+      liveMeasured = 36000;
+      liveLimit = 240000;
+      webui = await startWebUiServer({ port: 0, dbPath: path.join(cmHome, 'memory.db'), disableCliBroker: true });
+      const statusRes = await fetch(`${webui.url}/api/status?host=opencode&session=${encodeURIComponent(`opencode:${sesId}`)}`);
+      assert.equal(statusRes.status, 200);
+      const statusJson = await statusRes.json();
+      assert.equal(statusJson.ok, true);
+      assert.equal(statusJson.contextUsage?.tokensUsed, 36000);
+      assert.equal(statusJson.contextUsage?.contextLimit, 240000);
+      assert.equal(statusJson.contextUsage?.percent, 15);
+      assert.equal(statusJson.contextUsage?.fromLiveEndpoint, true);
+
+      const bridgeDb = openDatabase(path.join(cmHome, 'memory.db'));
+      const bridge = createCrossmemHostBridge({ hostSource: 'opencode', db: bridgeDb, config: cfg, disableAutoUpdate: true });
+      try {
+        const rc = await bridge.handle('getChatReceiptData', { sessionUid: `opencode:${sesId}`, hostSource: 'opencode' });
+        assert.equal(rc.ok, true);
+        assert.equal(rc.contextPct, 15);
+        assert.equal(rc.tokensUsed, 36000);
+        assert.equal(rc.modelWindow, 240000);
+      } finally {
+        bridge.close();
+        bridgeDb.close();
+      }
+    } finally {
+      if (prevSvcBackup === null) {
+        try { fs.rmSync(realSvcFile, { force: true }); } catch {}
+      } else {
+        try { fs.writeFileSync(realSvcFile, prevSvcBackup, 'utf8'); } catch {}
+      }
+    }
+  } finally {
+    resetOpenCodeQuotaCacheForTests();
+    if (webui) await webui.close();
+    if (mockOcSrv) await new Promise((r) => mockOcSrv.close(r));
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME; else process.env.CROSSMEM_HOME = prevHome;
+    if (prevOcData === undefined) delete process.env.OPENCODE_DATA; else process.env.OPENCODE_DATA = prevOcData;
+    if (prevOcCfg === undefined) delete process.env.OPENCODE_CONFIG_DIR; else process.env.OPENCODE_CONFIG_DIR = prevOcCfg;
+    if (prevUserHome !== undefined) process.env.HOME = prevUserHome;
     try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
 });
