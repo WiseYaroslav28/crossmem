@@ -10989,20 +10989,92 @@ export function renderBrowserI18nScript() {
   })};\nwindow.resolveCrossmemLang=function(pref,nav){var ls=window.CROSSMEM_I18N.langs;function m(r){var s=String(r||'').trim().toLowerCase().replace(/_/g,'-');if(!s)return '';for(var i=0;i<ls.length;i++){if(ls[i].code.toLowerCase()===s)return ls[i].code;}if(s.indexOf('zh-tw')===0||s.indexOf('zh-hk')===0||s.indexOf('zh-hant')===0)return 'zh-TW';if(s.indexOf('zh')===0)return 'zh-CN';if(s.indexOf('pt')===0)return 'pt-BR';var b=s.split('-')[0];for(var j=0;j<ls.length;j++){if(ls[j].code.toLowerCase().split('-')[0]===b)return ls[j].code;}return '';}return m(pref)||m(nav)||'en';};\n`;
 }
 
-for (const [lang, [cmCtxRestoringBreakdown, cmCtxRemaining]] of Object.entries({
-  en: ['Calculating category estimates from the local chat history…', 'Tokens remaining'],
-  ru: ['Рассчитываю долю каждой категории по истории чата на устройстве…', 'Свободно токенов'],
-  uk: ['Обчислюю витрати за категоріями з локальної історії чату…', 'Залишилося токенів'],
-  de: ['Kategorieanteile werden aus dem lokalen Chatverlauf berechnet…', 'Verbleibende Tokens'],
-  es: ['Calculando el uso por categoría con el historial local del chat…', 'Tokens restantes'],
-  fr: ['Estimation par catégorie à partir de l’historique local du chat…', 'Tokens restants'],
-  'pt-BR': ['Calculando o uso por categoria com o histórico local do chat…', 'Tokens restantes'],
-  tr: ['Yerel sohbet geçmişinden kategori tahminleri hesaplanıyor…', 'Kalan token'],
-  'zh-CN': ['正在根据本地聊天记录估算各类别用量…', '剩余令牌'],
-  'zh-TW': ['正在根據本機聊天記錄估算各類別用量…', '剩餘權杖'],
-  ja: ['ローカルのチャット履歴からカテゴリ別の使用量を推定しています…', '残りトークン数'],
-  ko: ['로컬 채팅 기록에서 카테고리별 사용량을 추정하는 중…', '남은 토큰'],
-})) Object.assign(UI_STRINGS[lang], { cmCtxRestoringBreakdown, cmCtxRemaining });
+for (const [lang, [cmCtxRestoringBreakdown, cmCtxRemaining, cmCtxEstimated, cmCtxBasisInputLimit, cmCtxBasisEstimated]] of Object.entries({
+  en: [
+    'Calculating category estimates from the local chat history…',
+    'Tokens remaining',
+    'Estimated limit',
+    'Measured against OpenCode input context limit',
+    'Model context limit unavailable from OpenCode; percentage is an estimate',
+  ],
+  ru: [
+    'Рассчитываю долю каждой категории по истории чата на устройстве…',
+    'Свободно токенов',
+    'Оценочный лимит',
+    'Рассчитано от лимита входа OpenCode',
+    'Лимит модели не удалось получить из OpenCode; процент оценочный',
+  ],
+  uk: [
+    'Обчислюю витрати за категоріями з локальної історії чату…',
+    'Залишилося токенів',
+    'Оціночний ліміт',
+    'Розраховано від ліміту входу OpenCode',
+    'Ліміт моделі не вдалося отримати з OpenCode; відсоток оціночний',
+  ],
+  de: [
+    'Kategorieanteile werden aus dem lokalen Chatverlauf berechnet…',
+    'Verbleibende Tokens',
+    'Geschätztes Limit',
+    'Gemessen am OpenCode-Eingabelimit',
+    'Modelllimit konnte nicht aus OpenCode gelesen werden; Prozentangabe ist geschätzt',
+  ],
+  es: [
+    'Calculando el uso por categoría con el historial local del chat…',
+    'Tokens restantes',
+    'Límite estimado',
+    'Calculado sobre el límite de entrada de OpenCode',
+    'No se pudo obtener el límite del modelo desde OpenCode; el porcentaje es estimado',
+  ],
+  fr: [
+    'Estimation par catégorie à partir de l’historique local du chat…',
+    'Tokens restants',
+    'Limite estimée',
+    'Calculé sur la limite d’entrée d’OpenCode',
+    'Limite du modèle indisponible depuis OpenCode ; le pourcentage est estimé',
+  ],
+  'pt-BR': [
+    'Calculando o uso por categoria com o histórico local do chat…',
+    'Tokens restantes',
+    'Limite estimado',
+    'Calculado pelo limite de entrada do OpenCode',
+    'Não foi possível obter o limite do modelo no OpenCode; a porcentagem é estimada',
+  ],
+  tr: [
+    'Yerel sohbet geçmişinden kategori tahminleri hesaplanıyor…',
+    'Kalan token',
+    'Tahmini limit',
+    'OpenCode giriş bağlam limitine göre hesaplandı',
+    'Model bağlam limiti OpenCode’dan alınamadı; yüzde tahmini olarak gösteriliyor',
+  ],
+  'zh-CN': [
+    '正在根据本地聊天记录估算各类别用量…',
+    '剩余令牌',
+    '估算上限',
+    '按 OpenCode 输入上下文上限计算',
+    '未能从 OpenCode 获取模型上下文上限，当前百分比为估算值',
+  ],
+  'zh-TW': [
+    '正在根據本機聊天記錄估算各類別用量…',
+    '剩餘權杖',
+    '估算上限',
+    '依 OpenCode 輸入上下文上限計算',
+    '無法從 OpenCode 取得模型上下文上限，目前百分比為估算值',
+  ],
+  ja: [
+    'ローカルのチャット履歴からカテゴリ別の使用量を推定しています…',
+    '残りトークン数',
+    '推定上限',
+    'OpenCode の入力コンテキスト上限を基準に算出',
+    'OpenCode からモデル上限を取得できなかったため割合は推定値です',
+  ],
+  ko: [
+    '로컬 채팅 기록에서 카테고리별 사용량을 추정하는 중…',
+    '남은 토큰',
+    '추정 한도',
+    'OpenCode 입력 컨텍스트 한도 기준',
+    'OpenCode에서 모델 한도를 가져오지 못해 백분율은 추정치입니다',
+  ],
+})) Object.assign(UI_STRINGS[lang], { cmCtxRestoringBreakdown, cmCtxRemaining, cmCtxEstimated, cmCtxBasisInputLimit, cmCtxBasisEstimated });
 
 for (const [lang, text] of Object.entries({
   en: 'A breakdown needs the complete current context. Only overall figures are available so far.',

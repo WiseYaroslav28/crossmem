@@ -1845,6 +1845,7 @@
         const pct = Math.max(0, Math.min(99, Number(s.ctxPct || 0)));
         desktop.paintMeter(btnCtx, {
           percent: pct, threshold: up.ctxAlertThreshold, unavailable: s.ctxUnavailable, analyzing: s.compactLoading,
+          estimated: Boolean(s.ctxLimitEstimated),
           title: [s.hasChatSplit && (s.isSideChat ? lbl.sideChat : lbl.mainChat),
             s.activeTitle, s.compactLoading && lbl.scProgressTitle,
             s.ctxUnavailable ? lbl.noContext : (s.ctxTooltip || 'Context ' + pct + '%')].filter(Boolean).join(' · '),
@@ -2212,7 +2213,7 @@
         enabled:up.overlayEnabled !== false && up.ctxEnabled !== false && up.ctxAutoAlert !== false
           && s.modules?.smartCompactEnabled !== false && s.compactConfigured && !s.compactLoading
           && !popoverOpen && !activeSubPop && !langMenuOpen,
-        available:!chatSwitching && !s.switchingChat && !s.isNewEmptyChat && !s.ctxUnavailable,
+        available:!chatSwitching && !s.switchingChat && !s.isNewEmptyChat && !s.ctxUnavailable && !s.ctxLimitEstimated,
       });
     }
 

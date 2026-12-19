@@ -629,11 +629,11 @@ window.crossmemDesktop = (() => {
     glyph.toggleAttribute('data-horizontal', horizontal);
   }
 
-  function paintMeter(button, { percent, threshold, loading, unavailable, analyzing, title }) {
+  function paintMeter(button, { percent, threshold, loading, unavailable, analyzing, estimated, title }) {
     const pct = Math.max(0, Math.min(100, Number(percent) || 0));
     const limit = Math.max(1, Math.min(100, Number(threshold) || 80));
-    const danger = !unavailable && !loading && pct >= limit;
-    const warning = !unavailable && !loading && !danger && pct >= Math.max(40, limit - 15);
+    const danger = !unavailable && !loading && !estimated && pct >= limit;
+    const warning = !unavailable && !loading && !estimated && !danger && pct >= Math.max(40, limit - 15);
     button.classList.toggle('is-loading', !!loading);
     button.classList.toggle('lvl-warn', warning);
     button.classList.toggle('lvl-crit', danger);
@@ -641,7 +641,7 @@ window.crossmemDesktop = (() => {
     button.title = title;
     button.setAttribute('aria-label', title);
     const fill = button.querySelector('.cm-ctx-fill');
-    const text = loading ? '…' : unavailable ? '—' : pct + '%';
+    const text = loading ? '…' : unavailable ? '—' : (estimated ? '~' : '') + pct + '%';
     fill.style.width = (loading ? 42 : unavailable ? 0 : pct) + '%';
     if (button.lastChild.textContent !== text) button.lastChild.textContent = text;
   }

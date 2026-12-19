@@ -2686,14 +2686,18 @@
       // Live Context Window % capsule (exact AGY Features style!)
       const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 200000 };
       const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
+      const ctxEst = Boolean(ctx.limitEstimated);
       const threshold = Number(ov.uiPrefs?.ctxAlertThreshold || ov.config?.ui?.ctxAlertThreshold || 80);
-      const ctxLvlCls = ctxPct >= threshold ? ' lvl-crit' : (ctxPct >= Math.max(40, threshold - 15) ? ' lvl-warn' : '');
+      const ctxLvlCls = ctxEst ? '' : (ctxPct >= threshold ? ' lvl-crit' : (ctxPct >= Math.max(40, threshold - 15) ? ' lvl-warn' : ''));
       const ctxFillW = ctxPct;
+      const ctxBasisTip = ctxEst
+        ? ` · ${t('cmCtxEstimated')}`
+        : (ctx.fromLiveEndpoint && ctx.limitSource === 'opencode_live_input' ? ` · ${t('cmCtxBasisInputLimit')}` : '');
       const ctxTip = t('ctxTooltip', {
-        pct: ctxPct,
+        pct: (ctxEst ? '~' : '') + ctxPct,
         used: fmtCompactCount(ctx.tokensUsed || 0),
-        lim: fmtCompactCount(ctx.contextLimit || 200000),
-      });
+        lim: (ctxEst ? '~' : '') + fmtCompactCount(ctx.contextLimit || 200000),
+      }) + ctxBasisTip;
 
       const upd = ov.updateState || {};
       const hasUpd = Boolean(upd.updateAvailable);
@@ -2834,7 +2838,7 @@
             el('span', { class: 'cm-ctx-mini-track' },
               el('span', { class: 'cm-ctx-mini-fill', style: `width:${ctxFillW}%` }),
             ),
-            el('span', { class: 'cm-ctx-mini-pct', text: `${ctxPct}%` }),
+            el('span', { class: 'cm-ctx-mini-pct', text: `${ctxEst ? '~' : ''}${ctxPct}%` }),
           ),
           // 4) [ 🎛 ] Settings Sliders Menu
           el('button', {
@@ -3007,11 +3011,15 @@
         : (injMode === 'on_demand' ? 'mode-rec' : '');
       const ctx = currentUsage(ov) || { available: true, percent: 0, tokensUsed: 0, contextLimit: 258400 };
       const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
+      const ctxEst = Boolean(ctx.limitEstimated);
+      const ctxBasisTip = ctxEst
+        ? ` · ${t('cmCtxEstimated')}`
+        : (ctx.fromLiveEndpoint && ctx.limitSource === 'opencode_live_input' ? ` · ${t('cmCtxBasisInputLimit')}` : '');
       const ctxTip = t('ctxTooltip', {
-        pct: ctxPct,
+        pct: (ctxEst ? '~' : '') + ctxPct,
         used: fmtCompactCount(ctx.tokensUsed || 0),
-        lim: fmtCompactCount(ctx.contextLimit || 258400),
-      });
+        lim: (ctxEst ? '~' : '') + fmtCompactCount(ctx.contextLimit || 258400),
+      }) + ctxBasisTip;
       const uiPrefs = ov.uiPrefs || ov.config?.ui || {};
       const modPrefs = ov.modules || ov.config?.modules || {};
       const identity = chatIdentity(ctx, ov.activeSession);
@@ -3029,6 +3037,7 @@
           focusCount,
           sessionUid: state.sessionUid || ov.activeSession?.sessionUid || '',
           ctxPct,
+          ctxLimitEstimated: ctxEst,
           ctxTokensUsed: Number(ctx.tokensUsed || 0),
           ctxLimit: Number(ctx.contextLimit || 258400),
           ctxTooltip: ctxTip,

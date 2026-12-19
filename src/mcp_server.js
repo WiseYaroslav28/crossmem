@@ -78,7 +78,7 @@ import {
 } from './cli_pool.js';
 import { readSessionTurns, resolveAllowedSources, resolveProjectFilter, searchMemory, searchMemoryEnhanced } from './search.js';
 import { readLiveCodexActiveRoute } from './hud.js';
-import { readCodexLiveQuota } from './quota.js';
+import { mergeOpenCodeQuotaContextUsage, readCodexLiveQuota, readOpenCodeLiveQuota } from './quota.js';
 import {
   DEFAULT_CORE_DAEMON_PORT,
   detectMcpClientKind,
@@ -1004,14 +1004,29 @@ export function createCrossmemServer(opts = {}) {
       } else if (hasAnySessions()) {
         scheduleBackgroundSync(false);
       }
-      const payload = buildOverviewPayload(cfg, {
+      const enrichOverviewContextUsage = async (payload, cfgObj) => {
+        const activeSession = payload?.activeSession;
+        if (activeSession?.source === 'opencode' && !activeSession.isNewEmptyChat) {
+          const ocSid = String(activeSession.sessionUid || '').replace(/^opencode:/, '').trim();
+          if (ocSid) {
+            try {
+              const hostQuota = await readOpenCodeLiveQuota(cfgObj, { sessionId: ocSid });
+              if (hostQuota?.contextStats && hostQuota.contextStats.contextWindow > 0) {
+                payload.contextUsage = mergeOpenCodeQuotaContextUsage(payload.contextUsage, hostQuota);
+              }
+            } catch {}
+          }
+        }
+        return payload;
+      };
+      const payload = await enrichOverviewContextUsage(buildOverviewPayload(cfg, {
         hostSource,
         initialTab: args.tab || (args.query ? 'search' : 'chronicle'),
         initialQuery: String(args.query || '').trim(),
         initialWorkspace: String(args.workspace || '').trim(),
         initialCwd: String(args.cwd || '').trim(),
         initialSessionUid: String(args.sessionUid || '').trim(),
-      });
+      }), cfg);
       const tot = payload.database?.totals || {};
       const curVer = getCurrentCrossmemVersion();
       const targetView = args.tab || (args.query ? 'search' : 'chronicle');
@@ -1148,10 +1163,22 @@ export function createCrossmemServer(opts = {}) {
         return asAppResult(ver);
       }
       if (args.action === 'overview') {
-        return asAppResult(buildOverviewPayload(cfg, {
+        const ovPayload = buildOverviewPayload(cfg, {
           hostSource: host,
           ...(args.isNewEmptyChat ? { isNewEmptyChat: true } : args.sessionUid ? { initialSessionUid: args.sessionUid } : {}),
-        }));
+        });
+        if (ovPayload.activeSession?.source === 'opencode' && !ovPayload.activeSession.isNewEmptyChat) {
+          const ocSid = String(ovPayload.activeSession.sessionUid || '').replace(/^opencode:/, '').trim();
+          if (ocSid) {
+            try {
+              const hostQuota = await readOpenCodeLiveQuota(cfg, { sessionId: ocSid });
+              if (hostQuota?.contextStats && hostQuota.contextStats.contextWindow > 0) {
+                ovPayload.contextUsage = mergeOpenCodeQuotaContextUsage(ovPayload.contextUsage, hostQuota);
+              }
+            } catch {}
+          }
+        }
+        return asAppResult(ovPayload);
       }
       if (args.action === 'chronicle') {
         ensureNativeProjectsSynced(cfg);

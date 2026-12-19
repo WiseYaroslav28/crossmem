@@ -564,6 +564,8 @@ export function mergeOpenCodeQuotaContextUsage(baseUsage, hostQuota) {
   const cs = hostQuota?.contextStats;
   if (!cs || !(Number(cs.contextWindow) > 0)) return baseUsage;
   const hasExact = cs.fromLiveEndpoint ? true : (cs.hasExactTokens !== false);
+  const limitEstimated = cs.fromLiveEndpoint ? false : Boolean(cs.limitEstimated);
+  const limitSource = String(cs.limitSource || (cs.fromLiveEndpoint ? 'opencode_live_input' : ''));
   const pct = Math.max(0, Math.min(99, Number(cs.usedPercent || 0)));
   return {
     ...(baseUsage || {}),
@@ -577,6 +579,9 @@ export function mergeOpenCodeQuotaContextUsage(baseUsage, hostQuota) {
     percent: pct,
     pct,
     hasExactTokens: hasExact,
+    limitEstimated,
+    ...(limitSource ? { limitSource } : {}),
+    ...(Number(cs.fullContextWindow) > 0 ? { fullContextWindow: Number(cs.fullContextWindow) } : {}),
     fromLiveEndpoint: Boolean(cs.fromLiveEndpoint),
     compactionTrigger: Number(cs.compactionTrigger || 0),
   };
@@ -612,70 +617,141 @@ function extractLoopbackPortFromLog(logPath) {
   return 0;
 }
 
+function parseLoopbackUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1' || u.hostname === '[::1]') && /^https?:$/.test(u.protocol)) {
+      const uPort = Number(u.port || 0);
+      return {
+        port: (Number.isInteger(uPort) && uPort > 0 && uPort <= 65535) ? uPort : 0,
+        baseUrl: `${u.protocol}//${u.host}`,
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function isLocalPidAlive(pid) {
+  const n = Number(pid || 0);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
 /**
- * Discovers OpenCode Desktop's running local CLI service (`http://127.0.0.1:<port>`)
- * and Basic auth password from `~/.config/opencode/service.json` (strictly local loopback).
+ * Discovers OpenCode Desktop & CLI's running local service (`http://127.0.0.1:<port>`)
+ * and Basic auth password from `~/.local/state/opencode/service.json` (runtime url/port/pid)
+ * and `~/.config/opencode/service.json` (password / legacy), strictly local loopback.
  */
 export function discoverOpenCodeLocalService(homeDir = os.homedir(), force = false) {
   const now = Date.now();
   if (!force && _opencodeSvcCache.homeDir === homeDir && _opencodeSvcCache.val && (now - _opencodeSvcCache.ts) < 15_000) {
     return _opencodeSvcCache.val;
   }
+  const isDefaultHome = path.resolve(homeDir) === path.resolve(os.homedir());
   let password = '';
-  let port = 0;
-  let directBaseUrl = '';
-  try {
-    const svcFile = path.join(homeDir, '.config', 'opencode', 'service.json');
-    if (fs.existsSync(svcFile)) {
+  const endpoints = [];
+  const pushEndpoint = (baseUrl, port, priority, pw = '') => {
+    if (!baseUrl) return;
+    const prev = endpoints.find((e) => e.baseUrl === baseUrl);
+    if (prev) {
+      if (priority < prev.priority) prev.priority = priority;
+      if (!prev.port && port > 0) prev.port = port;
+      if (!prev.password && pw) prev.password = pw;
+      return;
+    }
+    endpoints.push({ baseUrl, port: port || 0, priority, password: pw || '' });
+  };
+
+  const xdgState = isDefaultHome ? String(process.env.XDG_STATE_HOME || '').trim() : '';
+  const xdgConfig = isDefaultHome ? String(process.env.XDG_CONFIG_HOME || '').trim() : '';
+  const svcCandidates = [
+    xdgState ? path.join(xdgState, 'opencode', 'service.json') : '',
+    path.join(homeDir, '.local', 'state', 'opencode', 'service.json'),
+    path.join(homeDir, 'Library', 'Application Support', 'opencode', 'service.json'),
+    xdgConfig ? path.join(xdgConfig, 'opencode', 'service.json') : '',
+    path.join(homeDir, '.config', 'opencode', 'service.json'),
+  ].filter(Boolean);
+
+  for (const svcFile of [...new Set(svcCandidates)]) {
+    try {
+      if (!fs.existsSync(svcFile)) continue;
       const obj = JSON.parse(fs.readFileSync(svcFile, 'utf8') || '{}');
-      password = String(obj?.password || '').trim();
+      const filePw = String(obj?.password || '').trim();
+      if (!password && filePw) password = filePw;
+      let filePort = 0;
       const rawPort = Number(obj?.port || 0);
       if (Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535) {
-        port = rawPort;
+        filePort = rawPort;
       }
-      const rawUrl = String(obj?.url || obj?.baseUrl || '').trim();
-      if (rawUrl) {
-        try {
-          const u = new URL(rawUrl);
-          if ((u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1') && /^https?:$/.test(u.protocol)) {
-            const uPort = Number(u.port || 0);
-            if (!port && uPort > 0 && uPort <= 65535) port = uPort;
-            directBaseUrl = `${u.protocol}//${u.host}`;
-          }
-        } catch {}
-      }
-    }
-  } catch {}
-
-  if (!port && !directBaseUrl) {
-    try {
-      for (const logsDir of getOpenCodeLogsDirs(homeDir)) {
-        if (!fs.existsSync(logsDir)) continue;
-        port = extractLoopbackPortFromLog(path.join(logsDir, 'main.log'));
-        if (port > 0) break;
-        const dirs = fs.readdirSync(logsDir, { withFileTypes: true })
-          .filter((d) => d.isDirectory())
-          .map((d) => d.name)
-          .sort()
-          .reverse();
-        for (const name of dirs.slice(0, 4)) {
-          port = extractLoopbackPortFromLog(path.join(logsDir, name, 'main.log'));
-          if (port > 0) break;
-        }
-        if (port > 0) break;
+      const parsed = parseLoopbackUrl(obj?.url || obj?.baseUrl || '');
+      if (parsed && !filePort && parsed.port > 0) filePort = parsed.port;
+      const fileBaseUrl = parsed?.baseUrl || (filePort > 0 ? `http://127.0.0.1:${filePort}` : '');
+      if (fileBaseUrl) {
+        const pidNum = Number(obj?.pid || 0);
+        // Priority 1: live PID runtime state; Priority 2: explicit url/port without PID; Priority 4: stale dead PID
+        const prio = pidNum > 0 ? (isLocalPidAlive(pidNum) ? 1 : 4) : 2;
+        pushEndpoint(fileBaseUrl, filePort, prio, filePw);
       }
     } catch {}
   }
 
-  const baseUrl = directBaseUrl || (port > 0 ? `http://127.0.0.1:${port}` : '');
-  const val = baseUrl
+  if (isDefaultHome) {
+    const envParsed = parseLoopbackUrl(process.env.OPENCODE_SERVER_URL || process.env.OPENCODE_SERVER || '');
+    if (envParsed) {
+      pushEndpoint(envParsed.baseUrl, envParsed.port, 1, '');
+    }
+  }
+
+  if (!endpoints.some((e) => e.priority <= 2)) {
+    try {
+      for (const logsDir of getOpenCodeLogsDirs(homeDir)) {
+        if (!fs.existsSync(logsDir)) continue;
+        let logPort = extractLoopbackPortFromLog(path.join(logsDir, 'main.log'));
+        if (!logPort) {
+          const dirs = fs.readdirSync(logsDir, { withFileTypes: true })
+            .filter((d) => d.isDirectory())
+            .map((d) => d.name)
+            .sort()
+            .reverse();
+          for (const name of dirs.slice(0, 4)) {
+            logPort = extractLoopbackPortFromLog(path.join(logsDir, name, 'main.log'));
+            if (logPort > 0) break;
+          }
+        }
+        if (logPort > 0) {
+          pushEndpoint(`http://127.0.0.1:${logPort}`, logPort, 3, '');
+          break;
+        }
+      }
+    } catch {}
+  }
+
+  endpoints.sort((a, b) => a.priority - b.priority);
+  const chosen = endpoints[0] || null;
+  const effPw = chosen?.password || password;
+  const val = chosen
     ? {
         ok: true,
-        port,
-        baseUrl,
-        authHeader: password ? `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` : '',
+        port: chosen.port,
+        baseUrl: chosen.baseUrl,
+        authHeader: effPw ? `Basic ${Buffer.from(`opencode:${effPw}`).toString('base64')}` : '',
+        alternates: endpoints.slice(1).map((e) => ({
+          ok: true,
+          port: e.port,
+          baseUrl: e.baseUrl,
+          authHeader: (e.password || password)
+            ? `Basic ${Buffer.from(`opencode:${e.password || password}`).toString('base64')}`
+            : '',
+        })),
       }
-    : { ok: false, port: 0, baseUrl: '', authHeader: '' };
+    : { ok: false, port: 0, baseUrl: '', authHeader: '', alternates: [] };
   _opencodeSvcCache = { homeDir, ts: now, val };
   return val;
 }
@@ -761,29 +837,38 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
   let svc = opts.serviceOverride || discoverOpenCodeLocalService(homeDir, Boolean(opts.force));
   let usageResp = null;
   let ctxResp = null;
-  if (svc.ok) {
-    const reqs = [fetchOpenCodeLocalJson(svc, '/api/experimental/usage/limits')];
+  const queryService = async (target) => {
+    if (!target?.ok) return [null, null];
+    const reqs = [fetchOpenCodeLocalJson(target, '/api/experimental/usage/limits')];
     if (sessionId) {
-      reqs.push(fetchOpenCodeLocalJson(svc, `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`));
+      reqs.push(fetchOpenCodeLocalJson(target, `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`));
     }
     const [uRes, cRes] = await Promise.all(reqs);
-    usageResp = uRes;
-    ctxResp = cRes || null;
+    return [uRes || null, cRes || null];
+  };
+  if (svc.ok) {
+    [usageResp, ctxResp] = await queryService(svc);
+    if (!usageResp && !ctxResp && !opts.serviceOverride) {
+      for (const alt of (Array.isArray(svc.alternates) ? svc.alternates : [])) {
+        [usageResp, ctxResp] = await queryService(alt);
+        if (usageResp || ctxResp) break;
+      }
+    }
     if (!usageResp && !ctxResp && !opts.serviceOverride) {
       // Refresh port once in case OpenCode restarted onto a new CLI port
       svc = discoverOpenCodeLocalService(homeDir, true);
       if (svc.ok) {
-        usageResp = await fetchOpenCodeLocalJson(svc, '/api/experimental/usage/limits');
-        if (sessionId) {
-          ctxResp = await fetchOpenCodeLocalJson(svc, `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`);
-        }
+        [usageResp, ctxResp] = await queryService(svc);
       }
     }
   }
 
   // Fallback or supplement from local read-only opencode.db
   const dbCtx = opencodeDbPath
-    ? readOpencodeContextUsage(opencodeDbPath, sessionId, { opencodeConfigDir: loc?.opencode?.configDir })
+    ? readOpencodeContextUsage(opencodeDbPath, sessionId, {
+        opencodeConfigDir: loc?.opencode?.configDir,
+        ...(opts.homeDir ? { homeDir: opts.homeDir } : {}),
+      })
     : null;
   const liveWin = ctxResp?.data?.window || null;
   const liveModelObj = liveWin?.model || null;
@@ -792,6 +877,11 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
     : (dbCtx?.model || '');
   const hasLiveContext = Boolean(liveWin && Number(liveWin.limit) > 0);
   const contextWindow = Number(liveWin?.limit || dbCtx?.contextWindow || 0);
+  const fullContextWindow = Number(liveModelObj?.limit?.context || 0) || 0;
+  const limitEstimated = hasLiveContext ? false : Boolean(dbCtx?.limitEstimated);
+  const limitSource = hasLiveContext
+    ? 'opencode_live_input'
+    : String(dbCtx?.limitSource || (contextWindow > 0 ? 'heuristic' : ''));
   const usedTokens = Number(liveWin?.measured ?? ctxResp?.data?.estimatedTotal ?? dbCtx?.usedTokens ?? 0);
   const compactionTrigger = Number(liveWin?.compactionTrigger || 0);
   const remainingTokens = contextWindow > 0 ? Math.max(0, contextWindow - usedTokens) : 0;
@@ -807,9 +897,12 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
         model: modelName,
         usedTokens,
         contextWindow,
+        ...(fullContextWindow > 0 ? { fullContextWindow } : {}),
         pct: usedCtxPct,
         compactionTrigger,
         hasExactTokens: true,
+        limitEstimated: false,
+        limitSource: 'opencode_live_input',
         fromLiveEndpoint: true,
       },
     });
@@ -894,10 +987,13 @@ export async function readOpenCodeLiveQuota(cfg = null, opts = {}) {
           usedTokens,
           remainingTokens,
           contextWindow,
+          ...(fullContextWindow > 0 ? { fullContextWindow } : {}),
           compactionTrigger,
           usedPercent: usedCtxPct,
           remainingPercent: remCtxPct,
           hasExactTokens: hasLiveContext || dbCtx?.hasExactTokens !== false,
+          limitEstimated,
+          limitSource,
           fromLiveEndpoint: hasLiveContext,
           cost: Number(dbCtx?.cost || 0),
         }

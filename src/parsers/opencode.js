@@ -178,7 +178,7 @@ function extractMessageTokenUsage(parsed) {
 
 function modelLimitFromEntry(entry) {
   if (!entry || typeof entry !== 'object') return 0;
-  return positiveInt(entry?.limit?.context ?? entry?.contextWindow ?? entry?.contextLimit);
+  return positiveInt(entry?.limit?.input ?? entry?.limit?.context ?? entry?.contextWindow ?? entry?.contextLimit);
 }
 
 function lookupProviderModelContextLimit(providers, providerID, modelID, modelHint = '') {
@@ -221,12 +221,13 @@ function lookupProviderModelContextLimit(providers, providerID, modelID, modelHi
 }
 
 function readOpencodeConfigContextWindow(providerID, modelID, modelHint = '', opts = {}) {
-  const xdgConfig = (process.env.XDG_CONFIG_HOME || '').trim();
+  const customHome = Boolean(opts.homeDir);
   const homeDir = opts.homeDir || os.homedir();
-  const explicitCfg = String(opts.opencodeConfigPath || process.env.OPENCODE_CONFIG || '').trim();
+  const xdgConfig = customHome ? '' : (process.env.XDG_CONFIG_HOME || '').trim();
+  const explicitCfg = customHome ? String(opts.opencodeConfigPath || '').trim() : String(opts.opencodeConfigPath || process.env.OPENCODE_CONFIG || '').trim();
   const candDirs = [
     opts.opencodeConfigDir,
-    (process.env.OPENCODE_CONFIG_DIR || '').trim(),
+    customHome ? '' : (process.env.OPENCODE_CONFIG_DIR || '').trim(),
     xdgConfig ? path.join(xdgConfig, 'opencode') : '',
     path.join(homeDir, '.config', 'opencode'),
   ].filter(Boolean);
@@ -243,10 +244,29 @@ function readOpencodeConfigContextWindow(providerID, modelID, modelHint = '', op
       const raw = fs.readFileSync(fp, 'utf8');
       const cfgJson = JSON.parse(stripJsoncComments(raw || '{}'));
       const lim = lookupProviderModelContextLimit(cfgJson?.provider, providerID, modelID, modelHint);
-      if (lim > 0) return lim;
+      if (lim > 0) return { contextWindow: lim, limitSource: 'opencode_config' };
     } catch {}
   }
-  return 0;
+
+  // Also check OpenCode's local models.dev catalog cache (`models.json`) for real provider limits.
+  const xdgCache = customHome ? '' : (process.env.XDG_CACHE_HOME || '').trim();
+  const cacheDirs = [
+    opts.opencodeCacheDir,
+    xdgCache ? path.join(xdgCache, 'opencode') : '',
+    path.join(homeDir, '.cache', 'opencode'),
+    path.join(homeDir, '.local', 'share', 'opencode'),
+  ].filter(Boolean);
+  for (const dir of [...new Set(cacheDirs)]) {
+    const fp = path.join(dir, 'models.json');
+    if (!fs.existsSync(fp)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8') || '{}');
+      const providers = parsed?.provider && typeof parsed.provider === 'object' ? parsed.provider : parsed;
+      const lim = lookupProviderModelContextLimit(providers, providerID, modelID, modelHint);
+      if (lim > 0) return { contextWindow: lim, limitSource: 'opencode_models_cache' };
+    } catch {}
+  }
+  return { contextWindow: 0, limitSource: '' };
 }
 
 function getContextWindowForModel(modelHint = '', usedTokens = 0) {
@@ -267,19 +287,28 @@ function getContextWindowForModel(modelHint = '', usedTokens = 0) {
 
 function resolveOpencodeContextWindow({ parsedMsg, rawRowModel, providerID, modelID, modelHint, usedTokens, opts }) {
   const explicit =
-    positiveInt(parsedMsg?.model?.limit?.context)
+    positiveInt(parsedMsg?.model?.limit?.input)
+    || positiveInt(parsedMsg?.model?.limit?.context)
+    || positiveInt(parsedMsg?.limit?.input)
     || positiveInt(parsedMsg?.limit?.context)
     || positiveInt(parsedMsg?.contextWindow)
     || positiveInt(parsedMsg?.contextLimit)
+    || positiveInt(rawRowModel?.limit?.input)
     || positiveInt(rawRowModel?.limit?.context)
     || positiveInt(rawRowModel?.contextWindow)
     || positiveInt(rawRowModel?.contextLimit);
-  if (explicit > 0) return explicit;
+  if (explicit > 0) return { contextWindow: explicit, limitSource: 'session_meta', limitEstimated: false };
 
   const fromCfg = readOpencodeConfigContextWindow(providerID, modelID, modelHint, opts);
-  if (fromCfg > 0) return fromCfg;
+  if (fromCfg.contextWindow > 0) {
+    return { contextWindow: fromCfg.contextWindow, limitSource: fromCfg.limitSource, limitEstimated: false };
+  }
 
-  return getContextWindowForModel(modelHint, usedTokens);
+  return {
+    contextWindow: getContextWindowForModel(modelHint, usedTokens),
+    limitSource: 'heuristic',
+    limitEstimated: true,
+  };
 }
 
 function readOpencodeSessionRow(ocdb, tableNames, sessionNativeId) {
@@ -409,7 +438,7 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '', o
     const modelID = modelParts.modelID || fallbackParts?.modelID || '';
     const model = modelParts.hint || fallbackParts?.hint || '';
 
-    const contextWindow = resolveOpencodeContextWindow({
+    const { contextWindow, limitSource, limitEstimated } = resolveOpencodeContextWindow({
       parsedMsg: msgParsed,
       rawRowModel: rawRowModelObj,
       providerID,
@@ -432,6 +461,8 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '', o
       contextWindow,
       pct,
       hasExactTokens,
+      limitEstimated,
+      limitSource,
       sessionTotalTokens,
       tokens: {
         input,

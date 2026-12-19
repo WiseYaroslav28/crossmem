@@ -277,9 +277,10 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       // Non-fatal optional quota notice from older agy CLI builds without `agy usage` (Issue #25)
       // or an agy CLI that is not signed in yet for optional account quota polling (Issue #32).
       const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?|please\s+sign\s+in\s+to\s+view\s+account\s+usage|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in)/i.test(line);
-      // Issue #29: transient background AutoUpdater network timeout/DNS failure behind VPN/proxy/offline
+      // Issue #29 & #33: transient background AutoUpdater network timeout/DNS/AggregateError failure
+      // behind VPN/proxy/offline (including Node 22/26 empty-message AggregateError on older builds)
       // is non-fatal (local memory, search, and hooks keep working); retain in history without raising active warn.
-      const optionalUpdaterNetworkNotice = /\[AutoUpdater\]\s+Check\/update\s+error:.*(?:Timeout\s+fetching|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|socket\s+hang\s+up)/i.test(line);
+      const optionalUpdaterNetworkNotice = /\[AutoUpdater\]\s+Check\/update\s+error:(?:\s*$|.*(?:Timeout\s+fetching|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EPIPE|ECONNABORTED|AggregateError|socket\s+hang\s+up|Failed\s+to\s+connect|Could\s+not\s+resolve\s+host|Operation\s+timed\s+out))/i.test(line);
       // Use the same window for warnings and critical errors. Preserve older
       // evidence in the diagnostic report. Undated lines stay actionable unless a
       // subsequent dated line in the same append-only log proves they are >30m old.

@@ -159,16 +159,28 @@
         knownDetails();
       } else {
         const pct = Math.max(0, Math.min(100, Math.round(ctx.percent ?? used / limit * 100)));
+        const limitEstimated = Boolean(ctx.limitEstimated);
         const threshold = Math.min(100, Math.max(1, Number(ctx.threshold || prefs.ctxAlertThreshold || 80)));
-        const [status, color] = pct >= threshold ? ['cmCtxCritical', 'danger']
+        const [status, color] = limitEstimated ? ['cmCtxEstimated', 'muted']
+          : pct >= threshold ? ['cmCtxCritical', 'danger']
           : pct >= Math.max(40, threshold - 15) ? ['cmCtxWarning', 'amber'] : ['cmCtxOK', 'emerald'];
         const label = (n) => (ctx.hasExactTokens === false ? '~' : '') + fmtCompactCount(n);
+        const limLabel = (limitEstimated ? '~' : '') + fmtCompactCount(limit);
         panel.append(el('div', { class: 'cm-usage-summary' },
-          el('strong', { class: 'cm-usage-pct', text: pct + '%' }),
+          el('strong', { class: 'cm-usage-pct', text: (limitEstimated ? '~' : '') + pct + '%' }),
           el('span', { class: 'cm-usage-status', style: '--cm-level:var(--cm-' + color + ')', text: t(status) }),
-          el('span', { class: 'cm-usage-count', title: used + ' / ' + limit },
-            el('strong', { text: label(used) }), ' / ' + fmtCompactCount(limit)),
+          el('span', { class: 'cm-usage-count', title: used + ' / ' + (limitEstimated ? '~' : '') + limit },
+            el('strong', { text: label(used) }), ' / ' + limLabel),
         ));
+        if (limitEstimated) {
+          panel.append(el('div', { class: 'cm-usage-note', 'data-ctx-limit-basis': 'estimated', text: t('cmCtxBasisEstimated') }));
+        } else if (ctx.fromLiveEndpoint && ctx.limitSource === 'opencode_live_input') {
+          const fullWin = Number(ctx.fullContextWindow || 0);
+          const basisText = fullWin > limit
+            ? `${t('cmCtxBasisInputLimit')} (${fmtCompactCount(limit)} / ${fmtCompactCount(fullWin)})`
+            : t('cmCtxBasisInputLimit');
+          panel.append(el('div', { class: 'cm-usage-note', 'data-ctx-limit-basis': 'opencode_live_input', text: basisText }));
+        }
 
         const segments = xr ? [
           ['base', 'Base', '#a78bfa', null], ['chat', 'Chat', '#38bdf8', xr.userMsgs],

@@ -498,6 +498,9 @@ export function readSessionContextUsage(db, cfg, activeSession) {
           contextLimit: Number(live.contextWindow || 200_000),
           modelWindow: Number(live.contextWindow || 200_000),
           hasExactTokens: true,
+          limitEstimated: false,
+          limitSource: String(live.limitSource || 'opencode_live_input'),
+          ...(Number(live.fullContextWindow) > 0 ? { fullContextWindow: Number(live.fullContextWindow) } : {}),
           modelName: String(live.model || ''),
           fromLiveEndpoint: true,
           ...(Number(live.compactionTrigger) > 0 ? { compactionTrigger: Number(live.compactionTrigger) } : {}),
@@ -513,6 +516,8 @@ export function readSessionContextUsage(db, cfg, activeSession) {
           contextLimit: Number(liveOc.contextWindow || 200_000),
           modelWindow: Number(liveOc.contextWindow || 200_000),
           hasExactTokens: liveOc.hasExactTokens !== false,
+          limitEstimated: Boolean(liveOc.limitEstimated),
+          ...(liveOc.limitSource ? { limitSource: String(liveOc.limitSource) } : {}),
           modelName: String(liveOc.model || ''),
         };
       }

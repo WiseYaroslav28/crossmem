@@ -705,6 +705,84 @@ test('Issue #13: OpenCode session_v2 uses latest completed assistant tokens, con
     await new Promise((r) => mockOcSrv.listen(0, '127.0.0.1', r));
     const mockPort = mockOcSrv.address().port;
 
+    // Verify ~/.local/state/opencode/service.json discovery (OpenCode CLI/TUI runtime) + password fallback from ~/.config/opencode/service.json
+    const svcStateHome = path.join(tmp, 'svc-state-home');
+    fs.mkdirSync(path.join(svcStateHome, '.local', 'state', 'opencode'), { recursive: true });
+    fs.mkdirSync(path.join(svcStateHome, '.config', 'opencode'), { recursive: true });
+    fs.writeFileSync(path.join(svcStateHome, '.local', 'state', 'opencode', 'service.json'), JSON.stringify({
+      id: 'srv-cli-test',
+      version: '2.6.4',
+      url: `http://127.0.0.1:${mockPort}`,
+      pid: process.pid,
+    }), 'utf8');
+    fs.writeFileSync(path.join(svcStateHome, '.config', 'opencode', 'service.json'), JSON.stringify({
+      password: 'cfg-password-only',
+    }), 'utf8');
+    const discoveredStateSvc = discoverOpenCodeLocalService(svcStateHome, true);
+    assert.equal(discoveredStateSvc.ok, true);
+    assert.equal(discoveredStateSvc.port, mockPort);
+    assert.equal(discoveredStateSvc.baseUrl, `http://127.0.0.1:${mockPort}`);
+    assert.equal(
+      discoveredStateSvc.authHeader,
+      `Basic ${Buffer.from('opencode:cfg-password-only').toString('base64')}`,
+    );
+
+    // Verify models.json catalog cache lookup (e.g. openai/gpt-6.2-sol -> input 500k) vs heuristic estimated fallback
+    const solHome = path.join(tmp, 'sol-home');
+    fs.mkdirSync(path.join(solHome, '.cache', 'opencode'), { recursive: true });
+    const solDb = path.join(tmp, 'sol-opencode.db');
+    const sdb = new DatabaseSync(solDb);
+    sdb.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, fork_session_id TEXT,
+        slug TEXT, directory TEXT, title TEXT, version TEXT, cost REAL,
+        tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER,
+        tokens_cache_read INTEGER, tokens_cache_write INTEGER, agent TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER, time_archived INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, time_updated INTEGER, data TEXT
+      );
+    `);
+    sdb.prepare(`
+      INSERT INTO session_v2 VALUES (
+        'ses_sol_1', 'p1', NULL, NULL, 'sol', ?, 'GPT-6.2-Sol session', '2.6.4', 0.4,
+        181400, 3000, 1000, 900000, 0, 'build', ?, ?, ?, NULL
+      )
+    `).run(projDir, JSON.stringify({ providerID: 'openai', modelID: 'gpt-6.2-sol' }), now - 5000, now - 1000);
+    sdb.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      'ms1', 'ses_sol_1', 'assistant', 1, now - 2000, now - 2000,
+      JSON.stringify({
+        role: 'assistant',
+        model: { providerID: 'openai', modelID: 'gpt-6.2-sol' },
+        tokens: { input: 1400, output: 1000, reasoning: 0, cache: { read: 179000 } },
+        finish: 'stop',
+      }),
+    );
+    sdb.close();
+
+    // Without models.json or opencode.json, unknown model falls back to heuristic and explicitly flags limitEstimated: true
+    const solHeuristic = readOpencodeContextUsage(solDb, 'ses_sol_1', { homeDir: solHome });
+    assert.equal(solHeuristic.usedTokens, 181400);
+    assert.equal(solHeuristic.limitEstimated, true);
+    assert.equal(solHeuristic.limitSource, 'heuristic');
+
+    // With ~/.cache/opencode/models.json present, uses real OpenCode input limit (500000 -> 36%, limitEstimated: false)
+    fs.writeFileSync(path.join(solHome, '.cache', 'opencode', 'models.json'), JSON.stringify({
+      openai: {
+        models: {
+          'gpt-6.2-sol': { limit: { context: 628000, input: 500000, output: 128000 } },
+        },
+      },
+    }), 'utf8');
+    const solCached = readOpencodeContextUsage(solDb, 'ses_sol_1', { homeDir: solHome });
+    assert.equal(solCached.usedTokens, 181400);
+    assert.equal(solCached.contextWindow, 500000);
+    assert.equal(solCached.pct, 36);
+    assert.equal(solCached.limitEstimated, false);
+    assert.equal(solCached.limitSource, 'opencode_models_cache');
+
     // Verify service.json port discovery directly without log files
     const svcHome = path.join(tmp, 'svc-home');
     fs.mkdirSync(path.join(svcHome, '.config', 'opencode'), { recursive: true });
