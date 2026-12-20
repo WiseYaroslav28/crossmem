@@ -248,13 +248,14 @@ test('OpenCode Beta parser (v2 + v1), live context usage, MCP/plugin setup & iso
     const ocDbPath = path.join(ocData, 'opencode.db');
     createOpencodeV2Fixture(ocDbPath, projDir);
 
-    // 1. Live context usage reader directly from opencode.db
-    const liveCtx = readOpencodeContextUsage(ocDbPath, 'ses_opencode_test_001');
+    // 1. Live context usage reader directly from opencode.db (when OpenCode has no config/models.json, reports real tokens with limitUnknown: true instead of inventing 200k!)
+    const liveCtx = readOpencodeContextUsage(ocDbPath, 'ses_opencode_test_001', { homeDir: tmp });
     assert.equal(liveCtx?.ok, true);
     assert.equal(liveCtx.model, 'anthropic/claude-sonnet-4');
     assert.equal(liveCtx.usedTokens, 40000);
-    assert.equal(liveCtx.contextWindow, 200000);
-    assert.equal(liveCtx.pct, 20);
+    assert.equal(liveCtx.contextWindow, 0);
+    assert.equal(liveCtx.pct, null);
+    assert.equal(liveCtx.limitUnknown, true);
     assert.equal(readOpencodeContextUsage(ocDbPath, 'ses_missing'), null);
     assert.equal(readOpencodeContextUsage(ocDbPath)?.sessionId, liveCtx.sessionId);
 
@@ -633,14 +634,15 @@ test('Issue #13: OpenCode session_v2 uses latest completed assistant tokens, con
     insMsg.run('nt3', sesNoTok, 'user', 3, now - 6000, now - 6000, JSON.stringify({ text: 'Turn 2' }));
     insMsg.run('nt4', sesNoTok, 'assistant', 4, now - 5000, now - 5000, JSON.stringify({ text: 'Answer 2' }));
 
-    // Heuristic step-up without opencode.json: 180711 > 128k deepseek baseline -> steps up to >=200k so pct < 99
-    const ctxNoCfg = readOpencodeContextUsage(ocDbPath, sesId);
+    // Without opencode.json or OpenCode models.json, reports exact tokens with limitUnknown: true (never invents a fake %!)
+    const ctxNoCfg = readOpencodeContextUsage(ocDbPath, sesId, { homeDir: tmp });
     assert.equal(ctxNoCfg?.ok, true);
     assert.equal(ctxNoCfg.usedTokens, 180711);
     assert.equal(ctxNoCfg.sessionTotalTokens, 7157944);
     assert.equal(ctxNoCfg.hasExactTokens, true);
-    assert.ok(ctxNoCfg.contextWindow >= 200000, `Expected >=200000 window, got ${ctxNoCfg.contextWindow}`);
-    assert.ok(ctxNoCfg.pct < 99, `Expected pct < 99, got ${ctxNoCfg.pct}`);
+    assert.equal(ctxNoCfg.contextWindow, 0);
+    assert.equal(ctxNoCfg.pct, null);
+    assert.equal(ctxNoCfg.limitUnknown, true);
 
     // 2. Explicit model context limit from opencode.json (256000)
     const ocJsonPath = path.join(ocCfg, 'opencode.json');
@@ -762,13 +764,41 @@ test('Issue #13: OpenCode session_v2 uses latest completed assistant tokens, con
     );
     sdb.close();
 
-    // Without models.json or opencode.json, unknown model falls back to heuristic and explicitly flags limitEstimated: true
-    const solHeuristic = readOpencodeContextUsage(solDb, 'ses_sol_1', { homeDir: solHome });
-    assert.equal(solHeuristic.usedTokens, 181400);
-    assert.equal(solHeuristic.limitEstimated, true);
-    assert.equal(solHeuristic.limitSource, 'heuristic');
+    // Without OpenCode's own models.json or opencode.json, gpt-6.2-sol reports real tokens honestly with limitUnknown: true (zero invented or cross-IDE limits!)
+    const solNoCache = readOpencodeContextUsage(solDb, 'ses_sol_1', { homeDir: solHome });
+    assert.equal(solNoCache.usedTokens, 181400);
+    assert.equal(solNoCache.contextWindow, 0);
+    assert.equal(solNoCache.pct, null);
+    assert.equal(solNoCache.limitUnknown, true);
+    assert.equal(solNoCache.limitEstimated, true);
+    assert.equal(solNoCache.limitSource, 'ide_limit_unavailable');
 
-    // With ~/.cache/opencode/models.json present, uses real OpenCode input limit (500000 -> 36%, limitEstimated: false)
+    // A genuinely unlisted/private model also reports real tokens with limitUnknown: true
+    const sdbPriv = new DatabaseSync(solDb);
+    sdbPriv.prepare(`
+      INSERT INTO session_v2 VALUES (
+        'ses_priv_1', 'p1', NULL, NULL, 'priv', ?, 'Private unlisted session', '2.6.4', 0.1,
+        120000, 1000, 0, 0, 0, 'build', ?, ?, ?, NULL
+      )
+    `).run(projDir, JSON.stringify({ providerID: 'private-corp', modelID: 'internal-unlisted-9b' }), now - 5000, now - 1000);
+    sdbPriv.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      'mp1', 'ses_priv_1', 'assistant', 1, now - 2000, now - 2000,
+      JSON.stringify({
+        role: 'assistant',
+        model: { providerID: 'private-corp', modelID: 'internal-unlisted-9b' },
+        tokens: { input: 120000, output: 1000, reasoning: 0, cache: { read: 0 } },
+        finish: 'stop',
+      }),
+    );
+    sdbPriv.close();
+    const privFallback = readOpencodeContextUsage(solDb, 'ses_priv_1', { homeDir: solHome });
+    assert.equal(privFallback.usedTokens, 121000);
+    assert.equal(privFallback.contextWindow, 0);
+    assert.equal(privFallback.limitUnknown, true);
+    assert.equal(privFallback.limitEstimated, true);
+    assert.equal(privFallback.limitSource, 'ide_limit_unavailable');
+
+    // With ~/.cache/opencode/models.json present, uses OpenCode's OWN authoritative input limit (500000 -> 36%, limitUnknown: false)
     fs.writeFileSync(path.join(solHome, '.cache', 'opencode', 'models.json'), JSON.stringify({
       openai: {
         models: {

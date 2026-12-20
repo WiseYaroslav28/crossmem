@@ -7,6 +7,12 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { isMainThread } from 'node:worker_threads';
 import { findClientExecutable, getPaths, isCodexDesktopLauncher, systemMemoryPressure } from './config.js';
+import {
+  extractCodexCacheContextWindow,
+  readCachedAntigravityLiveModels,
+  recordAntigravityLiveModels,
+  refreshAntigravityModelMetadata,
+} from './model_metadata.js';
 
 /**
  * Hot Persistent CLI Worker Pool & Loopback Broker for Subscription CLIs:
@@ -83,12 +89,18 @@ export const CURATED_CLI_MODELS = Object.freeze({
     { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low · fast)' },
     { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
     { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+    { id: 'gemini-helium-low', label: 'Gemini Helium (Low · fast)' },
+    { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
+    { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
     { id: 'gemini-4-carbon-low', label: 'Gemini 4 Carbon (Low)' },
     { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
     { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
     { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
     { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+    { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
     { id: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)' },
+    { id: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
   ],
   codex: [
     { id: '', label: 'Default Codex (config.toml)' },
@@ -307,6 +319,10 @@ function requestAgyModels(resolvedBin, force = false) {
     }
     recordCliAuthStatus('agy', true);
     liveModelsCache.set('agy', { models: parsed, defaultModel: parsed[0].id, live: true, source: 'agy models', at: Date.now() });
+    recordAntigravityLiveModels(parsed);
+    if (process.env.CROSSMEM_NO_AUTO_SYNC !== '1' && process.env.CROSSMEM_INTERNAL_CALL !== '1') {
+      void refreshAntigravityModelMetadata({ liveModels: parsed }).catch(() => {});
+    }
     agyRetryAfter = 0;
     cachedCliDetection = null;
   }).finally(() => { agyModelRequest = null; });
@@ -389,7 +405,8 @@ export function fetchCodexLiveModels(force = false) {
         const isFast = /\bfast\b|\baffordable\b|\bsimpler\b|\beasier\b/i.test(desc) || /luna|mini|spark/i.test(id);
         const baseName = String(m.display_name || id).trim();
         const tag = isLegacy ? ' · legacy' : (isFast ? ' · fast' : '');
-        items.push({ id, label: `${baseName}${tag}`, isLegacy, isFast });
+        const { contextWindow, fullContextWindow } = extractCodexCacheContextWindow(m);
+        items.push({ id, label: `${baseName}${tag}`, isLegacy, isFast, contextWindow, fullContextWindow });
       }
       if (items.length > 0) {
         // Put fastest non-legacy economical models near the top, legacy models at the bottom
@@ -403,7 +420,15 @@ export function fetchCodexLiveModels(force = false) {
         const recommended = items.find((it) => it.isFast && !it.isLegacy && /luna|mini|spark/i.test(it.id))
           || items.find((it) => it.isFast && !it.isLegacy)
           || null;
-        const models = [defEntry, ...items.map(({ id, label }) => ({ id, label }))];
+        const models = [
+          defEntry,
+          ...items.map(({ id, label, contextWindow, fullContextWindow }) => ({
+            id,
+            label,
+            ...(contextWindow > 0 ? { contextWindow } : {}),
+            ...(fullContextWindow > 0 && fullContextWindow !== contextWindow ? { fullContextWindow } : {}),
+          })),
+        ];
         const entry = {
           models,
           defaultModel: recommended ? recommended.id : '',
@@ -488,7 +513,15 @@ export function detectInstalledClis(opts = {}) {
     let info;
     if (runner === 'agy') {
       if (wantModels) void requestAgyModels(res, Boolean(opts.force));
-      info = liveModelsCache.get('agy') || { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated' };
+      const memAgy = liveModelsCache.get('agy');
+      if (memAgy) {
+        info = memAgy;
+      } else {
+        const diskAgy = readCachedAntigravityLiveModels();
+        info = diskAgy.length >= 2
+          ? { models: diskAgy, defaultModel: diskAgy[0].id, live: true, source: 'agy_models_cache.json' }
+          : { models: CURATED_CLI_MODELS.agy, defaultModel: DEFAULT_CLI_MODELS.agy, live: false, source: 'curated' };
+      }
     } else if (runner === 'codex') {
       info = fetchCodexLiveModels(Boolean(opts.force));
     } else if (runner === 'claude') {
@@ -834,6 +867,15 @@ class WarmJsonRpcWorker {
         throw new Error('agy did not return a unique sessionId');
       }
       sid = sess.sessionId;
+      if (Array.isArray(sess?.models?.availableModels) && sess.models.availableModels.length >= 2 && !liveModelsCache.has('agy')) {
+        const harvested = sess.models.availableModels
+          .map((m) => ({ id: String(m?.modelId || '').trim(), label: String(m?.name || m?.modelId || '').trim() }))
+          .filter((m) => m.id && m.label);
+        if (harvested.length >= 2) {
+          liveModelsCache.set('agy', { models: harvested, defaultModel: harvested[0].id, live: true, source: 'agy acp', at: Date.now() });
+          recordAntigravityLiveModels(harvested);
+        }
+      }
       const session = { chunks: [], chars: 0, maxChars: MAX_STREAM_CHARS, touch: null, fail: null };
       this.sessions.set(sid, session);
       if (effectiveModel) {

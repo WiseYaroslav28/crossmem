@@ -9,6 +9,7 @@ import { discoverSourceLocations, loadConfig } from './config.js';
 import { readCodexSessionUsage } from './codex_context.js';
 export { readCodexSessionUsage };
 import { readLiveCodexThreads } from './hud.js';
+import { refreshAntigravityModelMetadata, resolveIdeContextLimit } from './model_metadata.js';
 import { readOpencodeContextUsage } from './parsers/opencode.js';
 import { getCachedOpenCodeContextUsage } from './quota.js';
 import { detectDesktopApps, syncBundledCrossmemSkills } from './setup.js';
@@ -416,6 +417,9 @@ export async function applyCrossmemUpdate(cfg = null, opts = {}) {
 let bgCheckRunning = false;
 export function maybeAutoUpdateInBackground(cfg = null) {
   if (process.env.CROSSMEM_NO_AUTO_SYNC === '1') return;
+  if (process.env.CROSSMEM_INTERNAL_CALL !== '1') {
+    void refreshAntigravityModelMetadata().catch(() => {});
+  }
   const c = cfg || loadConfig();
   if (bgCheckRunning) return;
   if (Date.now() - cachedUpdateState.checkedAt < 60 * 60_000) return;
@@ -430,7 +434,7 @@ export function maybeAutoUpdateInBackground(cfg = null) {
     .finally(() => { bgCheckRunning = false; });
 }
 
-function readTranscriptTailTokenUsage(filePath, defaultLimit = 200_000) {
+function readTranscriptTailTokenUsage(filePath) {
   const fp = String(filePath || '').trim();
   if (!fp || fp.startsWith('sqlite:') || !fs.existsSync(fp)) return null;
   let fd = null;
@@ -451,11 +455,14 @@ function readTranscriptTailTokenUsage(filePath, defaultLimit = 200_000) {
         const cacheRead = Number(obj?.cache_read_tokens || obj?.usage?.cache_read_input_tokens || obj?.message?.usage?.cache_read_input_tokens || 0);
         const tot = inp + cacheRead;
         if (tot > 0) {
-          const lim = Number(obj?.context_window || obj?.model_context_window || defaultLimit) || defaultLimit;
+          const explicitLim = Number(obj?.context_window || obj?.model_context_window || 0) || 0;
+          const modelFromTail = String(obj?.model || obj?.message?.model || '').trim();
           return {
             tokensUsed: tot,
-            contextLimit: lim,
-            percent: Math.max(0, Math.min(99, Math.round((tot / lim) * 100))),
+            contextLimit: explicitLim,
+            explicitLimit: explicitLim,
+            modelFromTail,
+            percent: explicitLim > 0 ? Math.max(0, Math.min(99, Math.round((tot / explicitLim) * 100))) : null,
             hasExactTokens: true,
           };
         }
@@ -470,23 +477,22 @@ function readTranscriptTailTokenUsage(filePath, defaultLimit = 200_000) {
 }
 
 /**
- * Computes real live context-window usage (`{ percent, tokensUsed, contextLimit, hasExactTokens, modelName }`)
- * for the active session across Codex Desktop, AntiGravity, and Claude Code.
+ * Computes real live context-window usage (`{ percent, tokensUsed, contextLimit, limitUnknown, hasExactTokens, modelName }`)
+ * strictly from the active IDE's own authoritative telemetry. Never invents or cross-borrows model limits.
  */
 export function readSessionContextUsage(db, cfg, activeSession) {
   if (!activeSession) {
-    return { available: false, percent: 0, tokensUsed: 0, contextLimit: 200_000, hasExactTokens: false, modelName: '' };
+    return { available: false, percent: null, tokensUsed: 0, contextLimit: 0, limitUnknown: true, limitEstimated: true, hasExactTokens: false, modelName: '' };
   }
   const src = String(activeSession.source || String(activeSession.sessionUid || '').split(':')[0] || '').toLowerCase();
-  const defaultSrcLim = src === 'codex' ? 258_400 : 200_000;
   // A live Codex thread can already have telemetry before its first index pass.
   if (activeSession.isNewEmptyChat || !activeSession.sessionUid || (activeSession.turnCount === 0 && src !== 'codex')) {
-    return { available: true, percent: 0, tokensUsed: 0, contextLimit: defaultSrcLim, hasExactTokens: true, modelName: '' };
+    return { available: true, percent: 0, tokensUsed: 0, contextLimit: 0, limitUnknown: true, limitEstimated: false, hasExactTokens: true, modelName: '' };
   }
   const uid = String(activeSession.sessionUid);
   const nativeId = uid.includes(':') ? uid.slice(uid.indexOf(':') + 1) : uid;
 
-  // 1b. OpenCode: live endpoint cache first, then active assistant-turn telemetry from opencode.db!
+  // 1b. OpenCode: strictly OpenCode's own live endpoint -> OpenCode DB / opencode.json / OpenCode models.json
   if (src === 'opencode') {
     try {
       const live = getCachedOpenCodeContextUsage(nativeId);
@@ -495,9 +501,10 @@ export function readSessionContextUsage(db, cfg, activeSession) {
           available: true,
           percent: Math.max(0, Math.min(99, Number(live.pct || 0))),
           tokensUsed: Number(live.usedTokens || 0),
-          contextLimit: Number(live.contextWindow || 200_000),
-          modelWindow: Number(live.contextWindow || 200_000),
+          contextLimit: Number(live.contextWindow),
+          modelWindow: Number(live.contextWindow),
           hasExactTokens: true,
+          limitUnknown: false,
           limitEstimated: false,
           limitSource: String(live.limitSource || 'opencode_live_input'),
           ...(Number(live.fullContextWindow) > 0 ? { fullContextWindow: Number(live.fullContextWindow) } : {}),
@@ -508,15 +515,18 @@ export function readSessionContextUsage(db, cfg, activeSession) {
       }
       const ocLoc = discoverSourceLocations(cfg).opencode;
       const liveOc = readOpencodeContextUsage(ocLoc?.dbPath, nativeId, { opencodeConfigDir: ocLoc?.configDir });
-      if (liveOc && liveOc.contextWindow > 0) {
+      if (liveOc && (liveOc.contextWindow > 0 || liveOc.usedTokens > 0)) {
+        const lim = Number(liveOc.contextWindow || 0);
+        const unknown = !(lim > 0) || Boolean(liveOc.limitUnknown);
         return {
           available: true,
-          percent: Math.max(0, Math.min(99, Number(liveOc.pct || 0))),
+          percent: unknown ? null : Math.max(0, Math.min(99, Number(liveOc.pct || 0))),
           tokensUsed: Number(liveOc.usedTokens || 0),
-          contextLimit: Number(liveOc.contextWindow || 200_000),
-          modelWindow: Number(liveOc.contextWindow || 200_000),
+          contextLimit: unknown ? 0 : lim,
+          modelWindow: unknown ? 0 : lim,
           hasExactTokens: liveOc.hasExactTokens !== false,
-          limitEstimated: Boolean(liveOc.limitEstimated),
+          limitUnknown: unknown,
+          limitEstimated: unknown || Boolean(liveOc.limitEstimated),
           ...(liveOc.limitSource ? { limitSource: String(liveOc.limitSource) } : {}),
           modelName: String(liveOc.model || ''),
         };
@@ -524,7 +534,7 @@ export function readSessionContextUsage(db, cfg, activeSession) {
     } catch {}
   }
 
-  // 1. Codex: exact live token_count + model_context_window from rollout JSONL!
+  // 1. Codex: strictly Codex's own rollout JSONL (`model_context_window`) -> Codex `models_cache.json`
   if (src === 'codex') {
     const { modelName, contextUsage } = readCodexSessionUsage(db, cfg, uid);
     if (contextUsage) return contextUsage;
@@ -537,51 +547,103 @@ export function readSessionContextUsage(db, cfg, activeSession) {
           percent: Math.max(0, Math.min(99, Math.round((Number(hit.tokensUsed || 0) / Number(hit.contextLimit)) * 100))),
           tokensUsed: Number(hit.tokensUsed || 0),
           contextLimit: Number(hit.contextLimit),
+          limitUnknown: false,
+          limitEstimated: false,
+          limitSource: 'codex_rollout',
           hasExactTokens: Boolean(hit.hasExactTokens),
           modelName: String(hit.model || ''),
         };
       }
     } catch {}
     if (activeSession.turnCount === 0) {
-      return { available: true, percent: 0, tokensUsed: 0, contextLimit: defaultSrcLim, hasExactTokens: true, modelName };
+      return { available: true, percent: 0, tokensUsed: 0, contextLimit: 0, limitUnknown: true, limitEstimated: false, hasExactTokens: true, modelName };
     }
   }
 
-  // 2. AntiGravity / Claude: exact token usage from transcript tail when available
+  // 2. AntiGravity / Claude / Kiro / Codex fallback: strictly that IDE's own explicit transcript telemetry
   try {
     const row = db.prepare('SELECT file_path, model_hint FROM sessions WHERE session_uid = ? LIMIT 1').get(uid);
     const modelHint = String(row?.model_hint || '');
-    const defaultLim = src === 'agy' && /gemini/i.test(modelHint) ? 1_000_000 : (src === 'codex' ? 258_400 : 200_000);
-    const fromTail = readTranscriptTailTokenUsage(row?.file_path, defaultLim);
+    const codexHomeDir = cfg?.customPaths?.codexHome || cfg?.codexHome || '';
+    const fromTail = readTranscriptTailTokenUsage(row?.file_path);
+    const resolvedModel = modelHint || fromTail?.modelFromTail || '';
+    const resolvedMeta = resolveIdeContextLimit(src, resolvedModel, {
+      explicitLimit: fromTail?.explicitLimit || 0,
+      usedTokens: fromTail?.tokensUsed || 0,
+      codexHomeDir,
+      preferInputLimit: src === 'codex' || src === 'opencode',
+    });
     if (fromTail) {
-      let lim = fromTail.contextLimit;
-      // AntiGravity Gemini chats often leave model_hint empty; >200k input tokens proves a 1M context model!
-      if (src === 'agy' && !/claude/i.test(modelHint) && fromTail.tokensUsed > 200_000 && lim <= 200_000) {
-        lim = 1_000_000;
-      }
+      const lim = Number(resolvedMeta.contextWindow || 0);
+      const unknown = !(lim > 0) || Boolean(resolvedMeta.limitUnknown);
       return {
         available: true,
-        ...fromTail,
-        contextLimit: lim,
-        percent: Math.max(0, Math.min(99, Math.round((fromTail.tokensUsed / lim) * 100))),
-        modelName: modelHint,
+        tokensUsed: fromTail.tokensUsed,
+        hasExactTokens: fromTail.hasExactTokens,
+        contextLimit: unknown ? 0 : lim,
+        ...(resolvedMeta.fullContextWindow > lim ? { fullContextWindow: resolvedMeta.fullContextWindow } : {}),
+        limitUnknown: unknown,
+        limitEstimated: unknown || Boolean(resolvedMeta.limitEstimated),
+        limitSource: resolvedMeta.limitSource,
+        percent: unknown ? null : Math.max(0, Math.min(99, Math.round((fromTail.tokensUsed / lim) * 100))),
+        modelName: resolvedModel,
       };
     }
-    // Fallback: active window estimate from DB turns (never returns fake 0% when turns exist!)
+    // Fallback: active window token estimate from DB turns (never invents a fake denominator!)
     const skel = buildActiveWindowSkeleton(db, uid);
     const winTok = Number(skel?.windowTokens || skel?.skeletonTokens || 0);
     if (winTok > 0) {
       const est = Math.round(winTok * 1.45);
+      const estMeta = src === 'agy'
+        ? resolveIdeContextLimit(src, resolvedModel, { usedTokens: est })
+        : resolvedMeta;
+      const lim = Number(estMeta.contextWindow || 0);
+      const unknown = !(lim > 0) || Boolean(estMeta.limitUnknown);
       return {
         available: true,
-        percent: Math.max(1, Math.min(99, Math.round((est / defaultLim) * 100))),
+        percent: unknown ? null : Math.max(1, Math.min(99, Math.round((est / lim) * 100))),
         tokensUsed: est,
-        contextLimit: defaultLim,
+        contextLimit: unknown ? 0 : lim,
+        limitUnknown: unknown,
+        limitEstimated: unknown || Boolean(estMeta.limitEstimated),
+        limitSource: estMeta.limitSource,
         hasExactTokens: false,
-        modelName: modelHint,
+        modelName: resolvedModel,
       };
     }
   } catch {}
 
-  return { available: true, percent: 0, tokensUsed: 0, contextLimit: src === 'codex' ? 258_400 : 200_000, hasExactTokens: false, modelName: '' };
+  return { available: true, percent: 0, tokensUsed: 0, contextLimit: 0, limitUnknown: true, limitEstimated: true, limitSource: 'ide_limit_unavailable', hasExactTokens: false, modelName: '' };
+}
+
+function fmtBudgetTokens(n) {
+  const v = Number(n || 0);
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(v % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (v >= 100_000) return `${Math.round(v / 1000)}k`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(v));
+}
+
+/**
+ * Builds an optional 1-line context budget telemetry hint for the active agent
+ * when the current context window reaches >= thresholdPct (default 70%).
+ * Never triggers on estimated/unverified limits so agents never get false alarms.
+ */
+export function buildAgentContextBudgetHint(usage, cfg = {}) {
+  const empty = { line: '', band: 0, percent: 0, tokensUsed: 0, contextLimit: 0 };
+  if (!usage || usage.available === false || usage.limitEstimated === true || usage.hasExactTokens === false) {
+    return empty;
+  }
+  if (cfg?.ui?.agentContextHint === false || cfg?.chronicle?.contextBudgetHint === false) {
+    return empty;
+  }
+  const lim = Number(usage.contextLimit || 0);
+  const used = Number(usage.tokensUsed || 0);
+  if (!(lim > 0) || !(used > 0)) return empty;
+  const pct = Math.max(0, Math.min(99, Math.round(Number(usage.percent ?? (used / lim) * 100))));
+  const threshold = Math.max(50, Math.min(95, Number(cfg?.chronicle?.contextBudgetHintPct ?? 70)));
+  if (pct < threshold) return { line: '', band: 0, percent: pct, tokensUsed: used, contextLimit: lim };
+  const band = Math.floor(pct / 10) * 10;
+  const line = `> [CrossMem Context: ${fmtBudgetTokens(used)} / ${fmtBudgetTokens(lim)} (${pct}%) · nearing context limit; preserve full code and fact completeness without filler prose, and suggest Smart /compact before the next large task]`;
+  return { line, band, percent: pct, tokensUsed: used, contextLimit: lim };
 }

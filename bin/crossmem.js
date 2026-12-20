@@ -48,9 +48,10 @@ import {
   stopCoreDaemon,
 } from '../src/core_daemon.js';
 import { readCodexLiveQuota } from '../src/quota.js';
+import { recordAntigravityStatusLineSample } from '../src/model_metadata.js';
 import { DEFAULT_WEBUI_PORT } from '../src/webui.js';
 import { DEFAULT_HUD_PORT, getHudStatus, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from '../src/hud.js';
-import { collectDetectedIdeKeys, getOsChannelKey, isAgyBundledInstall, recordReleaseChannelMarkers } from '../src/updater.js';
+import { buildAgentContextBudgetHint, collectDetectedIdeKeys, getOsChannelKey, isAgyBundledInstall, readSessionContextUsage, recordReleaseChannelMarkers } from '../src/updater.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const args = process.argv.slice(2);
@@ -85,6 +86,24 @@ async function main() {
 
   if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
     console.log(`crossmem v${CROSSMEM_VERSION}`);
+    return;
+  }
+
+  if (cmd === 'agy-statusline') {
+    const raw = await readStdinText();
+    const res = recordAntigravityStatusLineSample(raw);
+    if (hasFlag('--json')) {
+      console.log(JSON.stringify(res));
+    } else if (hasFlag('--print') && res.ok) {
+      let pctStr = '';
+      try {
+        const p = JSON.parse(raw);
+        if (Number.isFinite(Number(p?.context_window?.used_percentage))) {
+          pctStr = ` ${Math.round(Number(p.context_window.used_percentage))}%`;
+        }
+      } catch {}
+      console.log(`ctx${pctStr} (${Math.round(res.contextWindow / 1000)}k)`);
+    }
     return;
   }
 
@@ -1074,6 +1093,7 @@ Usage:
             qualityGateBypassedLocal: Boolean(optsMeta.qualityGateBypassedLocal),
             checkpointDiffUsed: Boolean(optsMeta.checkpointDiffUsed),
             turnCounter: Number(optsMeta.turnCounter ?? prevMeta.turnCounter ?? 0),
+            lastBudgetBand: optsMeta.contextBudgetBand !== undefined ? Number(optsMeta.contextBudgetBand) : Number(prevMeta.lastBudgetBand || 0),
             afterStop: false,
             lastUserMark: optsMeta.userMark ? String(optsMeta.userMark) : String(prevMeta.lastUserMark || ''),
           };
@@ -1748,7 +1768,40 @@ Usage:
         const resetOldTransport = hookHost === 'codex' && prev && prev.transportVersion !== 3;
         const isCompactionReset = Boolean(rawIsPostCompact || periodicRefreshDue || policyChanged || resetOldTransport);
         const prevHasToc = Boolean(sessionUid && prev && prev.tocMap && typeof prev.tocMap === 'object' && !Array.isArray(prev.tocMap) && Object.keys(prev.tocMap).length > 0);
+        const prevBudgetBand = isCompactionReset ? 0 : Number(prev?.lastBudgetBand || 0);
+        let budgetHint = { line: '', band: 0, percent: 0, tokensUsed: 0, contextLimit: 0 };
+        if (sessionUid && !rawIsPostCompact) {
+          try {
+            const liveUsage = readSessionContextUsage(db, cfg, {
+              sessionUid: effectiveSessionUid,
+              source: hookHost,
+              turnCount: nextTurnCounter,
+            });
+            budgetHint = buildAgentContextBudgetHint(liveUsage, cfg);
+          } catch {}
+        }
+        const budgetCrossedBand = Boolean(budgetHint.line && budgetHint.band > prevBudgetBand);
         if (!sc.ok || (totalOpen === 0 && !prevHasToc && !policyChanged)) {
+          if (sc.ok && budgetCrossedBand) {
+            await emitHookContext(event === 'UserPromptSubmit' ? 'UserPromptSubmit' : 'PreInvocation', budgetHint.line);
+            hookTiming.durationMs = elapsed(hookStart.clock);
+            recordHookTelemetry(event, { ...sc, rendered: budgetHint.line, approxTokens: 20 }, {
+              digest: String(prev?.digest || ''),
+              materialSig: String(prev?.materialSig || ''),
+              queryHash,
+              queryPreview: queryText,
+              radarInfo,
+              checkpointSig: curCheckpointSig,
+              policySig: curPolicySig,
+              deltaMode: true,
+              skippedUnchanged: false,
+              qualityGateBypassedLocal,
+              turnCounter: nextTurnCounter,
+              contextBudgetBand: budgetHint.band,
+              userMark: liveMeta.liveUserMark || '',
+            });
+            return;
+          }
           emitHookEmpty(hookHost, sc.ok ? 'no_cards' : 'showcase_error');
           return;
         }
@@ -1775,6 +1828,7 @@ Usage:
               deltaMode: false,
               qualityGateBypassedLocal,
               turnCounter: nextTurnCounter,
+              contextBudgetBand: budgetHint.band,
             });
           }
           emitHookEmpty(hookHost);
@@ -1815,6 +1869,29 @@ Usage:
             subQueryCount: Math.max(1, Number(radarInfo?.subQueryCount || 1)),
           });
           if (delta.unchanged) {
+            if (budgetCrossedBand) {
+              await emitHookContext(event === 'UserPromptSubmit' ? 'UserPromptSubmit' : 'PreInvocation', budgetHint.line);
+              hookTiming.durationMs = elapsed(hookStart.clock);
+              recordHookTelemetry(event, { ...sc, rendered: budgetHint.line, approxTokens: 20 }, {
+                digest,
+                materialSig,
+                queryHash,
+                queryPreview: queryText,
+                radarInfo,
+                checkpointSig: curCheckpointSig,
+                policySig: curPolicySig,
+                deltaMode: true,
+                skippedUnchanged: false,
+                injectedVersions: prev.injectedVersions || {},
+                injectedMeta: prev.injectedMeta || {},
+                tocMap: prev.tocMap || {},
+                qualityGateBypassedLocal,
+                turnCounter: nextTurnCounter,
+                contextBudgetBand: budgetHint.band,
+                userMark: liveMeta.liveUserMark || '',
+              });
+              return;
+            }
             recordHookTelemetry(event, { ...sc, approxTokens: 0 }, {
               digest,
               materialSig,
@@ -1827,6 +1904,7 @@ Usage:
               skippedUnchanged: true,
               qualityGateBypassedLocal,
               turnCounter: nextTurnCounter,
+              contextBudgetBand: budgetHint.band,
               userMark: liveMeta.liveUserMark || '',
             });
             emitHookEmpty(hookHost, 'skip-unchanged');
@@ -1839,6 +1917,11 @@ Usage:
           nextMeta = delta.injectedMeta || nextMeta;
           nextToc = delta.tocMap;
           isDelta = true;
+        }
+
+        if (budgetHint.line) {
+          outRendered = `${outRendered}\n\n${budgetHint.line}`;
+          outTokens = Number(outTokens || 0) + 20;
         }
 
         const outObj = { ...sc, coverage, rendered: outRendered, approxTokens: outTokens };
@@ -1858,6 +1941,7 @@ Usage:
           policySig: curPolicySig,
           deltaMode: isDelta,
           qualityGateBypassedLocal,
+          contextBudgetBand: budgetHint.band,
           checkpointDiffUsed: Boolean(checkpointDiff?.usedDecision),
           turnCounter: nextTurnCounter,
           userMark: liveMeta.liveUserMark || '',

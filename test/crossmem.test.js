@@ -5046,7 +5046,7 @@ test('v1.7.0-beta.8 updater semver, live Codex context % reader & ui_prefs autoU
     const fbCtx = readSessionContextUsage(db, {}, { sessionUid: 'agy:fb-live', source: 'agy' });
     assert.equal(fbCtx.available, true);
     assert.equal(fbCtx.hasExactTokens, false);
-    assert.ok(fbCtx.tokensUsed > 1000 && fbCtx.percent >= 1, `Expected fallback estimate >0%, got ${JSON.stringify(fbCtx)}`);
+    assert.ok(fbCtx.tokensUsed > 1000 && fbCtx.limitUnknown === true && fbCtx.contextLimit === 0, `Expected honest token-only fallback without fake limit, got ${JSON.stringify(fbCtx)}`);
 
     const upd = getCachedUpdateState({ ui: { autoUpdate: false, updateChannel: 'beta' } });
     assert.equal(upd.channel, 'beta');
@@ -5111,7 +5111,8 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
     assert.equal(emptyCtx.percent, 0);
     assert.equal(emptyCtx.tokensUsed, 0);
 
-    // 3. AntiGravity Gemini 1M chat with empty model_hint (>200k tokens) -> ~33%, NOT clamped 99%
+    // 3. AntiGravity chat without explicit context_window reports real tokens (330k) honestly without inventing a fake limit;
+    //    when AGY writes an explicit context_window into the transcript, uses it verbatim (330k / 1M -> 33%)
     upsertProject(db, { projectKey: 'global-unassigned', label: 'Unassigned' });
     const agyLog = path.join(tmp, 'agy-1m.jsonl');
     fs.writeFileSync(agyLog, JSON.stringify({ type: 'USER_INPUT', input_tokens: 330000, cache_read_tokens: 0 }) + '\n', 'utf8');
@@ -5131,9 +5132,17 @@ test('v1.7.0-beta.9: Codex .codex-global-state.sqlite multi-folder projects, emp
       state: 'foreground_active',
       layer2Summary: 'Must never appear in Codex',
     });
+    const agyNoLim = readSessionContextUsage(db, {}, { sessionUid: 'agy:big-1m', source: 'agy' });
+    assert.equal(agyNoLim.tokensUsed, 330_000);
+    assert.equal(agyNoLim.contextLimit, 0);
+    assert.equal(agyNoLim.percent, null);
+    assert.equal(agyNoLim.limitUnknown, true);
+
+    fs.appendFileSync(agyLog, JSON.stringify({ type: 'USER_INPUT', input_tokens: 330000, cache_read_tokens: 0, context_window: 1_000_000 }) + '\n', 'utf8');
     const agyCtx = readSessionContextUsage(db, {}, { sessionUid: 'agy:big-1m', source: 'agy' });
     assert.equal(agyCtx.contextLimit, 1_000_000);
     assert.equal(agyCtx.percent, 33);
+    assert.equal(agyCtx.limitUnknown, false);
 
     // 4. Real stdio MCP server as Codex Desktop (`clientInfo.name = 'codex-desktop'`):
     //    MUST strictly firewall `agy:big-1m`, report 0% on `/new` empty route, and NEVER leak AGY cards or compact plan!

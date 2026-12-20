@@ -210,6 +210,18 @@
       animation: cm-crit-pulse 2.2s ease-in-out infinite;
     }
     .cm-ctx-mini-bar.lvl-crit .cm-ctx-mini-fill { background: var(--cm-danger); }
+    .cm-ctx-mini-bar.is-compacted {
+      border-color: var(--cm-emerald-bd);
+      background: color-mix(in srgb, var(--cm-emerald) 14%, var(--cm-hover));
+      color: var(--cm-emerald);
+    }
+    .cm-ctx-mini-saved {
+      display: inline-flex; align-items: center;
+      padding: 1px 5px; border-radius: 9999px;
+      background: color-mix(in srgb, var(--cm-emerald) 20%, transparent);
+      color: var(--cm-emerald);
+      font-size: 10px; font-weight: 700; line-height: 1.2;
+    }
     @keyframes cm-crit-pulse {
       0%, 100% { box-shadow: 0 0 0 2.5px rgba(248, 113, 113, 0.14); }
       50% { box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.28); }
@@ -356,6 +368,15 @@
     .cm-usage-pct { font-size: 31px; line-height: 1.1; letter-spacing: -.035em; font-weight: 700; }
     .cm-usage-status, .cm-usage-saving { font-size: 12px; font-weight: 600; border-radius: 16px;
       padding: 2px 9px; color: var(--cm-level, var(--cm-emerald)); background: var(--cm-hover); }
+    .cm-usage-compacted {
+      display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+      padding: 4px 10px; border-radius: 9999px;
+      border: 1px solid var(--cm-emerald-bd);
+      background: var(--cm-emerald-bg);
+      color: var(--cm-emerald);
+      font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
+    }
+    .cm-usage-compacted .cm-svg { width: 13px; height: 13px; flex-shrink: 0; }
     .cm-usage-count { margin-left: auto; color: var(--cm-muted); font-size: 14px; white-space: nowrap; }
     .cm-context strong { font-weight: 650; color: var(--cm-fg); }
     .cm-usage-scale, .cm-usage-meta, .cm-usage-action {
@@ -2684,20 +2705,26 @@
         : (injMode === 'on_demand' ? ' mode-rec' : '');
 
       // Live Context Window % capsule (exact AGY Features style!)
-      const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 200000 };
-      const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
+      const ctx = ov.contextUsage || { available: true, percent: 0, tokensUsed: 0, contextLimit: 0, limitUnknown: true };
+      const ctxUnknown = Boolean(ctx.limitUnknown || !(Number(ctx.contextLimit || 0) > 0));
+      const ctxUsed = Number(ctx.tokensUsed || 0);
+      const ctxPct = ctxUnknown ? 0 : Math.max(0, Math.min(99, Number(ctx.percent || 0)));
       const ctxEst = Boolean(ctx.limitEstimated);
+      const ctxSavings = trackCompactionSavings(ov.activeSession?.sessionUid || state.sessionUid, ctx);
+      const ctxFlash = ctxSavings && (Date.now() - ctxSavings.at) < 10_000 ? ctxSavings : null;
       const threshold = Number(ov.uiPrefs?.ctxAlertThreshold || ov.config?.ui?.ctxAlertThreshold || 80);
-      const ctxLvlCls = ctxEst ? '' : (ctxPct >= threshold ? ' lvl-crit' : (ctxPct >= Math.max(40, threshold - 15) ? ' lvl-warn' : ''));
-      const ctxFillW = ctxPct;
+      const ctxLvlCls = ctxFlash ? ' is-compacted' : ((ctxEst || ctxUnknown) ? '' : (ctxPct >= threshold ? ' lvl-crit' : (ctxPct >= Math.max(40, threshold - 15) ? ' lvl-warn' : '')));
+      const ctxFillW = ctxUnknown ? 0 : ctxPct;
       const ctxBasisTip = ctxEst
         ? ` · ${t('cmCtxEstimated')}`
         : (ctx.fromLiveEndpoint && ctx.limitSource === 'opencode_live_input' ? ` · ${t('cmCtxBasisInputLimit')}` : '');
-      const ctxTip = t('ctxTooltip', {
-        pct: (ctxEst ? '~' : '') + ctxPct,
-        used: fmtCompactCount(ctx.tokensUsed || 0),
-        lim: (ctxEst ? '~' : '') + fmtCompactCount(ctx.contextLimit || 200000),
-      }) + ctxBasisTip;
+      const ctxTip = ctxUnknown && ctxUsed > 0
+        ? t('ctxTooltipTokensOnly', { used: fmtCompactCount(ctxUsed) })
+        : t('ctxTooltip', {
+            pct: (ctxEst ? '~' : '') + ctxPct,
+            used: fmtCompactCount(ctxUsed),
+            lim: (ctxEst ? '~' : '') + fmtCompactCount(ctx.contextLimit || 0),
+          }) + ctxBasisTip;
 
       const upd = ov.updateState || {};
       const hasUpd = Boolean(upd.updateAvailable);
@@ -2838,7 +2865,12 @@
             el('span', { class: 'cm-ctx-mini-track' },
               el('span', { class: 'cm-ctx-mini-fill', style: `width:${ctxFillW}%` }),
             ),
-            el('span', { class: 'cm-ctx-mini-pct', text: `${ctxEst ? '~' : ''}${ctxPct}%` }),
+            el('span', { class: 'cm-ctx-mini-pct', text: ctxUnknown ? (ctxUsed > 0 ? fmtCompactCount(ctxUsed) : '0%') : `${ctxEst ? '~' : ''}${ctxPct}%` }),
+            ctxFlash ? el('span', {
+              class: 'cm-ctx-mini-saved',
+              'data-cm-ctx-saved': '1',
+              text: ctxFlash.savedTokens > 0 ? `−${fmtCompactCount(ctxFlash.savedTokens)}` : `−${ctxFlash.fromPct - ctxFlash.toPct}%`,
+            }) : null,
           ),
           // 4) [ 🎛 ] Settings Sliders Menu
           el('button', {
@@ -3009,17 +3041,21 @@
       const chrModeCls = (provMode === 'off' || !recEnabled)
         ? 'mode-pause'
         : (injMode === 'on_demand' ? 'mode-rec' : '');
-      const ctx = currentUsage(ov) || { available: true, percent: 0, tokensUsed: 0, contextLimit: 258400 };
-      const ctxPct = Math.max(0, Math.min(99, Number(ctx.percent || 0)));
+      const ctx = currentUsage(ov) || { available: true, percent: 0, tokensUsed: 0, contextLimit: 0, limitUnknown: true };
+      const ctxUnknown = Boolean(ctx.limitUnknown || !(Number(ctx.contextLimit || 0) > 0));
+      const ctxUsed = Number(ctx.tokensUsed || 0);
+      const ctxPct = ctxUnknown ? 0 : Math.max(0, Math.min(99, Number(ctx.percent || 0)));
       const ctxEst = Boolean(ctx.limitEstimated);
       const ctxBasisTip = ctxEst
         ? ` · ${t('cmCtxEstimated')}`
         : (ctx.fromLiveEndpoint && ctx.limitSource === 'opencode_live_input' ? ` · ${t('cmCtxBasisInputLimit')}` : '');
-      const ctxTip = t('ctxTooltip', {
-        pct: (ctxEst ? '~' : '') + ctxPct,
-        used: fmtCompactCount(ctx.tokensUsed || 0),
-        lim: (ctxEst ? '~' : '') + fmtCompactCount(ctx.contextLimit || 258400),
-      }) + ctxBasisTip;
+      const ctxTip = ctxUnknown && ctxUsed > 0
+        ? t('ctxTooltipTokensOnly', { used: fmtCompactCount(ctxUsed) })
+        : t('ctxTooltip', {
+            pct: (ctxEst ? '~' : '') + ctxPct,
+            used: fmtCompactCount(ctxUsed),
+            lim: (ctxEst ? '~' : '') + fmtCompactCount(ctx.contextLimit || 0),
+          }) + ctxBasisTip;
       const uiPrefs = ov.uiPrefs || ov.config?.ui || {};
       const modPrefs = ov.modules || ov.config?.modules || {};
       const identity = chatIdentity(ctx, ov.activeSession);
@@ -3038,8 +3074,9 @@
           sessionUid: state.sessionUid || ov.activeSession?.sessionUid || '',
           ctxPct,
           ctxLimitEstimated: ctxEst,
-          ctxTokensUsed: Number(ctx.tokensUsed || 0),
-          ctxLimit: Number(ctx.contextLimit || 258400),
+          ctxLimitUnknown: ctxUnknown,
+          ctxTokensUsed: ctxUsed,
+          ctxLimit: ctxUnknown ? 0 : Number(ctx.contextLimit || 0),
           ctxTooltip: ctxTip,
           projLabel,
           isProjectless,

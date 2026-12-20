@@ -289,7 +289,9 @@ async function checkContext(page) {
     await window.ui.loadOverview(true);
   });
   assert.match(await panel.locator('[data-ctx-category="base"]').innerText(), /100%/);
-  assert.equal(await trigger.innerText(), '12%');
+  assert.equal(await trigger.locator('[data-cm-ctx-pct]').innerText(), '12%');
+  assert.equal(await trigger.locator('[data-cm-ctx-saved]').innerText(), '−397k');
+  assert.match(await panel.locator('[data-compact-savings="1"]').innerText(), /90% → 12%.*397k/);
   await capture(page.locator('.cm-pop-card.open'), 'Context-after');
   assert.equal(await page.evaluate(() => window.testState.analyses), 0);
   await panel.locator('[data-action="context-compact"]').click();
@@ -862,7 +864,7 @@ async function checkCodexPanes(page) {
     await trigger.filter({ hasText: value }).waitFor();
     await title.filter({ hasText: name }).waitFor();
     assert.deepEqual(await title.allInnerTexts(), [name]);
-    assert.equal(await trigger.innerText(), value);
+    assert.equal(await trigger.locator('[data-cm-ctx-pct]').innerText(), value);
     assert.equal(await trigger.locator('.cm-ctx-panes').getAttribute('data-cm-pane'), pane || null);
     const label = await trigger.getAttribute('aria-label');
     assert.ok(label.includes(name), label);
@@ -1297,6 +1299,7 @@ async function checkCodexPanes(page) {
   assert.deepEqual(events, ['codex:' + side, 'codex:' + side]);
   await trigger.click();
   await verify('Обзор изменений', '12%', 'side');
+  assert.equal(await trigger.locator('[data-cm-ctx-saved]').innerText(), '−179k');
   assert.equal(await card.locator('.cm-usage-count').getAttribute('title'), '30720 / 256000');
   // A fresh sample while open updates the detailed card and the capsule together.
   const afterOpen = await counts();

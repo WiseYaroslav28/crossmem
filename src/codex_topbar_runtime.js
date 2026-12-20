@@ -1846,6 +1846,9 @@
         desktop.paintMeter(btnCtx, {
           percent: pct, threshold: up.ctxAlertThreshold, unavailable: s.ctxUnavailable, analyzing: s.compactLoading,
           estimated: Boolean(s.ctxLimitEstimated),
+          limitUnknown: Boolean(s.ctxLimitUnknown),
+          sessionKey: (s.sessionUid || '') + (s.isSideChat ? '#side' : ''),
+          tokensUsed: Number(s.ctxTokensUsed || 0),
           title: [s.hasChatSplit && (s.isSideChat ? lbl.sideChat : lbl.mainChat),
             s.activeTitle, s.compactLoading && lbl.scProgressTitle,
             s.ctxUnavailable ? lbl.noContext : (s.ctxTooltip || 'Context ' + pct + '%')].filter(Boolean).join(' · '),

@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isPathExcluded, stripJsoncComments } from '../config.js';
 import { upsertProject } from '../db.js';
 import { extractSignalsFromText, upsertSessionSignals } from '../graph.js';
+import { resolveIdeContextLimit } from '../model_metadata.js';
 import { resolveProjectKey } from '../project_key.js';
 import { redactText } from '../redactor.js';
 
@@ -269,22 +270,6 @@ function readOpencodeConfigContextWindow(providerID, modelID, modelHint = '', op
   return { contextWindow: 0, limitSource: '' };
 }
 
-function getContextWindowForModel(modelHint = '', usedTokens = 0) {
-  const m = String(modelHint || '').toLowerCase();
-  let base = 200_000;
-  if (!m) base = 200_000;
-  else if (m.includes('gemini') || m.includes('gpt-4.1')) base = 1_000_000;
-  else if (m.includes('claude')) base = 200_000;
-  else if (m.includes('gpt-5') || m.includes('o3') || m.includes('o4') || m.includes('codex')) base = 272_000;
-  else if (m.includes('gpt-4') || m.includes('deepseek') || m.includes('qwen') || m.includes('llama')) base = 128_000;
-  const used = Number(usedTokens || 0);
-  if (used > base) {
-    const stepped = used > 272_000 ? 1_000_000 : (used > 200_000 ? 272_000 : 200_000);
-    if (stepped > base) return stepped;
-  }
-  return base;
-}
-
 function resolveOpencodeContextWindow({ parsedMsg, rawRowModel, providerID, modelID, modelHint, usedTokens, opts }) {
   const explicit =
     positiveInt(parsedMsg?.model?.limit?.input)
@@ -304,10 +289,16 @@ function resolveOpencodeContextWindow({ parsedMsg, rawRowModel, providerID, mode
     return { contextWindow: fromCfg.contextWindow, limitSource: fromCfg.limitSource, limitEstimated: false };
   }
 
+  const resolved = resolveIdeContextLimit('opencode', modelHint, {
+    providerID,
+    modelID,
+    skipLocalCaches: true,
+  });
   return {
-    contextWindow: getContextWindowForModel(modelHint, usedTokens),
-    limitSource: 'heuristic',
-    limitEstimated: true,
+    contextWindow: resolved.contextWindow,
+    limitSource: resolved.limitSource,
+    limitEstimated: resolved.limitEstimated,
+    limitUnknown: Boolean(resolved.limitUnknown),
   };
 }
 
@@ -438,7 +429,7 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '', o
     const modelID = modelParts.modelID || fallbackParts?.modelID || '';
     const model = modelParts.hint || fallbackParts?.hint || '';
 
-    const { contextWindow, limitSource, limitEstimated } = resolveOpencodeContextWindow({
+    const { contextWindow, limitSource, limitEstimated, limitUnknown } = resolveOpencodeContextWindow({
       parsedMsg: msgParsed,
       rawRowModel: rawRowModelObj,
       providerID,
@@ -447,7 +438,8 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '', o
       usedTokens,
       opts,
     });
-    const pct = contextWindow > 0 ? Math.min(100, Math.round((usedTokens / contextWindow) * 100)) : 0;
+    const isUnknown = Boolean(limitUnknown || !(contextWindow > 0));
+    const pct = isUnknown ? null : Math.min(100, Math.round((usedTokens / contextWindow) * 100));
 
     return {
       ok: true,
@@ -458,10 +450,11 @@ export function readOpencodeContextUsage(opencodeDbPath, sessionNativeId = '', o
       cwd: row.directory || '',
       model,
       usedTokens,
-      contextWindow,
+      contextWindow: isUnknown ? 0 : contextWindow,
       pct,
       hasExactTokens,
-      limitEstimated,
+      limitUnknown: isUnknown,
+      limitEstimated: isUnknown || Boolean(limitEstimated),
       limitSource,
       sessionTotalTokens,
       tokens: {

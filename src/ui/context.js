@@ -1,3 +1,34 @@
+    // Track per-session context drops so Smart /compact savings (`84% → 22% (−124k)`)
+    // appear immediately on the shared context card and WebUI header bar.
+    function trackCompactionSavings(sessionUid, ctx) {
+      const uid = String(sessionUid || '').trim();
+      if (!uid || !ctx || ctx.loading || ctx.awaitingUsage || ctx.available === false || ctx.limitEstimated) {
+        return null;
+      }
+      const used = Number(ctx.tokensUsed ?? ctx.contextUsed);
+      const limit = Number(ctx.contextLimit);
+      if (!(limit > 0) || !(used >= 0) || (ctx.hasExactTokens === false && !(used > 0))) return null;
+      const pct = Math.max(0, Math.min(100, Math.round(ctx.percent ?? used / limit * 100)));
+      const prev = state.ctxDropTrack;
+      if (prev && prev.sessionUid === uid) {
+        const dropPct = prev.pct - pct;
+        const savedTokens = prev.used > 0 ? Math.max(0, prev.used - used) : 0;
+        if (dropPct >= 15 && (prev.used > 0 ? savedTokens >= 10_000 : dropPct >= 25)) {
+          state.lastCompactSavings = {
+            sessionUid: uid,
+            fromPct: prev.pct,
+            toPct: pct,
+            savedTokens,
+            at: Date.now(),
+          };
+        } else if (state.lastCompactSavings?.sessionUid === uid && pct >= state.lastCompactSavings.fromPct - 5) {
+          state.lastCompactSavings = null;
+        }
+      }
+      state.ctxDropTrack = { sessionUid: uid, pct, used };
+      return state.lastCompactSavings?.sessionUid === uid ? state.lastCompactSavings : null;
+    }
+
     // Context monitor shared by all embedded panels.
     // A title and the numbers below it must refer to the same conversation.
     function currentUsage(ov) {
@@ -96,7 +127,9 @@
       const active = ov.activeSession;
       const used = Number(ctx.tokensUsed ?? ctx.contextUsed);
       const limit = Number(ctx.contextLimit);
-      const available = !pending && ctx.available !== false && used >= 0 && limit > 0
+      const limitUnknown = Boolean(ctx.limitUnknown || !(limit > 0));
+      const available = !pending && ctx.available !== false && used >= 0
+        && (limit > 0 || (used > 0 && limitUnknown))
         && (ctx.hasExactTokens !== false || used > 0);
       const model = !pending && (ctx.modelName || ctx.model);
       const panel = el('div', { class: 'cm-panel cm-context', 'data-view': 'context' });
@@ -157,9 +190,17 @@
         ));
         detailsToggle();
         knownDetails();
+      } else if (limitUnknown) {
+        const label = (n) => (ctx.hasExactTokens === false ? '~' : '') + fmtCompactCount(n);
+        panel.append(el('div', { class: 'cm-usage-summary' },
+          el('strong', { class: 'cm-usage-pct', text: label(used) }),
+          el('span', { class: 'cm-usage-status', style: '--cm-level:var(--cm-muted)', text: t('cmCtxEstimated') }),
+        ));
+        panel.append(el('div', { class: 'cm-usage-note', 'data-ctx-limit-basis': 'unknown', text: t('cmCtxBasisEstimated') }));
       } else {
         const pct = Math.max(0, Math.min(100, Math.round(ctx.percent ?? used / limit * 100)));
-        const limitEstimated = Boolean(ctx.limitEstimated);
+          const limitEstimated = Boolean(ctx.limitEstimated);
+        const savings = trackCompactionSavings(active?.sessionUid || ctx.convId || state.sessionUid, ctx);
         const threshold = Math.min(100, Math.max(1, Number(ctx.threshold || prefs.ctxAlertThreshold || 80)));
         const [status, color] = limitEstimated ? ['cmCtxEstimated', 'muted']
           : pct >= threshold ? ['cmCtxCritical', 'danger']
@@ -172,6 +213,15 @@
           el('span', { class: 'cm-usage-count', title: used + ' / ' + (limitEstimated ? '~' : '') + limit },
             el('strong', { text: label(used) }), ' / ' + limLabel),
         ));
+        if (savings) {
+          const savText = savings.savedTokens > 0
+            ? t('cmCtxCompactedBadge', { from: savings.fromPct, to: savings.toPct, saved: fmtCompactCount(savings.savedTokens) })
+            : t('cmCtxCompactedShort', { from: savings.fromPct, to: savings.toPct });
+          panel.append(el('div', { class: 'cm-usage-compacted', 'data-compact-savings': '1', role: 'status' },
+            svgIcon('zap'),
+            el('span', { text: savText }),
+          ));
+        }
         if (limitEstimated) {
           panel.append(el('div', { class: 'cm-usage-note', 'data-ctx-limit-basis': 'estimated', text: t('cmCtxBasisEstimated') }));
         } else if (ctx.fromLiveEndpoint && ctx.limitSource === 'opencode_live_input') {

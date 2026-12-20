@@ -113,6 +113,20 @@ window.crossmemDesktop = (() => {
       animation: cm-pulse 2.2s ease-in-out infinite;
     }
     .cm-ctx.lvl-crit .cm-ctx-fill { background: var(--cm-danger); }
+    .cm-ctx.is-compacted {
+      border-color: var(--cm-emerald-bd);
+      background: color-mix(in srgb, var(--cm-emerald) 14%, var(--cm-ctx-bg));
+      color: var(--cm-emerald);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--cm-emerald) 24%, transparent);
+    }
+    .cm-ctx-saved {
+      display: inline-flex; align-items: center;
+      padding: 1px 5px; border-radius: 9999px;
+      background: color-mix(in srgb, var(--cm-emerald) 20%, transparent);
+      color: var(--cm-emerald);
+      font-size: 10px; font-weight: 700; line-height: 1.2;
+      letter-spacing: -0.01em; white-space: nowrap;
+    }
     .cm-ctx.is-analyzing { animation: none; box-shadow: 0 0 0 1.5px rgba(251,191,36,.72); }
     .cm-ctx.is-analyzing::before { content: ""; width: 9px; height: 9px; border-radius: 50%;
       border: 1.5px solid var(--cm-amber); border-right-color: transparent; }
@@ -551,8 +565,13 @@ window.crossmemDesktop = (() => {
     ctxFill.style.width = '6%';
     ctxTrack.appendChild(ctxFill);
     const ctxPctEl = document.createElement('span');
+    ctxPctEl.setAttribute('data-cm-ctx-pct', '1');
     ctxPctEl.textContent = '0%';
-    btnCtx.append(ctxPanes, ctxTrack, ctxPctEl);
+    const ctxSavedEl = document.createElement('span');
+    ctxSavedEl.className = 'cm-ctx-saved';
+    ctxSavedEl.setAttribute('data-cm-ctx-saved', '1');
+    ctxSavedEl.style.display = 'none';
+    btnCtx.append(ctxPanes, ctxTrack, ctxPctEl, ctxSavedEl);
 
     const btnInfo = document.createElement('button');
     btnInfo.type = 'button';
@@ -629,28 +648,112 @@ window.crossmemDesktop = (() => {
     glyph.toggleAttribute('data-horizontal', horizontal);
   }
 
-  function paintMeter(button, { percent, threshold, loading, unavailable, analyzing, estimated, title }) {
-    const pct = Math.max(0, Math.min(100, Number(percent) || 0));
-    const limit = Math.max(1, Math.min(100, Number(threshold) || 80));
-    const danger = !unavailable && !loading && !estimated && pct >= limit;
-    const warning = !unavailable && !loading && !estimated && !danger && pct >= Math.max(40, limit - 15);
-    button.classList.toggle('is-loading', !!loading);
-    button.classList.toggle('lvl-warn', warning);
-    button.classList.toggle('lvl-crit', danger);
-    button.classList.toggle('is-analyzing', analyzing ?? (button.getAttribute('aria-busy') === 'true'));
-    button.title = title;
-    button.setAttribute('aria-label', title);
-    const fill = button.querySelector('.cm-ctx-fill');
-    const text = loading ? '…' : unavailable ? '—' : (estimated ? '~' : '') + pct + '%';
-    fill.style.width = (loading ? 42 : unavailable ? 0 : pct) + '%';
-    if (button.lastChild.textContent !== text) button.lastChild.textContent = text;
+  const fmtTok = (n) => {
+    const v = Number(n || 0);
+    if (v >= 100000) return `${Math.round(v / 1000)}k`;
+    if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    return String(Math.round(v));
+  };
+
+  const meterHistory = new WeakMap();
+  const COMPACT_FLASH_MS = 10_000;
+
+  function detectCompactionDrop(prev, next) {
+    if (!prev || !next) return null;
+    const prevKey = String(prev.sessionKey || '').trim();
+    const nextKey = String(next.sessionKey || '').trim();
+    if (!prevKey || prevKey !== nextKey) return null;
+    if (prev.loading || next.loading || prev.unavailable || next.unavailable) return null;
+    const prevTok = Number(prev.tokensUsed || 0);
+    const nextTok = Number(next.tokensUsed || 0);
+    const hasToks = prevTok > 0 && nextTok >= 0;
+    const savedTokens = hasToks ? Math.max(0, prevTok - nextTok) : 0;
+    if (prev.limitUnknown || next.limitUnknown || prev.estimated || next.estimated) {
+      // Even without a host context ceiling, a verified >=25% and >=10k token drop is a real factual reduction.
+      if (!hasToks || savedTokens < 10_000 || (savedTokens / prevTok) < 0.25) return null;
+      return { fromPct: null, toPct: null, savedTokens };
+    }
+    const dropPct = Number(prev.percent || 0) - Number(next.percent || 0);
+    if (dropPct < 15) return null;
+    if (hasToks ? savedTokens < 10_000 : dropPct < 25) return null;
+    return { fromPct: Math.round(prev.percent), toPct: Math.round(next.percent), savedTokens };
   }
-    const fmtTok = (n) => {
-      const v = Number(n || 0);
-      if (v >= 100000) return `${Math.round(v / 1000)}k`;
-      if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-      return String(Math.round(v));
-    };
+
+  function paintMeter(button, { percent, threshold, loading, unavailable, analyzing, estimated, limitUnknown, title, sessionKey = '', tokensUsed = 0 }) {
+    const unknownLim = Boolean(limitUnknown);
+    const pct = unknownLim ? 0 : Math.max(0, Math.min(100, Number(percent) || 0));
+    const limit = Math.max(1, Math.min(100, Number(threshold) || 80));
+    const noAlarm = Boolean(unavailable || loading || estimated || unknownLim);
+    const danger = !noAlarm && pct >= limit;
+    const warning = !noAlarm && !danger && pct >= Math.max(40, limit - 15);
+    const key = String(sessionKey || '').trim();
+    const used = Math.max(0, Number(tokensUsed || 0));
+    const now = Date.now();
+    let rec = meterHistory.get(button);
+    if (!rec) {
+      rec = { last: null, flash: null, timer: null };
+      meterHistory.set(button, rec);
+    }
+    if (key && rec.flash && rec.flash.sessionKey && rec.flash.sessionKey !== key) {
+      if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+      rec.flash = null;
+    }
+    if (rec.flash && !loading && !unavailable && !unknownLim && (pct >= limit || (rec.flash.fromPct !== null && pct >= rec.flash.fromPct - 5))) {
+      if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+      rec.flash = null;
+    }
+    const curSample = { sessionKey: key, percent: pct, tokensUsed: used, loading: !!loading, unavailable: !!unavailable, estimated: !!estimated, limitUnknown: unknownLim };
+    const drop = detectCompactionDrop(rec.last, curSample);
+    if (drop) {
+      if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+      rec.flash = { ...drop, sessionKey: key, until: now + COMPACT_FLASH_MS };
+      rec.timer = setTimeout(() => {
+        rec.flash = null;
+        rec.timer = null;
+        button.classList.remove('is-compacted');
+        const chip = button.querySelector('[data-cm-ctx-saved]');
+        if (chip) { chip.textContent = ''; chip.style.display = 'none'; }
+      }, COMPACT_FLASH_MS);
+    }
+    if (key && !loading && !unavailable) {
+      rec.last = curSample;
+    }
+    const activeFlash = rec.flash && rec.flash.until > now && !loading && !unavailable ? rec.flash : null;
+    if (!activeFlash && rec.flash) {
+      rec.flash = null;
+    }
+    button.classList.toggle('is-loading', !!loading);
+    button.classList.toggle('lvl-warn', warning && !activeFlash);
+    button.classList.toggle('lvl-crit', danger && !activeFlash);
+    button.classList.toggle('is-compacted', Boolean(activeFlash));
+    button.classList.toggle('is-analyzing', analyzing ?? (button.getAttribute('aria-busy') === 'true'));
+    const flashSuffix = activeFlash
+      ? (activeFlash.fromPct !== null && activeFlash.toPct !== null
+        ? ` · ${activeFlash.fromPct}% → ${activeFlash.toPct}%${activeFlash.savedTokens > 0 ? ` (−${fmtTok(activeFlash.savedTokens)})` : ''}`
+        : (activeFlash.savedTokens > 0 ? ` · −${fmtTok(activeFlash.savedTokens)}` : ''))
+      : '';
+    button.title = String(title || '') + flashSuffix;
+    button.setAttribute('aria-label', button.title);
+    const fill = button.querySelector('.cm-ctx-fill');
+    const text = loading ? '…'
+      : unavailable ? '—'
+      : unknownLim ? (used > 0 ? fmtTok(used) : '0%')
+      : (estimated ? '~' : '') + pct + '%';
+    fill.style.width = (loading ? 42 : (unavailable || unknownLim) ? 0 : pct) + '%';
+    const pctEl = button.querySelector('[data-cm-ctx-pct]') || button.querySelector('.agy-ctx-mini-pct') || button.lastChild;
+    if (pctEl && pctEl.textContent !== text) pctEl.textContent = text;
+    const savedEl = button.querySelector('[data-cm-ctx-saved]');
+    if (savedEl) {
+      if (activeFlash) {
+        const chipText = activeFlash.savedTokens > 0 ? `−${fmtTok(activeFlash.savedTokens)}` : `−${activeFlash.fromPct - activeFlash.toPct}%`;
+        if (savedEl.textContent !== chipText) savedEl.textContent = chipText;
+        savedEl.style.display = '';
+      } else {
+        if (savedEl.textContent) savedEl.textContent = '';
+        savedEl.style.display = 'none';
+      }
+    }
+  }
 
   // Remember each presented warning across toolbar remounts in this window.
   // Only a real measurement below the threshold starts another cycle.
@@ -1657,6 +1760,6 @@ window.crossmemDesktop = (() => {
     };
   }
 
-  return Object.freeze({ createButtons, createSvg, paintMemory, paintBookmarks, paintMeter, paintPane, contextAlert, observeSurface,
+  return Object.freeze({ createButtons, createSvg, paintMemory, paintBookmarks, paintMeter, detectCompactionDrop, paintPane, contextAlert, observeSurface,
     panelController, smartCompactSlash, formatStarReceipt, welcomeToast, starToast, quotaPill, quotaPanel, quotaLabels, barCss, quotaCss, alertCss, agyCss });
 })();
