@@ -1399,6 +1399,7 @@ function recordModelUsage(providers, picked, modelId, opts = {}) {
   const k = providers.geminiKeys[picked.index];
   const b = getOrResetModelBucket(k, modelId, ptDay);
   const errStr = String(error || '');
+  const isRegionBlocked = Boolean(opts.isRegionBlocked || /user\s+location\s+is\s+not\s+supported|failed_precondition|eligibility\s+check\s+failed|region\s+not\s+supported/i.test(errStr));
   const isTimeout = Boolean(opts.isTimeout || status === 408 || /\btimeout\b|aborted/i.test(errStr));
   const isOverloaded = Boolean(opts.isOverloaded || status === 503 || status === 502 || status === 504 || /high\s+demand|overloaded|unavailable/i.test(errStr));
   if (isDailyLimit) {
@@ -1406,6 +1407,8 @@ function recordModelUsage(providers, picked, modelId, opts = {}) {
     b.rpdUsed = Math.max(Number(b.rpdUsed || 0), rpdLimit);
   } else if (isRateLimited) {
     b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 62_000);
+  } else if (isRegionBlocked) {
+    b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 2 * 60_000);
   } else if (isTimeout) {
     // 4-minute cooldown on 408 timeout so a stalled model (e.g. Gemma 4 31B hanging 42s) doesn't block every step!
     b.cooldownUntil = Math.max(Number(b.cooldownUntil || 0), now + 4 * 60_000);
@@ -1422,6 +1425,11 @@ function recordModelUsage(providers, picked, modelId, opts = {}) {
   b.lastUsedAt = now;
   b.lastError = error ? sanitizeErrorMessage(error, picked.apiKey) : '';
   k.lastUsedAt = now;
+  if (!error) {
+    k.lastError = '';
+  } else if (isRegionBlocked || isAuthError || isTimeout || isRateLimited || status === 0 || (status >= 400 && status !== 404)) {
+    k.lastError = b.lastError;
+  }
   if (persist) {
     try { saveProviders(providers); } catch {}
   }
@@ -1868,6 +1876,8 @@ function recordGeminiUsage(providers, picked, opts = {}) {
     isRateLimited = false,
     isDailyLimit = false,
     isAuthError = false,
+    isRegionBlocked = false,
+    isNetworkError = false,
     error = '',
     persist = true,
     modelId = picked?.modelId || DECISIONS_MODEL,
@@ -1878,7 +1888,7 @@ function recordGeminiUsage(providers, picked, opts = {}) {
   const isPrimary = modelId === DECISIONS_MODEL;
   const winKey = picked.winKey || (isPrimary ? picked.slotKey : `${picked.slotKey}::${modelId}`);
 
-  if (!isRateLimited && !isAuthError) {
+  if (!isRateLimited && !isAuthError && !isRegionBlocked && !isNetworkError) {
     recordMinuteWindowEvent(winKey, tokens, now);
   }
 
@@ -1892,10 +1902,12 @@ function recordGeminiUsage(providers, picked, opts = {}) {
     mb.rpdUsed = Math.max(Number(mb.rpdUsed || 0), softLimit);
   } else if (isRateLimited) {
     mb.cooldownUntil = now + 65_000;
+  } else if (isRegionBlocked) {
+    mb.cooldownUntil = now + 2 * 60_000;
   } else if (isAuthError) {
     mb.cooldownUntil = now + 5 * 60_000;
     k.authCooldownUntil = now + 5 * 60_000;
-  } else {
+  } else if (!isNetworkError) {
     mb.rpdUsed = Number(mb.rpdUsed || 0) + 1;
     mb.tokensUsedToday = Number(mb.tokensUsedToday || 0) + Math.max(0, Math.round(Number(tokens) || 0));
     mb.cooldownUntil = 0;
@@ -1903,16 +1915,18 @@ function recordGeminiUsage(providers, picked, opts = {}) {
   mb.lastUsedAt = now;
   mb.lastError = safeErr;
 
-  if (isPrimary || isAuthError) {
+  if (isPrimary || isAuthError || isRegionBlocked || isNetworkError) {
     k.usageDay = ptDay;
     if (isDailyLimit) {
       k.exhaustedPtDate = ptDay;
       k.rpdUsed = Math.max(Number(k.rpdUsed || 0), softLimit);
     } else if (isRateLimited) {
       k.cooldownUntil = now + 65_000;
+    } else if (isRegionBlocked) {
+      k.cooldownUntil = now + 2 * 60_000;
     } else if (isAuthError) {
       k.cooldownUntil = now + 5 * 60_000;
-    } else {
+    } else if (!isNetworkError) {
       k.rpdUsed = Number(k.rpdUsed || 0) + 1;
       k.tokensUsedToday = Number(k.tokensUsedToday || 0) + Math.max(0, Math.round(Number(tokens) || 0));
       k.cooldownUntil = 0;
@@ -2113,6 +2127,19 @@ export async function callGeminiDecisions(cfg, opts = {}) {
           continue;
         }
 
+        if ((resp.status === 400 || resp.status === 403)
+          && /user\s+location\s+is\s+not\s+supported|failed_precondition|eligibility\s+check\s+failed|region\s+not\s+supported/i.test(rawErr)) {
+          recordGeminiUsage(providers, picked, {
+            isRegionBlocked: true,
+            error: safeErr,
+            persist: persistUsage,
+            modelId: activeModel,
+          });
+          lastCode = 'REGION_BLOCKED';
+          lastError = safeErr;
+          return { ok: false, code: 'REGION_BLOCKED', error: safeErr, elapsedMs: Date.now() - t0 };
+        }
+
         if (resp.status === 401 || resp.status === 403) {
           recordGeminiUsage(providers, picked, {
             isAuthError: true,
@@ -2131,6 +2158,12 @@ export async function callGeminiDecisions(cfg, opts = {}) {
         const safeErr = sanitizeErrorMessage(err?.message || err, picked.apiKey);
         lastCode = err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR';
         lastError = safeErr;
+        recordGeminiUsage(providers, picked, {
+          isNetworkError: true,
+          error: safeErr,
+          persist: persistUsage,
+          modelId: activeModel,
+        });
         return { ok: false, code: lastCode, error: safeErr, elapsedMs: Date.now() - t0 };
       } finally {
         clearTimeout(timer);

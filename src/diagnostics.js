@@ -215,6 +215,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
   const hits = [];
   const active = new Set(), critical = new Set();
   let agySignInTs = 0;
+  let agyRegionBlockTs = 0;
 
   for (const c of candidates) {
     if (!c.file) continue;
@@ -252,6 +253,12 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
         const eff = Number.isFinite(parsedTs) ? parsedTs : nowMs;
         if (nowMs - eff <= 6 * 60 * 60_000 && eff > agySignInTs) agySignInTs = eff;
       }
+      if (/\[Quota\]\s+(?:agy\s+usage\s+failed.*(?:eligibility\s+check\s+failed|user\s+location\s+is\s+not\s+supported|daily-cloudcode-pa\.googleapis\.com)|AGY\s+CLI\s+quota\s+endpoint\s+blocked\s+by\s+region)/i.test(line)) {
+        const tsM = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
+        const parsedTs = tsM ? Date.parse(tsM[1]) : nextDatedTsAfter[idx];
+        const eff = Number.isFinite(parsedTs) ? parsedTs : nowMs;
+        if (nowMs - eff <= 6 * 60 * 60_000 && eff > agyRegionBlockTs) agyRegionBlockTs = eff;
+      }
       if (!LOG_ERROR_RE.test(line)) continue;
       if (/\b0\s+errors?\b|no\s+errors?\b/i.test(line)) continue;
       // Normal multi-window handoff notice (secondary AntiGravity/Core instance yields port to primary daemon)
@@ -274,9 +281,10 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
         latestPatcherOkIdx > idx
         && /(?:Auto-patcher\s+error|Unable\s+to\s+extract\s+some\s+files|app\.asar\.unpacked)/i.test(line)
       );
-      // Non-fatal optional quota notice from older agy CLI builds without `agy usage` (Issue #25)
-      // or an agy CLI that is not signed in yet for optional account quota polling (Issue #32).
-      const optionalUnsupportedQuota = /\[Quota\]\s+agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?|please\s+sign\s+in\s+to\s+view\s+account\s+usage|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in)/i.test(line);
+      // Non-fatal optional quota notice from older agy CLI builds without `agy usage` (Issue #25),
+      // unsigned agy CLI (Issue #32), or region/split-tunnel VPN block on 5h/1w subscription quota (Issue #35):
+      // surfaced directly in the 5h/1w Quota Popover (with 1-click disable) and in ai_providers when cli:agy is enabled.
+      const optionalUnsupportedQuota = /\[Quota\]\s+(?:agy\s+usage\s+failed.*(?:unexpected\s+argument\s+["']?usage["']?|unknown\s+(?:command|subcommand)\s+["']?usage["']?|please\s+sign\s+in\s+to\s+view\s+account\s+usage|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|eligibility\s+check\s+failed|user\s+location\s+is\s+not\s+supported|daily-cloudcode-pa\.googleapis\.com)|AGY\s+CLI\s+quota\s+endpoint\s+blocked\s+by\s+region)/i.test(line);
       // Issue #29 & #33: transient background AutoUpdater network timeout/DNS/AggregateError failure
       // behind VPN/proxy/offline (including Node 22/26 empty-message AggregateError on older builds)
       // is non-fatal (local memory, search, and hooks keep working); retain in history without raising active warn.
@@ -304,7 +312,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
     deduped.push(ln);
   }
   return { lines: deduped.reverse(), criticalCount: critical.size, active: [...active],
-    historicalCount: new Set(hits).size - active.size, agySignInTs };
+    historicalCount: new Set(hits).size - active.size, agySignInTs, agyRegionBlockTs };
 }
 
 function checkSqliteHealth(db, dbPath, cfg, opts = {}) {
@@ -561,8 +569,26 @@ function checkAiProvidersHealth(cfg, opts = {}) {
       if (enabledKeys.length === 0 && !hasEnvKey) {
         pushIssue('byok-gemini', 'No enabled Gemini API keys', 'diagProvNoGeminiKeys');
       } else if (enabledKeys.length > 0) {
-        const errored = enabledKeys.filter((k) => k.lastError && /401|403|invalid|expired|api_key_invalid|permission_denied/i.test(String(k.lastError)));
-        if (errored.length === enabledKeys.length) {
+        const keyErrStr = (k) => {
+          if (k.lastError) return String(k.lastError);
+          if (k.models && typeof k.models === 'object') {
+            for (const mb of Object.values(k.models)) {
+              if (mb?.lastError) return String(mb.lastError);
+            }
+          }
+          return '';
+        };
+        const regionRe = /user\s+location\s+is\s+not\s+supported|failed_precondition|eligibility\s+check\s+failed|region\s+not\s+supported/i;
+        const netRe = /fetch\s+failed|network|etimedout|econnreset|econnrefused|enotfound|eai_again|socket\s+hang\s+up|aborterror|\btimeout\b|ehostunreach|enetunreach/i;
+        const authRe = /401|403|invalid|expired|api_key_invalid|permission_denied/i;
+        const regionBlocked = enabledKeys.filter((k) => regionRe.test(keyErrStr(k)));
+        const netErrored = enabledKeys.filter((k) => netRe.test(keyErrStr(k)));
+        const errored = enabledKeys.filter((k) => !regionRe.test(keyErrStr(k)) && authRe.test(keyErrStr(k)));
+        if (regionBlocked.length === enabledKeys.length) {
+          pushIssue('byok-gemini', 'Gemini API blocked by Google region check (route node.exe through non-RU VPN or disable key)', 'diagProvGeminiRegionErr');
+        } else if (netErrored.length === enabledKeys.length) {
+          pushIssue('byok-gemini', 'Gemini API unreachable from background node.exe (check split-tunnel VPN or disable key)', 'diagProvGeminiNetErr');
+        } else if (errored.length === enabledKeys.length) {
           pushIssue('byok-gemini', 'All Gemini keys returned auth errors (401/403)', 'diagProvGeminiAuthErr');
         } else {
           const softRpd = Math.max(100, Number(cfg?.chronicle?.softRpd || 9500));
@@ -587,6 +613,7 @@ function checkAiProvidersHealth(cfg, opts = {}) {
         || (opts.agyProbe?.data?.agyCliAuthRequired === true ? 'sign_in_required' : 'unknown')
       );
       const agyLogSignInTs = Number(opts.agySignInLogTs || 0);
+      const agyLogRegionTs = Number(opts.agyRegionBlockLogTs || 0);
       for (const eng of cliChain) {
         const cid = eng.slice(4);
         const info = cliTools?.[cid];
@@ -599,6 +626,7 @@ function checkAiProvidersHealth(cfg, opts = {}) {
         const recent = inspectRecentProviderCalls(recentCalls, (m) => m.toLowerCase().startsWith(`cli:${cid}:`), nowMs);
         const poolAuth = liveAuth?.[cid];
         const agyDaemonSignIn = cid === 'agy' && agyDaemonAuthState === 'sign_in_required';
+        const agyDaemonRegionBlocked = cid === 'agy' && agyDaemonAuthState === 'region_blocked';
         const agyDaemonVerifiedOk = cid === 'agy' && agyDaemonAuthState === 'ok';
         const poolSignIn = Boolean(poolAuth?.authRequired || info?.authRequired);
         const poolVerifiedAfterLog = Boolean(poolAuth && !poolAuth.authRequired && Number(poolAuth.at || 0) >= agyLogSignInTs);
@@ -607,6 +635,10 @@ function checkAiProvidersHealth(cfg, opts = {}) {
           && !agyDaemonVerifiedOk
           && !poolVerifiedAfterLog
           && (!recent.latestOkTs || recent.latestOkTs < agyLogSignInTs);
+        const logRegionBlocked = cid === 'agy'
+          && agyLogRegionTs > 0
+          && !agyDaemonVerifiedOk
+          && (!recent.latestOkTs || recent.latestOkTs < agyLogRegionTs);
         const recentSignIn = Boolean(recent.latestAuthErr && !agyDaemonVerifiedOk && !(poolAuth && !poolAuth.authRequired && Number(poolAuth.at || 0) > Number(recent.latestAuthErr.ts || 0)));
 
         if (agyDaemonSignIn || poolSignIn || recentSignIn || logSignIn) {
@@ -615,6 +647,15 @@ function checkAiProvidersHealth(cfg, opts = {}) {
             `${cliUpper} CLI not signed in (run "${cmd}" in terminal)`,
             'diagProvCliSignIn',
             { cli: cliUpper, cmd },
+          );
+          continue;
+        }
+        if (agyDaemonRegionBlocked || logRegionBlocked) {
+          pushIssue(
+            eng,
+            `${cliUpper} CLI blocked by Google region check (route agy.exe through non-RU VPN or switch AI model)`,
+            'diagProvAgyRegionErr',
+            { cli: cliUpper },
           );
           continue;
         }
@@ -727,6 +768,7 @@ function checkAiProvidersHealth(cfg, opts = {}) {
       fixable: false,
       repairAction: '',
       actionKind: hasWarn ? 'open_models' : '',
+      geminiBroken: issues.some((i) => ['diagProvGeminiRegionErr', 'diagProvGeminiNetErr', 'diagProvGeminiAuthErr'].includes(i.key)),
     };
   } catch (err) {
     return {
@@ -781,6 +823,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     const readiness = describeIdeReadiness(cfg, apps, hooks, health, codexVerification);
 
     const connected = [];
+    const unconnected = [];
     const warnings = [];
     const hostWarnings = [];
     const errors = [];
@@ -795,6 +838,14 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       warnings.push(entry);
       if (!host || host === 'webui' || ideId === host) hostWarnings.push(entry);
     };
+    const pushUnconnected = (label) => {
+      if (label && !unconnected.includes(label)) unconnected.push(label);
+    };
+    const isUntouchedNeighbor = (ideId, mcpOk) => {
+      const app = apps[ideId === 'agy' ? 'antigravity' : ideId];
+      if (app?.mcpDisabled || app?.mcpState === 'disabled' || app?.mcpState === 'invalid') return false;
+      return Boolean(host && host !== 'webui' && ideId !== host && !mcpOk && !hooks[ideId]?.installed);
+    };
 
     // Keep beta health visible, but never ask a primary host to repair optional clients.
     const inScope = (ide) => {
@@ -808,6 +859,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
     const canConnectAgy = agy?.detected && host === 'agy' && agyMcp === 'missing';
     const agyManual = agy?.detected && host === 'agy' && ['invalid', 'disabled'].includes(agyMcp);
     if (agy?.detected) {
+      const agyUntouched = isUntouchedNeighbor('agy', agyMcp === 'configured');
       if (agyMcp === 'configured') connected.push('AntiGravity');
       else if (agyMcp === 'disabled') notes.push('AntiGravity CrossMem MCP disabled in settings');
       else if (host === 'agy') pushErr(
@@ -815,24 +867,27 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
         agyMcp === 'invalid' ? 'diagIdeMcpInvalid' : 'diagIdeMcpMissing',
         { ide: 'AntiGravity' }
       );
+      else if (agyUntouched && agyMcp !== 'invalid') pushUnconnected('AntiGravity');
       else pushWarn(
         'agy',
         agyMcp === 'invalid' ? 'AntiGravity mcp_config.json invalid or unreadable' : 'AntiGravity CrossMem MCP not configured',
         agyMcp === 'invalid' ? 'diagIdeMcpInvalid' : 'diagIdeMcpMissing',
         { ide: 'AntiGravity' }
       );
-      if (wantInject('agy') && !hooks.agy?.installed) {
+      if (!agyUntouched && wantInject('agy') && !hooks.agy?.installed) {
         pushWarn('agy', 'AntiGravity PreInvocation hook missing', 'diagIdeHooksMissing', { ide: 'AntiGravity' });
       }
     }
     if (apps.codex?.detected || (codexVerification && host === 'codex')) {
+      const codexUntouched = isUntouchedNeighbor('codex', Boolean(apps.codex?.mcpConfigured));
       if (apps.codex?.mcpConfigured) connected.push('Codex');
       else if (apps.codex?.detected) {
         if (host === 'codex') pushErr('Codex MCP not configured', 'diagIdeMcpMissing', { ide: 'Codex' });
+        else if (codexUntouched) pushUnconnected('Codex');
         else pushWarn('codex', 'Codex MCP not configured', 'diagIdeMcpMissing', { ide: 'Codex' });
       }
       if (codexVerification) {
-        if (codexVerification.state === 'not_installed' && wantInject('codex')) {
+        if (codexVerification.state === 'not_installed' && wantInject('codex') && !codexUntouched) {
           const outdatedWin = codexVerification.probeError === 'windows-command-needs-update';
           pushWarn(
             'codex',
@@ -842,7 +897,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
             outdatedWin ? 'diagIdeCodexOutdatedWin' : 'diagIdeHooksMissing',
             outdatedWin ? null : { ide: 'Codex' }
           );
-        } else if (codexVerification.state === 'unknown') {
+        } else if (codexVerification.state === 'unknown' && !codexUntouched) {
           pushWarn('codex', 'Codex automatic memory status unavailable', 'diagIdeCodexStatusUnavail');
         } else if (codexVerification.state === 'awaiting_trust') {
           pushWarn('codex', 'Codex automatic memory awaiting confirmation', 'diagIdeCodexAwaitingTrust');
@@ -857,7 +912,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
         } else if (codexVerification.state === 'active_verified') {
           notes.push('Codex hooks verified active');
         }
-      } else if (wantInject('codex') && !hooks.codex?.installed) {
+      } else if (!codexUntouched && wantInject('codex') && !hooks.codex?.installed) {
         pushWarn('codex', 'Codex hooks.json missing (UserPromptSubmit / PostCompact)', 'diagIdeHooksMissing', { ide: 'Codex' });
       } else if (wantInject('codex') && hooks.codex?.installed) {
         notes.push('Codex hooks installed. Approval and memory delivery have not been checked.');
@@ -867,39 +922,49 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       if (readiness.claudeDesktop.mcp) connected.push('Claude Desktop');
       else if (inScope('claude')) {
         if (host === 'claude' && !readiness.claude) pushErr('Claude Desktop MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Desktop' });
+        else if (isUntouchedNeighbor('claude', false)) pushUnconnected('Claude Desktop');
         else pushWarn('claude', 'Claude Desktop MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Desktop' });
       }
     }
     if (readiness.claude) {
+      const claudeUntouched = isUntouchedNeighbor('claude', Boolean(readiness.claude.mcp));
       if (readiness.claude.mcp) connected.push('Claude Code');
       else if (inScope('claude')) {
         if (host === 'claude') pushErr('Claude Code MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Code' });
+        else if (claudeUntouched) pushUnconnected('Claude Code');
         else pushWarn('claude', 'Claude Code MCP not configured', 'diagIdeMcpMissing', { ide: 'Claude Code' });
       }
-      if (inScope('claude') && wantInject('claude') && !hooks.claude?.installed) {
+      if (!claudeUntouched && inScope('claude') && wantInject('claude') && !hooks.claude?.installed) {
         pushWarn('claude', 'Claude Code hooks missing', 'diagIdeHooksMissing', { ide: 'Claude Code' });
       }
     }
     if (apps.opencode?.detected) {
+      const ocUntouched = isUntouchedNeighbor('opencode', Boolean(apps.opencode.mcpConfigured));
       if (apps.opencode.mcpConfigured) connected.push('OpenCode');
       else if (host === 'opencode') pushErr('OpenCode MCP not configured', 'diagIdeMcpMissing', { ide: 'OpenCode' });
+      else if (ocUntouched) pushUnconnected('OpenCode');
       else pushWarn('opencode', 'OpenCode MCP not configured', 'diagIdeMcpMissing', { ide: 'OpenCode' });
-      if (wantInject('opencode') && !hooks.opencode?.installed) {
+      if (!ocUntouched && wantInject('opencode') && !hooks.opencode?.installed) {
         pushWarn('opencode', 'OpenCode plugin hook missing', 'diagIdeHooksMissing', { ide: 'OpenCode' });
       }
-      if (ocAsar && !ocAsar.patched && resolveEffectiveConfig(cfg, 'opencode')?.ui?.overlayEnabled !== false) {
+      if (!ocUntouched && ocAsar && !ocAsar.patched && resolveEffectiveConfig(cfg, 'opencode')?.ui?.overlayEnabled !== false) {
         pushWarn('opencode', 'OpenCode widget patch not applied', 'diagIdeOcPatchMissing');
       }
     }
     if (apps.kiro?.detected) {
+      const kiroUntouched = isUntouchedNeighbor('kiro', Boolean(apps.kiro.mcpConfigured));
       if (apps.kiro.mcpConfigured) connected.push('Kiro');
       else if (inScope('kiro')) {
         if (host === 'kiro') pushErr('Kiro MCP not configured', 'diagIdeMcpMissing', { ide: 'Kiro' });
+        else if (kiroUntouched) pushUnconnected('Kiro');
         else pushWarn('kiro', 'Kiro MCP not configured', 'diagIdeMcpMissing', { ide: 'Kiro' });
       }
-      if (inScope('kiro') && wantInject('kiro') && !hooks.kiro?.installed) {
+      if (!kiroUntouched && inScope('kiro') && wantInject('kiro') && !hooks.kiro?.installed) {
         pushWarn('kiro', 'Kiro hooks missing', 'diagIdeHooksMissing', { ide: 'Kiro' });
       }
+    }
+    if (unconnected.length > 0) {
+      notes.push('Available to connect: ' + unconnected.join(', '));
     }
 
     for (const [ide, item] of Object.entries(readiness)) {
@@ -955,6 +1020,7 @@ function checkIdeIntegrationHealth(cfg, hostSource = '', opts = {}) {
       repairAction: canConnectAgy ? 'connect_agy_mcp' : (agyManual || awaitingCodexTrust) ? '' : 'resync_hooks',
       actionKind: awaitingCodexTrust || agyManual ? 'open_connections' : ((!agyManual && (errors.length > 0 || hostWarnings.length > 0)) ? 'repair' : 'open_connections'),
       connectedIdes: connected,
+      unconnectedIdes: unconnected,
       readiness,
       hookStatuses: hooks,
       codexVerification,
@@ -1395,6 +1461,7 @@ export async function runSelfDiagnostics(opts = {}) {
     cliToolsOverride: opts.cliToolsOverride,
     cliAuthStatus: opts.cliAuthStatus,
     agySignInLogTs: logScan.agySignInTs,
+    agyRegionBlockLogTs: logScan.agyRegionBlockTs,
   });
   let searchCheck = checkSearchIndexHealth(db, cfg);
 

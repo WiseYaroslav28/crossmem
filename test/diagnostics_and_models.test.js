@@ -223,21 +223,39 @@ test('an old quota failure stays in history without marking a recovered service 
   assert.equal((await inspect([recent+' 1',recent+' 2',recent+' 3',old])).status,'error');
 });
 
-test('neighbor-only IDE warning sets secondaryOnly without failing overall health', async t => {
+test('untouched neighbor IDE stays ok with neutral unconnectedIdes while broken neighbor sets secondaryOnly', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
-  const d = await runSelfDiagnostics({
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.25-beta.1' }) });
+
+  // 1) Untouched neighbor IDE detected on disk -> neutral info (status: 'ok'), NEVER a warning
+  const dUntouched = await runSelfDiagnostics({
     db, dbPath: ':memory:', hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: false,
     apps: {
       agy: { detected: true, mcpConfigured: true, featuresDetected: false, configReadMode: 'modern' },
       claude: { detected: true, mcpConfigured: false },
+      codex: { detected: true, mcpConfigured: false },
     },
-    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.8' }) }),
+    fetchImpl: okFetch,
   });
-  const ide = d.checks.find((c) => c.id === 'ide_integration');
-  assert.equal(ide.status, 'warn');
-  assert.equal(ide.secondaryOnly, true);
-  assert.equal(d.overall, 'ok');
+  const ideClean = dUntouched.checks.find((c) => c.id === 'ide_integration');
+  assert.equal(ideClean.status, 'ok');
+  assert.ok(Array.isArray(ideClean.unconnectedIdes) && ideClean.unconnectedIdes.includes('Codex'));
+  assert.equal(dUntouched.overall, 'ok');
+
+  // 2) Partially configured / disabled neighbor IDE -> secondaryOnly warn without failing overall health
+  const dBrokenNeighbor = await runSelfDiagnostics({
+    db, dbPath: ':memory:', hostSource: 'agy', skipCodexTrustProbe: true, autoHeal: false,
+    apps: {
+      agy: { detected: true, mcpConfigured: true, featuresDetected: false, configReadMode: 'modern' },
+      claude: { detected: true, mcpConfigured: false, mcpDisabled: true },
+    },
+    fetchImpl: okFetch,
+  });
+  const ideBroken = dBrokenNeighbor.checks.find((c) => c.id === 'ide_integration');
+  assert.equal(ideBroken.status, 'warn');
+  assert.equal(ideBroken.secondaryOnly, true);
+  assert.equal(dBrokenNeighbor.overall, 'ok');
 });
 
 test('safe auto-heal removes stale dead boot lock, preserves live PID lock, and obeys cooldown', async t => {
@@ -1019,4 +1037,107 @@ test('Issue #12: per-IDE module toggles persist & halt Chronicle/Compact, and ta
     'settings.js Modules toggles must pass targetIde for per-IDE persistence');
   const httpSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'http_adapter.js'), 'utf8');
   assert.ok(httpSrc.includes('const effTarget = patch.targetIde || lastHost;'), 'http_adapter.js must forward active host as default targetIde');
+});
+
+test('Issue #35: honest region/VPN diagnostics for Gemini API & AGY CLI, clean offline logs, and 12-lang completeness strings', async (t) => {
+  const db = openDatabase(':memory:');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-issue35-'));
+  const agyLog = path.join(tmpDir, 'features_v2.log');
+  fs.writeFileSync(
+    agyLog,
+    `[${new Date().toISOString()}] [Index] [Quota] agy usage failed (#1, backoff 1m): Error: Eligibility check failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": User location is not supported for the API use.\n`,
+    'utf8',
+  );
+  t.after(() => {
+    try { db.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    resetDiagnosticsAutoHealState();
+  });
+
+  const okFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/status')) return { ok: true, status: 200, json: async () => ({ ok: true, version: '5.8.19-beta.1', agyCliAuthState: 'region_blocked' }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.25-beta.1' }) };
+  };
+  const baseApps = {
+    antigravity: { detected: true, mcpConfigured: true, featuresInstalled: true },
+    codex: { detected: true, mcpConfigured: false },
+  };
+
+  // 1) Offline mode + AGY Eligibility check failed in logs -> recent_logs stays ok & ai_providers stays ok (offline)
+  const rOffline = await runSelfDiagnostics({
+    db, dbPath: ':memory:', hostSource: 'agy', apps: baseApps,
+    cfg: { chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: false }, search: { vectorEnabled: false } },
+    extraLogPaths: [agyLog],
+    skipCodexTrustProbe: true, autoHeal: false, fetchImpl: okFetch,
+  });
+  assert.equal(rOffline.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+  assert.equal(rOffline.checks.find((c) => c.id === 'ai_providers').status, 'ok');
+  assert.equal(rOffline.checks.find((c) => c.id === 'ide_integration').status, 'ok');
+
+  // 2) Enabled Gemini key blocked by Google region -> honest error + geminiBroken: true + diagProvGeminiRegionErr
+  const rGemRegion = await runSelfDiagnostics({
+    db, dbPath: ':memory:', hostSource: 'agy', apps: baseApps,
+    cfg: { chronicle: { provider: 'byok-gemini', recordEnabled: true }, search: { vectorEnabled: false } },
+    providersOverride: {
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeTestKey12345', disabled: false, lastError: 'HTTP 400 FAILED_PRECONDITION: User location is not supported for the API use.' }],
+      recentCalls: [],
+    },
+    skipCodexTrustProbe: true, autoHeal: false, fetchImpl: okFetch,
+  });
+  const aiGemRegion = rGemRegion.checks.find((c) => c.id === 'ai_providers');
+  assert.equal(aiGemRegion.status, 'error');
+  assert.equal(aiGemRegion.geminiBroken, true);
+  assert.equal(aiGemRegion.summaryParams.issues[0].key, 'diagProvGeminiRegionErr');
+
+  // 3) Enabled Gemini key unreachable from background node.exe (split-tunnel VPN) -> honest error + geminiBroken: true + diagProvGeminiNetErr
+  const rGemNet = await runSelfDiagnostics({
+    db, dbPath: ':memory:', hostSource: 'agy', apps: baseApps,
+    cfg: { chronicle: { provider: 'byok-gemini', recordEnabled: true }, search: { vectorEnabled: false } },
+    providersOverride: {
+      geminiKeys: [{ id: 'k1', label: 'Primary', key: 'AIzaSyFakeTestKey12345', disabled: false, lastError: 'TypeError: fetch failed (ETIMEDOUT)' }],
+      recentCalls: [],
+    },
+    skipCodexTrustProbe: true, autoHeal: false, fetchImpl: okFetch,
+  });
+  const aiGemNet = rGemNet.checks.find((c) => c.id === 'ai_providers');
+  assert.equal(aiGemNet.status, 'error');
+  assert.equal(aiGemNet.geminiBroken, true);
+  assert.equal(aiGemNet.summaryParams.issues[0].key, 'diagProvGeminiNetErr');
+
+  // 4) Enabled cli:agy when Google blocks agy.exe by region -> honest diagProvAgyRegionErr
+  const rAgyRegion = await runSelfDiagnostics({
+    db, dbPath: ':memory:', hostSource: 'agy', apps: baseApps,
+    cfg: { chronicle: { provider: 'cli:agy', recordEnabled: true, routing: { enabled: true, cliEnabled: ['agy'], priority: ['cli:agy'] } }, search: { vectorEnabled: false } },
+    providersOverride: { geminiKeys: [], recentCalls: [] },
+    cliToolsOverride: { agy: { id: 'agy', installed: true, defaultModel: 'default', authRequired: false } },
+    extraLogPaths: [agyLog],
+    skipCodexTrustProbe: true, autoHeal: false, fetchImpl: okFetch,
+  });
+  const aiAgyRegion = rAgyRegion.checks.find((c) => c.id === 'ai_providers');
+  assert.equal(aiAgyRegion.status, 'error');
+  assert.equal(aiAgyRegion.summaryParams.issues[0].key, 'diagProvAgyRegionErr');
+
+  // 5) All 26 new UI strings exist across all 12 locales with zero em/en dashes or spaced hyphens in RU
+  const requiredKeys = [
+    'diagProvGeminiRegionErr', 'diagProvGeminiNetErr', 'diagProvAgyRegionErr',
+    'diagDisableBrokenGeminiBtn', 'diagDisableGeminiDone',
+    'quotaRegionBlockedAgy', 'quotaDisableWidgetBtn',
+    'compSearchBadge', 'compSearchHintVec', 'compSearchHintRerank', 'compSearchFull',
+    'compMemBadge', 'compMemHintOffline', 'compMemHintNoDecision', 'compMemFull', 'compMemErrHint',
+    'compCtxBadge', 'compCtxHintOffline', 'compCtxFull', 'compCtxErrHint',
+    'compIdeBadge', 'compIdeHintAvailable', 'compIdeFull',
+    'compBtnSetupModel', 'compBtnSetupSearch', 'compBtnFixModel',
+  ];
+  assert.equal(UI_LANGS.length, 12);
+  for (const l of UI_LANGS) {
+    for (const k of requiredKeys) {
+      const val = UI_STRINGS[l.code]?.[k];
+      assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${l.code}.${k}`);
+    }
+  }
+  for (const k of requiredKeys) {
+    const ru = UI_STRINGS.ru[k];
+    assert.ok(!ru.includes('—') && !ru.includes('–') && !ru.includes(' - '), `Forbidden dash in ru.${k}: ${ru}`);
+  }
 });

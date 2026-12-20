@@ -1487,6 +1487,59 @@
       id === 'pinned' ? null : el('b', { text: awaitingView ? '—' : counts[id] || 0 }),
       el('span', { text: names[id] }), id === 'pinned' ? el('b', { text: awaitingView ? '—' : counts.pinned || 0 }) : null);
       const total = ch.page?.total ?? counts[keyName] ?? list.length;
+      if (!drawer && !loading && state.overview) {
+        const cap = computeAiCapabilityState(ov);
+        const openModels = () => {
+          state.settingsFromView = 'chronicle';
+          controller.setView('settings', { settingsTab: 'models' });
+        };
+        if (cap.provErr) {
+          panel.append(renderCompletenessStrip({
+            id: 'chronicle',
+            n: 1,
+            total: 3,
+            badge: t('compMemBadge', { n: 1, total: 3 }),
+            text: t('compMemErrHint'),
+            stateKind: 'error',
+            actionLabel: t('compBtnFixModel'),
+            actionId: 'comp-chronicle-fix-model',
+            onAction: openModels,
+          }));
+        } else if (!cap.hasAi) {
+          panel.append(renderCompletenessStrip({
+            id: 'chronicle',
+            n: 1,
+            total: 3,
+            badge: t('compMemBadge', { n: 1, total: 3 }),
+            text: t('compMemHintOffline'),
+            stateKind: 'partial',
+            actionLabel: t('compBtnSetupModel'),
+            actionId: 'comp-chronicle-setup-model',
+            onAction: openModels,
+          }));
+        } else if (!cap.hasDecision2) {
+          panel.append(renderCompletenessStrip({
+            id: 'chronicle',
+            n: 2,
+            total: 3,
+            badge: t('compMemBadge', { n: 2, total: 3 }),
+            text: t('compMemHintNoDecision', { engine: cap.engineLabel }),
+            stateKind: 'partial',
+            actionLabel: t('compBtnSetupModel'),
+            actionId: 'comp-chronicle-setup-model',
+            onAction: openModels,
+          }));
+        } else {
+          panel.append(renderCompletenessStrip({
+            id: 'chronicle',
+            n: 3,
+            total: 3,
+            badge: t('compMemBadge', { n: 3, total: 3 }),
+            text: t('compMemFull', { engine: cap.engineLabel }),
+            stateKind: 'full',
+          }));
+        }
+      }
       panel.append(
         el('div', { class: 'cm-pm-controls' },
           search,

@@ -390,6 +390,17 @@ window.crossmemDesktop = (() => {
     .cm-q-panel .cm-q-reset {display:inline-flex; align-items:center; gap:5px; color:inherit}
     .cm-q-panel .cm-q-reset::before {content:""; width:6px; height:6px; border-radius:50%; background:#818cf8}
     .cm-q-panel > .cm-q-hint {padding:0 16px 12px}
+    .cm-q-actions {display:flex;align-items:center;gap:8px;padding-top:4px;flex-wrap:wrap;}
+    .cm-q-panel > .cm-q-actions {padding:0 16px 14px}
+    .cm-q-disable {
+      display:inline-flex;align-items:center;justify-content:center;gap:6px;
+      padding:5px 10px;border-radius:7px;font-size:11.5px;font-weight:500;cursor:pointer;
+      color:var(--cm-fg,#f1f5f9);background:var(--cm-pill-bg,rgba(148,163,184,.14));
+      border:1px solid var(--cm-pill-bd,rgba(148,163,184,.28));transition:background .15s ease;
+    }
+    .cm-q-disable:hover {background:var(--cm-pill-hover,rgba(148,163,184,.24));}
+    .cm-q-disable:focus-visible {outline:2px solid currentColor;outline-offset:1px;}
+    .agy-model-quota-wrap.is-blocked .cm-cq-pct {color:var(--cm-amber,#fbbf24);font-weight:700;}
     :host([data-theme="light"]) .cm-q-panel {--cm-muted:#526071;}
 `;
   const agyCss = `
@@ -966,21 +977,22 @@ window.crossmemDesktop = (() => {
   }
 
   function quotaPill(root, windows) {
-    const signature = JSON.stringify(windows.map(w => [w.shortLabel, w.remainingPercent, computeWindowTimePct(w), !!(w.started || w.resetsAtMs)]));
+    const signature = JSON.stringify(windows.map(w => [w.shortLabel, w.remainingPercent, w.statusText || '', computeWindowTimePct(w), !!(w.started || w.resetsAtMs)]));
     if (root.dataset.cmQuota === signature) return;
     root.dataset.cmQuota = signature;
     const dual = part('div','cm-cq-dual');
     for (const w of windows) {
       const line = part('div','cm-cq-line');
       line.dataset.quotaWin = w.shortLabel;
+      const pctTxt = w.statusText || (Number.isFinite(w.remainingPercent) ? w.remainingPercent + '%' : '…');
       line.append(part('span','cm-cq-tag',w.shortLabel),quotaBars(w,false),
-        part('span','cm-cq-pct',Number.isFinite(w.remainingPercent) ? w.remainingPercent + '%' : '…'));
+        part('span','cm-cq-pct',pctTxt));
       dual.append(line);
     }
     root.replaceChildren(dual);
   }
 
-  function quotaPanel(root,{ title, badge, groups, hint, refresh, close, lang, labels, agy, loading }) {
+  function quotaPanel(root,{ title, badge, groups, hint, refresh, close, disable, lang, labels, agy, loading }) {
     const locale = resolveQuotaLang(lang);
     const d = quotaDict(locale, labels);
     root.setAttribute('aria-label', title);
@@ -1044,6 +1056,15 @@ window.crossmemDesktop = (() => {
       content.push(block);
     }
     if (hint) content.push(part('div','cm-q-hint',hint));
+    if (disable && disable.label && typeof disable.run === 'function') {
+      const actionsWrap = part('div','cm-q-actions');
+      const disBtn = part('button','cm-q-disable',disable.label);
+      disBtn.type = 'button';
+      disBtn.dataset.action = 'quota-disable';
+      disBtn.onclick = event => { event.stopPropagation(); disable.run(); };
+      actionsWrap.append(disBtn);
+      content.push(actionsWrap);
+    }
     const active = root.getRootNode().activeElement;
     const focused = root.contains(active) ? active?.dataset?.action : '';
     root.replaceChildren(...content);

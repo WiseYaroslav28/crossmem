@@ -303,5 +303,47 @@
         ));
         panel.append(compactStatus());
       }
+      if (!pending && state.overview) {
+        const cap = computeAiCapabilityState(ov);
+        const smartCompactOn = (ov.modules || ov.config?.modules)?.smartCompactEnabled !== false;
+        const openModels = () => {
+          state.settingsFromView = 'compact';
+          controller.setView('settings', { settingsTab: 'models' });
+        };
+        if (cap.provErr) {
+          panel.append(renderCompletenessStrip({
+            id: 'context',
+            n: 1,
+            total: 2,
+            badge: t('compCtxBadge', { n: 1, total: 2 }),
+            text: t('compCtxErrHint'),
+            stateKind: 'error',
+            actionLabel: t('compBtnFixModel'),
+            actionId: 'comp-context-fix-model',
+            onAction: openModels,
+          }));
+        } else if (!cap.hasAi || !smartCompactOn) {
+          panel.append(renderCompletenessStrip({
+            id: 'context',
+            n: 1,
+            total: 2,
+            badge: t('compCtxBadge', { n: 1, total: 2 }),
+            text: t('compCtxHintOffline'),
+            stateKind: 'partial',
+            actionLabel: t('compBtnSetupModel'),
+            actionId: 'comp-context-setup-model',
+            onAction: openModels,
+          }));
+        } else {
+          panel.append(renderCompletenessStrip({
+            id: 'context',
+            n: 2,
+            total: 2,
+            badge: t('compCtxBadge', { n: 2, total: 2 }),
+            text: t('compCtxFull'),
+            stateKind: 'full',
+          }));
+        }
+      }
       return panel;
     }

@@ -92,8 +92,12 @@
             t('searchFilters'), svgIcon('chevron'))),
       );
       const ovSearch = state.overview;
+      const cfgSearch = ovSearch?.searchPrefs || ovSearch?.config?.search || {};
       const vecStSearch = ovSearch?.vectorStatus;
-      const vecOnSearch = Boolean(ovSearch?.searchPrefs?.vectorEnabled ?? ovSearch?.config?.search?.vectorEnabled);
+      const bm25OnSearch = cfgSearch.smartSearch !== false;
+      const graphOnSearch = cfgSearch.graphEnabled !== false;
+      const vecOnSearch = Boolean(cfgSearch.vectorEnabled);
+      const rerankOnSearch = Boolean(cfgSearch.rerankEnabled);
       if (vecStSearch?.busy) {
         ensureVectorPolling();
         const pct = vecStSearch.phase === 'indexing' ? (vecStSearch.indexPct || 10) : (vecStSearch.downloadPct || 8);
@@ -116,28 +120,59 @@
               })
             : null,
         ));
-      } else if (ovSearch && !vecOnSearch && typeof adapter.vectorInstall === 'function') {
-        panel.append(el('div', {
-          class: 'cm-find-summary',
-          'data-search-vec-off': '1',
-          style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;',
-        },
-          el('span', { class: 'cm-muted', text: `⚠ ${t('rdVecOff')}` }),
-          button({
-            class: 'cm-btn sm',
-            'data-action': 'enable-vec-from-search',
-            text: t('rdEnableVecBtn'),
-            onclick: async () => {
-              try {
-                const r = await adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde: state.hostSource });
-                if (r?.status && state.overview) state.overview.vectorStatus = r.status;
-                ensureVectorPolling();
-              } catch {}
-              await loadOverview(true);
-              render();
-            },
-          }),
-        ));
+      } else if (ovSearch) {
+        const activeLayers = [];
+        if (bm25OnSearch) activeLayers.push('FTS5+');
+        if (graphOnSearch) activeLayers.push('Graph');
+        if (vecOnSearch) activeLayers.push('Vector');
+        if (rerankOnSearch) activeLayers.push('Rerank');
+        const activeLabel = activeLayers.join(' + ') || 'FTS5+';
+        const totalLayers = 4;
+        if (!vecOnSearch) {
+          panel.append(renderCompletenessStrip({
+            id: 'search',
+            n: activeLayers.length,
+            total: totalLayers,
+            badge: t('compSearchBadge', { n: activeLayers.length, total: totalLayers }),
+            text: t('compSearchHintVec', { active: activeLabel }),
+            stateKind: 'partial',
+            extraAttrs: { 'data-search-vec-off': '1' },
+            actionLabel: typeof adapter.vectorInstall === 'function' ? t('rdEnableVecBtn') : t('compBtnSetupSearch'),
+            actionId: typeof adapter.vectorInstall === 'function' ? 'enable-vec-from-search' : 'open-search-layers',
+            onAction: typeof adapter.vectorInstall === 'function'
+              ? async () => {
+                  try {
+                    const r = await adapter.vectorInstall({ embeddingProvider: 'onnx', modelProfile: 'gemma-2', targetIde: state.hostSource });
+                    if (r?.status && state.overview) state.overview.vectorStatus = r.status;
+                    ensureVectorPolling();
+                  } catch {}
+                  await loadOverview(true);
+                  render();
+                }
+              : () => controller.setView('settings', { settingsTab: 'search', fromSearch: true }),
+          }));
+        } else if (activeLayers.length < totalLayers) {
+          panel.append(renderCompletenessStrip({
+            id: 'search',
+            n: activeLayers.length,
+            total: totalLayers,
+            badge: t('compSearchBadge', { n: activeLayers.length, total: totalLayers }),
+            text: t('compSearchHintRerank', { active: activeLabel }),
+            stateKind: 'partial',
+            actionLabel: t('compBtnSetupSearch'),
+            actionId: 'open-search-layers',
+            onAction: () => controller.setView('settings', { settingsTab: 'search', fromSearch: true }),
+          }));
+        } else {
+          panel.append(renderCompletenessStrip({
+            id: 'search',
+            n: totalLayers,
+            total: totalLayers,
+            badge: t('compSearchBadge', { n: totalLayers, total: totalLayers }),
+            text: t('compSearchFull', { active: activeLabel }),
+            stateKind: 'full',
+          }));
+        }
       }
       if (filters.length || where || unavailable) {
         panel.append(el('div', { class: 'cm-find-summary' },

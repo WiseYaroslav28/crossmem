@@ -3008,6 +3008,95 @@
       );
     }
 
+    function detectAiProviderError(ov = state.overview || {}) {
+      const checks = Array.isArray(state.diagData?.checks) ? state.diagData.checks : [];
+      const prov = checks.find((c) => c && c.id === 'ai_providers');
+      if (prov) {
+        return (prov.status === 'error' || prov.status === 'warn') ? prov : null;
+      }
+      const cfgCh = ov.config?.chronicle || {};
+      const curProv = String(cfgCh.provider || ov.provider?.mode || 'off').trim().toLowerCase();
+      const routing = cfgCh.routing || {};
+      const usesGemini = curProv === 'byok-gemini'
+        || (routing.enabled && (
+          (Array.isArray(routing.priority) && routing.priority.includes('byok-gemini'))
+          || Object.values(routing.byTask || {}).includes('byok-gemini')
+        ));
+      if (!usesGemini) return null;
+      const allKeys = (Array.isArray(ov.usage?.keys) && ov.usage.keys.length) ? ov.usage.keys : (Array.isArray(ov.keys) ? ov.keys : []);
+      const enabledKeys = allKeys.filter((k) => k && !k.disabled);
+      if (!enabledKeys.length) return null;
+      const errRe = /user\s+location\s+is\s+not\s+supported|failed_precondition|eligibility\s+check\s+failed|fetch\s+failed|network|etimedout|econnreset|econnrefused|enotfound|401|403|api_key_invalid|permission_denied/i;
+      const allBroken = enabledKeys.every((k) => errRe.test(String(k.lastError || '')));
+      return allBroken ? { id: 'ai_providers', status: 'error', geminiBroken: true } : null;
+    }
+
+    function computeAiCapabilityState(ov = state.overview || {}) {
+      const cfg = ov.config || {};
+      const cfgCh = cfg.chronicle || {};
+      const routing = cfgCh.routing || {};
+      const curProv = String(cfgCh.provider || ov.provider?.mode || 'off').trim().toLowerCase();
+      const keys = (Array.isArray(ov.usage?.keys) && ov.usage.keys.length) ? ov.usage.keys : (Array.isArray(ov.keys) ? ov.keys : []);
+      const enabledGeminiKeys = keys.filter((k) => k && !k.disabled);
+      const hasGeminiKey = enabledGeminiKeys.length > 0;
+      const cliEnabled = Array.isArray(routing.cliEnabled) ? routing.cliEnabled.filter(Boolean) : [];
+      const hasRoutedEngine = Boolean(
+        routing.enabled && (
+          cliEnabled.length > 0
+          || (Array.isArray(routing.priority) && routing.priority.some((p) => p && p !== 'off'))
+          || Object.values(routing.byTask || {}).some((v) => v && v !== 'off' && v !== 'local-index')
+        )
+      );
+      const hasAi = Boolean(ov.hasAiProvider || hasRoutedEngine || (curProv && curProv !== 'off'));
+      let engineLabel = '';
+      if (hasAi) {
+        if (curProv === 'byok-gemini' || (hasGeminiKey && !cliEnabled.length)) engineLabel = 'Gemini API';
+        else if (curProv === 'ollama') engineLabel = 'Ollama';
+        else if (curProv.startsWith('cli:')) engineLabel = curProv.slice(4).toUpperCase() + ' CLI';
+        else if (cliEnabled.length) engineLabel = cliEnabled[0].toUpperCase() + ' CLI';
+        else if (curProv && curProv !== 'off') engineLabel = curProv;
+        else engineLabel = 'AI';
+      }
+      const provErr = detectAiProviderError(ov);
+      const hasDecision2 = Boolean(hasGeminiKey && !provErr?.geminiBroken);
+      return { hasAi, hasGeminiKey, hasDecision2, engineLabel, provErr };
+    }
+
+    function renderCompletenessStrip({ id, n, total, badge, text, stateKind = '', actionLabel, actionId, onAction, extraAttrs = {} }) {
+      const safeTotal = Math.max(1, Number(total) || 1);
+      const safeN = Math.max(0, Math.min(safeTotal, Number(n) || 0));
+      const kind = stateKind || (safeN >= safeTotal ? 'full' : 'partial');
+      const dots = [];
+      for (let i = 0; i < safeTotal; i++) {
+        dots.push(el('i', { class: 'cm-comp-dot' + (i < safeN ? ' on' : '') }));
+      }
+      return el('div', {
+        class: `cm-comp-strip is-${kind}`,
+        'data-completeness': id,
+        'data-completeness-state': kind,
+        'data-completeness-count': `${safeN}/${safeTotal}`,
+        role: kind === 'error' ? 'alert' : 'status',
+        ...extraAttrs,
+      },
+        el('div', { class: 'cm-comp-top' },
+          el('span', { class: 'cm-comp-badge' },
+            el('span', { class: 'cm-comp-dots', 'aria-hidden': 'true' }, ...dots),
+            el('strong', { text: badge }),
+          ),
+          actionLabel && typeof onAction === 'function'
+            ? el('button', {
+                type: 'button',
+                class: 'cm-btn sm' + (kind === 'error' ? ' primary' : ''),
+                'data-action': actionId || `comp-${id}`,
+                text: actionLabel,
+                onclick: onAction,
+              })
+            : null,
+        ),
+        text ? el('div', { class: 'cm-comp-desc', text }) : null,
+      );
+    }
+
     // @crossmem-view history
     // @crossmem-view chronicle
 

@@ -274,6 +274,51 @@
       };
       const wizardRow = () => item('wizard', 'compass', labels.wizard, openWizard, '', '', 'open-wizard');
       const reportError = err => showToast(t('errPrefix') + (err?.message || err?.error || t('prefFailed')), true);
+      const disableBrokenGeminiKeys = async () => {
+        if (state.settingsSaving) return;
+        state.settingsSaving = true;
+        render();
+        try {
+          const allKeys = (Array.isArray(usage.keys) && usage.keys.length) ? usage.keys : keys;
+          const enabledKeys = allKeys.filter((k) => k && k.id && !k.disabled);
+          if (typeof adapter.manageKey === 'function') {
+            for (const k of enabledKeys) {
+              await adapter.manageKey({ action: 'toggle', id: k.id });
+            }
+          }
+          if (typeof adapter.saveConfig === 'function') {
+            const patch = {};
+            if (curProv === 'byok-gemini') patch.provider = 'off';
+            if (routing && typeof routing === 'object') {
+              const nextPri = Array.isArray(routing.priority) ? routing.priority.filter((p) => p !== 'byok-gemini') : routing.priority;
+              const hasOtherCli = Array.isArray(routing.cliEnabled) && routing.cliEnabled.length > 0;
+              const hasOtherEngine = hasOtherCli || (Array.isArray(nextPri) && nextPri.length > 0);
+              const nextByTask = { ...(routing.byTask || {}) };
+              let changed = Array.isArray(routing.priority) && nextPri.length !== routing.priority.length;
+              for (const [role, val] of Object.entries(nextByTask)) {
+                if (val === 'byok-gemini') {
+                  nextByTask[role] = hasOtherEngine ? '' : 'off';
+                  changed = true;
+                }
+              }
+              if (changed) {
+                patch.routing = { ...routing, byTask: nextByTask, ...(Array.isArray(nextPri) ? { priority: nextPri } : {}) };
+              }
+            }
+            if (Object.keys(patch).length > 0) {
+              await adapter.saveConfig({ ...patch, targetIde: 'all' });
+            }
+          }
+          state.diagDismissedSig = '';
+          await Promise.all([loadOverview(true), loadDiagnostics(false)]);
+          showToast(t('diagDisableGeminiDone'));
+        } catch (err) {
+          reportError(err);
+        } finally {
+          state.settingsSaving = false;
+          render();
+        }
+      };
       const agy = (Array.isArray(ov.desktopApps)
         ? ov.desktopApps.find(app => app.id === 'antigravity') : ov.desktopApps?.antigravity) || {};
       const mcpWarning = agyMcpRestriction(agy);
@@ -462,6 +507,14 @@
               text: t('diagBannerOpenModels'),
               onclick: () => navigate('models'),
             }));
+            if (primary.id === 'ai_providers' && primary.geminiBroken) {
+              actions.push(el('button', {
+                type: 'button', class: 'cm-btn sm', 'data-action': 'diag-banner-disable-gemini',
+                disabled: state.settingsSaving || state.diagLoading,
+                text: t('diagDisableBrokenGeminiBtn'),
+                onclick: () => { void disableBrokenGeminiKeys(); },
+              }));
+            }
           } else if (kind === 'open_connections') {
             actions.push(el('button', {
               type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-connections',
@@ -1938,6 +1991,9 @@
           ...(apps.claude?.desktopDetected || apps.claude?.desktopSettingsAvailable ? [['claude', 'Claude Desktop']] : []),
           ['kiro', 'Kiro IDE / CLI']];
         appNames.sort(([a], [b]) => Number(b === hostAppKey) - Number(a === hostAppKey));
+        let detectedIdeCount = 0;
+        let connectedIdeCount = 0;
+        const availableIdeLabels = [];
         for (const [aid, lbl] of appNames) {
           const info = (apps && !Array.isArray(apps) ? apps[aid] : (Array.isArray(apps) ? apps.find((x) => x.id === aid || x.id?.startsWith(aid)) : null)) || {};
           const isCode = lbl === 'Claude Code';
@@ -1947,6 +2003,11 @@
           const isConfigured = isDetected && (aid === 'claude' ? Boolean(isCode ? info.codeMcpConfigured : info.desktopMcpConfigured)
             : Boolean(info.mcpConfigured || info.configured));
           if (isCode && !isDetected && info.desktopDetected && !hasSettings) continue;
+          if (isDetected) {
+            detectedIdeCount++;
+            if (isConfigured) connectedIdeCount++;
+            else availableIdeLabels.push(lbl);
+          }
           if (aid === 'antigravity' && isDetected && mcpWarning) {
             appCard.append(mcpNotice());
             continue;
@@ -1954,7 +2015,7 @@
           appCard.append(
             el('div', { class: 'cm-prov-row' + (isConfigured ? ' active' : '') },
               el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-dot-sm' + (isConfigured ? ' ok' : (isDetected ? ' warn' : '')) }),
+                el('span', { class: 'cm-dot-sm' + (isConfigured ? ' ok' : '') }),
                 el('strong', { style: 'font-size:12px;', text: lbl }),
                 integrationBadge(aid === 'claude' && !isCode ? 'claudeDesktop' : aid),
                 el('span', { class: 'cm-muted', text: isConfigured ? t('connected')
@@ -1975,6 +2036,18 @@
               }),
             ),
           );
+        }
+        if (detectedIdeCount > 0) {
+          panel.append(renderCompletenessStrip({
+            id: 'connections',
+            n: connectedIdeCount,
+            total: detectedIdeCount,
+            badge: t('compIdeBadge', { n: connectedIdeCount, total: detectedIdeCount }),
+            text: availableIdeLabels.length > 0
+              ? t('compIdeHintAvailable', { ides: availableIdeLabels.join(', ') })
+              : t('compIdeFull'),
+            stateKind: availableIdeLabels.length > 0 ? 'partial' : 'full',
+          }));
         }
 
         const agyInfo = (apps && !Array.isArray(apps) ? apps.antigravity : (Array.isArray(apps) ? apps.find((x) => x.id === 'antigravity') : null)) || {};
@@ -2124,11 +2197,22 @@
                 const actKind = c.status !== 'ok' ? (c.actionKind || (c.fixable ? 'repair' : '')) : '';
                 let inlineAction = null;
                 if (actKind === 'open_models') {
-                  inlineAction = el('button', {
+                  const openModelsBtn = el('button', {
                     type: 'button', class: 'cm-btn sm', 'data-action': `diag-item-models-${c.id}`,
-                    style: 'margin-top:5px;', text: t('diagBannerOpenModels'),
+                    text: t('diagBannerOpenModels'),
                     onclick: () => navigate('models'),
                   });
+                  inlineAction = (c.id === 'ai_providers' && c.geminiBroken)
+                    ? el('div', { class: 'cm-row', style: 'margin-top:5px;gap:6px;flex-wrap:wrap;' },
+                        openModelsBtn,
+                        el('button', {
+                          type: 'button', class: 'cm-btn sm', 'data-action': 'diag-item-disable-gemini',
+                          disabled: state.settingsSaving || state.diagLoading,
+                          text: t('diagDisableBrokenGeminiBtn'),
+                          onclick: () => { void disableBrokenGeminiKeys(); },
+                        }),
+                      )
+                    : el('div', { style: 'margin-top:5px;' }, openModelsBtn);
                 } else if (actKind === 'open_connections') {
                   inlineAction = el('button', {
                     type: 'button', class: 'cm-btn sm', 'data-action': `diag-item-connections-${c.id}`,
