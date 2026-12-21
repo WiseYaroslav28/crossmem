@@ -1829,6 +1829,77 @@ export function buildAnonymizedBugReport(diag, opts = {}) {
   };
 }
 
+const REPORT_SUBMIT_DEDUPE_MS = 15_000;
+const REPORT_SUBMIT_LOCK_STALE_MS = 20_000;
+
+function computeBugReportDedupeKey(payload) {
+  const checksSig = Array.isArray(payload?.checks)
+    ? payload.checks.map((c) => `${c.id}:${c.status}`).join(',')
+    : '';
+  const sig = JSON.stringify({
+    product: String(payload?.product || ''),
+    hostSource: String(payload?.hostSource || ''),
+    overall: String(payload?.overall || ''),
+    userNote: String(payload?.userNote || ''),
+    checksSig,
+  });
+  return crypto.createHash('sha1').update(sig).digest('hex').slice(0, 16);
+}
+
+async function acquireBugReportSubmitLock(lockPath, waitMs = 3500) {
+  try { fs.mkdirSync(path.dirname(lockPath), { recursive: true }); } catch {}
+  const deadline = Date.now() + waitMs;
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  while (Date.now() <= deadline) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token, at: Date.now() }), 'utf8'); } finally { fs.closeSync(fd); }
+      return () => {
+        try {
+          const cur = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+          if (cur?.token === token) fs.unlinkSync(lockPath);
+        } catch {
+          try { fs.unlinkSync(lockPath); } catch {}
+        }
+      };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') return () => {};
+      try {
+        const st = fs.statSync(lockPath);
+        if ((Date.now() - st.mtimeMs) >= REPORT_SUBMIT_LOCK_STALE_MS) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+  }
+  return () => {};
+}
+
+function readRecentBugReportDedupe(dedupePath) {
+  try {
+    if (!fs.existsSync(dedupePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(dedupePath, 'utf8'));
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRecentBugReportDedupe(dedupePath, entry) {
+  const tmpPath = `${dedupePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.mkdirSync(path.dirname(dedupePath), { recursive: true });
+    fs.writeFileSync(tmpPath, JSON.stringify(entry) + '\n', { mode: 0o600 });
+    fs.renameSync(tmpPath, dedupePath);
+  } catch {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+  }
+}
+
 /**
  * Submits an anonymized bug report directly to the Cloudflare Worker callback endpoint
  * (for users without a GitHub account). Always requires explicit user action!
@@ -1847,8 +1918,28 @@ export async function submitBugReportToWorker(diag, opts = {}) {
       error: 'Direct report server is not deployed yet — use GitHub Issue or Copy Report.',
     };
   }
+  const dedupeWindowMs = opts.skipDedupe ? 0 : Math.max(0, Number(opts.dedupeWindowMs ?? REPORT_SUBMIT_DEDUPE_MS));
+  const reportsPath = getSubmittedReportsPath(opts);
+  const dedupePath = `${reportsPath}.dedupe.json`;
+  const lockPath = `${reportsPath}.submit.lock`;
+  const dedupeKey = computeBugReportDedupeKey(bundle.payload);
+  const releaseLock = dedupeWindowMs > 0
+    ? await acquireBugReportSubmitLock(lockPath)
+    : () => {};
+
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
   try {
+    if (dedupeWindowMs > 0) {
+      const recent = readRecentBugReportDedupe(dedupePath);
+      if (recent && recent.dedupeKey === dedupeKey && (Date.now() - Number(recent.at || 0)) < dedupeWindowMs && recent.result?.ok) {
+        return {
+          ...recent.result,
+          deduplicated: true,
+          deliveredVia: ['deduped'],
+          githubIssueUrl: bundle.githubIssueUrl,
+        };
+      }
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs || 10_000));
     try {
@@ -1882,6 +1973,9 @@ export async function submitBugReportToWorker(diag, opts = {}) {
         deliveredVia: Array.isArray(data?.deliveredVia) ? data.deliveredVia : ['worker'],
         githubIssueUrl: bundle.githubIssueUrl,
       };
+      if (dedupeWindowMs > 0) {
+        writeRecentBugReportDedupe(dedupePath, { dedupeKey, at: Date.now(), result: out });
+      }
       if (!opts.skipLocalSave && out.issueNumber > 0 && out.repo) {
         try {
           saveSubmittedBugReport({
@@ -1913,6 +2007,8 @@ export async function submitBugReportToWorker(diag, opts = {}) {
       githubIssueUrl: bundle.githubIssueUrl,
       error: sanitizeForBugReport(String(err?.name === 'AbortError' ? 'Request timed out' : (err?.message || err)), { maxLen: 160 }),
     };
+  } finally {
+    releaseLock();
   }
 }
 

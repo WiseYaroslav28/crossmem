@@ -342,14 +342,17 @@ export function agyModelCandidates(rawModel = '') {
 }
 
 function writeAgyModelsCacheAtomic(cachePath, data) {
+  const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
   try {
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
     fs.renameSync(tmp, cachePath);
     localFileCache.delete(cachePath);
     return true;
   } catch {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
     return false;
   }
 }

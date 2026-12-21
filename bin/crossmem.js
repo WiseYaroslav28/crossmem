@@ -28,7 +28,17 @@ import { stopHotCliBroker } from '../src/cli_pool.js';
 import { classifyTurnRetrievalNeedsWithDecisions, detectProactiveContradictions, diffCheckpointAgainstChronicle, getProviderStatus, importKeysFromToolkit, refinePreTurnRadarWithDecisions, resolveTaskEngineChain, runPreTurnRadar } from '../src/providers.js';
 import { searchMemory } from '../src/search.js';
 import { configureDesktopApps, detectDesktopApps, installCodexPlusPlusExtension, uninstallCrossmemIntegrations } from '../src/setup.js';
-import { createCodexDesktopShortcut, DEFAULT_CODEX_CDP_PORT, kickOffCodexDesktopWindow, launchCodexWithTopbar, maybeCreateCodexShortcutIfDetected } from '../src/codex_launcher.js';
+import {
+  acquireCodexLaunchLock,
+  activateCodexDesktopWindow,
+  createCodexDesktopShortcut,
+  DEFAULT_CODEX_CDP_PORT,
+  kickOffCodexDesktopWindow,
+  launchCodexWithTopbar,
+  maybeCreateCodexShortcutIfDetected,
+  probeCodexCdp,
+  readCodexBridgeOwner,
+} from '../src/codex_launcher.js';
 import {
   createOpenCodeDesktopShortcut,
   DEFAULT_OPENCODE_CDP_PORT,
@@ -382,74 +392,148 @@ Usage:
       return;
     }
 
-    // Unified single-daemon mode (default):
-    // Kick off Desktop window IMMEDIATELY in parallel with Core Daemon warm-up
-    // so the user sees the app open at native speed while CrossMem attaches in the background!
-    if (!standalone) {
-      const kickPromise = attachOnly
-        ? Promise.resolve({ ok: true, attachOnly: true })
-        : (isOpencode
-          ? kickOffOpenCodeDesktopWindow({ port, restart }).catch(() => ({ ok: false }))
-          : kickOffCodexDesktopWindow({ port, restart }).catch(() => ({ ok: false })));
-      const daemonPromise = ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
-      const [kickRes, daemon] = await Promise.all([kickPromise, daemonPromise]);
-      if (daemon.ok) {
-        const endpoint = isOpencode
-          ? (attachOnly ? '/api/opencode/attach' : '/api/opencode/launch')
-          : (attachOnly ? '/api/codex/attach' : '/api/codex/launch');
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 46_000);
-        try {
-          const r = await fetch(`http://127.0.0.1:${daemon.port || daemonPort}${endpoint}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              port,
-              restart: (kickRes?.launched || kickRes?.alreadyRunningCdp) ? false : restart,
-              attachOnly,
-              launchedByClient: Boolean(kickRes?.launched || kickRes?.alreadyRunningCdp),
-            }),
-            signal: ctrl.signal,
-          });
-          clearTimeout(t);
-          const payload = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
-          console.log(JSON.stringify({ ...payload, target, managedBy: 'crossmem-core-daemon', daemonPort: daemon.port || daemonPort }, null, 2));
-          if (!payload.ok) process.exitCode = 1;
-          return;
-        } catch (err) {
-          clearTimeout(t);
-          console.error(`[CrossMem] Daemon delegation fallback: ${err?.message || err}`);
+    // Serialize rapid shortcut clicks for the same Codex CDP port so a second
+    // click never kills a just-spawned Codex window or attaches a duplicate bridge.
+    const launchLock = acquireCodexLaunchLock(port);
+    if (!launchLock.acquired) {
+      if (!attachOnly) {
+        const wakeDeadline = Date.now() + 3000;
+        while (Date.now() < wakeDeadline) {
+          const found = await probeCodexCdp(port).catch(() => null);
+          if (found) {
+            await activateCodexDesktopWindow({ port }).catch(() => {});
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 250));
         }
       }
-    }
-
-    const res = isOpencode
-      ? await launchOpenCodeWithTopbar({
-          port,
-          restart,
-          attachOnly,
-          exitWhenClosed: true,
-          log: (m) => console.error(m),
-          onExit: () => process.exit(0),
-        })
-      : await launchCodexWithTopbar({
-          port,
-          restart,
-          attachOnly,
-          exitWhenClosed: true,
-          log: (m) => console.error(m),
-          onExit: () => process.exit(0),
-        });
-    if (!res.ok) {
-      console.log(JSON.stringify(res, null, 2));
-      process.exitCode = 1;
+      console.log(JSON.stringify({ ok: true, target, port, alreadyLaunching: true, ownerPid: launchLock.ownerPid }, null, 2));
       return;
     }
-    console.log(JSON.stringify({ ok: true, target, port: res.port, status: 'attached', managedBy: 'standalone' }, null, 2));
-    process.on('SIGINT', () => { res.stop?.(); process.exit(0); });
-    process.on('SIGTERM', () => { res.stop?.(); process.exit(0); });
-    // Keep bridge alive until Desktop app exits
-    await new Promise(() => {});
+
+    let keepRunningStandalone = false;
+    let standaloneRes = null;
+    try {
+      // Unified single-daemon mode (default):
+      // Kick off Desktop window IMMEDIATELY in parallel with Core Daemon warm-up
+      // so the user sees the app open at native speed while CrossMem attaches in the background!
+      if (!standalone) {
+        const kickPromise = attachOnly
+          ? Promise.resolve({ ok: true, attachOnly: true })
+          : kickOffCodexDesktopWindow({ port, restart }).catch(() => ({ ok: false }));
+        const daemonPromise = ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+        const [kickRes, daemon] = await Promise.all([kickPromise, daemonPromise]);
+        if (daemon.ok) {
+          const activeDaemonPort = daemon.port || daemonPort;
+          const endpoint = attachOnly ? '/api/codex/attach' : '/api/codex/launch';
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 55_000);
+          try {
+            const r = await fetch(`http://127.0.0.1:${activeDaemonPort}${endpoint}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                port,
+                restart: (kickRes?.launched || kickRes?.alreadyRunningCdp) ? false : restart,
+                attachOnly,
+                launchedByClient: Boolean(kickRes?.launched || kickRes?.alreadyRunningCdp),
+              }),
+              signal: ctrl.signal,
+            });
+            clearTimeout(t);
+            const payload = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+            console.log(JSON.stringify({ ...payload, target, managedBy: 'crossmem-core-daemon', daemonPort: activeDaemonPort }, null, 2));
+            if (!payload.ok) process.exitCode = 1;
+            return;
+          } catch (err) {
+            clearTimeout(t);
+            console.error(`[CrossMem] Daemon delegation fallback: ${err?.message || err}`);
+            // Never spawn a duplicate standalone bridge if Core Daemon is already
+            // attached (or still attaching) to this Codex CDP port!
+            const pollDeadline = Date.now() + 12_000;
+            while (Date.now() < pollDeadline) {
+              const owner = readCodexBridgeOwner(port);
+              if (owner && owner.pid !== process.pid) {
+                console.log(JSON.stringify({
+                  ok: true,
+                  target,
+                  port,
+                  alreadyAttached: true,
+                  ownerPid: owner.pid,
+                  managedBy: 'crossmem-core-daemon',
+                  daemonPort: activeDaemonPort,
+                }, null, 2));
+                return;
+              }
+              try {
+                const stCtrl = new AbortController();
+                const stTimer = setTimeout(() => stCtrl.abort(), 3000);
+                let st = null;
+                try {
+                  const sr = await fetch(`http://127.0.0.1:${activeDaemonPort}/api/codex/status`, { signal: stCtrl.signal });
+                  if (sr.ok) st = await sr.json().catch(() => null);
+                } finally {
+                  clearTimeout(stTimer);
+                }
+                if (st?.attached && (!st.port || Number(st.port) === port)) {
+                  console.log(JSON.stringify({
+                    ok: true,
+                    target,
+                    port,
+                    alreadyAttached: true,
+                    managedBy: 'crossmem-core-daemon',
+                    daemonPort: activeDaemonPort,
+                  }, null, 2));
+                  return;
+                }
+                if (st?.attaching) {
+                  await new Promise((r) => setTimeout(r, 500));
+                  continue;
+                }
+              } catch {}
+              break;
+            }
+          }
+        }
+      }
+
+      const existingOwner = readCodexBridgeOwner(port);
+      if (existingOwner && existingOwner.pid !== process.pid) {
+        console.log(JSON.stringify({ ok: true, target, port, alreadyAttached: true, ownerPid: existingOwner.pid }, null, 2));
+        return;
+      }
+
+      const res = await launchCodexWithTopbar({
+        port,
+        restart,
+        attachOnly,
+        bridgeOwner: 'standalone',
+        exitWhenClosed: true,
+        log: (m) => console.error(m),
+        onExit: () => process.exit(0),
+      });
+      if (res?.alreadyAttachedExternal) {
+        console.log(JSON.stringify({ ok: true, target, port, alreadyAttached: true, ownerPid: res.ownerPid }, null, 2));
+        return;
+      }
+      if (!res.ok) {
+        console.log(JSON.stringify(res, null, 2));
+        process.exitCode = 1;
+        return;
+      }
+      standaloneRes = res;
+      keepRunningStandalone = true;
+    } finally {
+      launchLock.release();
+    }
+
+    if (keepRunningStandalone && standaloneRes) {
+      console.log(JSON.stringify({ ok: true, target, port: standaloneRes.port, status: 'attached', managedBy: 'standalone' }, null, 2));
+      process.on('SIGINT', () => { standaloneRes.stop?.(); process.exit(0); });
+      process.on('SIGTERM', () => { standaloneRes.stop?.(); process.exit(0); });
+      // Keep bridge alive until Desktop app exits
+      await new Promise(() => {});
+    }
     return;
   }
 

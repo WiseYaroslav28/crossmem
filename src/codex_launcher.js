@@ -127,6 +127,142 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 
 export const DEFAULT_CODEX_CDP_PORT = 39235;
 const SCRUBBED_ELECTRON_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS'];
+const CODEX_LAUNCH_LOCK_STALE_MS = 65_000;
+
+function isProcessAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function resolveCodexLockPath(kind, port = DEFAULT_CODEX_CDP_PORT, opts = {}) {
+  const locksDir = opts.locksDir || getPaths().locksDir;
+  const safePort = Math.max(1, Math.min(65535, Number(port) || DEFAULT_CODEX_CDP_PORT));
+  return path.join(locksDir, `codex-${kind}-${safePort}.lock`);
+}
+
+function readCodexPortLockRaw(lockPath) {
+  try {
+    if (!fs.existsSync(lockPath)) return null;
+    const raw = fs.readFileSync(lockPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function acquireCodexPortLock(kind, port = DEFAULT_CODEX_CDP_PORT, opts = {}) {
+  const lockPath = resolveCodexLockPath(kind, port, opts);
+  const selfPid = Number(opts.selfPid) || process.pid;
+  const staleMs = Number(opts.staleMs || 0);
+  const allowSamePidReplace = opts.allowSamePidReplace === true;
+  const checkAlive = typeof opts.isAlive === 'function' ? opts.isAlive : isProcessAlive;
+  const token = crypto.randomBytes(6).toString('hex');
+  const payload = JSON.stringify({
+    pid: selfPid,
+    token,
+    port: Number(port) || DEFAULT_CODEX_CDP_PORT,
+    kind,
+    acquiredAt: Date.now(),
+    ...(opts.meta && typeof opts.meta === 'object' ? opts.meta : {}),
+  }) + '\n';
+
+  try {
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  } catch {}
+
+  const makeRelease = () => {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      try {
+        const cur = readCodexPortLockRaw(lockPath);
+        if (!cur || (Number(cur.pid) === selfPid && String(cur.token || '') === token)) {
+          fs.unlinkSync(lockPath);
+        }
+      } catch {}
+    };
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try { fs.writeFileSync(fd, payload, 'utf8'); } finally { fs.closeSync(fd); }
+      return { acquired: true, lockPath, token, ownerPid: selfPid, release: makeRelease() };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        return { acquired: true, lockPath, token, ownerPid: selfPid, release: () => {} };
+      }
+      const existing = readCodexPortLockRaw(lockPath);
+      const ownerPid = Number(existing?.pid || 0);
+      const ageMs = Date.now() - Number(existing?.acquiredAt || 0);
+      const expired = Boolean(staleMs > 0 && Number.isFinite(ageMs) && ageMs >= staleMs);
+      const samePid = ownerPid === selfPid;
+      const alive = ownerPid > 0 && checkAlive(ownerPid);
+      if (alive && !expired && !(samePid && allowSamePidReplace)) {
+        return { acquired: false, lockPath, ownerPid, owner: existing, release: () => {} };
+      }
+      try { fs.unlinkSync(lockPath); } catch {}
+    }
+  }
+  const fallbackOwner = readCodexPortLockRaw(lockPath);
+  return {
+    acquired: false,
+    lockPath,
+    ownerPid: Number(fallbackOwner?.pid || 0),
+    owner: fallbackOwner,
+    release: () => {},
+  };
+}
+
+/**
+ * Serializes rapid shortcut double-clicks (`crossmem launch codex --port <port>`),
+ * preventing a second click 1s later from killing a just-spawned Codex window.
+ */
+export function acquireCodexLaunchLock(port = DEFAULT_CODEX_CDP_PORT, opts = {}) {
+  return acquireCodexPortLock('launch', port, {
+    ...opts,
+    staleMs: Number(opts.staleMs ?? CODEX_LAUNCH_LOCK_STALE_MS),
+    allowSamePidReplace: false,
+  });
+}
+
+/**
+ * Returns the live owner metadata for the exclusive Codex CDP bridge lock on `port`, or `null`.
+ */
+export function readCodexBridgeOwner(port = DEFAULT_CODEX_CDP_PORT, opts = {}) {
+  const lockPath = resolveCodexLockPath('cdp-bridge', port, opts);
+  const existing = readCodexPortLockRaw(lockPath);
+  const ownerPid = Number(existing?.pid || 0);
+  const checkAlive = typeof opts.isAlive === 'function' ? opts.isAlive : isProcessAlive;
+  if (!ownerPid || !checkAlive(ownerPid)) return null;
+  return {
+    pid: ownerPid,
+    ownerKind: String(existing?.ownerKind || 'unknown'),
+    port: Number(existing?.port || port),
+    acquiredAt: Number(existing?.acquiredAt || 0),
+  };
+}
+
+/**
+ * Acquires the single-owner lock for a Codex CDP `Runtime.addBinding` bridge on `port`.
+ * Guarantees at most ONE OS process attaches to a Codex window at any time.
+ */
+export function acquireCodexBridgeLock(port = DEFAULT_CODEX_CDP_PORT, ownerKind = 'standalone', opts = {}) {
+  return acquireCodexPortLock('cdp-bridge', port, {
+    ...opts,
+    staleMs: 0,
+    allowSamePidReplace: true,
+    meta: { ownerKind: String(ownerKind || 'standalone') },
+  });
+}
 
 function openUrlInOsBrowser(rawUrl) {
   const safeUrl = String(rawUrl || '').trim();
@@ -2070,7 +2206,45 @@ export async function attachCodexCdpTopbar(opts = {}) {
   const port = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
   const hostSource = opts.hostSource || 'codex';
   const log = typeof opts.log === 'function' ? opts.log : () => {};
-  await refreshHostWidgetI18n();
+  let bridgeLock = null;
+  let onProcessExit = null;
+  const releaseBridgeLock = () => {
+    if (onProcessExit) {
+      try { process.off('exit', onProcessExit); } catch {}
+      onProcessExit = null;
+    }
+    if (bridgeLock) {
+      try { bridgeLock.release(); } catch {}
+      bridgeLock = null;
+    }
+  };
+  if (opts.skipBridgeLock !== true) {
+    const ownerKind = opts.bridgeOwner || (opts.db ? 'core-daemon' : 'standalone');
+    const lockRes = acquireCodexBridgeLock(port, ownerKind, {
+      locksDir: opts.locksDir,
+      selfPid: opts.selfPid,
+      isAlive: opts.isAlive,
+    });
+    if (!lockRes.acquired) {
+      return {
+        ok: false,
+        alreadyAttachedExternal: true,
+        ownerPid: lockRes.ownerPid,
+        ownerKind: String(lockRes.owner?.ownerKind || 'external'),
+        port,
+        error: `Codex CDP on 127.0.0.1:${port} is already managed by CrossMem PID ${lockRes.ownerPid}`,
+      };
+    }
+    bridgeLock = lockRes;
+    onProcessExit = () => { try { bridgeLock?.release(); } catch {} };
+    process.once('exit', onProcessExit);
+  }
+  try {
+    await refreshHostWidgetI18n();
+  } catch (err) {
+    releaseBridgeLock();
+    throw err;
+  }
   let lastFileSig = widgetStamp();
   // Local health only. Count exact replies to the mounted client, never IDs or usage values.
   let contextReplies = 0;
@@ -2447,10 +2621,12 @@ export async function attachCodexCdpTopbar(opts = {}) {
   const connected = await connectOnce().catch(error => {
     contextStreams?.clear();
     bridge.close();
+    releaseBridgeLock();
     throw error;
   });
   if (!connected) {
     bridge.close();
+    releaseBridgeLock();
     return { ok: false, error: `Codex CDP endpoint not reachable on 127.0.0.1:${port}` };
   }
 
@@ -2528,6 +2704,7 @@ export async function attachCodexCdpTopbar(opts = {}) {
     contextStreams?.clear();
     try { ws?.close(); } catch {}
     bridge.close();
+    releaseBridgeLock();
   }
 
   return {

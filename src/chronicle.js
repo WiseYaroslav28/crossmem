@@ -1138,9 +1138,21 @@ export function saveChronicleCard(db, cfg, params = {}) {
   const action = String(params.action || 'upsert').toLowerCase();
   const actor = String(params.actor || 'agent');
 
-  // Keep the version check and all writes on a single SQLite snapshot. A
-  // savepoint also works inside a transaction owned by the indexer or MCP.
-  db.exec('SAVEPOINT cm_card_edit');
+  // Top-level writes use BEGIN IMMEDIATE so SQLite acquires the write lock
+  // upfront and honors busy_timeout instead of failing immediately with
+  // SQLITE_BUSY_SNAPSHOT on a deferred read-to-write upgrade. Nested calls
+  // inside an outer transaction owned by the indexer or MCP use a savepoint.
+  const nestedTx = Boolean(db?.isTransaction);
+  db.exec(nestedTx ? 'SAVEPOINT cm_card_edit' : 'BEGIN IMMEDIATE');
+  let finished = false;
+  const rollbackTx = () => {
+    if (finished) return;
+    finished = true;
+    try { db.exec(nestedTx ? 'ROLLBACK TO cm_card_edit' : 'ROLLBACK'); } catch {}
+    if (nestedTx) {
+      try { db.exec('RELEASE cm_card_edit'); } catch {}
+    }
+  };
   try {
     const automated = params.actor === 'agent' || actor.startsWith('crystallizer:');
     if (automated && (action === 'pin' || action === 'unpin')) {
@@ -1156,14 +1168,19 @@ export function saveChronicleCard(db, cfg, params = {}) {
       && checkCardMutation(db, params, action, actor);
     if (blocked) return blocked;
     const result = mutateChronicleCard(db, cfg, params, action, actor);
-    if (!result.ok) db.exec('ROLLBACK TO cm_card_edit');
+    if (result.ok) {
+      db.exec(nestedTx ? 'RELEASE cm_card_edit' : 'COMMIT');
+      finished = true;
+    } else {
+      rollbackTx();
+    }
     return result;
   } catch (error) {
-    db.exec('ROLLBACK TO cm_card_edit');
+    rollbackTx();
     if (action === 'delete') return { ok: false, blocked: 'delete_failed', error: 'Could not delete the card.' };
     throw error;
   } finally {
-    db.exec('RELEASE cm_card_edit');
+    rollbackTx();
   }
 }
 

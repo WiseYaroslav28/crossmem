@@ -961,6 +961,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
       ? await codexLauncher.attach({
           port: cdpPort,
           hostSource: 'codex',
+          bridgeOwner: 'core-daemon',
           db,
           dbPath,
           log,
@@ -970,6 +971,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         })
       : await codexLauncher.launch({
           port: cdpPort,
+          bridgeOwner: 'core-daemon',
           restart: Boolean(restart),
           launchedByClient: Boolean(launchedByClient),
           userDataDir: userDataDir || '',
@@ -1252,7 +1254,8 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     if (method === 'GET' && pathname === '/api/codex/status') {
       sendJson(res, 200, {
         ok: true,
-        attached: Boolean(codexSession),
+        attached: Boolean(codexSession && isCodexSessionConnected()),
+        attaching: Boolean(codexAttachJob),
         port: codexSession?.port || 0,
         attachedAt: codexSession?.attachedAt || 0,
         appInfo: codexSession?.appInfo || discoverCodexDesktopApp(),
