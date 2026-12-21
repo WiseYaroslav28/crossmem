@@ -78,6 +78,7 @@
       saveConfig: (d) => callBackend('saveConfig', d),
       verifyCodexHooks: (d) => callBackend('verifyCodexHooks', d || {}),
       saveConnection: (d) => callBackend('saveConnection', d),
+      deleteConnection: (d) => callBackend('deleteConnection', d),
       refreshCliStatus: () => callBackend('refreshCliStatus', {}),
       testProvider: (d) => callBackend('testProvider', d),
       manageKey: (d) => callBackend('manageKey', d),

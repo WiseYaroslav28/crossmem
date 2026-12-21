@@ -1403,7 +1403,7 @@ export function createWebUiServer(opts = {}) {
       if (method === 'POST' && pathname === '/api/keys') {
         const body = await readJsonBody(req);
         const action = String(body.action || '').toLowerCase();
-        if (['add', 'remove', 'delete', 'toggle'].includes(action)) {
+        if (['add', 'remove', 'delete', 'toggle', 'enable-all'].includes(action)) {
           const out = manageGeminiKey(body, { host: body.targetIde || '' });
           const code = out.ok ? 200 : Number(out.statusCode || 400);
           return sendJson(res, code, out);
@@ -1429,23 +1429,32 @@ export function createWebUiServer(opts = {}) {
 
       if (method === 'POST' && pathname === '/api/connections/save') {
         const body = await readJsonBody(req);
+        const liveModel = String(body.liveModel || body.model || '').trim();
+        const backgroundModel = String(body.backgroundModel || liveModel).trim();
         const r = saveNamedConnection({
           id: body.id || '',
           protocol: body.protocol || 'openai-compat',
           label: body.label || '',
           baseUrl: body.baseUrl || '',
           apiKey: body.apiKey || '',
-          liveModel: body.model || body.liveModel || '',
-          activate: true,
+          liveModel,
+          backgroundModel,
+          targetIde: body.targetIde,
+          hostSource: body.hostSource,
+          activate: body.activate !== false,
         });
-        const latest = loadConfig();
+        const rawLatest = loadConfig();
+        const target = profileTarget(body.targetIde, body.hostSource || '');
+        const latest = (target && target !== 'all') ? resolveEffectiveConfig(rawLatest, target) : rawLatest;
         return sendJson(res, r?.ok ? 200 : 400, { ...r, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) });
       }
 
       if (method === 'POST' && pathname === '/api/connections/delete') {
         const body = await readJsonBody(req);
-        const r = deleteNamedConnection(body.id || '');
-        const latest = loadConfig();
+        const r = deleteNamedConnection(body.id || '', { targetIde: body.targetIde, hostSource: body.hostSource });
+        const rawLatest = loadConfig();
+        const target = profileTarget(body.targetIde, body.hostSource || '');
+        const latest = (target && target !== 'all') ? resolveEffectiveConfig(rawLatest, target) : rawLatest;
         return sendJson(res, r?.ok ? 200 : 400, { ...r, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) });
       }
 
@@ -1459,6 +1468,7 @@ export function createWebUiServer(opts = {}) {
           keyId: body.keyId || undefined,
           connectionId: body.connectionId || undefined,
           model: body.model || undefined,
+          reenableOnSuccess: Boolean(body.reenableOnSuccess),
           timeoutMs: 45_000,
         });
         return sendJson(res, r?.ok ? 200 : 400, { ...r, hotPool: getHotCliPoolStatus() });

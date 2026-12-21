@@ -103,11 +103,13 @@
         state.wizardKeyTests[keyId] = { busy: true, ok: null, msg: t('wizS2Testing') };
         render();
         try {
-          const r = await adapter.testProvider({ provider: 'byok-gemini', keyId });
+          const r = await adapter.testProvider({ provider: 'byok-gemini', keyId, reenableOnSuccess: true });
           if (r?.ok) {
             state.wizardKeyTests[keyId] = { busy: false, ok: true, msg: `✓ ${t('wizS2TestOk', { ms: Number(r.elapsedMs || 0) })}` };
+            await Promise.all([loadOverview(true), loadDiagnostics(true)]);
           } else if (r?.code === 'AUTH_ERROR') {
             state.wizardKeyTests[keyId] = { busy: false, ok: false, msg: `✕ ${t('wizS2TestAuthErr')}` };
+            await Promise.all([loadOverview(true), loadDiagnostics(true)]);
           } else if (r?.code === 'RATE_LIMITED' || r?.code === 'QUOTA_EXHAUSTED') {
             state.wizardKeyTests[keyId] = { busy: false, ok: false, warn: true, msg: `⚠ ${t('wizS2TestQuotaErr')}` };
           } else {
@@ -459,7 +461,10 @@
             // Never silently use a paid account. A positive probe precedes the
             // profile write, and applies to the selected IDE only.
             const connect = (provider, label) => action('wiz-record-' + provider, label, () => stayOrSave(async () => {
-              const probe = await adapter.testProvider({ provider, targetIde });
+              if (provider === 'byok-gemini' && savedKeys.length > 0 && savedKeys.every((k) => k.disabled) && typeof adapter.manageKey === 'function') {
+                await adapter.manageKey({ action: 'enable-all' });
+              }
+              const probe = await adapter.testProvider({ provider, targetIde, ...(provider === 'byok-gemini' ? { reenableOnSuccess: true } : {}) });
               if (!probe?.ok) return probe;
               if (provider === 'ollama' && !probe.modelCount) return { ok: false, error: t('wizEmptyOllama') };
               if (!effSearch.vectorEnabled && !uiPrefs.vectorUserToggled && typeof adapter.vectorInstall === 'function') {
@@ -467,7 +472,7 @@
               }
               return adapter.saveConfig({ targetIde, recordEnabled: true, injectMode: 'every_turn',
                 provider, ...(effChronicle.routing?.enabled ? { routing: { byTask: { ...effChronicle.routing.byTask, chronicle: provider } } } : {}) });
-            }, () => loadOverview(true)), false, typeof adapter.testProvider !== 'function');
+            }, () => Promise.all([loadOverview(true), loadDiagnostics(true)])), false, typeof adapter.testProvider !== 'function');
 
             const canInlineGemini = typeof adapter.manageKey === 'function';
             let goldBox = null;
@@ -778,10 +783,23 @@
                     el('span', { class: 'cm-dot-sm' + (!k.disabled ? ' ok' : '') }),
                     el('strong', { style: 'font-size:12px;', text: k.label || 'Primary' }),
                     el('span', { class: 'cm-muted', style: 'font-family:ui-monospace,monospace;font-size:11px;', text: k.masked || '' }),
+                    k.disabled ? el('span', { class: 'cm-host-badge', style: 'color:var(--cm-amber);', text: t('roleOff') }) : null,
                   ),
                   el('span', { class: 'cm-muted', style: 'font-size:10.8px;', text: metaParts.join(' · ') }),
                 ),
                 el('div', { class: 'cm-row', style: 'flex-shrink:0;gap:5px;' },
+                  k.disabled
+                    ? el('button', {
+                        type: 'button', class: 'cm-btn sm primary',
+                        'data-action': 'enable-gemini-key',
+                        text: t('enable'),
+                        onclick: async () => {
+                          await adapter.manageKey({ action: 'toggle', id: k.id });
+                          showToast(t('saved'));
+                          await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                        },
+                      })
+                    : null,
                   el('button', {
                     type: 'button', class: 'cm-btn sm', disabled: Boolean(tst?.busy),
                     'data-action': 'test-gemini-key',
@@ -795,7 +813,7 @@
                       await adapter.manageKey({ action: 'delete', id: k.id });
                       delete state.wizardKeyTests[k.id];
                       showToast(t('saved'));
-                      await loadOverview(true);
+                      await Promise.all([loadOverview(true), loadDiagnostics(true)]);
                     },
                   }),
                 ),
@@ -875,9 +893,12 @@
         const applyPreset = async (patch) => {
           state.wizardBusy = true; render();
           try {
+            if (patch?.provider === 'byok-gemini' && savedKeys.length > 0 && savedKeys.every((k) => k.disabled) && typeof adapter.manageKey === 'function') {
+              await adapter.manageKey({ action: 'enable-all' });
+            }
             await adapter.saveConfig({ ...patch, targetIde });
             showToast(t('saved'));
-            await loadOverview(true);
+            await Promise.all([loadOverview(true), loadDiagnostics(true)]);
           } finally { state.wizardBusy = false; render(); }
         };
 

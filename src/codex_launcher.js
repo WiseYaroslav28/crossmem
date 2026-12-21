@@ -77,6 +77,7 @@ import {
   unlinkProjectsManually,
 } from './projects.js';
 import {
+  deleteNamedConnection,
   getCustomProviderSettings,
   getGeminiUsageReport,
   getProviderStatus,
@@ -739,16 +740,28 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'saveConnection': {
+        const modelVal = String(p.liveModel || p.model || '').trim();
+        const bgModelVal = String(p.backgroundModel || modelVal).trim();
         const resConn = saveNamedConnection({
+          id: p.id || '',
           protocol: p.protocol,
           label: p.label,
           baseUrl: p.baseUrl,
           apiKey: p.apiKey,
-          liveModel: p.model,
-          backgroundModel: p.model,
-          activate: true,
+          liveModel: modelVal,
+          backgroundModel: bgModelVal,
+          targetIde: p.targetIde,
+          hostSource: p.hostSource || host,
+          activate: p.activate !== false,
         });
         return resConn;
+      }
+
+      case 'deleteConnection': {
+        return deleteNamedConnection(p.id, {
+          targetIde: p.targetIde,
+          hostSource: p.hostSource || host,
+        });
       }
 
       case 'refreshCliStatus': {
@@ -1945,6 +1958,7 @@ function composeCdpBundle(hostSource, bundleSig, corePayload) {
     compactCompile: (d) => callBridge('compactCompile', d),
     saveConfig: (d) => callBridge('saveConfig', d),
     saveConnection: (d) => callBridge('saveConnection', d),
+    deleteConnection: (d) => callBridge('deleteConnection', d),
     refreshCliStatus: () => callBridge('refreshCliStatus', {}),
     testProvider: (d) => callBridge('testProvider', d),
     manageKey: (d) => callBridge('manageKey', d),
@@ -2143,6 +2157,7 @@ export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
     compactCompile: (d) => callBridge('compactCompile', d),
     saveConfig: (d) => callBridge('saveConfig', d),
     saveConnection: (d) => callBridge('saveConnection', d),
+    deleteConnection: (d) => callBridge('deleteConnection', d),
     refreshCliStatus: () => callBridge('refreshCliStatus', {}),
     testProvider: (d) => callBridge('testProvider', d),
     manageKey: (d) => callBridge('manageKey', d),

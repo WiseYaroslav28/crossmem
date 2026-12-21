@@ -177,6 +177,7 @@ export function listMaskedGeminiKeys(providersOverride = null) {
     label: String(k?.label || `Key #${idx + 1}`),
     masked: maskApiKey(k?.key),
     disabled: Boolean(k?.disabled),
+    lastError: String(k?.lastError || ''),
     rpdUsed: k?.usageDay === today ? Number(k?.rpdUsed || 0) : 0,
     addedAt: Number(k?.addedAt || 0) || 0,
     source: String(k?.source || 'manual'),
@@ -200,6 +201,19 @@ export function manageGeminiKey(input = {}, opts = {}) {
     const rawKey = String(input.keyValue ?? input.apiKey ?? '').trim();
     if (rawKey.length < 16) return { ok: false, statusCode: 400, error: 'Key looks too short.' };
     const label = String(input.label || `Key #${providers.geminiKeys.length + 1}`).trim().slice(0, 40);
+    const clearKeyErrors = (keyObj) => {
+      if (!keyObj || typeof keyObj !== 'object') return;
+      keyObj.lastError = '';
+      keyObj.cooldownUntil = 0;
+      if (keyObj.models && typeof keyObj.models === 'object') {
+        for (const mb of Object.values(keyObj.models)) {
+          if (mb && typeof mb === 'object') {
+            mb.lastError = '';
+            mb.cooldownUntil = 0;
+          }
+        }
+      }
+    };
     const existing = providers.geminiKeys.find((k) => String(k?.key || '').trim() === rawKey);
     let keyId = existing ? String(existing.id || '') : '';
     if (!existing) {
@@ -215,6 +229,16 @@ export function manageGeminiKey(input = {}, opts = {}) {
         source: String(input.source || 'manual'),
       });
       saveProviders(providers);
+    } else {
+      const explicitLabel = String(input.label || '').trim().slice(0, 40);
+      const hadModelErr = existing.models && typeof existing.models === 'object'
+        && Object.values(existing.models).some((mb) => mb?.lastError || Number(mb?.cooldownUntil || 0) > 0);
+      if (existing.disabled || existing.lastError || Number(existing.cooldownUntil || 0) > 0 || hadModelErr || (explicitLabel && explicitLabel !== existing.label)) {
+        existing.disabled = false;
+        clearKeyErrors(existing);
+        if (explicitLabel) existing.label = explicitLabel;
+        saveProviders(providers);
+      }
     }
 
     const curCfg = loadConfig();
@@ -298,7 +322,41 @@ export function manageGeminiKey(input = {}, opts = {}) {
     const hit = providers.geminiKeys.find((k) => String(k?.id) === id);
     if (!hit) return { ok: false, statusCode: 404, error: 'Key not found' };
     hit.disabled = !hit.disabled;
+    if (!hit.disabled) {
+      hit.lastError = '';
+      hit.cooldownUntil = 0;
+      if (hit.models && typeof hit.models === 'object') {
+        for (const mb of Object.values(hit.models)) {
+          if (mb && typeof mb === 'object') {
+            mb.lastError = '';
+            mb.cooldownUntil = 0;
+          }
+        }
+      }
+    }
     saveProviders(providers);
+    return { ok: true, keys: listMaskedGeminiKeys(providers), provider: getProviderStatus(loadConfig()) };
+  }
+
+  if (action === 'enable-all') {
+    let changed = false;
+    for (const k of providers.geminiKeys) {
+      if (!k || !String(k.key || '').trim()) continue;
+      if (k.disabled || k.lastError || Number(k.cooldownUntil || 0) > 0) changed = true;
+      k.disabled = false;
+      k.lastError = '';
+      k.cooldownUntil = 0;
+      if (k.models && typeof k.models === 'object') {
+        for (const mb of Object.values(k.models)) {
+          if (mb && typeof mb === 'object') {
+            if (mb.lastError || Number(mb.cooldownUntil || 0) > 0) changed = true;
+            mb.lastError = '';
+            mb.cooldownUntil = 0;
+          }
+        }
+      }
+    }
+    if (changed) saveProviders(providers);
     return { ok: true, keys: listMaskedGeminiKeys(providers), provider: getProviderStatus(loadConfig()) };
   }
 

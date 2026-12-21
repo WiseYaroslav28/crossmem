@@ -907,7 +907,7 @@
       return { key: `thread:${mUrl[1]}`, threadId: mUrl[1], isNewEmptyChat: false, source: 'opencode-url' };
     }
     try {
-      const activeEl = document.querySelector('[data-session-id], [data-active="true"] a[href*="ses_"], a[aria-current="page"][href*="ses_"]');
+      const activeEl = document.querySelector('[data-session-id*="ses_"], [data-session-id], [data-active="true"] a[href*="ses_"], a[aria-current="page"][href*="ses_"], a[href*="/session/ses_"]');
       if (activeEl) {
         const raw = `${activeEl.getAttribute('data-session-id') || ''} ${activeEl.getAttribute('href') || ''}`;
         const mEl = raw.match(OPENCODE_SES_RE);
@@ -921,7 +921,8 @@
         return { key: 'new-empty', threadId: '', isNewEmptyChat: true, source: 'opencode-welcome' };
       }
     } catch {}
-    return { key: `title:${document.title || ''}`, threadId: '', isNewEmptyChat: false, source: 'opencode-latest' };
+    // Never key on document.title: OpenCode updates the tab title dynamically during streaming/auto-titling.
+    return { key: `oc-path:${location.pathname || '/'}`, threadId: '', isNewEmptyChat: false, source: 'opencode-latest' };
   }
 
   function findOpenCodeSubheaderRow() {
@@ -940,7 +941,30 @@
       }
     }
     const vw = window.innerWidth || 1200;
-    const candidates = [...document.querySelectorAll('header, [role="banner"], [data-slot="header"], [data-component="session-header"], div')];
+    const seen = new Set();
+    const candidates = [];
+    for (const el of document.querySelectorAll('header, [role="banner"], [data-slot*="header"], [data-component*="header"]')) {
+      seen.add(el);
+      candidates.push(el);
+    }
+    // Shallow bounded BFS over top-of-viewport layout containers only (never scan deep chat message divs).
+    if (document.body) {
+      const queue = [...document.body.children].map((node) => ({ node, depth: 1 }));
+      for (let qi = 0; qi < queue.length && qi < 160; qi++) {
+        const { node, depth } = queue[qi];
+        if (!node || node.nodeType !== 1) continue;
+        if (node.hasAttribute?.('data-crossmem-topbar') || node.hasAttribute?.('data-tab-group-header')) continue;
+        const r = node.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.top > 110 || r.bottom < 20) continue;
+        if (!seen.has(node)) {
+          seen.add(node);
+          candidates.push(node);
+        }
+        if (depth < 5) {
+          for (const ch of node.children) queue.push({ node: ch, depth: depth + 1 });
+        }
+      }
+    }
     let best = null;
     let bestScore = -1;
     for (const el of candidates) {
@@ -2799,6 +2823,7 @@
     barResize?.observe(barHost);
 
     // 4. Mount into Codex DOM (either standalone auto-anchor OR managed Codex++ slots)
+    let lastOpenCodeFixedProbeAt = 0;
     function ensureMountedInHeader() {
       if (managedSlots) return;
       if (globalScope.__crossmemCodexMountEpoch !== mountEpoch) {
@@ -2810,16 +2835,28 @@
       }
       const target = hostSource === 'opencode' ? findOpenCodeHeaderMountTarget() : findCodexHeaderMountTarget();
       if (!target?.parent) return;
+      const prevMode = barHost.dataset.cmMountMode || '';
       if (target.mode === 'fixed-opencode') {
-        barHost.style.cssText = `position:fixed;top:46px;right:18px;z-index:2147483590;${BAR_INLINE_STYLE}`;
+        lastOpenCodeFixedProbeAt = Date.now();
+        if (prevMode !== 'fixed-opencode' || !barHost.style.position) {
+          barHost.style.cssText = `position:fixed;top:46px;right:18px;z-index:2147483590;${BAR_INLINE_STYLE}`;
+          barHost.dataset.cmMountMode = 'fixed-opencode';
+        }
         if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
       } else if (target.mode === 'fixed') {
         // A narrow fallback header cannot fit all tools alongside the window controls.
         const compact = window.innerWidth < 460;
-        barHost.style.cssText = `position:fixed;top:${compact ? 46 : 6}px;right:${compact ? 12 : 152}px;z-index:2147483590;${BAR_INLINE_STYLE}`;
+        const fixedKey = compact ? 'fixed-compact' : 'fixed-wide';
+        if (prevMode !== fixedKey || !barHost.style.position) {
+          barHost.style.cssText = `position:fixed;top:${compact ? 46 : 6}px;right:${compact ? 12 : 152}px;z-index:2147483590;${BAR_INLINE_STYLE}`;
+          barHost.dataset.cmMountMode = fixedKey;
+        }
         if (barHost.parentElement !== target.parent) target.parent.appendChild(barHost);
       } else {
-        barHost.style.cssText = BAR_INLINE_STYLE;
+        if (prevMode !== 'inline' || barHost.style.position === 'fixed') {
+          barHost.style.cssText = BAR_INLINE_STYLE;
+          barHost.dataset.cmMountMode = 'inline';
+        }
         if (barHost.parentElement !== target.parent || (target.before && barHost.nextSibling !== target.before)) {
           if (target.before && target.before.parentElement === target.parent) {
             target.parent.insertBefore(barHost, target.before);
@@ -2991,7 +3028,9 @@
       lastRouteKey = parsed.key;
       clearTimeout(quotaChangeTimer);
       liveQuota = null;
-      beginChatSwitchLoading(true);
+      if (!(hostSource === 'opencode' && !parsed.threadId)) {
+        beginChatSwitchLoading(true);
+      }
       if (!managedSlots) {
         ensureMountedInHeader();
         ensureComposerQuotaMounted();
@@ -3087,7 +3126,9 @@
       },
       update() {
         if (bmDisposed) return;
-        if (!managedSlots && (!barHost.isConnected || !isVisibleElement(barHost) || barHost.style.position === 'fixed')) ensureMountedInHeader();
+        const needHeaderProbe = !barHost.isConnected || !isVisibleElement(barHost)
+          || (barHost.style.position === 'fixed' && (hostSource !== 'opencode' || (Date.now() - lastOpenCodeFixedProbeAt) >= 1500));
+        if (!managedSlots && needHeaderProbe) ensureMountedInHeader();
         syncNativeLocale();
         syncLiveRoute(false,true);
         if (hostSource === 'codex') syncCompactControls();

@@ -96,7 +96,8 @@ function createCrossmemHttpAdapter(api, origin = '') {
     vectorAbort: () => api('/api/vectors/abort', 'POST', {}),
     vectorUninstall: () => api('/api/vectors/uninstall', 'POST', {}),
     installAgyFeatures: (d) => api('/api/setup/install-agy-features', 'POST', d || {}),
-    saveConnection: (d) => api('/api/connections/save', 'POST', d),
+    saveConnection: (d) => api('/api/connections/save', 'POST', (d && !d.hostSource && lastHost) ? { ...d, hostSource: lastHost } : d),
+    deleteConnection: (d) => api('/api/connections/delete', 'POST', (d && !d.hostSource && lastHost) ? { ...d, hostSource: lastHost } : d),
     refreshCliStatus: () => api('/api/cli/status?force=1'),
     testProvider: (d) => api('/api/providers/test', 'POST', d),
     manageKey: (d) => {

@@ -424,17 +424,21 @@ export function createSidecarHandlers(opts = {}) {
         provider: data.provider || (data.runner ? `cli:${data.runner}` : cfg?.chronicle?.provider),
         connectionId: data.connectionId || undefined,
         model: data.model || undefined,
+        reenableOnSuccess: Boolean(data.reenableOnSuccess),
         timeoutMs: 45_000,
       });
       return { ...res, hotPool: getHotCliPoolStatus() };
     },
 
     saveConnection(data = {}) {
-      return saveNamedConnection(data || {});
+      return saveNamedConnection({ ...(data || {}), hostSource: data?.hostSource || 'agy' });
     },
 
     deleteConnection(data = {}) {
-      return deleteNamedConnection(String(data.id || '').trim());
+      return deleteNamedConnection(String(data?.id || '').trim(), {
+        targetIde: data?.targetIde,
+        hostSource: data?.hostSource || 'agy',
+      });
     },
 
     manageKeys(data = {}) {

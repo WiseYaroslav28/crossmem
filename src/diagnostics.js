@@ -523,7 +523,7 @@ function inspectRecentProviderCalls(recentCalls, matcher, nowMs = Date.now()) {
   };
 }
 
-function checkAiProvidersHealth(cfg, opts = {}) {
+export function checkAiProvidersHealth(cfg, opts = {}) {
   try {
     const ch = cfg?.chronicle || {};
     // Recording and compaction can use different primary engines. Checking
@@ -571,9 +571,10 @@ function checkAiProvidersHealth(cfg, opts = {}) {
       } else if (enabledKeys.length > 0) {
         const keyErrStr = (k) => {
           if (k.lastError) return String(k.lastError);
+          const keyTs = Number(k.lastUsedAt || 0);
           if (k.models && typeof k.models === 'object') {
             for (const mb of Object.values(k.models)) {
-              if (mb?.lastError) return String(mb.lastError);
+              if (mb?.lastError && Number(mb.lastUsedAt || 0) >= keyTs) return String(mb.lastError);
             }
           }
           return '';

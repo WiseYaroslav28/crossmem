@@ -4,7 +4,9 @@ import { readCliWorkload } from './cli_pool.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { callCliJson, CLI_LOGIN_COMMANDS, DEFAULT_CLI_MODELS, detectInstalledClis, getHotCliPoolStatus, isCliAuthErrorMessage, SUPPORTED_CLI_RUNNERS } from './cli_pool.js';
-import { getPaths, isSourceDisabledForProject, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchIdeProfile, resolveChronicleMemoryPolicy, resolveEffectiveConfig, saveConfig, saveProviders } from './config.js';
+import { getPaths, isSourceDisabledForProject, loadConfig, loadProvidersSafe, normalizeIdeProfileKey, patchAllIdeProfiles, patchConfig, patchIdeProfile, resolveChronicleMemoryPolicy, resolveEffectiveConfig, saveConfig, saveProviders } from './config.js';
+import { IDE_IDS } from './ide_registry.js';
+import { syncAllIdeHooksForProfile } from './profile_hooks.js';
 import {
   autoCoolStaleCards,
   buildHierarchicalToc,
@@ -825,6 +827,41 @@ export function resolveTaskEngineChain(cfg, taskName = '') {
   return { role, routing, chain };
 }
 
+const GEMINI_KEYWIDE_ERR_RE = /user\s+location\s+is\s+not\s+supported|failed_precondition|eligibility\s+check\s+failed|region\s+not\s+supported|fetch\s+failed|network|etimedout|econnreset|econnrefused|enotfound|eai_again|socket\s+hang\s+up|ehostunreach|enetunreach|401|403|api_key_invalid|permission_denied/i;
+
+function clearGeminiKeyTransientErrors(keyObj) {
+  if (!keyObj || typeof keyObj !== 'object') return;
+  keyObj.lastError = '';
+  keyObj.cooldownUntil = 0;
+  if (keyObj.models && typeof keyObj.models === 'object') {
+    for (const mb of Object.values(keyObj.models)) {
+      if (mb && typeof mb === 'object') {
+        mb.lastError = '';
+        mb.cooldownUntil = 0;
+      }
+    }
+  }
+}
+
+export function resolveOpenAiCompatEndpoints(base) {
+  const clean = String(base || '').trim().replace(/\/+$/, '');
+  if (!clean) return [];
+  if (/\/chat\/completions$/i.test(clean)) return [clean];
+  try {
+    const parsed = new URL(clean);
+    const pathname = String(parsed.pathname || '').replace(/\/+$/, '');
+    if (!pathname || pathname === '/') {
+      return [`${clean}/v1/chat/completions`, `${clean}/chat/completions`];
+    }
+    if (/\/v\d+[a-z0-9._-]*$/i.test(pathname) || /\/openai$/i.test(pathname)) {
+      return [`${clean}/chat/completions`];
+    }
+    return [`${clean}/v1/chat/completions`, `${clean}/chat/completions`];
+  } catch {
+    return [`${clean}/v1/chat/completions`, `${clean}/chat/completions`];
+  }
+}
+
 /**
  * Create or update a user-labeled provider connection (`openai-compat` | `anthropic`).
  * Secrets (`apiKey`, `customHeaders`) are persisted strictly inside `0600 providers.json`.
@@ -856,6 +893,9 @@ export function saveNamedConnection(patch = {}) {
       ? (Object.keys(sanitizeCustomHeadersInput(patch.customHeaders)).length ? sanitizeCustomHeadersInput(patch.customHeaders) : (prev?.customHeaders || {}))
       : (prev?.customHeaders || {}));
 
+  const liveModel = String(patch.liveModel ?? patch.model ?? prev?.liveModel ?? '').trim().slice(0, 120);
+  const backgroundModel = String(patch.backgroundModel ?? patch.liveModel ?? patch.model ?? prev?.backgroundModel ?? liveModel).trim().slice(0, 120);
+
   const rec = {
     id: nextId,
     label,
@@ -863,8 +903,8 @@ export function saveNamedConnection(patch = {}) {
     baseUrl,
     apiKey,
     customHeaders,
-    liveModel: String(patch.liveModel ?? patch.model ?? prev?.liveModel ?? '').trim().slice(0, 120),
-    backgroundModel: String(patch.backgroundModel ?? patch.model ?? prev?.backgroundModel ?? '').trim().slice(0, 120),
+    liveModel,
+    backgroundModel,
     visionModel: String(patch.visionModel ?? prev?.visionModel ?? '').trim().slice(0, 120),
     contextWindow: Math.max(0, Math.min(4_000_000, Math.round(Number(patch.contextWindow ?? prev?.contextWindow ?? 0) || 0))),
     tpmLimit: Math.max(0, Math.min(20_000_000, Math.round(Number(patch.tpmLimit ?? prev?.tpmLimit ?? 0) || 0))),
@@ -876,19 +916,104 @@ export function saveNamedConnection(patch = {}) {
   else p.connections.push(rec);
   saveProviders(p);
 
-  const cfg = loadConfig();
+  const curCfg = loadConfig();
+  const rawTarget = String(patch.targetIde || '').trim().toLowerCase();
+  const hostIde = normalizeIdeProfileKey(patch.hostSource || patch.host || '');
+  const target = rawTarget === 'all' ? 'all' : (normalizeIdeProfileKey(rawTarget) || hostIde || '');
+  let savedCfg = curCfg;
+
   if (patch.activate !== false) {
-    cfg.chronicle = cfg.chronicle || {};
-    cfg.chronicle.provider = protocol;
-    cfg.chronicle.activeConnectionId = nextId;
-    if (rec.liveModel) cfg.chronicle.liveModel = rec.liveModel;
-    if (rec.backgroundModel) cfg.chronicle.backgroundModel = rec.backgroundModel;
-    saveConfig(cfg);
+    const effCfg = (target && target !== 'all') ? resolveEffectiveConfig(curCfg, target) : curCfg;
+    const effCh = effCfg.chronicle || {};
+    const hasEnabledGem = Array.isArray(p.geminiKeys) && p.geminiKeys.some((k) => k?.key && !k.disabled);
+    const chPatch = {
+      provider: protocol,
+      activeConnectionId: nextId,
+      recordEnabled: true,
+    };
+    if (rec.liveModel) {
+      chPatch.liveModel = rec.liveModel;
+      chPatch.model = rec.liveModel;
+    }
+    if (rec.backgroundModel) chPatch.backgroundModel = rec.backgroundModel;
+    const shouldAutoInject = !effCh.injectModeExplicit && (!effCh.injectMode || effCh.injectMode === 'on_demand');
+    if (shouldAutoInject) {
+      chPatch.injectMode = 'every_turn';
+    }
+    const prevR = normalizeRoutingConfig(effCh.routing);
+    const hasPinnedTasks = Object.values(prevR.byTask || {}).some(Boolean);
+    if (prevR.enabled || hasPinnedTasks || (Array.isArray(prevR.priority) && prevR.priority.length > 0)) {
+      const nextByTask = { ...(prevR.byTask || {}) };
+      const nextConnByTask = { ...(prevR.connectionByTask || {}) };
+      for (const role of ['chronicle', 'compact', 'historySync']) {
+        nextByTask[role] = protocol;
+        nextConnByTask[role] = nextId;
+      }
+      if (!hasEnabledGem && nextByTask.radar === 'byok-gemini') {
+        nextByTask.radar = '';
+      }
+      const nextPriority = [
+        protocol,
+        ...(Array.isArray(prevR.priority)
+          ? prevR.priority.filter((x) => x !== protocol && (hasEnabledGem || x !== 'byok-gemini'))
+          : []),
+      ];
+      chPatch.routing = normalizeRoutingConfig({
+        ...prevR,
+        enabled: true,
+        priority: nextPriority,
+        byTask: nextByTask,
+        connectionByTask: nextConnByTask,
+      });
+    }
+    const searchPatch = {};
+    if (!hasEnabledGem && effCfg.search?.rerankEngine === 'decision') {
+      searchPatch.rerankEngine = 'llm';
+    }
+    const uiPatch = {};
+    if (shouldAutoInject) {
+      uiPatch.wizardCompleted = true;
+      uiPatch.wizardDeferred = false;
+      uiPatch.welcomeDismissed = true;
+    }
+    const cfgDelta = {
+      chronicle: chPatch,
+      ...(Object.keys(searchPatch).length ? { search: searchPatch } : {}),
+      ...(Object.keys(uiPatch).length ? { ui: uiPatch } : {}),
+    };
+    if (target === 'all') {
+      savedCfg = patchAllIdeProfiles(cfgDelta);
+    } else if (target) {
+      if (String(curCfg.chronicle?.provider || 'off') === 'off') {
+        patchConfig({
+          chronicle: {
+            provider: protocol,
+            activeConnectionId: nextId,
+            ...(rec.liveModel ? { liveModel: rec.liveModel, model: rec.liveModel } : {}),
+            ...(rec.backgroundModel ? { backgroundModel: rec.backgroundModel } : {}),
+          },
+        });
+      }
+      savedCfg = patchIdeProfile(target, cfgDelta);
+    } else {
+      savedCfg = patchConfig(cfgDelta);
+    }
+    if (patch.syncHooks !== false && !process.env.CROSSMEM_SKIP_HOOK_SYNC) {
+      try {
+        syncAllIdeHooksForProfile(savedCfg, target || 'all', chPatch);
+      } catch {}
+    }
   }
-  return { ok: true, connection: maskConnectionForUi(rec), settings: getCustomProviderSettings(cfg, p) };
+  const latestEff = (target && target !== 'all') ? resolveEffectiveConfig(savedCfg, target) : savedCfg;
+  return {
+    ok: true,
+    connection: maskConnectionForUi(rec),
+    activeProfile: target || 'global',
+    settings: getCustomProviderSettings(latestEff, p),
+  };
 }
 
-export function deleteNamedConnection(id) {
+export function deleteNamedConnection(id, opts = {}) {
   const cleanId = String(id || '').trim();
   if (!cleanId) return { ok: false, error: 'id is required.' };
   const p = loadProvidersSafe();
@@ -897,14 +1022,47 @@ export function deleteNamedConnection(id) {
   if (p.connections.length === before) return { ok: false, error: `Connection not found: ${cleanId}` };
   saveProviders(p);
   const cfg = loadConfig();
-  if (cfg?.chronicle?.activeConnectionId === cleanId) {
-    cfg.chronicle.activeConnectionId = '';
-    const hasGem = (Array.isArray(p.geminiKeys) && p.geminiKeys.some((k) => k?.key && !k.disabled));
-    cfg.chronicle.provider = hasGem ? 'byok-gemini' : (p.connections[0]?.protocol || 'off');
-    if (!hasGem && p.connections[0]) cfg.chronicle.activeConnectionId = p.connections[0].id;
-    saveConfig(cfg);
+  const hasGem = (Array.isArray(p.geminiKeys) && p.geminiKeys.some((k) => k?.key && !k.disabled));
+  const fallbackProvider = hasGem ? 'byok-gemini' : (p.connections[0]?.protocol || 'off');
+  const fallbackConnId = (!hasGem && p.connections[0]) ? p.connections[0].id : '';
+  let cfgDirty = false;
+  const cleanChronicleBlock = (ch) => {
+    if (!ch || typeof ch !== 'object') return false;
+    let changed = false;
+    if (ch.activeConnectionId === cleanId) {
+      ch.activeConnectionId = fallbackConnId;
+      ch.provider = fallbackProvider;
+      changed = true;
+    }
+    if (ch.routing && typeof ch.routing === 'object') {
+      const connMap = ch.routing.connectionByTask;
+      const byTask = ch.routing.byTask;
+      if (connMap && typeof connMap === 'object') {
+        for (const role of Object.keys(connMap)) {
+          if (connMap[role] === cleanId) {
+            connMap[role] = fallbackConnId;
+            if (byTask && typeof byTask === 'object') {
+              byTask[role] = fallbackConnId ? fallbackProvider : '';
+            }
+            changed = true;
+          }
+        }
+      }
+    }
+    return changed;
+  };
+  if (cleanChronicleBlock(cfg.chronicle)) cfgDirty = true;
+  if (cfg.profiles && typeof cfg.profiles === 'object') {
+    for (const ide of new Set([...IDE_IDS, ...Object.keys(cfg.profiles)])) {
+      if (cleanChronicleBlock(cfg.profiles?.[ide]?.chronicle)) cfgDirty = true;
+    }
   }
-  return { ok: true, removedId: cleanId, settings: getCustomProviderSettings(cfg, p) };
+  if (cfgDirty) saveConfig(cfg);
+  const rawTarget = String(opts?.targetIde || '').trim().toLowerCase();
+  const hostIde = normalizeIdeProfileKey(opts?.hostSource || opts?.host || '');
+  const target = rawTarget === 'all' ? '' : (normalizeIdeProfileKey(rawTarget) || hostIde || '');
+  const latestEff = target ? resolveEffectiveConfig(cfg, target) : cfg;
+  return { ok: true, removedId: cleanId, settings: getCustomProviderSettings(latestEff, p) };
 }
 
 /**
@@ -1056,6 +1214,17 @@ export async function testProviderConnection(cfg = null, opts = {}) {
         cooldownUntil: 0,
       }],
     };
+    const finalizeGeminiTestSuccess = () => {
+      if (opts.providersOverride || !targetKey) return false;
+      const wasDisabled = Boolean(targetKey.disabled);
+      clearGeminiKeyTransientErrors(targetKey);
+      targetKey.lastUsedAt = Date.now();
+      if (opts.reenableOnSuccess === true && targetKey.disabled) {
+        targetKey.disabled = false;
+      }
+      try { saveProviders(prov); } catch {}
+      return wasDisabled && !targetKey.disabled;
+    };
     const decRes = await callGeminiDecisions(c, {
       input: 'ping',
       questions: { ok: { type: 'noul', instructions: 'Is this a short connectivity ping?' } },
@@ -1066,12 +1235,14 @@ export async function testProviderConnection(cfg = null, opts = {}) {
       providersOverride: singleProv,
     });
     if (decRes.ok) {
+      const reenabled = finalizeGeminiTestSuccess();
       return {
         ok: true,
         provider: 'byok-gemini',
         keyId: targetKey?.id || '',
         label: targetKey?.label || 'env',
         modelUsed: DECISIONS_MODEL,
+        reenabled,
         elapsedMs: Date.now() - t0,
       };
     }
@@ -1085,12 +1256,14 @@ export async function testProviderConnection(cfg = null, opts = {}) {
           signal: ctrl.signal,
         });
         if (mr.ok) {
+          const reenabled = finalizeGeminiTestSuccess();
           return {
             ok: true,
             provider: 'byok-gemini',
             keyId: targetKey?.id || '',
             label: targetKey?.label || 'env',
             modelUsed: 'gemini-models-api',
+            reenabled,
             elapsedMs: Date.now() - t0,
           };
         }
@@ -1427,6 +1600,15 @@ function recordModelUsage(providers, picked, modelId, opts = {}) {
   k.lastUsedAt = now;
   if (!error) {
     k.lastError = '';
+    k.cooldownUntil = 0;
+    if (k.models && typeof k.models === 'object') {
+      for (const mb of Object.values(k.models)) {
+        // Clear stale key-wide network/region/auth errors on sibling buckets without erasing per-model timeout/503 cooldowns.
+        if (mb && mb !== b && mb.lastError && GEMINI_KEYWIDE_ERR_RE.test(String(mb.lastError))) {
+          mb.lastError = '';
+        }
+      }
+    }
   } else if (isRegionBlocked || isAuthError || isTimeout || isRateLimited || status === 0 || (status >= 400 && status !== 404)) {
     k.lastError = b.lastError;
   }
@@ -3547,7 +3729,7 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
         headers['HTTP-Referer'] = 'https://github.com/WiseYaroslav28/crossmem';
         headers['X-Title'] = 'CrossMem';
       }
-      const endpoint = /\/chat\/completions$/i.test(base) ? base : `${base}/chat/completions`;
+      const endpoints = resolveOpenAiCompatEndpoints(base);
       const tCall = Date.now();
       const buildBody = (withFormat) => JSON.stringify({
         model: effModel,
@@ -3558,17 +3740,25 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
           { role: 'user', content: safeUser },
         ],
       });
-      let res = await fetchImpl(endpoint, { method: 'POST', signal: ctrl.signal, headers, body: buildBody(true) });
-      if (res.status === 400) {
-        res = await fetchImpl(endpoint, { method: 'POST', signal: ctrl.signal, headers, body: buildBody(false) });
+      const callEndpoint = async (url) => {
+        let r = await fetchImpl(url, { method: 'POST', signal: ctrl.signal, headers, body: buildBody(true) });
+        if (r.status === 400) {
+          r = await fetchImpl(url, { method: 'POST', signal: ctrl.signal, headers, body: buildBody(false) });
+        }
+        return r;
+      };
+      let res = await callEndpoint(endpoints[0]);
+      const isHtmlContentType = (r) => /text\/html/i.test(String(r?.headers?.get?.('content-type') || ''));
+      if (endpoints.length > 1 && (res.status === 404 || res.status === 405 || isHtmlContentType(res))) {
+        res = await callEndpoint(endpoints[1]);
       }
+      const labelTag = activeConn?.label || (isOR ? 'openrouter' : 'custom');
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
         const cleanErr = sanitizeErrorMessage(errBody.slice(0, 240), key);
         const retryHdr = Number(res.headers?.get?.('retry-after') || 0);
         const isCtx = res.status === 413 || /context.{0,20}(length|limit|window)|too many tokens|maximum context/i.test(errBody);
         const isRl = res.status === 429 || /rate.?limit|tokens per min|tpm/i.test(errBody);
-        const labelTag = activeConn?.label || (isOR ? 'openrouter' : 'custom');
         if (!opts.providersOverride) {
           appendRecentCall(p, { model: `${mode}:${effModel}`, keyLabel: labelTag, task: taskName, ok: false, status: res.status, latencyMs: Date.now() - tCall, error: cleanErr.slice(0, 120) });
           try { saveProviders(p); } catch {}
@@ -3583,14 +3773,41 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
           detail: `${labelTag} HTTP ${res.status}: ${cleanErr}`,
         };
       }
-      const data = await res.json();
+      const rawBody = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
+      if (/^\s*<!doctype\s+html|^\s*<html/i.test(rawBody)) {
+        const htmlErr = `${labelTag}: сервер вернул HTML вместо JSON API (проверьте Base URL)`;
+        if (!opts.providersOverride) {
+          appendRecentCall(p, { model: `${mode}:${effModel}`, keyLabel: labelTag, task: taskName, ok: false, status: 502, latencyMs: Date.now() - tCall, error: htmlErr.slice(0, 120) });
+          try { saveProviders(p); } catch {}
+        }
+        return { ok: false, status: 502, reason: `${mode}_html_response`, detail: htmlErr };
+      }
+      let data;
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        const parseErr = `${labelTag}: invalid JSON response`;
+        if (!opts.providersOverride) {
+          appendRecentCall(p, { model: `${mode}:${effModel}`, keyLabel: labelTag, task: taskName, ok: false, status: 502, latencyMs: Date.now() - tCall, error: parseErr });
+          try { saveProviders(p); } catch {}
+        }
+        return { ok: false, status: 502, reason: `${mode}_invalid_json`, detail: parseErr };
+      }
+      if (data?.error && (!Array.isArray(data?.choices) || data.choices.length === 0)) {
+        const apiErrMsg = sanitizeErrorMessage(String(data.error?.message || JSON.stringify(data.error)).slice(0, 200), key);
+        if (!opts.providersOverride) {
+          appendRecentCall(p, { model: `${mode}:${effModel}`, keyLabel: labelTag, task: taskName, ok: false, status: 400, latencyMs: Date.now() - tCall, error: apiErrMsg.slice(0, 120) });
+          try { saveProviders(p); } catch {}
+        }
+        return { ok: false, status: 400, reason: `${mode}_api_error`, detail: `${labelTag}: ${apiErrMsg}` };
+      }
       if (opts.requireWholePrompt && data?.choices?.[0]?.finish_reason === 'length') return { ok: false, reason: 'output_truncated' };
       const txt = data?.choices?.[0]?.message?.content || '{}';
       const parsed = parseJsonLoose(txt);
-      const labelTag = activeConn?.label || (isOR ? 'OpenRouter' : 'OpenAI-compat');
+      const displayTag = activeConn?.label || (isOR ? 'OpenRouter' : 'OpenAI-compat');
       if (!opts.providersOverride) {
         const usedTok = Number(data?.usage?.total_tokens || 0);
-        appendRecentCall(p, { model: `${mode}:${effModel}`, keyLabel: labelTag, task: taskName, ok: true, status: 200, tokens: usedTok, latencyMs: Date.now() - tCall });
+        appendRecentCall(p, { model: `${mode}:${effModel}`, keyLabel: displayTag, task: taskName, ok: true, status: 200, tokens: usedTok, latencyMs: Date.now() - tCall });
         try { saveProviders(p); } catch {}
       }
       return {
@@ -3598,7 +3815,7 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
         json: parsed,
         provider: `${mode}:${effModel}`,
         modelUsed: effModel,
-        modelLabel: `${labelTag} · ${effModel}`,
+        modelLabel: `${displayTag} · ${effModel}`,
         elapsedMs: Date.now() - tCall,
       };
     }

@@ -32,7 +32,7 @@ import {
 } from './projects.js';
 import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
 import { listRecentSessions, resolveActiveSession } from './session_api.js';
-import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, profileTarget, saveUiProfile } from './profile_api.js';
+import { chronicleProfilePatch, getRecordingProfiles, hasCompactProvider, manageGeminiKey, profileTarget, saveUiProfile } from './profile_api.js';
 import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
 import { findCodexRollout } from './context_breakdown.js';
 import {
@@ -1316,7 +1316,7 @@ export function createCrossmemServer(opts = {}) {
       description: 'Internal MCP App settings/keys/setup writer (app-only visibility, never echoes raw secrets).',
       inputSchema: {
         action: z.enum([
-          'config', 'ui_prefs', 'apply_profile_all', 'add_key', 'toggle_key', 'delete_key', 'policy',
+          'config', 'ui_prefs', 'apply_profile_all', 'add_key', 'toggle_key', 'delete_key', 'enable_all_keys', 'policy',
           'save_connection', 'delete_connection', 'test_provider',
           'save_card', 'history_sync', 'consolidate_memory', 'extract_chronicle', 'retry_turn_job', 'assign_project', 'branch_merge', 'project_link', 'migrate_project',
           'save_bookmark', 'delete_bookmark', 'repair_diagnostics', 'build_bug_report', 'submit_bug_report', 'mark_bug_report_seen', 'reply_bug_report',
@@ -1392,6 +1392,8 @@ export function createCrossmemServer(opts = {}) {
         connectionBaseUrl: z.string().optional(),
         connectionApiKey: z.string().optional(),
         connectionModel: z.string().optional(),
+        connectionBackgroundModel: z.string().optional(),
+        reenableOnSuccess: z.boolean().optional(),
         projectKey: z.string().optional(),
         sessionUid: z.string().optional(),
         scope: z.enum(['project', 'chat']).optional(),
@@ -1531,21 +1533,31 @@ export function createCrossmemServer(opts = {}) {
         });
       }
       if (args.action === 'save_connection') {
+        const liveModel = String(args.connectionModel || '').trim();
+        const backgroundModel = String(args.connectionBackgroundModel || liveModel).trim();
         const res = saveNamedConnection({
           id: args.connectionId || '',
           protocol: args.connectionProtocol || 'openai-compat',
           label: args.connectionLabel || '',
           baseUrl: args.connectionBaseUrl || '',
           apiKey: args.connectionApiKey || '',
-          liveModel: args.connectionModel || '',
+          liveModel,
+          backgroundModel,
+          targetIde: args.targetIde,
+          hostSource: args.hostSource || host,
           activate: true,
         });
-        const latest = loadConfig();
+        const target = profileTarget(args.targetIde, host);
+        const latest = getCfg(target);
         return asAppResult({ ...res, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) }, '', !res.ok);
       }
       if (args.action === 'delete_connection') {
-        const res = deleteNamedConnection(args.connectionId || '');
-        const latest = loadConfig();
+        const res = deleteNamedConnection(args.connectionId || '', {
+          targetIde: args.targetIde,
+          hostSource: args.hostSource || host,
+        });
+        const target = profileTarget(args.targetIde, host);
+        const latest = getCfg(target);
         return asAppResult({ ...res, customProvider: getCustomProviderSettings(latest), provider: getProviderStatus(latest) }, '', !res.ok);
       }
       if (args.action === 'test_provider') {
@@ -1555,6 +1567,7 @@ export function createCrossmemServer(opts = {}) {
           keyId: args.keyId || undefined,
           connectionId: args.connectionId || undefined,
           model: args.model || undefined,
+          reenableOnSuccess: Boolean(args.reenableOnSuccess),
           timeoutMs: 45_000,
         });
         return asAppResult({ ...res, hotPool: getHotCliPoolStatus() }, '', !res.ok);
@@ -1680,40 +1693,25 @@ export function createCrossmemServer(opts = {}) {
         });
       }
       if (args.action === 'add_key') {
-        const raw = String(args.keyValue || '').trim();
-        if (raw.length < 10) return asAppResult({ ok: false, error: 'API key looks too short.' }, '', true);
-        const p = loadProvidersSafe();
-        p.geminiKeys = Array.isArray(p.geminiKeys) ? p.geminiKeys : [];
-        if (p.geminiKeys.some((k) => String(k?.key || '').trim() === raw)) {
-          return asAppResult({ ok: false, error: 'This key is already saved.' }, '', true);
-        }
-        const id = `k${Date.now().toString(36)}`;
-        p.geminiKeys.push({
-          id,
-          label: String(args.keyLabel || 'Primary').trim().slice(0, 32) || 'Primary',
-          key: raw,
-          disabled: false,
-          addedAt: new Date().toISOString(),
-        });
-        saveProviders(p);
-        return asAppResult({ ok: true, keys: listMaskedGeminiKeysForApp() });
+        const res = manageGeminiKey({
+          action: 'add',
+          label: args.keyLabel,
+          keyValue: args.keyValue,
+          targetIde: args.targetIde,
+        }, { host });
+        return asAppResult(res, '', !res.ok);
       }
       if (args.action === 'toggle_key') {
-        const p = loadProvidersSafe();
-        const hit = (Array.isArray(p.geminiKeys) ? p.geminiKeys : []).find((k) => k?.id === args.keyId);
-        if (!hit) return asAppResult({ ok: false, error: 'Key not found' }, '', true);
-        hit.disabled = !hit.disabled;
-        saveProviders(p);
-        return asAppResult({ ok: true, keys: listMaskedGeminiKeysForApp() });
+        const res = manageGeminiKey({ action: 'toggle', id: args.keyId }, { host });
+        return asAppResult(res, '', !res.ok);
       }
       if (args.action === 'delete_key') {
-        const p = loadProvidersSafe();
-        const prev = Array.isArray(p.geminiKeys) ? p.geminiKeys : [];
-        const next = prev.filter((k) => k?.id !== args.keyId);
-        if (next.length === prev.length) return asAppResult({ ok: false, error: 'Key not found' }, '', true);
-        p.geminiKeys = next;
-        saveProviders(p);
-        return asAppResult({ ok: true, keys: listMaskedGeminiKeysForApp() });
+        const res = manageGeminiKey({ action: 'remove', id: args.keyId }, { host });
+        return asAppResult(res, '', !res.ok);
+      }
+      if (args.action === 'enable_all_keys') {
+        const res = manageGeminiKey({ action: 'enable-all' }, { host });
+        return asAppResult(res, '', !res.ok);
       }
       if (args.action === 'policy') {
         const pk = String(args.projectKey || '').trim();

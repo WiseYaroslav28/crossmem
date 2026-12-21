@@ -2126,8 +2126,12 @@
       try {
         if (root.querySelector('input:focus, textarea:focus, select:focus, [contenteditable="true"]:focus')) return true;
         if (root.querySelector('.cm-tip-pop:popover-open')) return true;
+        const srActive = root.getRootNode?.()?.activeElement;
+        if (srActive && root.contains(srActive) && /^(INPUT|TEXTAREA|SELECT)$/i.test(srActive.tagName || '')) return true;
       } catch {}
-      return Boolean(state.langMenuOpen || state.connFormProto || state.showAddGeminiKey || state.chrDrawer === 'consolidate');
+      const d = state.connFormDraft;
+      const hasConnDraft = Boolean(d && (d.label || d.baseUrl || d.apiKey || d.model));
+      return Boolean(state.langMenuOpen || state.connFormProto || hasConnDraft || state.showAddGeminiKey || state.chrDrawer === 'consolidate' || state.wizardBusy || state.settingsSaving);
     }
 
     function loadOverview(silent = false, { join = false, background = false } = {}) {

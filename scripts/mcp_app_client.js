@@ -166,17 +166,28 @@ const adapter = {
   }),
   saveConnection: (d) => callTool('memory_app_settings', {
     action: 'save_connection',
+    ...(d.id ? { connectionId: d.id } : {}),
     connectionProtocol: d.protocol,
     connectionLabel: d.label,
     connectionBaseUrl: d.baseUrl,
     connectionApiKey: d.apiKey,
-    connectionModel: d.model,
+    connectionModel: d.liveModel || d.model || '',
+    connectionBackgroundModel: d.backgroundModel || d.liveModel || d.model || '',
+    ...(d.targetIde ? { targetIde: d.targetIde } : {}),
+    ...((d.hostSource || detectedHostSource) ? { hostSource: d.hostSource || detectedHostSource } : {}),
+  }),
+  deleteConnection: (d) => callTool('memory_app_settings', {
+    action: 'delete_connection',
+    connectionId: d?.id || '',
+    ...(d?.targetIde ? { targetIde: d.targetIde } : {}),
+    ...((d?.hostSource || detectedHostSource) ? { hostSource: d?.hostSource || detectedHostSource } : {}),
   }),
   refreshCliStatus: () => callTool('memory_app_state', { action: 'cli_status' }),
   testProvider: (d) => callTool('memory_app_settings', { action: 'test_provider', ...d }),
-  manageKey: ({ action, id, label, keyValue }) => {
-    if (action === 'add') return callTool('memory_app_settings', { action: 'add_key', keyLabel: label, keyValue });
+  manageKey: ({ action, id, label, keyValue, targetIde }) => {
+    if (action === 'add') return callTool('memory_app_settings', { action: 'add_key', keyLabel: label, keyValue, ...(targetIde ? { targetIde } : {}) });
     if (action === 'toggle') return callTool('memory_app_settings', { action: 'toggle_key', keyId: id });
+    if (action === 'enable-all') return callTool('memory_app_settings', { action: 'enable_all_keys' });
     return callTool('memory_app_settings', { action: 'delete_key', keyId: id });
   },
   setupIde: (setupTarget) => callTool('memory_app_settings', { action: 'setup_ide', setupTarget }),

@@ -1274,15 +1274,24 @@
                 el('button', {
                   type: 'button', class: 'cm-btn sm primary', text: t('save'),
                   onclick: async () => {
+                    const mVal = mo.value.trim();
                     const r = await adapter.saveConnection({
-                      protocol: state.connFormProto, label: lb.value.trim(),
-                      baseUrl: bu.value.trim(), apiKey: ak.value.trim(), liveModel: mo.value.trim(), backgroundModel: mo.value.trim(),
+                      ...(draft.id ? { id: draft.id } : {}),
+                      protocol: state.connFormProto,
+                      label: lb.value.trim(),
+                      baseUrl: bu.value.trim(),
+                      apiKey: ak.value.trim(),
+                      model: mVal,
+                      liveModel: mVal,
+                      backgroundModel: mVal,
+                      targetIde: modelsTargetIde,
+                      hostSource: state.hostSource,
                     });
                     if (r?.ok) {
                       state.connFormProto = '';
                       state.connFormDraft = { label: '', baseUrl: '', apiKey: '', model: '' };
                       showToast(t('saved'));
-                      await loadOverview(true);
+                      await Promise.all([loadOverview(true), loadDiagnostics(true)]);
                     } else {
                       showToast(t('errPrefix') + (r?.error || 'Error'), true);
                     }
@@ -1345,27 +1354,69 @@
 
         for (const cn of namedConns) {
           const isCnAct = curProv === cn.protocol && String(cp.activeConnectionId || '') === String(cn.id || '');
+          const cnModel = String(cn.liveModel || cn.backgroundModel || '').trim();
+          const cnMeta = [cnModel, cn.baseUrl].filter(Boolean).join(' · ');
           modelsCard.append(
             el('div', { class: 'cm-prov-row' + (isCnAct ? ' active' : '') },
-              el('div', { class: 'cm-row' },
-                el('span', { class: 'cm-dot-sm ok' }),
-                el('strong', { style: 'font-size:12px;', text: cn.label || cn.protocol }),
-                el('span', { class: 'cm-host-badge', text: cn.protocol || 'API' }),
+              el('div', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0;' },
+                el('div', { class: 'cm-row' },
+                  el('span', { class: 'cm-dot-sm ok' }),
+                  el('strong', { style: 'font-size:12px;', text: cn.label || cn.protocol }),
+                  el('span', { class: 'cm-host-badge', text: cn.protocol || 'API' }),
+                ),
+                cnMeta ? el('span', { class: 'cm-muted', style: 'font-size:10.6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;', text: cnMeta }) : null,
               ),
-              el('button', {
-                type: 'button', class: 'cm-btn sm' + (isCnAct ? ' primary' : ''),
-                text: isCnAct ? t('activeBtn') : t('selectBtn'),
-                onclick: async () => {
-                  const assigned = { ...routing.byTask };
-                  const ids = { ...routing.connectionByTask };
-                  for (const role of ['chronicle','compact','historySync']) {
-                    assigned[role] = cn.protocol;
-                    ids[role] = cn.id;
-                  }
-                  await saveModelCfg({ provider: cn.protocol, activeConnectionId: cn.id,
-                    routing: { ...routing, byTask: assigned, connectionByTask: ids } });
-                },
-              }),
+              el('div', { class: 'cm-row', style: 'flex-shrink:0;gap:5px;' },
+                typeof adapter.testProvider === 'function'
+                  ? el('button', {
+                      type: 'button', class: 'cm-btn sm',
+                      'data-action': 'test-named-conn',
+                      text: t('testBtn'),
+                      onclick: async () => {
+                        const r = await adapter.testProvider({
+                          provider: cn.protocol,
+                          connectionId: cn.id,
+                          model: cnModel || undefined,
+                          targetIde: modelsTargetIde,
+                        });
+                        showToast(
+                          r?.ok
+                            ? `✓ ${cn.label || cn.protocol} OK (${Number(r.elapsedMs || 0)}ms)`
+                            : (r?.error || 'Failed'),
+                          !r?.ok,
+                        );
+                        await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                      },
+                    })
+                  : null,
+                el('button', {
+                  type: 'button', class: 'cm-btn sm' + (isCnAct ? ' primary' : ''),
+                  text: isCnAct ? t('activeBtn') : t('selectBtn'),
+                  onclick: async () => {
+                    const assigned = { ...routing.byTask };
+                    const ids = { ...routing.connectionByTask };
+                    for (const role of ['chronicle','compact','historySync']) {
+                      assigned[role] = cn.protocol;
+                      ids[role] = cn.id;
+                    }
+                    await saveModelCfg({ provider: cn.protocol, activeConnectionId: cn.id,
+                      ...(cnModel ? { model: cnModel } : {}),
+                      routing: { ...routing, byTask: assigned, connectionByTask: ids } });
+                  },
+                }),
+                typeof adapter.deleteConnection === 'function'
+                  ? el('button', {
+                      type: 'button', class: 'cm-btn sm danger', title: t('del'),
+                      'data-action': 'delete-named-conn',
+                      text: '✕',
+                      onclick: async () => {
+                        const r = await adapter.deleteConnection({ id: cn.id, targetIde: modelsTargetIde, hostSource: state.hostSource });
+                        showToast(r?.ok ? t('saved') : (r?.error || 'Error'), !r?.ok);
+                        await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                      },
+                    })
+                  : null,
+              ),
             ),
           );
         }
@@ -1592,13 +1643,36 @@
                 ),
                 el('div', { class: 'cm-row' },
                   el('span', { class: 'cm-muted', style: 'font-variant-numeric:tabular-nums;', text: `${kUsed} req` }),
+                  typeof adapter.testProvider === 'function'
+                    ? el('button', {
+                        type: 'button', class: 'cm-btn sm',
+                        'data-action': 'test-settings-gemini-key',
+                        text: t('testBtn'),
+                        onclick: async () => {
+                          const r = await adapter.testProvider({ provider: 'byok-gemini', keyId: k.id });
+                          showToast(
+                            r?.ok
+                              ? `✓ ${k.label || 'Gemini'} OK (${Number(r.elapsedMs || 0)}ms)`
+                              : (r?.error || 'Failed'),
+                            !r?.ok,
+                          );
+                          await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                        },
+                      })
+                    : null,
                   el('button', {
                     type: 'button', class: 'cm-btn sm', text: k.disabled ? t('enable') : t('disable'),
-                    onclick: async () => { await adapter.manageKey({ action: 'toggle', id: k.id }); await loadOverview(true); },
+                    onclick: async () => {
+                      await adapter.manageKey({ action: 'toggle', id: k.id });
+                      await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                    },
                   }),
                   el('button', {
                     type: 'button', class: 'cm-btn sm danger', text: '✕',
-                    onclick: async () => { await adapter.manageKey({ action: 'delete', id: k.id }); await loadOverview(true); },
+                    onclick: async () => {
+                      await adapter.manageKey({ action: 'delete', id: k.id });
+                      await Promise.all([loadOverview(true), loadDiagnostics(true)]);
+                    },
                   }),
                 ),
               ),
