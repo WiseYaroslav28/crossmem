@@ -1141,3 +1141,102 @@ test('Issue #35: honest region/VPN diagnostics for Gemini API & AGY CLI, clean o
     assert.ok(!ru.includes('—') && !ru.includes('–') && !ru.includes(' - '), `Forbidden dash in ru.${k}: ${ru}`);
   }
 });
+
+test('Issue #17: vector auto-bootstrap waits for install, orphan per-IDE vector flag auto-heals, and per-IDE repair works', async (t) => {
+  const { maybeAutoBootstrapDefaultOnnxVectors } = await import('../src/vectors.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-issue17-'));
+  const dbPath = path.join(tmpDir, 'memory.db');
+  const missingVecPath = path.join(tmpDir, 'vectors.db');
+  const missingRtDir = path.join(tmpDir, 'vector-runtime');
+  const db = openDatabase(dbPath);
+  t.after(() => {
+    try { db.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    resetDiagnosticsAutoHealState();
+  });
+
+  // 1) maybeAutoBootstrapDefaultOnnxVectors must NOT set vectorEnabled=true before install succeeds,
+  //    and must clear a premature v1.12.26 vectorEnabled=true (!vectorUserToggled) when install fails.
+  const patchesFail = [];
+  const resFail = await maybeAutoBootstrapDefaultOnnxVectors(
+    db,
+    { search: { vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: 'gemma-2' }, ui: {} },
+    {
+      force: true,
+      runtimeDir: missingRtDir,
+      vectorsDbPath: missingVecPath,
+      patchConfigFn: (p) => patchesFail.push(p),
+      startInstallFn: async () => ({ ok: false, error: 'network_blocked' }),
+    },
+  );
+  assert.equal(resFail.ok, true);
+  assert.equal(resFail.started, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(patchesFail.some((p) => p?.search?.vectorEnabled === false), 'must self-heal premature vectorEnabled=true');
+  assert.equal(patchesFail.some((p) => p?.search?.vectorEnabled === true), false, 'must never enable vectorEnabled on failed install');
+
+  // 2) maybeAutoBootstrapDefaultOnnxVectors sets vectorEnabled=true ONLY after startInstallFn resolves { ok: true }
+  const patchesOk = [];
+  let readyCalled = false;
+  let resolveInstall = null;
+  const resOk = await maybeAutoBootstrapDefaultOnnxVectors(
+    db,
+    { search: { vectorEnabled: false, embeddingProvider: 'onnx', vectorModel: 'gemma-2' }, ui: {} },
+    {
+      force: true,
+      runtimeDir: missingRtDir,
+      vectorsDbPath: missingVecPath,
+      patchConfigFn: (p) => patchesOk.push(p),
+      loadConfigFn: () => ({ search: { vectorEnabled: false }, ui: {} }),
+      onReady: () => { readyCalled = true; },
+      startInstallFn: () => new Promise((r) => { resolveInstall = r; }),
+    },
+  );
+  assert.equal(resOk.ok, true);
+  assert.equal(patchesOk.length, 0, 'must not patch vectorEnabled=true before install resolves');
+  resolveInstall({ ok: true, indexedDocs: 12 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(patchesOk.some((p) => p?.search?.vectorEnabled === true), true, 'must enable vectorEnabled after install succeeds');
+  assert.equal(readyCalled, true);
+
+  // 3) Orphaned v1.12.26 config (vectorAutoBootstrapOff=true, root vectorEnabled=false, profiles.opencode.search.vectorEnabled=true)
+  //    auto-heals sqlite to ok in runSelfDiagnostics for hostSource='opencode'
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.27-beta.1' }) });
+  const apps = { opencode: { detected: true, mcpConfigured: true } };
+  resetDiagnosticsAutoHealState();
+  const orphanCfg = {
+    ui: { vectorAutoBootstrapOff: true, vectorUserToggled: true },
+    search: { vectorEnabled: false, embeddingProvider: 'onnx', vectorModel: 'gemma-2' },
+    chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: false },
+    profiles: { opencode: { search: { vectorEnabled: true } } },
+  };
+  const rOrphan = await runSelfDiagnostics({
+    db, dbPath, cfg: orphanCfg, apps, hostSource: 'opencode',
+    vectorsDbPath: missingVecPath,
+    vectorStatus: { busy: false, phase: 'idle', runtimeInstalled: false, modelCached: false, indexedDocs: 0 },
+    skipCodexTrustProbe: true, autoHeal: true, fetchImpl: okFetch,
+  });
+  assert.equal(rOrphan.checks.find((c) => c.id === 'sqlite').status, 'ok');
+  assert.ok(rOrphan.autoHeal.resolvedIds.includes('sqlite'));
+  assert.ok(rOrphan.autoHeal.actions.some((a) => /orphaned opencode semantic vector/i.test(a)));
+
+  // 4) Explicit runSelfRepair for hostSource='opencode' resolves per-IDE profiles.opencode.search.vectorEnabled=true
+  //    even when root search.vectorEnabled=false
+  const repairBuilds = [];
+  const perIdeCfg = {
+    ui: { vectorAutoBootstrapOff: false, vectorUserToggled: true },
+    search: { vectorEnabled: false, embeddingProvider: 'onnx', vectorModel: 'gemma-2' },
+    chronicle: { provider: 'off', injectMode: 'on_demand', recordEnabled: false },
+    profiles: { opencode: { search: { vectorEnabled: true } } },
+  };
+  const rep = await runSelfRepair({
+    db, dbPath, cfg: perIdeCfg, hostSource: 'opencode',
+    vectorsDbPath: missingVecPath,
+    vectorStatus: { busy: false, phase: 'idle', runtimeInstalled: false, modelCached: false },
+    syncVectorIndexImpl: async (_bgDb, opts) => { repairBuilds.push(opts); },
+    skipHookSync: true, reloadAgy: false, fetchImpl: okFetch,
+  });
+  assert.ok(rep.actions.some((a) => /vector index build/i.test(a)));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(repairBuilds.length, 1);
+});

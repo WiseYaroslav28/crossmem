@@ -1644,16 +1644,35 @@ export async function maybeAutoBootstrapDefaultOnnxVectors(crossmemDb, cfg = {},
       }
     } catch {}
     const targetModel = normalizeVectorProfile(cfg?.search?.vectorModel || 'gemma-2');
-    if (!cfg?.search?.vectorEnabled && typeof opts.patchConfigFn === 'function') {
-      opts.patchConfigFn({ search: { vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: targetModel } });
-    }
-    const { runtimeDir } = resolveVectorRuntimeDir();
-    const vs = getVectorStatus({ embeddingProvider: 'onnx', modelProfile: targetModel });
-    if (vs.busy || (isVectorRuntimeInstalled(runtimeDir) && isModelCachedLocally(runtimeDir, targetModel) && vs.indexedDocs > 0)) {
+    const { runtimeDir } = resolveVectorRuntimeDir(opts.runtimeDir || '');
+    const vDbPath = opts.vectorsDbPath || getPaths().vectorsDbPath;
+    const vs = getVectorStatus({ embeddingProvider: 'onnx', modelProfile: targetModel, runtimeDir, vectorsDbPath: vDbPath });
+    const readyOnDisk = isVectorRuntimeInstalled(runtimeDir) && isModelCachedLocally(runtimeDir, targetModel) && fs.existsSync(vDbPath);
+    if (vs.busy || (readyOnDisk && vs.indexedDocs > 0)) {
+      if (readyOnDisk && !cfg?.search?.vectorEnabled && typeof opts.patchConfigFn === 'function') {
+        opts.patchConfigFn({ search: { vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: targetModel } });
+      }
       return { ok: true, skipped: 'already_ready', modelProfile: targetModel };
     }
-    void startVectorInstallAndIndex(crossmemDb, { embeddingProvider: 'onnx', modelProfile: targetModel })
-      .then(() => opts.onReady?.())
+    // Self-heal premature v1.12.26 auto-bootstrap flag: if vectorEnabled was auto-flipped without explicit
+    // user opt-in while the ONNX runtime/model/vectors.db are still absent, keep it false until install succeeds.
+    if (cfg?.search?.vectorEnabled && !ui.vectorUserToggled && !readyOnDisk && typeof opts.patchConfigFn === 'function') {
+      opts.patchConfigFn({ search: { vectorEnabled: false } });
+    }
+    const startFn = opts.startInstallFn || startVectorInstallAndIndex;
+    void Promise.resolve(startFn(crossmemDb, { embeddingProvider: 'onnx', modelProfile: targetModel, runtimeDir, vectorsDbPath: vDbPath }))
+      .then((res) => {
+        if (res?.ok) {
+          const latestCfg = typeof opts.loadConfigFn === 'function' ? opts.loadConfigFn() : null;
+          const latestUi = latestCfg?.ui || {};
+          if (!latestUi.vectorAutoBootstrapOff && !(latestUi.vectorUserToggled && latestCfg?.search?.vectorEnabled === false)) {
+            if (typeof opts.patchConfigFn === 'function') {
+              opts.patchConfigFn({ search: { vectorEnabled: true, embeddingProvider: 'onnx', vectorModel: targetModel } });
+            }
+            opts.onReady?.();
+          }
+        }
+      })
       .catch(() => {});
     return { ok: true, started: true, modelProfile: targetModel };
   } catch (err) {

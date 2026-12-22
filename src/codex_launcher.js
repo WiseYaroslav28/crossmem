@@ -822,6 +822,7 @@ export function createCrossmemHostBridge(opts = {}) {
         const ollamaEmbedModel = String(p.ollamaEmbedModel || cfg?.search?.ollamaEmbedModel || 'bge-m3').trim();
         const geminiEmbedModel = String(p.geminiEmbedModel || cfg?.search?.geminiEmbedModel || 'gemini-embedding-001').trim();
         patchIdeProfile(host, { search: { vectorEnabled: true, embeddingProvider: provider, vectorModel: profile, ollamaEmbedModel, geminiEmbedModel } });
+        patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: false } });
         void startVectorInstallAndIndex(db, { embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }).catch(() => {});
         return { ok: true, started: true, status: getVectorStatus({ embeddingProvider: provider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel }) };
       }
@@ -854,14 +855,23 @@ export function createCrossmemHostBridge(opts = {}) {
 
       case 'vectorAbort': {
         const r = abortVectorInstall();
-        patchConfig({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        patchAllIdeProfiles({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
         return r;
       }
 
       case 'vectorUninstall': {
-        const r = await uninstallVectorRuntime();
-        patchIdeProfile(host, { search: { vectorEnabled: false } });
-        patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        const rawCfg = loadConfig();
+        const shared = Object.entries(rawCfg?.profiles || {}).some(([ide, prof]) => {
+          const norm = normalizeIdeProfileKey(ide);
+          return norm && norm !== host && prof?.search?.vectorEnabled === true;
+        });
+        const r = shared ? { ok: true, retainedForOtherIde: true } : await uninstallVectorRuntime();
+        if (shared) {
+          patchIdeProfile(host, { search: { vectorEnabled: false } });
+          patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        } else {
+          patchAllIdeProfiles({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        }
         return { ...r, status: getVectorStatus({ embeddingProvider: cfg?.search?.embeddingProvider, modelProfile: cfg?.search?.vectorModel, ollamaEmbedModel: cfg?.search?.ollamaEmbedModel, geminiEmbedModel: cfg?.search?.geminiEmbedModel }) };
       }
 

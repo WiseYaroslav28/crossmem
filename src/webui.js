@@ -534,6 +534,7 @@ export function createWebUiServer(opts = {}) {
         const targetIde = normalizeIdeProfileKey(body?.targetIde);
         if (targetIde) patchIdeProfile(targetIde, vectorPatch);
         else patchConfig(vectorPatch);
+        patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: false } });
         opts.onProfileChanged?.();
         void startVectorInstallAndIndex(db, { embeddingProvider, modelProfile: profile, ollamaEmbedModel, geminiEmbedModel })
           .then(() => opts.onProfileChanged?.())
@@ -570,21 +571,46 @@ export function createWebUiServer(opts = {}) {
         const targetIde = normalizeIdeProfileKey(body?.targetIde);
         if (targetIde) {
           const cfg = getCfg();
-          // Disabling a host must not remove a shared index in use by another IDE.
-          const shared = IDE_APP_KEYS.some(key => normalizeIdeProfileKey(key) !== targetIde
-            && resolveEffectiveConfig(cfg, key).search?.vectorEnabled);
+          const apps = detectDesktopApps(cfg) || {};
+          const appMap = {
+            agy: apps.antigravity,
+            codex: apps.codex,
+            claude: apps.claude,
+            opencode: apps.opencode,
+            kiro: apps.kiro,
+          };
+          // Disabling a host must not remove a shared index explicitly used by another IDE,
+          // but must not treat unconfigured/undetected neighbor IDEs as shared owners.
+          const shared = IDE_APP_KEYS.some((key) => {
+            const norm = normalizeIdeProfileKey(key);
+            if (!norm || norm === targetIde) return false;
+            const explicitOther = cfg?.profiles?.[norm]?.search?.vectorEnabled;
+            if (explicitOther === true) return true;
+            if (explicitOther === false) return false;
+            if (!cfg?.ui?.vectorUserToggled || !cfg?.search?.vectorEnabled) return false;
+            const app = appMap[norm];
+            return Boolean(app?.detected && (app?.mcpConfigured || app?.codeMcpConfigured));
+          });
           const r = shared ? { ok: true, retainedForOtherIde: true } : await uninstallVectorRuntime();
-          if (r.ok) patchIdeProfile(targetIde, { search: { vectorEnabled: false } });
-          return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: cfg?.search?.embeddingProvider, modelProfile: cfg?.search?.vectorModel, ollamaEmbedModel: cfg?.search?.ollamaEmbedModel, geminiEmbedModel: cfg?.search?.geminiEmbedModel }) });
+          if (r.ok) {
+            patchIdeProfile(targetIde, { search: { vectorEnabled: false } });
+            patchConfig({
+              ...(shared ? {} : { search: { vectorEnabled: false } }),
+              ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true },
+            });
+          }
+          const afterCfg = getCfg();
+          const effAfter = resolveEffectiveConfig(afterCfg, targetIde);
+          return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: effAfter?.search?.embeddingProvider, modelProfile: effAfter?.search?.vectorModel, ollamaEmbedModel: effAfter?.search?.ollamaEmbedModel, geminiEmbedModel: effAfter?.search?.geminiEmbedModel }) });
         }
         const r = await uninstallVectorRuntime();
-        patchConfig({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        patchAllIdeProfiles({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
         const afterCfg = getCfg();
         return sendJson(res, 200, { ...r, status: getVectorStatus({ embeddingProvider: afterCfg?.search?.embeddingProvider, modelProfile: afterCfg?.search?.vectorModel, ollamaEmbedModel: afterCfg?.search?.ollamaEmbedModel, geminiEmbedModel: afterCfg?.search?.geminiEmbedModel }) });
       }
       if (method === 'POST' && pathname === '/api/vectors/abort') {
         const r = abortVectorInstall();
-        patchConfig({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
+        patchAllIdeProfiles({ search: { vectorEnabled: false }, ui: { vectorUserToggled: true, vectorAutoBootstrapOff: true } });
         opts.onProfileChanged?.();
         return sendJson(res, 200, r);
       }
@@ -1362,6 +1388,20 @@ export function createWebUiServer(opts = {}) {
         const explicitVecToggle = typeof body.vectorEnabled === 'boolean' || typeof body.search?.vectorEnabled === 'boolean';
         if (explicitVecToggle) {
           patchConfig({ ui: { vectorUserToggled: true, vectorAutoBootstrapOff: !nextSearch.vectorEnabled } });
+          if (nextSearch.vectorEnabled === true && !fs.existsSync(getPaths().vectorsDbPath)) {
+            const effSearch = (targetIde && targetIde !== 'all' ? resolveEffectiveConfig(saved, targetIde)?.search : saved?.search) || nextSearch;
+            const vecOpts = {
+              embeddingProvider: effSearch.embeddingProvider || 'onnx',
+              modelProfile: normalizeVectorProfile(effSearch.vectorModel),
+              ollamaEmbedModel: effSearch.ollamaEmbedModel || 'bge-m3',
+              geminiEmbedModel: effSearch.geminiEmbedModel || 'gemini-embedding-001',
+            };
+            if (!getVectorStatus(vecOpts).busy) {
+              void startVectorInstallAndIndex(db, vecOpts)
+                .then(() => opts.onProfileChanged?.())
+                .catch(() => {});
+            }
+          }
         }
         const hookFailure = syncAllIdeHooksForProfile(saved, targetIde, patch.chronicle);
         if (hookFailure) return sendJson(res, 200, hookFailure);

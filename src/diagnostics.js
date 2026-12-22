@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getOpenCodeAsarPatchStatus } from './asar_patcher.js';
 import { CLI_LOGIN_COMMANDS, detectInstalledClis, getCliAuthStatus, isCliAuthErrorMessage } from './cli_pool.js';
-import { getPaths, loadConfig, loadProvidersSafe, resolveEffectiveConfig } from './config.js';
+import { getPaths, loadConfig, loadProvidersSafe, patchIdeProfile, resolveEffectiveConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { getGeminiUsageReport, resolveTaskEngineChain } from './providers.js';
 import { countRedactions, redactText } from './redactor.js';
@@ -20,7 +20,7 @@ import {
   syncBundledCrossmemSkills,
 } from './setup.js';
 import { getCurrentCrossmemVersion } from './updater.js';
-import { getVectorStatus, syncVectorIndex } from './vectors.js';
+import { getVectorStatus, normalizeEmbeddingProvider, startVectorInstallAndIndex, syncVectorIndex } from './vectors.js';
 
 export const DEFAULT_GITHUB_REPO = 'https://github.com/WiseYaroslav28/crossmem';
 export const DEFAULT_AGY_GITHUB_REPO = 'https://github.com/WiseYaroslav28/antigravity-features-v2';
@@ -1156,7 +1156,13 @@ function startDetachedVectorBuild(cfg, dbPath, syncImpl = syncVectorIndex) {
     let bgDb = null;
     try {
       bgDb = openDatabase(dbPath);
-      await syncVectorIndex(bgDb, vecOpts);
+      const prov = normalizeEmbeddingProvider(vecOpts.embeddingProvider);
+      const vst = prov === 'onnx' ? getVectorStatus(vecOpts) : null;
+      if (prov === 'onnx' && (!vst?.runtimeInstalled || !vst?.modelCached)) {
+        await startVectorInstallAndIndex(bgDb, vecOpts);
+      } else {
+        await syncVectorIndex(bgDb, vecOpts);
+      }
     } catch {} finally {
       try { bgDb?.close?.(); } catch {}
     }
@@ -1168,7 +1174,7 @@ async function runSafeAutoHealPass({
   db, dbPath, rawCfg, cfg, hostSource, hostNorm, apps, codexVerification, locksDir,
   daemonCheck, sqliteCheck, ideCheck, searchCheck, deep,
   agyInst, agyPort, corePort, coreProbe, fetchImpl, spawnImpl, skipDaemonSpawn,
-  vectorsDbPath, vectorStatus, syncVectorIndexImpl,
+  vectorsDbPath, vectorStatus, syncVectorIndexImpl, persistAutoHeal = false,
 }) {
   const actions = [];
   const resolvedIds = [];
@@ -1230,6 +1236,35 @@ async function runSafeAutoHealPass({
     if (cp.ok) {
       actions.push(`Auto-checkpointed SQLite WAL (${cp.mode})`);
       nextSqlite = checkSqliteHealth(db, dbPath, cfg, { deep, vectorsDbPath, vectorStatus });
+      if (nextSqlite.status === 'ok') resolvedIds.push('sqlite');
+    }
+  }
+
+  // 2a. Auto-heal orphaned v1.12.26 per-IDE vectorEnabled=true flag left behind after global ONNX uninstall (crossmem#17)
+  if (
+    nextSqlite?.status === 'warn'
+    && nextSqlite?.repairAction === 'build_vectors'
+    && hostNorm
+    && rawCfg?.ui?.vectorAutoBootstrapOff === true
+    && rawCfg?.search?.vectorEnabled === false
+    && rawCfg?.profiles?.[hostNorm]?.search?.vectorEnabled === true
+    && canAttemptAutoHeal(`${hostSource}:vectors_orphan`)
+  ) {
+    const vecSt = vectorStatus || getVectorStatus({
+      embeddingProvider: cfg?.search?.embeddingProvider,
+      modelProfile: cfg?.search?.vectorModel,
+      ollamaEmbedModel: cfg?.search?.ollamaEmbedModel,
+      geminiEmbedModel: cfg?.search?.geminiEmbedModel,
+    });
+    if (normalizeEmbeddingProvider(cfg?.search?.embeddingProvider) === 'onnx' && !vecSt?.busy && !vecSt?.runtimeInstalled && !vecSt?.modelCached) {
+      attempted = true;
+      if (persistAutoHeal) {
+        try { patchIdeProfile(hostNorm, { search: { vectorEnabled: false } }); } catch {}
+      }
+      const healedCfg = { ...cfg, search: { ...(cfg.search || {}), vectorEnabled: false } };
+      actions.push(`Cleared orphaned ${hostNorm} semantic vector flag after runtime uninstall`);
+      nextSqlite = checkSqliteHealth(db, dbPath, healedCfg, { deep, vectorsDbPath, vectorStatus });
+      nextSearch = checkSearchIndexHealth(db, healedCfg);
       if (nextSqlite.status === 'ok') resolvedIds.push('sqlite');
     }
   }
@@ -1496,6 +1531,7 @@ export async function runSelfDiagnostics(opts = {}) {
       vectorsDbPath: opts.vectorsDbPath,
       vectorStatus: opts.vectorStatus,
       syncVectorIndexImpl: opts.syncVectorIndexImpl,
+      persistAutoHeal: !opts.cfg || opts.persistAutoHeal === true,
     });
     if (healOutcome.attempted) {
       autoHeal.attempted = true;
@@ -1599,9 +1635,11 @@ export async function runSelfDiagnostics(opts = {}) {
  */
 export async function runSelfRepair(opts = {}) {
   const actions = [];
-  const cfg = opts.cfg || loadConfig();
+  const rawCfg = opts.cfg || loadConfig();
   const db = opts.db || null;
   const hostSource = String(opts.hostSource || 'webui').toLowerCase();
+  const hostNorm = normalizeIdeId(hostSource);
+  const cfg = hostNorm ? resolveEffectiveConfig(rawCfg, hostNorm) : rawCfg;
   const agyPort = Number(opts.agyPort || DEFAULT_AGY_DAEMON_PORT);
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
 
@@ -1669,7 +1707,7 @@ export async function runSelfRepair(opts = {}) {
     } catch {}
     try {
       const syncRes = syncAllIdeHooks(String(cfg?.chronicle?.injectMode || 'on_demand'), {
-        cfg,
+        cfg: rawCfg,
         targets: 'all',
         onlyDetected: true,
         usePerIdeConfig: true,

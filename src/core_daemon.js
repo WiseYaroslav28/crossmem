@@ -1513,6 +1513,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         if (closing) return;
         maybeAutoBootstrapDefaultOnnxVectors(webuiHandle.db, loadConfig(), {
           patchConfigFn: patchConfig,
+          loadConfigFn: loadConfig,
           onReady: () => { try { cardVectors?.refresh(); } catch {} },
         }).catch(() => {});
       }, 4000);
