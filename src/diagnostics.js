@@ -228,6 +228,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
     // undated stack continuations from an older crash do not linger forever (Issue #28).
     const syncedIdxByVer = new Map();
     let latestPatcherOkIdx = -1;
+    let latestQuotaOkIdx = -1;
     const nextDatedTsAfter = new Array(tail.length).fill(NaN);
     let seenLaterTs = NaN;
     for (let idx = tail.length - 1; idx >= 0; idx--) {
@@ -243,6 +244,9 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       if (sm) syncedIdxByVer.set(sm[1], idx);
       if (/Auto-patcher\s+built\s+app\.asar\.patched\s+safely|Directly\s+applied\s+app\.asar\.patched/i.test(tail[idx])) {
         latestPatcherOkIdx = idx;
+      }
+      if (/\[Quota\]\s+agy\s+usage\s+recovered\b/i.test(tail[idx])) {
+        latestQuotaOkIdx = idx;
       }
     }
     for (let idx = 0; idx < tail.length; idx++) {
@@ -263,6 +267,8 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       if (/\b0\s+errors?\b|no\s+errors?\b/i.test(line)) continue;
       // Normal multi-window handoff notice (secondary AntiGravity/Core instance yields port to primary daemon)
       if (/port\s+\d+\s+notice:\s*listen\s+EADDRINUSE/i.test(line)) continue;
+      // Recovery milestone line itself is never an error
+      if (/\[Quota\]\s+agy\s+usage\s+recovered\b/i.test(line)) continue;
       const clean = sanitizeForBugReport(line.trim(), { maxLen: 260 });
       if (!clean) continue;
       // If a CrossMemSync error was for a version that already succeeded right after (or is <= running version),
@@ -281,6 +287,13 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
         latestPatcherOkIdx > idx
         && /(?:Auto-patcher\s+error|Unable\s+to\s+extract\s+some\s+files|app\.asar\.unpacked)/i.test(line)
       );
+      // Issue #38: clear a transient `[Quota] agy usage failed` warning ONLY when a subsequent
+      // `[Quota] agy usage recovered` milestone proves quota polling actually self-recovered.
+      // Unrecovered quota failures remain active warnings (zero error masking).
+      const resolvedQuotaFailure = Boolean(
+        latestQuotaOkIdx > idx
+        && /\[Quota\]\s+agy\s+usage\s+failed\b/i.test(line)
+      );
       // Non-fatal optional quota notice from older agy CLI builds without `agy usage` (Issue #25),
       // unsigned agy CLI (Issue #32), or region/split-tunnel VPN block on 5h/1w subscription quota (Issue #35):
       // surfaced directly in the 5h/1w Quota Popover (with 1-click disable) and in ai_providers when cli:agy is enabled.
@@ -296,7 +309,7 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       const ownTs = tsMatch ? Date.parse(tsMatch[1]) : NaN;
       const effectiveTs = Number.isFinite(ownTs) ? ownTs : nextDatedTsAfter[idx];
       const tagged = '[' + c.tag + '] ' + clean;
-      if (!resolvedSyncFailure && !resolvedPatcherFailure && !optionalUnsupportedQuota && !optionalUpdaterNetworkNotice && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
+      if (!resolvedSyncFailure && !resolvedPatcherFailure && !resolvedQuotaFailure && !optionalUnsupportedQuota && !optionalUpdaterNetworkNotice && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
         active.add(tagged);
         if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
       }

@@ -18,6 +18,7 @@ import {
   sendBugReportFollowup,
   submitBugReportToWorker,
 } from '../src/diagnostics.js';
+import { DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS, probeCodexHooksVerification } from '../src/setup.js';
 import { UI_LANGS, UI_STRINGS } from '../src/ui_i18n.js';
 import { resolveNpmInvocation } from '../src/vectors.js';
 
@@ -1239,4 +1240,77 @@ test('Issue #17: vector auto-bootstrap waits for install, orphan per-IDE vector 
   assert.ok(rep.actions.some((a) => /vector index build/i.test(a)));
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(repairBuilds.length, 1);
+});
+
+test('Issue #38: quota timeout stays warn until genuine recovery, and Codex RPC timeout handles Windows cold start', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-issue38-'));
+  const logFile = path.join(dir, 'features_v2.log');
+  const db = openDatabase(':memory:');
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const nowIso = new Date().toISOString();
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.28' }) });
+
+  // 1) Unrecovered `[Quota] agy usage failed` MUST stay warn (zero masking)
+  fs.writeFileSync(logFile, [
+    `[${nowIso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s): Command failed: agy.exe usage --json`,
+  ].join('\n'), 'utf8');
+  const dUnrecovered = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dUnrecovered.checks.find((c) => c.id === 'recent_logs').status, 'warn');
+
+  // 2) Same failure FOLLOWED BY `[Quota] agy usage recovered` clears to ok while preserving history
+  fs.writeFileSync(logFile, [
+    `[${nowIso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s): Command failed: agy.exe usage --json`,
+    `[${nowIso}] [Index] [Quota] agy usage recovered after 1 failure(s).`,
+  ].join('\n'), 'utf8');
+  const dRecovered = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dRecovered.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+  assert.ok(dRecovered.recentErrors.some((l) => l.includes('agy usage failed')));
+
+  // 3) New failure AFTER an earlier recovery MUST re-trigger warn
+  fs.writeFileSync(logFile, [
+    `[${nowIso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s)`,
+    `[${nowIso}] [Index] [Quota] agy usage recovered after 1 failure(s).`,
+    `[${nowIso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s)`,
+  ].join('\n'), 'utf8');
+  const dRelapsed = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dRelapsed.checks.find((c) => c.id === 'recent_logs').status, 'warn');
+
+  // 4) Default Codex hooks RPC timeout accommodates Windows cold-start (~3.6s) without timing out at 3.5s
+  if (process.platform === 'win32') {
+    assert.ok(DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS >= 8000, `Expected win32 Codex RPC timeout >= 8000ms, got ${DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS}`);
+  } else {
+    assert.ok(DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS >= 5000, `Expected POSIX Codex RPC timeout >= 5000ms, got ${DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS}`);
+  }
+
+  const codexHome = path.join(dir, 'codex-home');
+  fs.mkdirSync(codexHome, { recursive: true });
+  const hooksPath = path.join(codexHome, 'hooks.json');
+  const stopCmd = 'node crossmem.js hook --event Stop --source codex';
+  fs.writeFileSync(hooksPath, JSON.stringify({
+    hooks: {
+      Stop: [{ hooks: [{ type: 'command', command: stopCmd }] }],
+    },
+  }), 'utf8');
+  const probed = await probeCodexHooksVerification({
+    cfg: { chronicle: { injectMode: 'on_demand' } },
+    codexHome,
+    hooksPath,
+    locksDir: dir,
+    force: true,
+    mockProbe: async () => ({
+      ok: true,
+      hooks: [{ eventName: 'stop', command: stopCmd, sourcePath: hooksPath, source: 'user', enabled: true, trustStatus: 'trusted' }],
+    }),
+  });
+  assert.equal(probed.state, 'trusted_unverified');
+  assert.equal(probed.probeError, '');
 });

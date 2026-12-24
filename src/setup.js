@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1546,6 +1546,49 @@ export function resolveCodexCliExecutable(customBin = '') {
       } catch {}
     }
   }
+  // 6. Windows MSIX fallback when C:\Program Files\WindowsApps denies directory listing (EPERM)
+  //    and codex-app.json has not been cached yet by codex_launcher.js.
+  if (process.platform === 'win32' && process.env.CROSSMEM_TEST_NO_APPX !== '1') {
+    try {
+      const localAppDirs = [...new Set([process.env.LOCALAPPDATA, path.join(home, 'AppData', 'Local')].filter(Boolean))];
+      let hasMsixCodexFamily = false;
+      for (const la of localAppDirs) {
+        const userWinApps = path.join(la, 'Microsoft', 'WindowsApps');
+        if (!fs.existsSync(userWinApps)) continue;
+        try {
+          if (fs.readdirSync(userWinApps).some((n) => n.startsWith('OpenAI.Codex_'))) {
+            hasMsixCodexFamily = true;
+            break;
+          }
+        } catch {}
+      }
+      if (hasMsixCodexFamily) {
+        const installLocation = String(execFileSync(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', '(Get-AppxPackage OpenAI.Codex | Select-Object -First 1).InstallLocation'],
+          { windowsHide: true, timeout: 2500, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+        ) || '').trim();
+        if (installLocation) {
+          const msixCodex = path.join(installLocation, 'app', 'resources', 'codex.exe');
+          if (fs.existsSync(msixCodex)) {
+            try {
+              const cacheFile = path.join(getPaths().locksDir, 'codex-app.json');
+              let existing = {};
+              if (fs.existsSync(cacheFile)) {
+                try { existing = JSON.parse(fs.readFileSync(cacheFile, 'utf8') || '{}') || {}; } catch {}
+              }
+              if (existing.installLocation !== installLocation) {
+                fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+                fs.writeFileSync(cacheFile, JSON.stringify({ ...existing, installLocation }, null, 2), 'utf8');
+              }
+            } catch {}
+            return { bin: msixCodex, prefixArgs: [], found: true, native: true };
+          }
+        }
+      }
+    } catch {}
+  }
+
   return { bin: '', prefixArgs: [], found: false };
 }
 
@@ -1593,7 +1636,9 @@ function codexEmptyHookObservation(locksDir, events, after) {
   return null;
 }
 
-async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = 3500) {
+export const DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS = process.platform === 'win32' ? 12000 : 6000;
+
+async function queryCodexHooksListRpc(codexBinInfo, codexHome, timeoutMs = DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS) {
   return new Promise((resolve) => {
     let result, killTimer, closeTimer;
     let stderrTail = '';
@@ -1814,7 +1859,7 @@ export async function probeCodexHooksVerification(opts = {}) {
         if (systemMemoryPressure().lowSystemMemory) return { probeError: 'low-system-memory' };
         const bin = resolveCodexCliExecutable(opts.codexBin || '');
         if (!bin.found) return { probeError: 'codex-bin-not-found' };
-        rpc = await queryCodexHooksListRpc(bin, codexHome, Number(opts.timeoutMs || 3500));
+        rpc = await queryCodexHooksListRpc(bin, codexHome, Number(opts.timeoutMs || DEFAULT_CODEX_HOOK_RPC_TIMEOUT_MS));
       }
     } catch {
       return { probeError: 'hooks-list-failed' };
