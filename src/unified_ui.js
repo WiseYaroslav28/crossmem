@@ -3206,6 +3206,7 @@
             ctxAutoAlert: uiPrefs.ctxAutoAlert !== false,
             ctxAlertThreshold: Number(uiPrefs.ctxAlertThreshold || 80),
             chatWidth: String(uiPrefs.chatWidth || 'default'),
+            panelTheme: uiPrefs.panelTheme === 'crossmem' ? 'crossmem' : 'native',
             bookmarksEnabled: uiPrefs.bookmarksEnabled !== false,
             showSearchButton: uiPrefs.showSearchButton !== false,
             showMemoryButton: uiPrefs.showMemoryButton !== false,

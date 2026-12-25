@@ -9,7 +9,7 @@ const scope = 'ide:antigravity';
 const uiKeys = { showSearchButton:'showSearchButton', showMemoryButton:'showMemoryButton',
   showBookmarksButton:'showBookmarksButton', showContextButton:'showContextButton',
   contextEnabled: 'ctxEnabled', contextShowMiniBar: 'ctxTopbarIndicator',
-  contextAutoPopup: 'ctxAutoAlert', contextThreshold: 'ctxAlertThreshold', chatWidth: 'chatWidth',
+  contextAutoPopup: 'ctxAutoAlert', contextThreshold: 'ctxAlertThreshold', chatWidth: 'chatWidth', panelTheme: 'panelTheme',
   promptNavEnabled: 'bookmarksEnabled', quotaEnabled: 'quotaEnabled', hideLangCapsule: 'showLangPill' };
 const searchKeys = { smartSearch: 'smartSearch', graphEnabled: 'graphEnabled', vectorEnabled: 'vectorEnabled',
   vectorModel: 'vectorModel', embeddingProvider: 'embeddingProvider', ollamaEmbedModel: 'ollamaEmbedModel',

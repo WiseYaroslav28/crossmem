@@ -14,6 +14,7 @@ const PER_IDE_UI_KEYS = new Set([
   'ctxAutoAlert',
   'ctxAlertThreshold',
   'chatWidth',
+  'panelTheme',
   'bookmarksEnabled',
   'quotaEnabled',
   'showLangPill',
@@ -180,6 +181,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     ctxAutoAlert: true,
     ctxAlertThreshold: 80,
     chatWidth: 'default', // 'default' | 'wide' | 'wider' | 'full'
+    panelTheme: 'native', // 'native' | 'crossmem'
     bookmarksEnabled: true,
     quotaEnabled: true,
     showLangPill: false,

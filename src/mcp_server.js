@@ -1339,6 +1339,7 @@ export function createCrossmemServer(opts = {}) {
         ctxAutoAlert: z.boolean().optional(),
         ctxAlertThreshold: z.number().optional(),
         chatWidth: z.enum(['default', 'wide', 'wider', 'full']).optional(),
+        panelTheme: z.enum(['native', 'crossmem']).optional(),
         bookmarksEnabled: z.boolean().optional(),
         quotaEnabled: z.boolean().optional(),
         showLangPill: z.boolean().optional(),

@@ -684,6 +684,7 @@
         const defaults = Object.fromEntries(buttons.map(([key]) => [key, key === 'showLangPill' ? features : true]));
         defaults.ctxTopbarIndicator = true;
         if (desktop) Object.assign(defaults, { bookmarksEnabled: true, quotaEnabled: true });
+        if (features) defaults.panelTheme = 'native';
         appendSection(note(t('prefKeepHidden')),
           el('div', { class: 'cm-card' },
             el('div', { class: 'cm-panel-head' },

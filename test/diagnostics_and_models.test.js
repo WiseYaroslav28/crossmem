@@ -1314,3 +1314,102 @@ test('Issue #38: quota timeout stays warn until genuine recovery, and Codex RPC 
   assert.equal(probed.state, 'trusted_unverified');
   assert.equal(probed.probeError, '');
 });
+
+test('Issue #39 & #40: panelTheme persists per-IDE in antigravity_store, and recent_logs clears AutoUpdater 503 / pre-restart Quota timeout only after genuine recovery', async (t) => {
+  const { loadConfig, patchIdeProfile } = await import('../src/config.js');
+  const { createAntigravityStore } = await import('../src/antigravity_store.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-issue39-40-'));
+  const prevHome = process.env.CROSSMEM_HOME;
+  process.env.CROSSMEM_HOME = path.join(dir, 'cm-home');
+  const store = createAntigravityStore({
+    settingsFile: path.join(dir, 'legacy-settings.json'),
+    bookmarksFile: path.join(dir, 'legacy-bookmarks.json'),
+  });
+  const logFile = path.join(dir, 'features_v2.log');
+  const backupsDir = path.join(dir, 'backups');
+  fs.mkdirSync(backupsDir, { recursive: true });
+  const quotaCacheFile = path.join(backupsDir, 'quota-cache.json');
+  const db = openDatabase(':memory:');
+  t.after(() => {
+    try { store.close(); } catch {}
+    try { db.close(); } catch {}
+    if (prevHome === undefined) delete process.env.CROSSMEM_HOME;
+    else process.env.CROSSMEM_HOME = prevHome;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Issue #39: panelTheme stays isolated per IDE profile and round-trips through antigravity_store
+  assert.equal(store.getSettings().toolkitSettings.panelTheme, 'native');
+  patchIdeProfile('agy', { ui: { panelTheme: 'crossmem' } });
+  const cfgAfterPatch = loadConfig();
+  assert.equal(cfgAfterPatch.profiles?.agy?.ui?.panelTheme, 'crossmem');
+  assert.equal(cfgAfterPatch.profiles?.codex?.ui?.panelTheme, undefined);
+  assert.equal(store.getSettings().toolkitSettings.panelTheme, 'crossmem');
+  store.saveSettings({ toolkitSettings: { panelTheme: 'native' } });
+  assert.equal(loadConfig().profiles?.agy?.ui?.panelTheme, 'native');
+  assert.equal(store.getSettings().toolkitSettings.panelTheme, 'native');
+
+  const okFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, version: '1.12.30-beta.1' }) });
+  const t1Ms = Date.now() - 120_000;
+  const t1Iso = new Date(t1Ms).toISOString();
+  const t2Iso = new Date(t1Ms + 30_000).toISOString();
+
+  // Issue #40 (AutoUpdater HTTP 503): unrecovered 503 MUST stay warn (zero masking)
+  fs.writeFileSync(logFile, [
+    `[${t1Iso}] [Index] [AutoUpdater] Check/update error: HTTP 503 for https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/version.json?cb=1`,
+  ].join('\n'), 'utf8');
+  const d503Active = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(d503Active.checks.find((c) => c.id === 'recent_logs').status, 'warn');
+
+  // Once a later AutoUpdater check genuinely succeeds, stale 503 clears to ok while staying in recentErrors history
+  fs.writeFileSync(logFile, [
+    `[${t1Iso}] [Index] [AutoUpdater] Check/update error: HTTP 503 for https://raw.githubusercontent.com/WiseYaroslav28/antigravity-features-v2/main/version.json?cb=1`,
+    `[${t2Iso}] [Index] [AutoUpdater] Local version v5.8.23 is up to date (GitHub: v5.8.23, cmp=0).`,
+  ].join('\n'), 'utf8');
+  const d503Recovered = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(d503Recovered.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+  assert.ok(d503Recovered.recentErrors.some((l) => l.includes('HTTP 503')));
+
+  // Issue #40 (Pre-restart Quota timeout): cleared by post-boot `[Quota] agy usage ready`
+  fs.writeFileSync(logFile, [
+    `[${t1Iso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s): Command failed: agy.exe usage --json`,
+    `[${t2Iso}] [Index] [Quota] agy usage ready (snapshot ok).`,
+  ].join('\n'), 'utf8');
+  const dQuotaReady = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dQuotaReady.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+
+  // Also cleared by sibling backups/quota-cache.json fetchedAt newer than the failure,
+  // and re-triggers warn when a newer failure occurs after quota-cache.json fetchedAt
+  fs.writeFileSync(logFile, [
+    `[${t1Iso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s): Command failed: agy.exe usage --json`,
+  ].join('\n'), 'utf8');
+  fs.writeFileSync(quotaCacheFile, JSON.stringify({
+    fetchedAt: t1Ms + 45_000,
+    groups: [{ name: 'gemini', buckets: [] }],
+  }), 'utf8');
+  const dQuotaCacheOk = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dQuotaCacheOk.checks.find((c) => c.id === 'recent_logs').status, 'ok');
+
+  const t3Iso = new Date(t1Ms + 90_000).toISOString();
+  fs.writeFileSync(logFile, [
+    `[${t1Iso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s): Command failed: agy.exe usage --json`,
+    `[${t3Iso}] [Index] [Quota] agy usage failed (#1, backoff 1m): timeout (20s): Command failed: agy.exe usage --json`,
+  ].join('\n'), 'utf8');
+  const dQuotaNewFail = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, skipCodexTrustProbe: true, autoHeal: false,
+    hostSource: 'agy', extraLogPaths: [logFile], fetchImpl: okFetch,
+  });
+  assert.equal(dQuotaNewFail.checks.find((c) => c.id === 'recent_logs').status, 'warn');
+});

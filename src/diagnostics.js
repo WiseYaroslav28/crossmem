@@ -229,6 +229,18 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
     const syncedIdxByVer = new Map();
     let latestPatcherOkIdx = -1;
     let latestQuotaOkIdx = -1;
+    let latestUpdaterOkIdx = -1;
+    let quotaCacheFetchedAt = 0;
+    try {
+      const quotaCachePath = path.join(path.dirname(resolved), 'backups', 'quota-cache.json');
+      if (fs.existsSync(quotaCachePath)) {
+        const rawQc = JSON.parse(fs.readFileSync(quotaCachePath, 'utf8'));
+        const qcTs = Number(rawQc?.fetchedAt || rawQc?.updatedAt || 0);
+        if (Array.isArray(rawQc?.groups) && rawQc.groups.length > 0 && Number.isFinite(qcTs) && qcTs > 0) {
+          quotaCacheFetchedAt = qcTs;
+        }
+      }
+    } catch {}
     const nextDatedTsAfter = new Array(tail.length).fill(NaN);
     let seenLaterTs = NaN;
     for (let idx = tail.length - 1; idx >= 0; idx--) {
@@ -245,8 +257,11 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       if (/Auto-patcher\s+built\s+app\.asar\.patched\s+safely|Directly\s+applied\s+app\.asar\.patched/i.test(tail[idx])) {
         latestPatcherOkIdx = idx;
       }
-      if (/\[Quota\]\s+agy\s+usage\s+recovered\b/i.test(tail[idx])) {
+      if (/\[Quota\]\s+agy\s+usage\s+(?:recovered|ready)\b/i.test(tail[idx])) {
         latestQuotaOkIdx = idx;
+      }
+      if (/\[AutoUpdater\]\s+(?:Local\s+version\s+\S+\s+is\s+up\s+to\s+date|Successfully\s+updated\b|Update\s+\S+\s+available\s+on\s+GitHub)/i.test(tail[idx])) {
+        latestUpdaterOkIdx = idx;
       }
     }
     for (let idx = 0; idx < tail.length; idx++) {
@@ -268,9 +283,12 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       // Normal multi-window handoff notice (secondary AntiGravity/Core instance yields port to primary daemon)
       if (/port\s+\d+\s+notice:\s*listen\s+EADDRINUSE/i.test(line)) continue;
       // Recovery milestone line itself is never an error
-      if (/\[Quota\]\s+agy\s+usage\s+recovered\b/i.test(line)) continue;
+      if (/\[Quota\]\s+agy\s+usage\s+(?:recovered|ready)\b/i.test(line)) continue;
       const clean = sanitizeForBugReport(line.trim(), { maxLen: 260 });
       if (!clean) continue;
+      const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
+      const ownTs = tsMatch ? Date.parse(tsMatch[1]) : NaN;
+      const effectiveTs = Number.isFinite(ownTs) ? ownTs : nextDatedTsAfter[idx];
       // If a CrossMemSync error was for a version that already succeeded right after (or is <= running version),
       // keep it only in historical evidence rather than flagging an active warning.
       const syncFailMatch = line.match(/\[CrossMemSync\]\s+Sync\s+failed\s+for\s+v(\d+\.\d+\.\d+)/i);
@@ -287,12 +305,20 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
         latestPatcherOkIdx > idx
         && /(?:Auto-patcher\s+error|Unable\s+to\s+extract\s+some\s+files|app\.asar\.unpacked)/i.test(line)
       );
-      // Issue #38: clear a transient `[Quota] agy usage failed` warning ONLY when a subsequent
-      // `[Quota] agy usage recovered` milestone proves quota polling actually self-recovered.
+      // Issue #38 & #40: clear a transient `[Quota] agy usage failed` warning ONLY when a subsequent
+      // `[Quota] agy usage recovered|ready` milestone or a newer successful `quota-cache.json`
+      // snapshot proves quota polling actually succeeded after this failure.
       // Unrecovered quota failures remain active warnings (zero error masking).
+      const isQuotaFailLine = /\[Quota\]\s+agy\s+usage\s+failed\b/i.test(line);
       const resolvedQuotaFailure = Boolean(
-        latestQuotaOkIdx > idx
-        && /\[Quota\]\s+agy\s+usage\s+failed\b/i.test(line)
+        isQuotaFailLine
+        && (latestQuotaOkIdx > idx || (Number.isFinite(effectiveTs) && quotaCacheFetchedAt > effectiveTs))
+      );
+      // Issue #40: clear a transient `[AutoUpdater] Check/update error` (e.g. Fastly CDN HTTP 503)
+      // ONLY when a subsequent successful AutoUpdater check/update milestone proves recovery.
+      const resolvedUpdaterFailure = Boolean(
+        latestUpdaterOkIdx > idx
+        && /\[AutoUpdater\]\s+Check\/update\s+error\b/i.test(line)
       );
       // Non-fatal optional quota notice from older agy CLI builds without `agy usage` (Issue #25),
       // unsigned agy CLI (Issue #32), or region/split-tunnel VPN block on 5h/1w subscription quota (Issue #35):
@@ -305,11 +331,8 @@ function collectRecentSanitizedLogErrors(extraLogPaths = [], opts = {}) {
       // Use the same window for warnings and critical errors. Preserve older
       // evidence in the diagnostic report. Undated lines stay actionable unless a
       // subsequent dated line in the same append-only log proves they are >30m old.
-      const tsMatch = line.match(/\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\]/);
-      const ownTs = tsMatch ? Date.parse(tsMatch[1]) : NaN;
-      const effectiveTs = Number.isFinite(ownTs) ? ownTs : nextDatedTsAfter[idx];
       const tagged = '[' + c.tag + '] ' + clean;
-      if (!resolvedSyncFailure && !resolvedPatcherFailure && !resolvedQuotaFailure && !optionalUnsupportedQuota && !optionalUpdaterNetworkNotice && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
+      if (!resolvedSyncFailure && !resolvedPatcherFailure && !resolvedQuotaFailure && !resolvedUpdaterFailure && !optionalUnsupportedQuota && !optionalUpdaterNetworkNotice && (!Number.isFinite(effectiveTs) || nowMs - effectiveTs <= 30 * 60_000)) {
         active.add(tagged);
         if (LOG_CRITICAL_RE.test(clean)) critical.add(tagged);
       }
