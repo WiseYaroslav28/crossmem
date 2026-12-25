@@ -548,6 +548,7 @@ window.createCrossmemBookmarks = function createCrossmemBookmarks(options) {
     expire();
   }
   function errorLabel(code) {
+    if (code === 'BOOKMARK_ORPHAN') return label('orphan');
     if (code === 'BOOKMARK_OFFLINE') return label('offline');
     if (['BOOKMARK_BUSY', 'BOOKMARK_EXPIRED', 'BOOKMARK_TIMEOUT'].includes(code)) return label('busy');
     return label('error');
@@ -738,3 +739,268 @@ window.createCrossmemBookmarks = function createCrossmemBookmarks(options) {
   function destroy() { reset(); destroyed = true; store?.destroy(); }
   return { render, toggle, added, remove, error, syncPending, label, reset, destroy };
 };
+
+(() => {
+  const LOAD_EARLIER_RE = /\b(?:load|show|view|fetch)\s+(?:earlier|older|previous|more)\b|(?:загрузить|показать)\s+(?:ранн|предыдущ|стар|ещ[её])/i;
+  let activeSeekCancel = null;
+
+  function findLoadEarlierControl(scroller) {
+    if (!scroller || !scroller.isConnected) return null;
+    try {
+      const buttons = scroller.querySelectorAll('button, [role="button"]');
+      for (let i = 0; i < buttons.length; i++) {
+        const b = buttons[i];
+        if (!b || b.disabled || !b.isConnected) continue;
+        if (b.closest('form, [data-testid="chat-composer"], [data-cm-bm-surface]')) continue;
+        const r = b.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const txt = String(b.getAttribute('aria-label') || b.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt && txt.length <= 100 && LOAD_EARLIER_RE.test(txt)) return b;
+      }
+    } catch {}
+    return null;
+  }
+
+  window.canCrossmemVirtualSeek = function canCrossmemVirtualSeek(scroller) {
+    if (!scroller || !scroller.isConnected) return false;
+    if ((scroller.scrollTop || 0) > 2) return true;
+    if (((scroller.scrollHeight || 0) - (scroller.clientHeight || 0)) > 8) return true;
+    return Boolean(findLoadEarlierControl(scroller));
+  };
+
+  window.seekCrossmemVirtualBookmark = function seekCrossmemVirtualBookmark(options) {
+    const {
+      getScroller,
+      findTarget,
+      onFound,
+      onNotFound,
+      scrollRatio,
+      isAlive = () => true,
+    } = options || {};
+
+    if (typeof activeSeekCancel === 'function') {
+      try { activeSeekCancel(); } catch {}
+      activeSeekCancel = null;
+    }
+
+    const initialScroller = typeof getScroller === 'function' ? getScroller() : null;
+    if (!initialScroller || !initialScroller.isConnected || !isAlive()) return Promise.resolve(false);
+
+    const direct = typeof findTarget === 'function' ? findTarget(initialScroller) : null;
+    if (direct && direct.isConnected) {
+      try { onFound?.(direct, initialScroller); } catch {}
+      return Promise.resolve(true);
+    }
+
+    if (!window.canCrossmemVirtualSeek(initialScroller)) {
+      try { onNotFound?.(initialScroller); } catch {}
+      return Promise.resolve(false);
+    }
+
+    let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    activeSeekCancel = cancel;
+
+    const onWheel = () => { cancelled = true; };
+    const onTouchMove = () => { cancelled = true; };
+    const onKeyDown = (e) => {
+      if (['Escape', 'PageUp', 'PageDown', 'Home', 'End'].includes(e?.key)) cancelled = true;
+    };
+    const onPointerDown = (e) => {
+      const sc = typeof getScroller === 'function' ? getScroller() : null;
+      if (sc && e?.target && sc.contains(e.target)) cancelled = true;
+    };
+
+    let pointerAttached = false;
+    window.addEventListener('wheel', onWheel, { passive: true, capture: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+    window.addEventListener('keydown', onKeyDown, true);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      pointerAttached = true;
+      window.addEventListener('pointerdown', onPointerDown, true);
+    });
+
+    const cleanup = () => {
+      if (activeSeekCancel === cancel) activeSeekCancel = null;
+      window.removeEventListener('wheel', onWheel, { capture: true });
+      window.removeEventListener('touchmove', onTouchMove, { capture: true });
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (pointerAttached) window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+
+    const waitTick = (ms = 20) => new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      setTimeout(() => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(finish);
+          setTimeout(finish, 16);
+        } else {
+          finish();
+        }
+      }, ms);
+    });
+
+    const scrollToAndCommit = async (scroller, nextTop) => {
+      const maxTop = Math.max(0, (scroller.scrollHeight || 0) - (scroller.clientHeight || 0));
+      scroller.scrollTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
+      try { scroller.dispatchEvent(new Event('scroll')); } catch {}
+      await waitTick(18);
+    };
+
+    const run = async () => {
+      const originTop = initialScroller.scrollTop || 0;
+      const deadline = Date.now() + 4500;
+      const maxSteps = 160;
+      let steps = 0;
+      let loadClicks = 0;
+
+      const checkNow = () => {
+        const sc = typeof getScroller === 'function' ? getScroller() : null;
+        if (!sc || !sc.isConnected) return null;
+        const hit = typeof findTarget === 'function' ? findTarget(sc) : null;
+        return (hit && hit.isConnected) ? { hit, sc } : null;
+      };
+
+      const sweepUp = async (fromTop) => {
+        let sc = typeof getScroller === 'function' ? getScroller() : null;
+        if (!sc || !sc.isConnected) return null;
+        const startTop = Math.max(0, Math.min(fromTop, Math.max(0, sc.scrollHeight - sc.clientHeight)));
+        if (Math.abs((sc.scrollTop || 0) - startTop) > 2) {
+          steps++;
+          await scrollToAndCommit(sc, startTop);
+          const found = checkNow();
+          if (found) return found;
+        }
+        while (!cancelled && isAlive() && Date.now() < deadline && steps < maxSteps) {
+          sc = typeof getScroller === 'function' ? getScroller() : null;
+          if (!sc || !sc.isConnected) return null;
+          const foundBefore = checkNow();
+          if (foundBefore) return foundBefore;
+          const stepPx = Math.max(180, Math.floor((sc.clientHeight || 360) * 0.78));
+          if ((sc.scrollTop || 0) <= 2) {
+            const loadBtn = findLoadEarlierControl(sc);
+            if (loadBtn && loadClicks < 6) {
+              loadClicks++;
+              try { loadBtn.click(); } catch {}
+              await waitTick(80);
+              const afterLoad = checkNow();
+              if (afterLoad) return afterLoad;
+              if ((sc.scrollTop || 0) > 2) continue;
+            }
+            const prevHAtTop = sc.scrollHeight || 0;
+            await waitTick(35);
+            const afterSettle = checkNow();
+            if (afterSettle) return afterSettle;
+            if ((sc.scrollHeight || 0) > prevHAtTop + 8 && (sc.scrollTop || 0) > 2) continue;
+            break;
+          }
+          const prevH = sc.scrollHeight || 0;
+          const prevTop = sc.scrollTop || 0;
+          const targetTop = Math.max(0, prevTop - stepPx);
+          steps++;
+          await scrollToAndCommit(sc, targetTop);
+          const foundAfter = checkNow();
+          if (foundAfter) return foundAfter;
+          if ((sc.scrollHeight || 0) > prevH + 40 && (sc.scrollTop || 0) >= prevTop && targetTop > 0) {
+            steps++;
+            await scrollToAndCommit(sc, Math.max(0, (sc.scrollTop || 0) - stepPx));
+            const foundNudge = checkNow();
+            if (foundNudge) return foundNudge;
+          }
+        }
+        return null;
+      };
+
+      const sweepDown = async (fromTop) => {
+        let sc = typeof getScroller === 'function' ? getScroller() : null;
+        if (!sc || !sc.isConnected) return null;
+        const maxInit = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+        const startTop = Math.max(0, Math.min(fromTop, maxInit));
+        if (Math.abs((sc.scrollTop || 0) - startTop) > 2) {
+          steps++;
+          await scrollToAndCommit(sc, startTop);
+          const found = checkNow();
+          if (found) return found;
+        }
+        while (!cancelled && isAlive() && Date.now() < deadline && steps < maxSteps) {
+          sc = typeof getScroller === 'function' ? getScroller() : null;
+          if (!sc || !sc.isConnected) return null;
+          const foundBefore = checkNow();
+          if (foundBefore) return foundBefore;
+          const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+          if ((sc.scrollTop || 0) >= maxTop - 2) {
+            await waitTick(30);
+            const afterSettle = checkNow();
+            if (afterSettle) return afterSettle;
+            const nextMax = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+            if (nextMax <= maxTop + 8) break;
+          }
+          const stepPx = Math.max(180, Math.floor((sc.clientHeight || 360) * 0.78));
+          const targetTop = Math.min(maxTop, (sc.scrollTop || 0) + stepPx);
+          steps++;
+          await scrollToAndCommit(sc, targetTop);
+          const foundAfter = checkNow();
+          if (foundAfter) return foundAfter;
+        }
+        return null;
+      };
+
+      try {
+        let result = null;
+        if (Number.isFinite(scrollRatio) && scrollRatio >= 0 && scrollRatio <= 1) {
+          const sc = typeof getScroller === 'function' ? getScroller() : null;
+          if (sc && sc.isConnected) {
+            const maxTop = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+            steps++;
+            await scrollToAndCommit(sc, scrollRatio * maxTop);
+            result = checkNow();
+          }
+        }
+        if (!result && !cancelled && isAlive()) {
+          if (originTop > 4) {
+            result = await sweepUp(originTop);
+            if (!result && !cancelled && isAlive()) {
+              const sc = typeof getScroller === 'function' ? getScroller() : null;
+              const maxTop = sc ? Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0)) : 0;
+              if (originTop < maxTop - 4) {
+                result = await sweepDown(Math.min(maxTop, originTop + 180));
+              }
+            }
+          } else {
+            result = await sweepDown(0);
+            if (!result && !cancelled && isAlive()) {
+              const sc = typeof getScroller === 'function' ? getScroller() : null;
+              if (sc && (sc.scrollTop || 0) > 2) {
+                result = await sweepUp(sc.scrollTop);
+              }
+            }
+          }
+        }
+        if (result && result.hit?.isConnected && !cancelled && isAlive()) {
+          try { onFound?.(result.hit, result.sc); } catch {}
+          setTimeout(() => {
+            if (!cancelled && isAlive() && result.hit.isConnected) {
+              try { result.hit.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+            }
+          }, 120);
+          return true;
+        }
+        if (!cancelled && isAlive()) {
+          const sc = typeof getScroller === 'function' ? getScroller() : initialScroller;
+          if (sc && sc.isConnected) {
+            sc.scrollTop = originTop;
+            try { sc.dispatchEvent(new Event('scroll')); } catch {}
+          }
+          try { onNotFound?.(sc); } catch {}
+        }
+        return false;
+      } finally {
+        cleanup();
+      }
+    };
+
+    return run();
+  };
+})();

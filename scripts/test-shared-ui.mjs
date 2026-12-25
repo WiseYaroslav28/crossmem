@@ -788,8 +788,41 @@ async function checkCodexBookmarks(page, main, side) {
   await expectSaved(true);
   assert.deepEqual((await records()).map(b => [b.sessionUid, b.anchorText]),
     [[mainUid, anchor.main], [sideUid, anchor.side]]);
+
+  // Virtualized long chat: off-screen unmounted bookmark remains clickable and seeks upward until mounted.
+  await page.locator('#main-editor').click();
+  await page.waitForFunction(id => window.ui.state.sessionUid === id && !window.ui.state.switchingChat, mainUid);
+  await page.evaluate(() => {
+    const turn = document.querySelector('#main-turn');
+    const scroller = turn.closest('.thread-scroll-container');
+    turn.style.outline = '';
+    window.__virtualUnmountedTurn = turn;
+    turn.remove();
+    const spacer = document.createElement('div');
+    spacer.id = 'virtual-spacer';
+    spacer.style.height = '2200px';
+    scroller.append(spacer);
+    scroller.scrollTop = 1600;
+    const onVirtualScroll = () => {
+      if (scroller.scrollTop <= 280 && window.__virtualUnmountedTurn && !window.__virtualUnmountedTurn.isConnected) {
+        scroller.prepend(window.__virtualUnmountedTurn);
+      }
+    };
+    scroller.addEventListener('scroll', onVirtualScroll);
+  });
+  await button.click();
+  await list.waitFor();
+  assert.equal(await list.isDisabled(), false, 'Off-screen bookmark in scrollable chat must stay clickable');
+  await list.click();
+  await list.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => {
+    const turn = document.querySelector('#main-turn');
+    const scroller = turn?.closest('.thread-scroll-container');
+    return Boolean(turn && turn.style.outline && scroller && scroller.scrollTop <= 280);
+  }, { timeout: 5000 });
+
   await page.evaluate(() => document.querySelectorAll('.thread-scroll-container').forEach(el => el.remove()));
-  console.log('Codex bookmark clicks, pending cancellation, timeout, notes, undo, rollback and split-pane isolation passed.');
+  console.log('Codex bookmark clicks, pending cancellation, timeout, notes, undo, rollback, virtualized seek and split-pane isolation passed.');
 }
 
 async function checkNoticeLifecycle(page) {

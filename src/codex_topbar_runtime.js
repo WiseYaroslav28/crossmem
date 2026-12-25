@@ -839,10 +839,15 @@
       const d = Math.abs((r.top + r.bottom) / 2 - midY);
       if (d < bestDist) { bestDist = d; best = it; }
     }
+    const maxScroll = Math.max(0, (scroller.scrollHeight || 0) - (scroller.clientHeight || 0));
+    const scrollRatio = maxScroll > 8
+      ? Math.round(Math.max(0, Math.min(1, (scroller.scrollTop || 0) / maxScroll)) * 10000) / 10000
+      : undefined;
     return best && {
       turnIndex: best.turnIndex,
       role: best.role,
       anchorText: best.anchorText,
+      scrollRatio,
     };
   }
 
@@ -850,17 +855,22 @@
   // message just because it occupies the same position in the current DOM.
   function bookmarkMessage(item, items) {
     const anchor = cleanCodexMsgText(item.anchorText).toLowerCase();
-    const matches = msg => msg?.role === item.role && (!anchor || msg.anchorText.toLowerCase().startsWith(anchor.slice(0, 260)));
+    const prefix = anchor.slice(0, 120);
+    const matches = msg => {
+      if (!msg || msg.role !== item.role) return false;
+      if (!prefix) return true;
+      const mText = cleanCodexMsgText(msg.anchorText).toLowerCase();
+      return mText.startsWith(prefix)
+        || (mText.length >= 16 && prefix.startsWith(mText.slice(0, 120)))
+        || (prefix.length >= 20 && mText.includes(prefix.slice(0, 64)));
+    };
     const indexed = items[item.turnIndex];
     if (matches(indexed)) return indexed;
-    return anchor ? items.find(matches) : null;
+    return prefix ? items.find(matches) : null;
   }
 
-  function scrollToCodexBookmark(item, sidePane) {
-    const { items } = collectCodexChatMessages(sidePane);
-    const hit = bookmarkMessage(item, items);
-    const target = hit?.el || null;
-    if (!target) return false;
+  function highlightCodexBookmarkEl(target) {
+    if (!target || !target.isConnected) return false;
     try {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       const prevOutline = target.style.outline;
@@ -878,6 +888,12 @@
     } catch {
       return false;
     }
+  }
+
+  function scrollToCodexBookmark(item, sidePane) {
+    const { items } = collectCodexChatMessages(sidePane);
+    const hit = bookmarkMessage(item, items);
+    return highlightCodexBookmarkEl(hit?.el || null);
   }
 
   function detectCodexTheme() {
@@ -1663,11 +1679,36 @@
         if (kind !== 'read' || activeSubPop === 'bookmarks') bp.error(code);
       },
     });
+    const confirmedOrphans = new Set();
     const bp = globalScope.createCrossmemBookmarks({
       store: bookmarks, container: subPop, lang: () => lastSnap.lang, onClose: closeSubPop,
       onJump(item) {
-        if (item.scope !== getActiveBookmarkSessionUid() || !scrollToCodexBookmark(item, selectedSidePane)) return false;
+        if (!item || item.orphan || item.scope !== getActiveBookmarkSessionUid()) return false;
+        const pane = selectedSidePane;
+        if (scrollToCodexBookmark(item, pane)) {
+          confirmedOrphans.delete(item.scope + '::' + item.id);
+          closeSubPop();
+          return true;
+        }
+        const { scroller } = collectCodexChatMessages(pane);
+        if (!scroller || typeof globalScope.seekCrossmemVirtualBookmark !== 'function') return false;
         closeSubPop();
+        void globalScope.seekCrossmemVirtualBookmark({
+          scrollRatio: item.native?.scrollRatio,
+          isAlive: () => !bmDisposed && item.scope === getActiveBookmarkSessionUid(),
+          getScroller: () => collectCodexChatMessages(pane).scroller,
+          findTarget: () => bookmarkMessage(item, collectCodexChatMessages(pane).items)?.el || null,
+          onFound: (el) => {
+            confirmedOrphans.delete(item.scope + '::' + item.id);
+            highlightCodexBookmarkEl(el);
+            scheduleInlineBmSync();
+          },
+          onNotFound: () => {
+            confirmedOrphans.add(item.scope + '::' + item.id);
+            bp.error('BOOKMARK_ORPHAN');
+            if (activeSubPop === 'bookmarks') renderBookmarksSubPop();
+          },
+        });
         return true;
       },
       capture: () => bookmarkMessageData(captureActiveViewportMessage(selectedSidePane)),
@@ -1940,6 +1981,7 @@
 
     function bindBookmarks(scope) {
       ++bmEpoch;
+      confirmedOrphans.clear();
       bp.reset();
       bookmarks.bind(scope);
       hoveredMsgEl = null;
@@ -1970,10 +2012,12 @@
 
     function bookmarkMessageData(msg) {
       if (!msg || chatSwitching) return null;
-      return {
+      const base = {
         scope: bookmarks.scope, role: msg.role, turnIndex: msg.turnIndex,
         anchorText: msg.anchorText, projectKey: controller.state?.projectKey || '',
       };
+      if (Number.isFinite(msg.scrollRatio)) base.native = { scrollRatio: msg.scrollRatio };
+      return base;
     }
 
     let quotaChangeTimer;
@@ -2005,13 +2049,20 @@
     function renderBookmarksSubPop() {
       const { scope, items, loaded } = bookmarks;
       const loading = chatSwitching || lastSnap.switchingChat || !loaded;
-      const messages = !loading && items.length ? collectCodexChatMessages(selectedSidePane).items : [];
+      const collected = !loading && items.length ? collectCodexChatMessages(selectedSidePane) : { scroller: null, items: [] };
+      const messages = collected.items;
+      const canSeek = Boolean(collected.scroller && globalScope.canCrossmemVirtualSeek?.(collected.scroller));
       bp.render({
         scope, loading,
         empty: scope ? undefined : (lastSnap.labels?.bmOpenChatFirst || 'Open a chat with messages to save bookmarks.'),
-        items: loading ? [] : items.map(item => ({
-          ...item, preview: cleanCodexMsgText(item.anchorText), orphan: !bookmarkMessage(item, messages),
-        })),
+        items: loading ? [] : items.map(item => {
+          const matched = bookmarkMessage(item, messages);
+          if (matched) confirmedOrphans.delete(scope + '::' + item.id);
+          const isOrphan = !matched && (!canSeek || confirmedOrphans.has(scope + '::' + item.id));
+          return {
+            ...item, preview: cleanCodexMsgText(item.anchorText), orphan: isOrphan,
+          };
+        }),
       });
     }
 
