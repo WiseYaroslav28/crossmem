@@ -913,7 +913,11 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     return { ...resAttach, target: 'opencode', daemonPort: actualPort };
   }
 
-  const codexLauncher = opts.codexLauncher ?? { attach: attachCodexCdpTopbar, launch: launchCodexWithTopbar };
+  const codexLauncher = opts.codexLauncher ?? {
+    attach: attachCodexCdpTopbar,
+    launch: launchCodexWithTopbar,
+    activate: activateCodexDesktopWindow,
+  };
   const closingResult = { ok: false, error: 'CrossMem Core is shutting down' };
   let codexAttachJob = null;
   function attachOrLaunchCodexSession(db, dbPath, cdpPort, options = {}) {
@@ -937,7 +941,12 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     if (closing) return closingResult;
     if (codexSession && codexSession.port === cdpPort && !restart && isCodexSessionConnected()) {
       if (!attachOnly && !launchedByClient) {
-        void activateCodexDesktopWindow({ port: cdpPort, userDataDir }).catch(() => {});
+        const activateFn = typeof codexLauncher.activate === 'function'
+          ? codexLauncher.activate
+          : (opts.codexLauncher ? null : activateCodexDesktopWindow);
+        if (activateFn) {
+          void Promise.resolve(activateFn({ port: cdpPort, userDataDir })).catch(() => {});
+        }
       }
       return {
         ok: true,

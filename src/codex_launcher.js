@@ -1217,6 +1217,72 @@ export function createCrossmemHostBridge(opts = {}) {
 }
 
 let _codexAppMemCache = null;
+let _codexMsixSchemaCheckedAt = 0;
+const MSIX_SCHEMA_CHECK_TTL_MS = 60_000;
+
+export function resetCodexAppCacheForTests() {
+  _codexAppMemCache = null;
+  _codexMsixSchemaCheckedAt = 0;
+}
+
+function readWindowsMsixActivePackageFullName(packageFamilyName) {
+  if (process.platform !== 'win32' || !packageFamilyName || process.env.CROSSMEM_TEST_NO_APPX === '1') return '';
+  try {
+    const keyPath = `HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData\\${packageFamilyName}\\Schemas`;
+    const out = execFileSync('reg.exe', ['query', keyPath, '/v', 'PackageFullName'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 1500,
+    });
+    const m = /PackageFullName\s+REG_SZ\s+([^\r\n]+)/i.exec(out);
+    return m && m[1] ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Checks whether a cached Windows Store MSIX entry (`codex-app-cache.json`) points to an older
+ * package folder while Microsoft Store has already registered a newer `PackageFullName` in `Schemas`.
+ */
+export function resolveUpgradedMsixCacheEntry(cached, opts = {}) {
+  const platform = opts.platform || process.platform;
+  const readActivePackageFullName = typeof opts.readActivePackageFullName === 'function'
+    ? opts.readActivePackageFullName
+    : readWindowsMsixActivePackageFullName;
+  const existsSync = typeof opts.existsSync === 'function' ? opts.existsSync : fs.existsSync;
+
+  if (platform !== 'win32' || !cached?.found || cached.platform !== 'win32-msix'
+      || !cached.packageFamilyName || !cached.installLocation) {
+    return { upgraded: false, stale: false, entry: cached };
+  }
+  const liveFullName = String(readActivePackageFullName(cached.packageFamilyName) || '').trim();
+  if (!liveFullName) {
+    return { upgraded: false, stale: false, entry: cached };
+  }
+  const currentFullName = path.win32.basename(cached.installLocation);
+  if (liveFullName.toLowerCase() === currentFullName.toLowerCase()) {
+    return { upgraded: false, stale: false, entry: cached };
+  }
+  const nextInstall = path.win32.join(path.win32.dirname(cached.installLocation), liveFullName);
+  const relExe = (cached.exePath ? path.win32.relative(cached.installLocation, cached.exePath) : '') || 'app\\ChatGPT.exe';
+  const nextExe = path.win32.join(nextInstall, relExe);
+  const nextVersion = /^[^_]+_([^_]+)_/.exec(liveFullName)?.[1] || cached.version;
+  if (!relExe.startsWith('..') && existsSync(nextExe)) {
+    return {
+      upgraded: true,
+      stale: false,
+      entry: {
+        ...cached,
+        version: nextVersion,
+        packageFullName: liveFullName,
+        installLocation: nextInstall,
+        exePath: nextExe,
+      },
+    };
+  }
+  return { upgraded: false, stale: true, entry: null };
+}
 
 function getCodexAppCachePath() {
   try {
@@ -1235,49 +1301,76 @@ function getCodexAppCachePath() {
  */
 export function discoverCodexDesktopApp(opts = {}) {
   const force = Boolean(opts.force);
+  const cachePath = getCodexAppCachePath();
+
+  const maybeRefreshCachedMsix = (entry) => {
+    if (process.platform === 'win32' && entry?.platform === 'win32-msix'
+        && (opts.checkUpgrade || (Date.now() - _codexMsixSchemaCheckedAt) >= MSIX_SCHEMA_CHECK_TTL_MS)) {
+      _codexMsixSchemaCheckedAt = Date.now();
+      const res = resolveUpgradedMsixCacheEntry(entry, opts);
+      if (res.stale) return null;
+      if (res.upgraded && res.entry) {
+        _codexAppMemCache = res.entry;
+        if (cachePath) {
+          try { fs.writeFileSync(cachePath, JSON.stringify(res.entry, null, 2) + '\n', 'utf8'); } catch {}
+        }
+        return res.entry;
+      }
+    }
+    return entry;
+  };
+
   if (!force && _codexAppMemCache?.found && _codexAppMemCache.exePath && fs.existsSync(_codexAppMemCache.exePath)) {
-    return _codexAppMemCache;
+    const refreshed = maybeRefreshCachedMsix(_codexAppMemCache);
+    if (refreshed) return refreshed;
+    _codexAppMemCache = null;
   }
 
-  const cachePath = getCodexAppCachePath();
   if (!force && cachePath && fs.existsSync(cachePath)) {
     try {
       const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
       if (cached?.found && cached.platform && cached.exePath && fs.existsSync(cached.exePath)) {
-        _codexAppMemCache = cached;
-        return cached;
+        const refreshed = maybeRefreshCachedMsix(cached);
+        if (refreshed) {
+          _codexAppMemCache = refreshed;
+          return refreshed;
+        }
       }
     } catch {}
   }
 
   if (process.platform === 'win32') {
-    try {
-      const out = execFileSync('powershell.exe', [
-        ...BACKGROUND_PS_ARGS, '-Command',
-        '$p = Get-AppxPackage OpenAI.Codex | Select-Object -First 1; if ($p) { $m = Get-AppxPackageManifest $p; $app = $m.Package.Applications.Application | Select-Object -First 1; @{ name=$p.Name; version=$p.Version; family=$p.PackageFamilyName; install=$p.InstallLocation; appId=$app.Id; exe=$app.Executable } | ConvertTo-Json -Compress }',
-      ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }).trim();
-      if (out && out.startsWith('{')) {
-        const pkg = JSON.parse(out);
-        const exePath = path.join(pkg.install, String(pkg.exe || 'app\\ChatGPT.exe').replace(/\//g, '\\'));
-        const info = {
-          found: true,
-          platform: 'win32-msix',
-          name: pkg.name,
-          version: pkg.version,
-          packageFamilyName: pkg.family,
-          appId: pkg.appId || 'App',
-          installLocation: pkg.install,
-          exePath,
-        };
-        const resolvedAlias = findCodexExecutionAliasWindows(info);
-        if (resolvedAlias) info.aliasExe = resolvedAlias;
-        _codexAppMemCache = info;
-        if (cachePath) {
-          try { fs.writeFileSync(cachePath, JSON.stringify(info, null, 2) + '\n', 'utf8'); } catch {}
+    if (process.env.CROSSMEM_TEST_NO_APPX !== '1') {
+      try {
+        const out = execFileSync('powershell.exe', [
+          ...BACKGROUND_PS_ARGS, '-Command',
+          '$p = Get-AppxPackage OpenAI.Codex | Select-Object -First 1; if ($p) { $m = Get-AppxPackageManifest $p; $app = $m.Package.Applications.Application | Select-Object -First 1; @{ name=$p.Name; version=$p.Version; family=$p.PackageFamilyName; install=$p.InstallLocation; appId=$app.Id; exe=$app.Executable } | ConvertTo-Json -Compress }',
+        ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }).trim();
+        if (out && out.startsWith('{')) {
+          const pkg = JSON.parse(out);
+          const exePath = path.join(pkg.install, String(pkg.exe || 'app\\ChatGPT.exe').replace(/\//g, '\\'));
+          const info = {
+            found: true,
+            platform: 'win32-msix',
+            name: pkg.name,
+            version: pkg.version,
+            packageFamilyName: pkg.family,
+            packageFullName: path.win32.basename(pkg.install),
+            appId: pkg.appId || 'App',
+            installLocation: pkg.install,
+            exePath,
+          };
+          const resolvedAlias = findCodexExecutionAliasWindows(info);
+          if (resolvedAlias) info.aliasExe = resolvedAlias;
+          _codexAppMemCache = info;
+          _codexMsixSchemaCheckedAt = Date.now();
+          if (cachePath) {
+            try { fs.writeFileSync(cachePath, JSON.stringify(info, null, 2) + '\n', 'utf8'); } catch {}
+          }
+          return info;
         }
-        return info;
-      }
-    } catch {}
+      } catch {}
+    }
     // Non-Store / standalone Windows fallback paths
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     const progFiles = process.env.ProgramFiles || 'C:\\Program Files';
@@ -1605,19 +1698,20 @@ export function buildWindowsRestoreWindowScript(exeLikePattern) {
     'Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue | Out-Null',
     "$pids = New-Object 'System.Collections.Generic.HashSet[uint32]'",
     `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '${safePat}' } | ForEach-Object { [void]$pids.Add([uint32]$_.ProcessId) }`,
-    'if ($pids.Count -gt 0) { [CrossMemWinRestore]::Restore($pids) | Out-Null }',
+    'if ($pids.Count -gt 0) { Write-Output ([CrossMemWinRestore]::Restore($pids)) } else { Write-Output 0 }',
   ].join('\n');
 }
 
 export function restoreWindowsAppWindowByExeLike(exeLikePattern) {
   if (process.platform !== 'win32' || !exeLikePattern) return false;
   try {
-    execFileSync('powershell.exe', [
+    const out = execFileSync('powershell.exe', [
       ...BACKGROUND_PS_ARGS,
       '-Command',
       buildWindowsRestoreWindowScript(exeLikePattern),
-    ], { windowsHide: true, timeout: 3500 });
-    return true;
+    ], { encoding: 'utf8', windowsHide: true, timeout: 3500 });
+    const lastToken = String(out || '').trim().split(/\s+/).pop() || '0';
+    return (Number.parseInt(lastToken, 10) || 0) > 0;
   } catch {
     return false;
   }
@@ -1631,8 +1725,10 @@ export function buildCodexWindowActivateCommand(appInfo, platform = process.plat
   if (!appInfo || !appInfo.found) return null;
   if (platform === 'win32') {
     if (appInfo.platform === 'win32-msix' && appInfo.packageFamilyName) {
-      const aumid = `${appInfo.packageFamilyName}!${appInfo.appId || 'App'}`;
-      return { method: 'win32-msix-shell-activate', command: 'explorer.exe', args: [`shell:AppsFolder\\${aumid}`] };
+      // NEVER invoke `explorer.exe shell:AppsFolder\<AUMID>`: Start Menu's `Codex (CrossMem).lnk`
+      // carries the same AppUserModelID for taskbar grouping, causing Windows AppResolver to
+      // re-launch `launch-codex-crossmem.vbs` in an infinite loop! Restore directly via Win32 EnumWindows.
+      return { method: 'win32-msix-win32-restore', command: '', args: [] };
     }
     if (appInfo.exePath) {
       return { method: 'win32-exe-second-instance', command: appInfo.exePath, args: [] };
@@ -1657,33 +1753,55 @@ export async function activateCodexDesktopWindow({
   appInfo = null,
   userDataDir = '',
 } = {}) {
+  if (process.env.CROSSMEM_NO_ACTIVATE_WINDOW === '1') {
+    return { ok: true, activated: false, method: 'cdp-only', cdpFocused: false };
+  }
   let method = 'cdp-only';
-  if (!userDataDir && process.env.CROSSMEM_NO_ACTIVATE_WINDOW !== '1') {
+  if (!userDataDir) {
     const info = appInfo || discoverCodexDesktopApp();
     const plan = buildCodexWindowActivateCommand(info);
     if (plan) {
       method = plan.method;
-      try {
-        const spawnOpts = {
-          detached: true,
-          stdio: 'ignore',
-          ...(process.platform === 'win32' ? { windowsHide: false } : {}),
-          ...(plan.method === 'win32-exe-second-instance' || plan.method === 'linux-second-instance'
-            ? { env: buildScrubbedCodexEnv('') }
-            : {}),
-        };
-        const child = spawn(plan.command, plan.args, spawnOpts);
-        child.unref?.();
-      } catch {}
+      if (plan.command) {
+        try {
+          const spawnOpts = {
+            detached: true,
+            stdio: 'ignore',
+            ...(process.platform === 'win32' ? { windowsHide: false } : {}),
+            ...(plan.method === 'win32-exe-second-instance' || plan.method === 'linux-second-instance'
+              ? { env: buildScrubbedCodexEnv('') }
+              : {}),
+          };
+          const child = spawn(plan.command, plan.args, spawnOpts);
+          child.unref?.();
+        } catch {}
+      }
     }
     if (process.platform === 'win32') {
-      // Give native MSIX/Electron second-instance a brief moment to sync tray state,
-      // then guarantee OS visibility & foreground focus via Win32 EnumWindows.
-      await new Promise((r) => setTimeout(r, 180));
+      if (plan?.command) {
+        // Give native standalone Electron second-instance a brief moment to sync tray state.
+        await new Promise((r) => setTimeout(r, 180));
+      }
       const exePat = info?.platform === 'win32-exe' && info?.exePath
         ? `*${path.basename(info.exePath)}`
         : '*OpenAI.Codex*\\app\\ChatGPT.exe';
-      restoreWindowsAppWindowByExeLike(exePat);
+      const restored = restoreWindowsAppWindowByExeLike(exePat);
+      if (!restored && info?.platform === 'win32-msix' && info.packageFamilyName && info.exePath && fs.existsSync(info.exePath)) {
+        // Fallback only when ChatGPT.exe has 0 top-level Chrome_WidgetWin_1 windows in tray:
+        // trigger second-instance directly inside the MSIX container (never shell:AppsFolder or .lnk!).
+        try {
+          const fam = String(info.packageFamilyName).replace(/'/g, "''");
+          const appId = String(info.appId || 'App').replace(/'/g, "''");
+          const exeEsc = String(info.exePath).replace(/'/g, "''");
+          execFileSync('powershell.exe', [
+            ...BACKGROUND_PS_ARGS,
+            '-Command',
+            `Import-Module Appx -ErrorAction SilentlyContinue; Invoke-CommandInDesktopPackage -PackageFamilyName '${fam}' -AppId '${appId}' -Command '${exeEsc}' -PreventBreakaway | Out-Null`,
+          ], { windowsHide: true, timeout: 4000 });
+          await new Promise((r) => setTimeout(r, 250));
+          restoreWindowsAppWindowByExeLike(exePat);
+        } catch {}
+      }
     }
   }
   const cdpFocused = await bringCodexCdpWindowToFront(port);

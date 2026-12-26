@@ -308,10 +308,12 @@ test('Tray-restore activation planners support Windows MSIX/EXE, macOS, and Linu
     activateOpenCodeDesktopWindow,
   } = await import('../src/opencode_launcher.js');
 
-  assert.deepEqual(
-    buildCodexWindowActivateCommand({ found: true, platform: 'win32-msix', packageFamilyName: 'OpenAI.Codex_2p2nqsd0c76g0', appId: 'App' }, 'win32'),
-    { method: 'win32-msix-shell-activate', command: 'explorer.exe', args: ['shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App'] },
+  const msixPlan = buildCodexWindowActivateCommand(
+    { found: true, platform: 'win32-msix', packageFamilyName: 'OpenAI.Codex_2p2nqsd0c76g0', appId: 'App' },
+    'win32',
   );
+  assert.deepEqual(msixPlan, { method: 'win32-msix-win32-restore', command: '', args: [] });
+  assert.ok(!JSON.stringify(msixPlan).includes('shell:AppsFolder'));
   assert.deepEqual(
     buildCodexWindowActivateCommand({ found: true, platform: 'win32-exe', exePath: 'C:\\Codex\\Codex.exe' }, 'win32'),
     { method: 'win32-exe-second-instance', command: 'C:\\Codex\\Codex.exe', args: [] },
@@ -350,4 +352,76 @@ test('Tray-restore activation planners support Windows MSIX/EXE, macOS, and Linu
   const skippedOc = await activateOpenCodeDesktopWindow({ found: true, exePath: 'C:\\OpenCode\\OpenCode.exe' }, { userDataDir: 'C:\\tmp\\isolated' });
   assert.equal(skippedOc.ok, true);
   assert.equal(skippedOc.method, 'skipped');
+});
+
+test('isCodexDesktopLauncher flags MSIX execution aliases and resolveUpgradedMsixCacheEntry detects Store updates', async () => {
+  assert.equal(
+    isCodexDesktopLauncher('C:/Users/me/AppData/Local/Microsoft/WindowsApps/chatgpt-desktop.exe'),
+    true,
+  );
+  assert.equal(
+    isCodexDesktopLauncher('C:/Users/me/AppData/Local/Microsoft/WindowsApps/OpenAI.Codex_2p2nqsd0c76g0/chatgpt-desktop.exe'),
+    true,
+  );
+  assert.equal(
+    isCodexDesktopLauncher('C:/Users/me/AppData/Local/Microsoft/WindowsApps/codex-desktop.exe'),
+    true,
+  );
+
+  const { resolveUpgradedMsixCacheEntry } = await import('../src/codex_launcher.js');
+  const cached = {
+    found: true,
+    platform: 'win32-msix',
+    name: 'OpenAI.Codex',
+    version: '26.1215.5372.0',
+    packageFamilyName: 'OpenAI.Codex_2p2nqsd0c76g0',
+    appId: 'App',
+    installLocation: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0',
+    exePath: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe',
+  };
+
+  const upgraded = resolveUpgradedMsixCacheEntry(cached, {
+    platform: 'win32',
+    readActivePackageFullName: () => 'OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0',
+    existsSync: (p) => p === 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe',
+  });
+  assert.equal(upgraded.upgraded, true);
+  assert.equal(upgraded.stale, false);
+  assert.equal(upgraded.entry.version, '26.1218.6710.0');
+  assert.equal(upgraded.entry.packageFullName, 'OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0');
+  assert.equal(
+    upgraded.entry.installLocation,
+    'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0',
+  );
+  assert.equal(
+    upgraded.entry.exePath,
+    'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe',
+  );
+
+  const unchanged = resolveUpgradedMsixCacheEntry(cached, {
+    platform: 'win32',
+    readActivePackageFullName: () => 'OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0',
+    existsSync: () => true,
+  });
+  assert.equal(unchanged.upgraded, false);
+  assert.equal(unchanged.stale, false);
+  assert.equal(unchanged.entry, cached);
+
+  const missingReg = resolveUpgradedMsixCacheEntry(cached, {
+    platform: 'win32',
+    readActivePackageFullName: () => '',
+    existsSync: () => true,
+  });
+  assert.equal(missingReg.upgraded, false);
+  assert.equal(missingReg.stale, false);
+  assert.equal(missingReg.entry, cached);
+
+  const stale = resolveUpgradedMsixCacheEntry(cached, {
+    platform: 'win32',
+    readActivePackageFullName: () => 'OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0',
+    existsSync: () => false,
+  });
+  assert.equal(stale.upgraded, false);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.entry, null);
 });

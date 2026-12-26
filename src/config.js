@@ -928,6 +928,7 @@ export function resolveCodexHome(cfg = loadConfig()) {
 export function isCodexDesktopLauncher(file) {
   const name = path.win32.normalize(String(file)).replaceAll('\\', '/');
   return /(?:^|\/)ChatGPT\.exe$/i.test(name)
+    || /(?:^|\/)(?:chatgpt-desktop|codex-desktop)\.exe$/i.test(name)
     || /\/(?:Programs|Program Files(?: \(x86\))?)\/Codex\/Codex\.exe$/i.test(name)
     || /\/WindowsApps\/(?:OpenAI\.Codex_[^/]+\/(?:app\/)?)?Codex\.exe$/i.test(name)
     || /\/(?:Codex|ChatGPT)\.app\/Contents\/MacOS\/(?:Codex|ChatGPT|Electron)$/i.test(name);

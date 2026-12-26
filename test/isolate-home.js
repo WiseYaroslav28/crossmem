@@ -18,6 +18,8 @@ process.env.CROSSMEM_NO_AUTO_SYNC = '1';
 // server explicitly on a private port and relies on idle shutdown.
 process.env.CROSSMEM_NO_DAEMON = '1';
 process.env.CROSSMEM_DAEMON_AUTO_SHUTDOWN = '1';
+process.env.CROSSMEM_NO_ACTIVATE_WINDOW = '1';
+process.env.CROSSMEM_TEST_NO_APPX = '1';
 delete process.env.CROSSMEM_ENABLE_DAEMON;
 
 // Keep the OS and build tools on PATH, but keep desktop app aliases,

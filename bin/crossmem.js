@@ -396,17 +396,6 @@ Usage:
     // click never kills a just-spawned Codex window or attaches a duplicate bridge.
     const launchLock = acquireCodexLaunchLock(port);
     if (!launchLock.acquired) {
-      if (!attachOnly) {
-        const wakeDeadline = Date.now() + 3000;
-        while (Date.now() < wakeDeadline) {
-          const found = await probeCodexCdp(port).catch(() => null);
-          if (found) {
-            await activateCodexDesktopWindow({ port }).catch(() => {});
-            break;
-          }
-          await new Promise((r) => setTimeout(r, 250));
-        }
-      }
       console.log(JSON.stringify({ ok: true, target, port, alreadyLaunching: true, ownerPid: launchLock.ownerPid }, null, 2));
       return;
     }
