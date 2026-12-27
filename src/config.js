@@ -18,6 +18,7 @@ const PER_IDE_UI_KEYS = new Set([
   'bookmarksEnabled',
   'quotaEnabled',
   'showLangPill',
+  'domTranslationEnabled',
   'wizardCompleted', 'wizardDeferred', 'wizardResume', 'welcomeDismissed',
   'showSearchButton', 'showMemoryButton', 'showBookmarksButton', 'showContextButton',
   'overlayEnabled',
@@ -185,6 +186,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     bookmarksEnabled: true,
     quotaEnabled: true,
     showLangPill: false,
+    domTranslationEnabled: true,
     showSearchButton: true, showMemoryButton: true,
     showBookmarksButton: true, showContextButton: true,
     overlayEnabled: true, // set false for pure MCP + Web UI mode (no IDE topbar/composer injection)

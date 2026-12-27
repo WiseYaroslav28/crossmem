@@ -681,7 +681,7 @@
         else panel.append(group(link('memory', 'layers'), link('modules', 'tools')));
       }
       if (current === 'tools') {
-        const defaults = Object.fromEntries(buttons.map(([key]) => [key, key === 'showLangPill' ? features : true]));
+        const defaults = Object.fromEntries(buttons.map(([key]) => [key, key === 'showLangPill' ? false : true]));
         defaults.ctxTopbarIndicator = true;
         if (desktop) Object.assign(defaults, { bookmarksEnabled: true, quotaEnabled: true });
         if (features) defaults.panelTheme = 'native';
@@ -723,9 +723,14 @@
             'data-lang': l.code, 'aria-pressed': String(state.lang === l.code), disabled: prefBusy,
             onclick: () => { if (state.lang !== l.code) void saveUi({ lang: l.code }); },
           }, el('span', { class: 'cm-row' }, el('span', { class: 'cm-lang-code-tag', text: l.short }),
-            el('span', { lang: l.code, text: l.native })), state.lang === l.code ? el('span', { 'aria-hidden': 'true', text: '✓' }) : null))),
-          el('div', { class: 'cm-card', lang: state.lang }, note(t('prefPreview')),
-            el('div', { class: 'cm-row' }, svgIcon('search'), t('navSearch'), svgIcon('book'), t('chatBookmarksLbl'))));
+            el('span', { lang: l.code, text: l.native })), state.lang === l.code ? el('span', { 'aria-hidden': 'true', text: '✓' }) : null))));
+        if (features) {
+          panel.append(el('div', { class: 'cm-card', 'data-agy-lang-controls': '1' },
+            toggle('domTranslationEnabled', t('domTranslationToggle'), uiPrefs.domTranslationEnabled !== false, t('domTranslationHint')),
+            toggle('showLangPill', t('uiLangLbl'), Boolean(uiPrefs.showLangPill))));
+        }
+        panel.append(el('div', { class: 'cm-card', lang: state.lang }, note(t('prefPreview')),
+          el('div', { class: 'cm-row' }, svgIcon('search'), t('navSearch'), svgIcon('book'), t('chatBookmarksLbl'))));
       }
       if (current === 'chat') {
         if (features) panel.append(adapter.renderAgyChatSettings({ makeSwitch, el, t, render, state }));

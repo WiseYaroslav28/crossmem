@@ -3214,6 +3214,7 @@
             showContextButton: uiPrefs.showContextButton !== false,
             quotaEnabled: uiPrefs.quotaEnabled !== false,
             showLangPill: Boolean(uiPrefs.showLangPill),
+            domTranslationEnabled: uiPrefs.domTranslationEnabled !== false,
             overlayEnabled: uiPrefs.overlayEnabled !== false,
           },
           modules: {

@@ -10,7 +10,7 @@ const uiKeys = { showSearchButton:'showSearchButton', showMemoryButton:'showMemo
   showBookmarksButton:'showBookmarksButton', showContextButton:'showContextButton',
   contextEnabled: 'ctxEnabled', contextShowMiniBar: 'ctxTopbarIndicator',
   contextAutoPopup: 'ctxAutoAlert', contextThreshold: 'ctxAlertThreshold', chatWidth: 'chatWidth', panelTheme: 'panelTheme',
-  promptNavEnabled: 'bookmarksEnabled', quotaEnabled: 'quotaEnabled', hideLangCapsule: 'showLangPill' };
+  promptNavEnabled: 'bookmarksEnabled', quotaEnabled: 'quotaEnabled', hideLangCapsule: 'showLangPill', domTranslationEnabled: 'domTranslationEnabled' };
 const searchKeys = { smartSearch: 'smartSearch', graphEnabled: 'graphEnabled', vectorEnabled: 'vectorEnabled',
   vectorModel: 'vectorModel', embeddingProvider: 'embeddingProvider', ollamaEmbedModel: 'ollamaEmbedModel',
   geminiEmbedModel: 'geminiEmbedModel', decisionRerankEnabled: 'rerankEnabled', rerankEngine: 'rerankEngine' };

@@ -5790,12 +5790,18 @@ test('v1.7.0-beta.18: 1-in-1 5-tab Settings backend (Chat prefs, BM25/Graph/ONNX
       bookmarksEnabled: false,
       quotaEnabled: true,
       showLangPill: true,
+      domTranslationEnabled: false,
     });
     assert.equal(uiRes.ok, true);
     assert.equal(uiRes.uiPrefs.chatWidth, 'wider');
     assert.equal(uiRes.uiPrefs.ctxAlertThreshold, 85);
     assert.equal(uiRes.uiPrefs.bookmarksEnabled, false);
     assert.equal(uiRes.uiPrefs.showLangPill, true);
+    assert.equal(uiRes.uiPrefs.domTranslationEnabled, false);
+
+    const uiRes2 = await bridge.handle('saveUiPrefs', { domTranslationEnabled: true });
+    assert.equal(uiRes2.ok, true);
+    assert.equal(uiRes2.uiPrefs.domTranslationEnabled, true);
 
     // 2. Save Search (BM25+, Graph, ONNX, Rerank) & Modules toggles
     const cfgRes = await bridge.handle('saveConfig', {

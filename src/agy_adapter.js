@@ -206,7 +206,7 @@ function mountAgyCrossmemPanel(native) {
         ctxEnabled: 'contextEnabled', ctxTopbarIndicator: 'contextShowMiniBar',
         ctxAutoAlert: 'contextAutoPopup', ctxAlertThreshold: 'contextThreshold',
         chatWidth: 'chatWidth', bookmarksEnabled: 'promptNavEnabled', quotaEnabled: 'quotaEnabled',
-        panelTheme: 'panelTheme',
+        panelTheme: 'panelTheme', domTranslationEnabled: 'domTranslationEnabled',
     };
     const titleText = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
     function visibleTitleSource(el) {
@@ -390,6 +390,12 @@ function mountAgyCrossmemPanel(native) {
         const cfg = toolkit.getSettings();
         const row = el('div', { class: 'cm-card', 'data-ide-settings': 'agy' },
             el('div', { class: 'cm-subhdr', text: 'AntiGravity Features' }),
+            el('div', { class: 'cm-switch-row' },
+                el('span', { text: strings().domTranslationToggle || tk('domTranslationToggle') }),
+                makeSwitch(cfg.domTranslationEnabled !== false, v => {
+                    toolkit.saveSettings({ domTranslationEnabled: v });
+                    render();
+                }, { 'data-pref': 'domTranslationEnabled' })),
             el('div', { class: 'cm-switch-row' },
                 el('span', { text: tk('hideUpgrade') }),
                 makeSwitch(cfg.hideUpgradeBanner, v => {

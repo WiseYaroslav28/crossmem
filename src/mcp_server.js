@@ -1343,6 +1343,7 @@ export function createCrossmemServer(opts = {}) {
         bookmarksEnabled: z.boolean().optional(),
         quotaEnabled: z.boolean().optional(),
         showLangPill: z.boolean().optional(),
+        domTranslationEnabled: z.boolean().optional(),
         showSearchButton: z.boolean().optional(),
         showMemoryButton: z.boolean().optional(),
         showBookmarksButton: z.boolean().optional(),

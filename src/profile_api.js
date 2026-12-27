@@ -74,7 +74,7 @@ export function uiProfilePatch(input = {}) {
   if (typeof lang === 'string' && lang.trim()) patch.lang = lang.trim().slice(0, 12);
   for (const key of ['starPromptDone', 'autoUpdate', 'ctxEnabled', 'ctxTopbarIndicator', 'ctxAutoAlert',
     'showSearchButton', 'showMemoryButton', 'showBookmarksButton', 'showContextButton',
-    'bookmarksEnabled', 'quotaEnabled', 'showLangPill', 'overlayEnabled', 'wizardCompleted', 'wizardDeferred',
+    'bookmarksEnabled', 'quotaEnabled', 'showLangPill', 'domTranslationEnabled', 'overlayEnabled', 'wizardCompleted', 'wizardDeferred',
     'welcomeDismissed', 'vectorAutoBootstrapOff', 'vectorUserToggled', 'codexTrustBannerDismissed']) {
     if (typeof input[key] === 'boolean') patch[key] = input[key];
   }
