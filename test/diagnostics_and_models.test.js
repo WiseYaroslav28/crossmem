@@ -1413,3 +1413,188 @@ test('Issue #39 & #40: panelTheme persists per-IDE in antigravity_store, and rec
   });
   assert.equal(dQuotaNewFail.checks.find((c) => c.id === 'recent_logs').status, 'warn');
 });
+
+test('Issue #18: Core daemon auto-heal & repair on :39229 plus local Ollama openai-compat diagnostics & JSON 404/reasoning_content', async (t) => {
+  const { callJsonLlm } = await import('../src/providers.js');
+  const db = openDatabase(':memory:');
+  t.after(() => {
+    resetDiagnosticsAutoHealState();
+    try { db.close(); } catch {}
+  });
+  resetDiagnosticsAutoHealState();
+
+  // 1) Auto-heal starts :39229 when ensureCoreDaemonImpl succeeds and /api/daemon/health becomes reachable
+  let coreUp = false;
+  let coreStarts = 0;
+  const dynamicFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/daemon/health')) {
+      if (!coreUp) {
+        const e = new Error('fetch failed');
+        e.cause = { code: 'ECONNREFUSED' };
+        throw e;
+      }
+      return { ok: true, status: 200, async json() { return { ok: true, daemon: 'crossmem-core' }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+  const dHealed = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, hostSource: 'codex', skipCodexTrustProbe: true, autoHeal: true,
+    cfg: { chronicle: { provider: 'off' }, search: { vectorEnabled: false } },
+    fetchImpl: dynamicFetch,
+    ensureCoreDaemonImpl: async () => {
+      coreStarts++;
+      coreUp = true;
+      return { ok: true, port: 39229, pid: 4242 };
+    },
+  });
+  assert.equal(coreStarts, 1);
+  assert.equal(dHealed.checks.find((c) => c.id === 'daemons').status, 'ok');
+  assert.ok(dHealed.autoHeal.resolvedIds.includes('daemons'));
+
+  // 2) Honest error signaling (zero masking): if ensureCoreDaemonImpl fails, daemons stays error with start_failed
+  resetDiagnosticsAutoHealState();
+  coreUp = false;
+  const dFailedStart = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, hostSource: 'codex', skipCodexTrustProbe: true, autoHeal: true,
+    cfg: { chronicle: { provider: 'off' }, search: { vectorEnabled: false } },
+    fetchImpl: dynamicFetch,
+    ensureCoreDaemonImpl: async () => ({ ok: false, error: 'bind EACCES 127.0.0.1:39229' }),
+  });
+  const dmFail = dFailedStart.checks.find((c) => c.id === 'daemons');
+  assert.equal(dmFail.status, 'error');
+  assert.ok(dmFail.detail.includes('start_failed=bind EACCES 127.0.0.1:39229'));
+
+  // 3) Explicit 1-click runSelfRepair invokes ensureCoreDaemonImpl when :39229 is offline
+  resetDiagnosticsAutoHealState();
+  coreUp = false;
+  let repairStarts = 0;
+  const repCore = await runSelfRepair({
+    db, dbPath: ':memory:', apps: {}, hostSource: 'codex', skipCodexTrustProbe: true, skipHookSync: true,
+    cfg: { chronicle: { provider: 'off' }, search: { vectorEnabled: false } },
+    fetchImpl: dynamicFetch,
+    ensureCoreDaemonImpl: async () => {
+      repairStarts++;
+      coreUp = true;
+      return { ok: true, port: 39229, pid: 4343 };
+    },
+  });
+  assert.equal(repairStarts, 1);
+  assert.ok(repCore.actions.some((a) => a.includes('Started CrossMem Core daemon (:39229)')));
+  assert.equal(repCore.diagnostics.checks.find((c) => c.id === 'daemons').status, 'ok');
+
+  // 4) Local Ollama via openai-compat (http://127.0.0.1:11434/v1): distinguishes offline vs missing model vs last_error
+  const ollamaCompatCfg = {
+    chronicle: {
+      provider: 'openai-compat',
+      activeConnectionId: 'conn_ollama',
+      liveModel: 'qwen4:35b-a3b',
+      recordEnabled: true,
+      routing: { enabled: false },
+    },
+    search: { vectorEnabled: false },
+  };
+  const ollamaCompatProv = {
+    connections: [{
+      id: 'conn_ollama',
+      protocol: 'openai-compat',
+      label: 'Ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      liveModel: 'qwen4:35b-a3b',
+    }],
+    recentCalls: [
+      { ts: Date.now() - 5000, model: 'openai-compat:qwen4:35b-a3b', ok: false, status: 500, error: 'model crashed: OOM' },
+      { ts: Date.now() - 10000, model: 'openai-compat:qwen4:35b-a3b', ok: false, status: 500, error: 'model crashed: OOM' },
+    ],
+  };
+  const mkOllamaCompatFetch = ({ offline = false, models = [] } = {}) => async (url) => {
+    const u = String(url);
+    if (u.includes('/api/daemon/health')) return { ok: true, status: 200, async json() { return { ok: true }; } };
+    if (u.includes('/api/tags')) {
+      if (offline) throw new Error('connect ECONNREFUSED 127.0.0.1:11434');
+      return { ok: true, status: 200, async json() { return { models }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+  const dOlCompatOff = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, hostSource: 'codex', skipCodexTrustProbe: true, autoHeal: false,
+    cfg: ollamaCompatCfg, providersOverride: ollamaCompatProv,
+    fetchImpl: mkOllamaCompatFetch({ offline: true }),
+  });
+  assert.equal(dOlCompatOff.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvOllamaOffline');
+
+  const dOlCompatMissing = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, hostSource: 'codex', skipCodexTrustProbe: true, autoHeal: false,
+    cfg: ollamaCompatCfg, providersOverride: ollamaCompatProv,
+    fetchImpl: mkOllamaCompatFetch({ models: [{ name: 'qwen3:14b' }] }),
+  });
+  assert.equal(dOlCompatMissing.checks.find((c) => c.id === 'ai_providers').summaryParams.issues[0].key, 'diagProvOllamaNoModel');
+
+  const dOlCompatRecentErr = await runSelfDiagnostics({
+    db, dbPath: ':memory:', apps: {}, hostSource: 'codex', skipCodexTrustProbe: true, autoHeal: false,
+    cfg: ollamaCompatCfg, providersOverride: ollamaCompatProv,
+    fetchImpl: mkOllamaCompatFetch({ models: [{ name: 'qwen4:35b-a3b' }] }),
+  });
+  const aiRecent = dOlCompatRecentErr.checks.find((c) => c.id === 'ai_providers');
+  assert.equal(aiRecent.status, 'warn');
+  assert.equal(aiRecent.summaryParams.issues[0].key, 'diagProvRecentFail');
+  assert.ok(aiRecent.detail.includes('last_error=model crashed: OOM'));
+
+  // 5) callJsonLlm preserves structured JSON 404 from /v1/chat/completions instead of clobbering with /chat/completions
+  const callsSeen = [];
+  const res404 = await callJsonLlm(
+    { chronicle: { provider: 'openai-compat', activeConnectionId: 'conn_o', liveModel: 'qwen4:35b-a3b', routing: { enabled: false } } },
+    'Return JSON',
+    'ping',
+    5000,
+    {
+      providersOverride: {
+        connections: [{ id: 'conn_o', protocol: 'openai-compat', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434', liveModel: 'qwen4:35b-a3b' }],
+      },
+      fetchImpl: async (url) => {
+        callsSeen.push(String(url));
+        if (String(url).endsWith('/v1/chat/completions')) {
+          const body = JSON.stringify({ error: { message: "model 'qwen4:35b-a3b' not found" } });
+          return {
+            ok: false, status: 404,
+            headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : '') },
+            clone() { return { async text() { return body; } }; },
+            async text() { return body; },
+          };
+        }
+        return {
+          ok: false, status: 404,
+          headers: { get: () => 'text/plain' },
+          async text() { return '404 page not found'; },
+        };
+      },
+    },
+  );
+  assert.equal(res404.ok, false);
+  assert.deepEqual(callsSeen, ['http://127.0.0.1:11434/v1/chat/completions']);
+  assert.ok(res404.detail.includes("model 'qwen4:35b-a3b' not found"));
+
+  // 6) callJsonLlm extracts JSON from reasoning_content when content is empty on thinking models
+  const resThink = await callJsonLlm(
+    { chronicle: { provider: 'openai-compat', activeConnectionId: 'conn_o', liveModel: 'qwen4:35b-a3b', routing: { enabled: false } } },
+    'Return JSON',
+    'ping',
+    5000,
+    {
+      providersOverride: {
+        connections: [{ id: 'conn_o', protocol: 'openai-compat', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', liveModel: 'qwen4:35b-a3b' }],
+      },
+      fetchImpl: async () => ({
+        ok: true, status: 200,
+        headers: { get: () => 'application/json' },
+        async text() {
+          return JSON.stringify({
+            choices: [{ message: { content: '', reasoning_content: 'Thinking...\n{"ok":true,"answer":42}' }, finish_reason: 'stop' }],
+          });
+        },
+      }),
+    },
+  );
+  assert.equal(resThink.ok, true);
+  assert.deepEqual(resThink.json, { ok: true, answer: 42 });
+});

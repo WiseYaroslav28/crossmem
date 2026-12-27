@@ -331,6 +331,12 @@ Usage:
             process.exit(0);
           }
         }
+        try {
+          const { home } = getPaths();
+          fs.mkdirSync(home, { recursive: true });
+          const cleanMsg = String(err?.message || err).replace(/[\r\n]+/g, ' ').slice(0, 300);
+          fs.appendFileSync(path.join(home, 'daemon.log'), `[${new Date().toISOString()}] [CoreDaemon] Startup error on port ${port}: ${cleanMsg}\n`, 'utf8');
+        } catch {}
         throw err;
       }
     }

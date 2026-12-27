@@ -211,6 +211,12 @@ export function createCrossmemServer(opts = {}) {
     return hostIde ? resolveEffectiveConfig(raw, hostIde) : raw;
   };
 
+  const wakeDaemonLeaseIfNeeded = async () => {
+    if (typeof opts.ensureDaemonLease === 'function') {
+      try { await opts.ensureDaemonLease(); } catch {}
+    }
+  };
+
   let lastSyncMs = 0;
   let syncScheduled = false;
   const hasAnySessions = () => {
@@ -1136,6 +1142,7 @@ export function createCrossmemServer(opts = {}) {
       const host = detectMcpHostSource(args.hostSource || '');
       const cfg = getCfg(host);
       if (args.action === 'diagnostics') {
+        await wakeDaemonLeaseIfNeeded();
         const { runSelfDiagnostics } = await import('./diagnostics.js');
         const report = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host });
         // The embedded app needs checks, not local logs or installation paths.
@@ -1592,16 +1599,19 @@ export function createCrossmemServer(opts = {}) {
         return asAppResult(r, '', !r?.ok);
       }
       if (args.action === 'repair_diagnostics') {
+        await wakeDaemonLeaseIfNeeded();
         const { runSelfRepair } = await import('./diagnostics.js');
         const r = await runSelfRepair({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host || 'agy', reloadAgy: false });
         return asAppResult(r, '', !r?.ok);
       }
       if (args.action === 'build_bug_report') {
+        await wakeDaemonLeaseIfNeeded();
         const { buildAnonymizedBugReport, runSelfDiagnostics } = await import('./diagnostics.js');
         const diag = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host || 'agy' });
         return asAppResult(buildAnonymizedBugReport(diag, { userNote: args.userNote || '' }));
       }
       if (args.action === 'submit_bug_report') {
+        await wakeDaemonLeaseIfNeeded();
         const { runSelfDiagnostics, submitBugReportToWorker } = await import('./diagnostics.js');
         const diag = await runSelfDiagnostics({ db, cfg: getCfg(), hostSource: detectMcpHostSource('') || host || 'agy' });
         const r = await submitBugReportToWorker(diag, { cfg: getCfg(), userNote: args.userNote || '' });
@@ -1804,7 +1814,11 @@ export function createCrossmemServer(opts = {}) {
 }
 
 export async function startStdioMcpServer(opts = {}) {
-  const { server, db } = createCrossmemServer(opts);
+  let daemonLease = null;
+  const { server, db } = createCrossmemServer({
+    ...opts,
+    ensureDaemonLease: async () => (daemonLease ? daemonLease.heartbeatNow().catch(() => null) : null),
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
   if (opts.disableCliBroker !== true) {
@@ -1817,7 +1831,6 @@ export async function startStdioMcpServer(opts = {}) {
   // Demand-driven Multi-IDE Core Daemon lease:
   // Any IDE MCP server (AntiGravity, Codex, Claude) wakes ONE external CrossMem Core Daemon on demand,
   // holds a live PID lease with heartbeat & self-healing respawn, and releases it cleanly on IDE exit.
-  let daemonLease = null;
   const shouldUseCoreDaemon = opts.disableCoreDaemon !== true
     && process.env.CROSSMEM_NO_DAEMON !== '1'
     && (!process.env.CROSSMEM_HOME || opts.enableCoreDaemon === true || process.env.CROSSMEM_ENABLE_DAEMON === '1');

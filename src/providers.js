@@ -3660,12 +3660,14 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const safeUser = safeUserFull;
+    let activeLogSpec = null;
     try {
 
     if (mode === 'ollama') {
       const p = opts.providersOverride || loadProvidersSafe();
       const base = (p.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/+$/, '');
       const tCall = Date.now();
+      activeLogSpec = { mode: 'ollama', effModel: model, labelTag: 'local', tCall, key: '' };
       const res = await fetchImpl(`${base}/api/chat`, {
         method: 'POST',
         signal: ctrl.signal,
@@ -3691,7 +3693,10 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
       }
       const data = await res.json();
       if (opts.requireWholePrompt && data?.done_reason === 'length') return { ok: false, reason: 'output_truncated' };
-      const parsed = parseJsonLoose(data?.message?.content || '{}');
+      const rawTxt = (typeof data?.message?.content === 'string' && data.message.content.trim())
+        ? data.message.content
+        : (typeof data?.message?.thinking === 'string' && data.message.thinking.trim() ? data.message.thinking : '{}');
+      const parsed = parseJsonLoose(rawTxt);
       if (!opts.providersOverride) {
         appendRecentCall(p, { model: `ollama:${model}`, keyLabel: 'local', task: taskName, ok: true, status: 200, tokens: Number(data?.prompt_eval_count || 0) + Number(data?.eval_count || 0), latencyMs: Date.now() - tCall });
         try { saveProviders(p); } catch {}
@@ -3731,6 +3736,8 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
       }
       const endpoints = resolveOpenAiCompatEndpoints(base);
       const tCall = Date.now();
+      const labelTag = activeConn?.label || (isOR ? 'openrouter' : 'custom');
+      activeLogSpec = { mode, effModel, labelTag, tCall, key };
       const buildBody = (withFormat) => JSON.stringify({
         model: effModel,
         temperature: 0.1,
@@ -3749,12 +3756,31 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
       };
       let res = await callEndpoint(endpoints[0]);
       const isHtmlContentType = (r) => /text\/html/i.test(String(r?.headers?.get?.('content-type') || ''));
+      let cachedFirstErrBody = null;
       if (endpoints.length > 1 && (res.status === 404 || res.status === 405 || isHtmlContentType(res))) {
-        res = await callEndpoint(endpoints[1]);
+        let firstHasStructuredJsonError = false;
+        if (!isHtmlContentType(res) && (res.status === 404 || res.status === 405)) {
+          try {
+            const probeText = typeof res.clone === 'function'
+              ? await res.clone().text()
+              : (typeof res.text === 'function' ? await res.text() : '');
+            if (typeof res.clone !== 'function') cachedFirstErrBody = probeText;
+            const parsedErr = probeText ? JSON.parse(probeText) : null;
+            if (parsedErr && typeof parsedErr === 'object' && parsedErr.error) {
+              firstHasStructuredJsonError = true;
+            }
+          } catch {}
+        }
+        if (!firstHasStructuredJsonError) {
+          const res2 = await callEndpoint(endpoints[1]);
+          if (res2.ok || (res2.status !== 404 && res2.status !== 405) || isHtmlContentType(res)) {
+            res = res2;
+            cachedFirstErrBody = null;
+          }
+        }
       }
-      const labelTag = activeConn?.label || (isOR ? 'openrouter' : 'custom');
       if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
+        const errBody = cachedFirstErrBody !== null ? cachedFirstErrBody : await res.text().catch(() => '');
         const cleanErr = sanitizeErrorMessage(errBody.slice(0, 240), key);
         const retryHdr = Number(res.headers?.get?.('retry-after') || 0);
         const isCtx = res.status === 413 || /context.{0,20}(length|limit|window)|too many tokens|maximum context/i.test(errBody);
@@ -3802,7 +3828,12 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
         return { ok: false, status: 400, reason: `${mode}_api_error`, detail: `${labelTag}: ${apiErrMsg}` };
       }
       if (opts.requireWholePrompt && data?.choices?.[0]?.finish_reason === 'length') return { ok: false, reason: 'output_truncated' };
-      const txt = data?.choices?.[0]?.message?.content || '{}';
+      const msgObj = data?.choices?.[0]?.message || {};
+      const txt = (typeof msgObj.content === 'string' && msgObj.content.trim())
+        ? msgObj.content
+        : (typeof msgObj.reasoning_content === 'string' && msgObj.reasoning_content.trim()
+          ? msgObj.reasoning_content
+          : (typeof msgObj.reasoning === 'string' && msgObj.reasoning.trim() ? msgObj.reasoning : '{}'));
       const parsed = parseJsonLoose(txt);
       const displayTag = activeConn?.label || (isOR ? 'OpenRouter' : 'OpenAI-compat');
       if (!opts.providersOverride) {
@@ -3842,6 +3873,7 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
         ...(activeConn?.customHeaders || {}),
       };
       const tCall = Date.now();
+      activeLogSpec = { mode: 'anthropic', effModel, labelTag: activeConn?.label || 'Anthropic', tCall, key };
       const res = await fetchImpl(endpoint, {
         method: 'POST',
         signal: ctrl.signal,
@@ -3917,7 +3949,24 @@ export async function callJsonLlm(cfg, systemPrompt, userPrompt, timeoutMs = 18_
       clearTimeout(timer);
     }
   } catch (err) {
-    return { ok: false, reason: err?.name === 'AbortError' ? 'timeout' : sanitizeErrorMessage(err?.message || err) };
+    const isAbort = err?.name === 'AbortError';
+    const cleanReason = isAbort ? 'timeout' : sanitizeErrorMessage(err?.message || err, activeLogSpec?.key || '');
+    if (activeLogSpec && !opts.providersOverride) {
+      try {
+        const pErr = loadProvidersSafe();
+        appendRecentCall(pErr, {
+          model: `${activeLogSpec.mode}:${activeLogSpec.effModel}`,
+          keyLabel: activeLogSpec.labelTag,
+          task: taskName,
+          ok: false,
+          status: isAbort ? 408 : 0,
+          latencyMs: Date.now() - activeLogSpec.tCall,
+          error: cleanReason.slice(0, 120),
+        });
+        saveProviders(pErr);
+      } catch {}
+    }
+    return { ok: false, reason: cleanReason };
   }
 }
 

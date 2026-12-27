@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getOpenCodeAsarPatchStatus } from './asar_patcher.js';
 import { CLI_LOGIN_COMMANDS, detectInstalledClis, getCliAuthStatus, isCliAuthErrorMessage } from './cli_pool.js';
 import { getPaths, loadConfig, loadProvidersSafe, patchIdeProfile, resolveEffectiveConfig } from './config.js';
@@ -696,6 +697,7 @@ export function checkAiProvidersHealth(cfg, opts = {}) {
           );
           continue;
         }
+        let cliErrNote = '';
         if (recent.recentFailStreak >= 2) {
           pushIssue(
             eng,
@@ -704,9 +706,11 @@ export function checkAiProvidersHealth(cfg, opts = {}) {
             { provider: `${cliUpper} CLI` },
             'warn',
           );
+          const cleanErr = sanitizeForBugReport(String(recent.latestError || ''), { maxLen: 110 });
+          if (cleanErr) cliErrNote = ` · last_error=${cleanErr}`;
         }
         const m = routing.cliModels?.[cid] || info.defaultModel || 'default';
-        notes.push(`${cliUpper} CLI (${m})`);
+        notes.push(`${cliUpper} CLI (${m}${cliErrNote})`);
       }
     }
 
@@ -730,10 +734,13 @@ export function checkAiProvidersHealth(cfg, opts = {}) {
         }
       } else {
         const recent = inspectRecentProviderCalls(recentCalls, (m) => m.toLowerCase().startsWith('ollama:'), nowMs);
+        let ollamaErrNote = '';
         if (recent.recentFailStreak >= 2) {
           pushIssue('ollama', 'Ollama recent calls failing', 'diagProvRecentFail', { provider: 'Ollama' }, 'warn');
+          const cleanErr = sanitizeForBugReport(String(recent.latestError || ''), { maxLen: 110 });
+          if (cleanErr) ollamaErrNote = ` · last_error=${cleanErr}`;
         }
-        notes.push(`Ollama (${ollamaModel})`);
+        notes.push(`Ollama (${ollamaModel}${ollamaErrNote})`);
       }
     }
 
@@ -774,16 +781,44 @@ export function checkAiProvidersHealth(cfg, opts = {}) {
         pushIssue(apiMode, `${label}: API key not configured`, 'diagProvMissingKey', { provider: label });
         continue;
       }
+      const effModel = String(activeConn?.liveModel || activeConn?.backgroundModel || ch.liveModel || ch.model || '').trim() || 'default';
+      const isOllamaCompat = apiMode === 'openai-compat'
+        && /^https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):11434(?:\/|$)/i.test(base);
+      if (isOllamaCompat && opts.ollamaProbe) {
+        const ollamaRoot = base.replace(/\/+$/, '').replace(/\/v1$/i, '');
+        if (!opts.ollamaProbe.ok) {
+          pushIssue(apiMode, `Ollama server unreachable (${ollamaRoot})`, 'diagProvOllamaOffline', { url: ollamaRoot });
+          continue;
+        }
+        if (
+          Array.isArray(opts.ollamaProbe.data?.models)
+          && opts.ollamaProbe.data.models.length > 0
+          && effModel && effModel !== 'default' && effModel !== 'gpt-4.1-mini'
+        ) {
+          const names = opts.ollamaProbe.data.models.map((m) => String(m?.name || m?.model || '')).filter(Boolean);
+          if (!ollamaModelInstalled(effModel, names)) {
+            pushIssue(
+              apiMode,
+              `Ollama model "${effModel}" not installed (run "ollama pull ${effModel}")`,
+              'diagProvOllamaNoModel',
+              { model: effModel },
+            );
+            continue;
+          }
+        }
+      }
       const recent = inspectRecentProviderCalls(recentCalls, (m) => m.toLowerCase().startsWith(`${apiMode}:`), nowMs);
       if (recent.latestAuthErr) {
         pushIssue(apiMode, `${label}: authentication error (401/403)`, 'diagProvAuthErr', { provider: label });
         continue;
       }
+      let apiErrNote = '';
       if (recent.recentFailStreak >= 2) {
         pushIssue(apiMode, `${label}: recent calls failing`, 'diagProvRecentFail', { provider: label }, 'warn');
+        const cleanErr = sanitizeForBugReport(String(recent.latestError || ''), { maxLen: 110 });
+        if (cleanErr) apiErrNote = ` · last_error=${cleanErr}`;
       }
-      const effModel = String(activeConn?.liveModel || activeConn?.backgroundModel || ch.liveModel || ch.model || '').trim() || 'default';
-      notes.push(`${label} (${effModel})`);
+      notes.push(`${label} (${effModel}${apiErrNote})`);
     }
 
     const hasErr = issues.some((i) => i.level === 'error');
@@ -1147,6 +1182,30 @@ function checkpointSqliteWal(db) {
   }
 }
 
+async function tryStartCoreDaemon({ corePort = DEFAULT_CORE_DAEMON_PORT, fetchImpl = globalThis.fetch, skipDaemonSpawn = false, ensureCoreDaemonImpl = null } = {}) {
+  const hasMock = typeof ensureCoreDaemonImpl === 'function';
+  if (!hasMock && (skipDaemonSpawn || process.env.CROSSMEM_NO_DAEMON === '1' || process.env.NODE_TEST_CONTEXT)) {
+    return { ok: false, skipped: true };
+  }
+  try {
+    const runner = hasMock
+      ? ensureCoreDaemonImpl
+      : (await import('./core_daemon.js')).ensureCoreDaemonRunning;
+    const binScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crossmem.js');
+    const ens = await runner({ port: corePort, binScript, timeoutMs: 4500 });
+    if (!ens?.ok) {
+      return { ok: false, reason: sanitizeForBugReport(String(ens?.error || 'daemon_start_failed'), { maxLen: 160 }) };
+    }
+    const probe = await probeLocalJson(`http://127.0.0.1:${corePort}/api/daemon/health`, 800, fetchImpl);
+    if (probe.ok && probe.data?.ok) {
+      return { ok: true, elapsedMs: probe.elapsedMs, pid: ens.pid || ens.spawnedPid || 0 };
+    }
+    return { ok: false, reason: probe.error || `HTTP ${probe.status}` };
+  } catch (err) {
+    return { ok: false, reason: sanitizeForBugReport(String(err?.message || err), { maxLen: 160 }) };
+  }
+}
+
 async function tryStartAgyFeaturesDaemon({ agyDir, agyPort = DEFAULT_AGY_DAEMON_PORT, fetchImpl = globalThis.fetch, spawnImpl = spawn, skipDaemonSpawn = false } = {}) {
   if (skipDaemonSpawn || process.env.CROSSMEM_NO_DAEMON === '1' || !agyDir) {
     return { ok: false, skipped: true };
@@ -1209,7 +1268,8 @@ function startDetachedVectorBuild(cfg, dbPath, syncImpl = syncVectorIndex) {
 async function runSafeAutoHealPass({
   db, dbPath, rawCfg, cfg, hostSource, hostNorm, apps, codexVerification, locksDir,
   daemonCheck, sqliteCheck, ideCheck, searchCheck, deep,
-  agyInst, agyPort, corePort, coreProbe, fetchImpl, spawnImpl, skipDaemonSpawn,
+  agyInst, agyPort, agyProbe, agyExpected, agyFailure, corePort, coreProbe, fetchImpl, spawnImpl, skipDaemonSpawn,
+  ensureCoreDaemonImpl,
   vectorsDbPath, vectorStatus, syncVectorIndexImpl, persistAutoHeal = false,
 }) {
   const actions = [];
@@ -1225,6 +1285,73 @@ async function runSafeAutoHealPass({
   if (cleanedLocks > 0) {
     attempted = true;
     actions.push(`Cleaned ${cleanedLocks} stale lockfile(s)`);
+  }
+
+  // 1a. Auto-start offline CrossMem Core daemon (:39229) when unreachable (crossmem#18)
+  const canSpawnCore = typeof ensureCoreDaemonImpl === 'function'
+    || (!skipDaemonSpawn && process.env.CROSSMEM_NO_DAEMON !== '1' && !process.env.NODE_TEST_CONTEXT);
+  if (
+    nextDaemon?.status === 'error'
+    && nextDaemon?.repairAction === 'restart_daemon'
+    && canSpawnCore
+    && canAttemptAutoHeal(`${hostSource}:core_daemon`)
+  ) {
+    attempted = true;
+    const startedCore = await tryStartCoreDaemon({
+      corePort,
+      fetchImpl,
+      skipDaemonSpawn,
+      ensureCoreDaemonImpl,
+    });
+    if (startedCore.ok) {
+      actions.push(`Auto-started CrossMem Core daemon (:${corePort})`);
+      const agyOkNow = Boolean(agyProbe?.ok && agyProbe?.data && typeof agyProbe.data.version === 'string' && agyProbe.data.version);
+      if (hostNorm === 'agy' && agyExpected && !agyOkNow) {
+        const canStartAgy = Boolean(agyInst?.dir && fs.existsSync(path.join(agyInst.dir, 'index.js')));
+        nextDaemon = {
+          id: 'daemons',
+          status: 'error',
+          summary: `AntiGravity Features daemon (:${agyPort}) offline`,
+          summaryKey: 'diagSumDaemonAgyOff',
+          summaryParams: { agyPort },
+          detail: `core(:${corePort})=ok (${startedCore.elapsedMs ?? 0}ms, auto-started) · agy(:${agyPort})=${agyFailure || 'offline'} · ${canStartAgy ? 'Click Fix to start the Features daemon' : 'Restart AntiGravity and check the Features server'}`,
+          fixable: canStartAgy,
+          repairAction: canStartAgy ? 'start_agy_daemon' : '',
+          actionKind: canStartAgy ? 'repair' : 'recheck_report',
+        };
+      } else if (agyExpected && !agyOkNow) {
+        nextDaemon = {
+          id: 'daemons',
+          status: 'ok',
+          summary: `CrossMem Core (:${corePort}) OK · AGY standby`,
+          summaryKey: 'diagSumDaemonCoreStandby',
+          summaryParams: { corePort },
+          detail: `core(:${corePort})=ok (${startedCore.elapsedMs ?? 0}ms, auto-started) · AntiGravity IDE not active`,
+          fixable: false,
+          repairAction: '',
+        };
+        resolvedIds.push('daemons');
+      } else {
+        nextDaemon = {
+          id: 'daemons',
+          status: 'ok',
+          summary: agyOkNow
+            ? `Daemons OK (Core :${corePort} · AGY :${agyPort})`
+            : `CrossMem Core (:${corePort}) OK`,
+          summaryKey: agyOkNow ? 'diagSumDaemonAllOk' : 'diagSumDaemonCoreOk',
+          summaryParams: { corePort, agyPort },
+          detail: `core=${startedCore.elapsedMs ?? 0}ms (auto-started)${agyOkNow ? ` · agy=${agyProbe.elapsedMs}ms` : ''}`,
+          fixable: false,
+          repairAction: '',
+        };
+        resolvedIds.push('daemons');
+      }
+    } else if (!startedCore.skipped && startedCore.reason) {
+      nextDaemon = {
+        ...nextDaemon,
+        detail: `${nextDaemon.detail ? `${nextDaemon.detail} · ` : ''}start_failed=${startedCore.reason}`,
+      };
+    }
   }
 
   // 1b. Auto-start offline AntiGravity Features HTTP daemon (:39228) when installed & expected
@@ -1390,6 +1517,30 @@ async function runSafeAutoHealPass({
   return { attempted, actions, resolvedIds, daemonCheck: nextDaemon, sqliteCheck: nextSqlite, ideCheck: nextIde, searchCheck: nextSearch };
 }
 
+function resolveLocalOllamaCompatRoot(cfg, prov) {
+  const ch = cfg?.chronicle || {};
+  const compactRes = resolveTaskEngineChain(cfg, 'compact');
+  const routing = compactRes.routing;
+  const compact = cfg?.modules?.smartCompactEnabled === false ? [] : compactRes.chain;
+  const record = (ch.recordEnabled === false || cfg?.modules?.projectMemoryEnabled === false)
+    ? []
+    : resolveTaskEngineChain(cfg, 'chronicle').chain;
+  const chain = [...new Set([...compact, ...record])];
+  if (!chain.includes('openai-compat')) return '';
+  const conns = Array.isArray(prov?.connections) ? prov.connections : [];
+  const wantedIds = [
+    routing?.connectionByTask?.compact,
+    routing?.connectionByTask?.chronicle,
+    ch.activeConnectionId,
+  ].map((x) => String(x || '').trim()).filter(Boolean);
+  const activeConn = wantedIds
+    .map((id) => conns.find((c) => c && c.id === id && c.protocol === 'openai-compat'))
+    .find(Boolean) || null;
+  const base = String(activeConn?.baseUrl || prov?.openaiBaseUrl || process.env.CROSSMEM_OPENAI_BASE_URL || '').trim();
+  if (!/^https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):11434(?:\/|$)/i.test(base)) return '';
+  return base.replace(/\/+$/, '').replace(/\/v1$/i, '');
+}
+
 /**
  * Runs 6 fast self-diagnostic checks across daemons, SQLite, IDE hooks, AI providers,
  * search index, and sanitized error logs.
@@ -1422,7 +1573,9 @@ export async function runSelfDiagnostics(opts = {}) {
     ...((cfg?.chronicle?.recordEnabled === false || cfg?.modules?.projectMemoryEnabled === false) ? [] : resolveTaskEngineChain(cfg, 'chronicle').chain),
   ];
   const needsOllamaProbe = aiChainEarly.includes('ollama');
+  const ollamaCompatRoot = !needsOllamaProbe ? resolveLocalOllamaCompatRoot(cfg, provSnapshot) : '';
   const ollamaBase = String(provSnapshot?.ollamaUrl || process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+  const ollamaProbeRoot = needsOllamaProbe ? ollamaBase : ollamaCompatRoot;
   const codexProbeNeeded = Boolean(apps.codex?.detected || opts.codexHookProbe || hostNorm === 'codex');
   const [coreProbe, agyProbe, codexVerification, ollamaProbe] = await Promise.all([
     opts.inCoreDaemon
@@ -1439,8 +1592,8 @@ export async function runSelfDiagnostics(opts = {}) {
           locksDir: opts.locksDir,
         }).catch(() => null)
       : Promise.resolve(null),
-    needsOllamaProbe
-      ? probeLocalJson(`${ollamaBase}/api/tags`, Math.min(probeTimeoutMs, 1000), fetchImpl)
+    ollamaProbeRoot
+      ? probeLocalJson(`${ollamaProbeRoot}/api/tags`, Math.min(probeTimeoutMs, 1000), fetchImpl)
       : Promise.resolve(null),
   ]);
 
@@ -1559,11 +1712,15 @@ export async function runSelfDiagnostics(opts = {}) {
       deep: Boolean(opts.deep),
       agyInst: agyInstResolved,
       agyPort,
+      agyProbe,
+      agyExpected,
+      agyFailure,
       corePort,
       coreProbe,
       fetchImpl,
       spawnImpl: opts.spawnImpl || spawn,
-      skipDaemonSpawn: Boolean(opts.skipDaemonSpawn || (opts.fetchImpl && !opts.spawnImpl)),
+      skipDaemonSpawn: Boolean(opts.skipDaemonSpawn || (opts.fetchImpl && !opts.spawnImpl && typeof opts.ensureCoreDaemonImpl !== 'function')),
+      ensureCoreDaemonImpl: opts.ensureCoreDaemonImpl,
       vectorsDbPath: opts.vectorsDbPath,
       vectorStatus: opts.vectorStatus,
       syncVectorIndexImpl: opts.syncVectorIndexImpl,
@@ -1752,6 +1909,30 @@ export async function runSelfRepair(opts = {}) {
         .filter(([, r]) => r && r.ok && !r.skipped)
         .map(([id]) => id);
       if (syncedNames.length) actions.push(`Verified IDE hooks (${syncedNames.join(', ')})`);
+    } catch {}
+  }
+
+  // 3b. Ensure CrossMem Core daemon (:39229) is running when unreachable (crossmem#18)
+  const corePort = Number(opts.corePort || DEFAULT_CORE_DAEMON_PORT);
+  const skipCoreSpawn = Boolean(
+    opts.inCoreDaemon
+    || opts.skipDaemonSpawn
+    || (opts.fetchImpl && !opts.spawnImpl && typeof opts.ensureCoreDaemonImpl !== 'function')
+  );
+  if (!skipCoreSpawn) {
+    try {
+      const coreProbe = await probeLocalJson(`http://127.0.0.1:${corePort}/api/daemon/health`, 800, fetchImpl);
+      if (!(coreProbe.ok && coreProbe.data?.ok)) {
+        const startedCore = await tryStartCoreDaemon({
+          corePort,
+          fetchImpl,
+          skipDaemonSpawn: false,
+          ensureCoreDaemonImpl: opts.ensureCoreDaemonImpl,
+        });
+        if (startedCore.ok) {
+          actions.push(`Started CrossMem Core daemon (:${corePort})`);
+        }
+      }
     } catch {}
   }
 
