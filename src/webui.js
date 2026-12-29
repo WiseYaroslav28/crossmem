@@ -103,6 +103,7 @@ import {
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { mergeOpenCodeQuotaContextUsage, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
+import { resolveUserPorts } from './user_ports.js';
 import { buildWrappedStats, getWrappedProgress, IDE_META, listWrappedChats } from './wrapped.js';
 import {
   applyCrossmemUpdate,
@@ -119,7 +120,7 @@ import uiBundle from './ui_bundle.cjs';
 const WRAPPED_HTML_PATH = path.join(__dirname, 'wrapped_ui.html');
 const BIN_PATH = path.resolve(__dirname, '..', 'bin', 'crossmem.js');
 
-export const DEFAULT_WEBUI_PORT = 39229;
+export const DEFAULT_WEBUI_PORT = resolveUserPorts().corePort;
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SAFE_PREVIEW_MIMES = new Set([

@@ -61,6 +61,7 @@ import { readCodexLiveQuota } from '../src/quota.js';
 import { recordAntigravityStatusLineSample } from '../src/model_metadata.js';
 import { DEFAULT_WEBUI_PORT } from '../src/webui.js';
 import { DEFAULT_HUD_PORT, getHudStatus, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from '../src/hud.js';
+import { resolveActiveCoreDaemonPort, resolveUserPorts } from '../src/user_ports.js';
 import { buildAgentContextBudgetHint, collectDetectedIdeKeys, getOsChannelKey, isAgyBundledInstall, readSessionContextUsage, recordReleaseChannelMarkers } from '../src/updater.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -228,6 +229,17 @@ Usage:
     return;
   }
 
+  if (cmd === 'port' || cmd === 'ports') {
+    const info = resolveUserPorts();
+    const activeCorePort = resolveActiveCoreDaemonPort();
+    if (cmd === 'port' && !hasFlag('--json')) {
+      console.log(String(activeCorePort));
+      return;
+    }
+    console.log(JSON.stringify({ ...info, activeCorePort }, null, 2));
+    return;
+  }
+
   if (cmd === 'uninstall') {
     const dryRun = hasFlag('--dry-run');
     const wantAll = hasFlag('--all');
@@ -239,7 +251,8 @@ Usage:
   }
 
   if (cmd === 'wizard' || cmd === 'chat-settings') {
-    const port = Number(getFlag('--port', String(DEFAULT_CORE_DAEMON_PORT)));
+    const rawPortFlag = getFlag('--port', '');
+    const port = rawPortFlag ? Number(rawPortFlag) : resolveActiveCoreDaemonPort();
     const noOpen = hasFlag('--no-open') || process.env.CROSSMEM_NO_OPEN === '1' || Boolean(process.env.CI);
     const ifFresh = hasFlag('--if-fresh');
     let wizardTarget = normalizeIdeId(getFlag('--source', ''));
@@ -292,7 +305,8 @@ Usage:
 
   if (cmd === 'daemon') {
     const sub = (args[1] && !args[1].startsWith('--') ? args[1] : 'start').toLowerCase();
-    const port = Number(getFlag('--port', String(DEFAULT_CORE_DAEMON_PORT)));
+    const rawPortFlag = getFlag('--port', '');
+    const port = rawPortFlag ? Number(rawPortFlag) : resolveActiveCoreDaemonPort();
     const host = getFlag('--host', '');
     if (sub === 'status') {
       const st = await getCoreDaemonStatus(port);
@@ -310,7 +324,7 @@ Usage:
       const watchdogMsRaw = getFlag('--watchdog-ms');
       try {
         const started = await startCrossmemCoreDaemon({
-          port,
+          ...(rawPortFlag ? { port } : {}),
           ...(host ? { host } : {}),
           autoShutdown: !noAutoShutdown,
           ...(idleMsRaw ? { idleGraceMs: Number(idleMsRaw) } : {}),
@@ -350,9 +364,10 @@ Usage:
     const sub = (args[1] || 'status').toLowerCase();
     const restart = hasFlag('--restart');
     const force = hasFlag('--force');
-    const daemonPort = Number(getFlag('--daemon-port', String(DEFAULT_CORE_DAEMON_PORT)));
+    const rawDaemonPort = getFlag('--daemon-port', '');
+    const daemonPort = rawDaemonPort ? Number(rawDaemonPort) : resolveActiveCoreDaemonPort();
     if (sub === 'patch') {
-      const daemon = await ensureCoreDaemonRunning({ port: daemonPort, binScript: path.resolve(__filename) });
+      const daemon = await ensureCoreDaemonRunning({ ...(rawDaemonPort ? { port: daemonPort } : {}), binScript: path.resolve(__filename) });
       const res = patchOpenCodeDesktopAsar({ restart, force, port: daemon.port || daemonPort });
       console.log(JSON.stringify({ ...res, coreDaemon: daemon }, null, 2));
       if (!res.ok) process.exitCode = 1;
@@ -379,7 +394,8 @@ Usage:
     const isOpencode = target === 'opencode';
     const defaultPort = isOpencode ? DEFAULT_OPENCODE_CDP_PORT : DEFAULT_CODEX_CDP_PORT;
     const port = Number(getFlag('--port', String(defaultPort)));
-    const daemonPort = Number(getFlag('--daemon-port', String(DEFAULT_CORE_DAEMON_PORT)));
+    const rawDaemonPort = getFlag('--daemon-port', '');
+    const daemonPort = rawDaemonPort ? Number(rawDaemonPort) : resolveActiveCoreDaemonPort();
     const restart = hasFlag('--restart');
     const attachOnly = hasFlag('--attach-only');
     const standalone = hasFlag('--standalone');
@@ -603,14 +619,15 @@ Usage:
   }
 
   if (cmd === 'ui' || cmd === 'dashboard') {
-    const port = Number(getFlag('--port', String(DEFAULT_WEBUI_PORT)));
+    const rawPortFlag = getFlag('--port', '');
+    const port = rawPortFlag ? Number(rawPortFlag) : resolveActiveCoreDaemonPort();
     const existing = await getCoreDaemonStatus(port);
     if (existing.running) {
       console.log(`CrossMem Core Daemon + Web UI is already running at http://127.0.0.1:${port} (PID ${existing.pid})`);
       return;
     }
     const started = await startCrossmemCoreDaemon({
-      port,
+      ...(rawPortFlag ? { port } : {}),
       autoShutdown: false,
       log: (m) => console.error(m),
       onShutdown: () => process.exit(0),
@@ -673,7 +690,7 @@ Usage:
     }
 
     if (cmd === 'status') {
-      const daemon = await getCoreDaemonStatus(DEFAULT_CORE_DAEMON_PORT);
+      const daemon = await getCoreDaemonStatus(resolveActiveCoreDaemonPort());
       console.log(JSON.stringify({
         ok: true,
         version: CROSSMEM_VERSION,

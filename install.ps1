@@ -123,10 +123,16 @@ try {
   Pop-Location
 }
 
-# 6. Start unified CrossMem Core Daemon (127.0.0.1:39229) & create convenient launchers
-Write-Host '[5/5] Starting unified CrossMem Core Daemon (127.0.0.1:39229)...' -ForegroundColor Cyan
+# 6. Start unified CrossMem Core Daemon (per-user loopback port) & create convenient launchers
+$CorePort = '39229'
 try {
-  & node (Join-Path $AppDir 'bin\crossmem.js') daemon start | Out-Null
+  $pOut = (& node (Join-Path $AppDir 'bin\crossmem.js') port 2>$null | Select-Object -First 1).Trim()
+  if ($pOut -match '^\d+$') { $CorePort = $pOut }
+} catch {}
+Write-Host "[5/5] Starting unified CrossMem Core Daemon (127.0.0.1:$CorePort)..." -ForegroundColor Cyan
+try {
+  $dOut = & node (Join-Path $AppDir 'bin\crossmem.js') daemon start 2>$null | Out-String
+  if ($dOut -match '"port"\s*:\s*(\d+)') { $CorePort = $Matches[1] }
 } catch {}
 
 $pingTag = if ($tag) { $tag } else { '' }
@@ -141,9 +147,9 @@ try {
 $cmdPath = Join-Path $CmHome 'Start-CrossMem-UI.cmd'
 $cmdBody = @"
 @echo off
-title CrossMem Core + Web UI (http://127.0.0.1:39229)
-start "" /MIN cmd /c "timeout /t 2 /nobreak >nul & start http://127.0.0.1:39229"
-node "%~dp0app\bin\crossmem.js" ui --port 39229
+title CrossMem Core + Web UI (http://127.0.0.1:$CorePort)
+start "" /MIN cmd /c "timeout /t 2 /nobreak >nul & start http://127.0.0.1:$CorePort"
+node "%~dp0app\bin\crossmem.js" ui
 pause
 "@
 Set-Content -Path $cmdPath -Value $cmdBody -Encoding ASCII
@@ -180,7 +186,7 @@ if ($codexShortcutCreated) {
 $agyTip = & node -e "import('$($AppDir.Replace('\','/'))/src/setup.js').then(m=>{const a=m.detectDesktopApps().antigravity; if(a.featuresInstalled){console.log('AGY_FEATURES:'+a.featuresVersion)}else if(a.detected){console.log('AGY_PLAIN')}}).catch(()=>{})" 2>$null
 if ($agyTip -like 'AGY_FEATURES:*') {
   $fv = $agyTip.Substring(13)
-  Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
+  Write-Host "  [AntiGravity Features $fv detected] Shared ~/.crossmem/memory.db + Core Daemon ($CorePort) are active; no duplicate AntiGravity UI was added." -ForegroundColor Cyan
 } elseif ($agyTip -eq 'AGY_PLAIN') {
   Write-Host ''
   Write-Host '  [Google AntiGravity detected - Unified Full UI Integration available]' -ForegroundColor Cyan
@@ -223,14 +229,14 @@ if ($agyTip -like 'AGY_FEATURES:*') {
     }
   }
 }
-Write-Host "  4) Local Web UI & Core Daemon dashboard: http://127.0.0.1:39229 (or double-click $cmdPath)" -ForegroundColor White
-Write-Host '     Setup Wizard: http://127.0.0.1:39229/?view=wizard  |  Slash commands: /crossmem-setup, /crossmem-chat' -ForegroundColor White
+Write-Host "  4) Local Web UI & Core Daemon dashboard: http://127.0.0.1:$CorePort (or double-click $cmdPath)" -ForegroundColor White
+Write-Host "     Setup Wizard: http://127.0.0.1:$CorePort/?view=wizard  |  Slash commands: /crossmem-setup, /crossmem-chat" -ForegroundColor White
 Write-Host "     CLI:  node `"$AppDir\bin\crossmem.js`" daemon status" -ForegroundColor DarkGray
 if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:CI -and -not $env:CROSSMEM_NON_INTERACTIVE -and $env:CROSSMEM_NO_OPEN -ne '1') {
   try {
     $wizRaw = & node (Join-Path $AppDir 'bin\crossmem.js') wizard --if-fresh 2>$null
     if ($wizRaw -match '"opened"\s*:\s*true') {
-      Write-Host '  5) Opened 1-minute Setup Wizard in your browser (http://127.0.0.1:39229/?view=wizard)!' -ForegroundColor Green
+      Write-Host "  5) Opened 1-minute Setup Wizard in your browser (http://127.0.0.1:$CorePort/?view=wizard)!" -ForegroundColor Green
     }
   } catch {}
 }

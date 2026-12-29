@@ -33,6 +33,7 @@ import { UI_FEATURES, analyzeCompact, compileCompact } from './compact_api.js';
 import { resolveUiLang, uiT } from './ui_i18n.js';
 import { getRecordingProfiles, hasCompactProvider, manageGeminiKey, profileTarget, saveUiProfile } from './profile_api.js';
 import { setupProfileApps, syncAllIdeHooksForProfile } from './profile_hooks.js';
+import { resolveActiveCoreDaemonPort } from './user_ports.js';
 import { resolveActiveSession } from './session_api.js';
 import {
   applyProfileToAllIdes,
@@ -220,7 +221,7 @@ export function createSidecarHandlers(opts = {}) {
           version: getCurrentCrossmemVersion() || CROSSMEM_VERSION,
           features: UI_FEATURES,
           hostSource: 'agy',
-          wrappedPort: Number(process.env.CROSSMEM_DAEMON_PORT || 39229),
+          wrappedPort: resolveActiveCoreDaemonPort(),
           noActiveChat: ctx.noActiveChat,
           contextUsage: readSessionContextUsage(db, cfg, ctx.session),
           updateState: getCachedUpdateState(cfg),

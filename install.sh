@@ -90,8 +90,10 @@ node "$APP_DIR/bin/crossmem.js" index
 echo ""
 node "$APP_DIR/bin/crossmem.js" status
 
-# 6. Start unified CrossMem Core Daemon (127.0.0.1:39229)
+# 6. Start unified CrossMem Core Daemon (per-user loopback port)
 node "$APP_DIR/bin/crossmem.js" daemon start >/dev/null 2>&1 || true
+CORE_PORT="$(node "$APP_DIR/bin/crossmem.js" port 2>/dev/null | head -n1 | tr -dc '0-9')"
+CORE_PORT="${CORE_PORT:-39229}"
 
 # Anonymous GitHub Release OS + IDE channel counter (zero PII, skipped when CI or CROSSMEM_NO_CHANNEL_PING=1)
 if [ -n "${LATEST_TAG:-}" ]; then
@@ -111,12 +113,12 @@ if [ "$(uname -s)" = "Darwin" ] && { [ -d "/Applications/Codex.app" ] || [ -d "$
   echo "    • Launch from Applications, Spotlight (Cmd+Space), or drag it into your Dock."
   echo "    • Regular Codex.app remains untouched (MCP memory & \$crossmem still work there too)."
 fi
-echo "  3) Local Web UI & Unified Core Daemon (http://127.0.0.1:39229):"
-echo "       Setup Wizard: http://127.0.0.1:39229/?view=wizard  |  Slash commands: /crossmem-setup, /crossmem-chat"
+echo "  3) Local Web UI & Unified Core Daemon (http://127.0.0.1:${CORE_PORT}):"
+echo "       Setup Wizard: http://127.0.0.1:${CORE_PORT}/?view=wizard  |  Slash commands: /crossmem-setup, /crossmem-chat"
 echo "       node \"$APP_DIR/bin/crossmem.js\" daemon status   |   node \"$APP_DIR/bin/crossmem.js\" ui"
 AGY_TIP="$(node -e "import('$APP_DIR/src/setup.js').then(m=>{const a=m.detectDesktopApps().antigravity; if(a.featuresInstalled){console.log('AGY_FEATURES:'+a.featuresVersion)}else if(a.detected){console.log('AGY_PLAIN')}}).catch(()=>{})" 2>/dev/null || true)"
 if [[ "$AGY_TIP" == AGY_FEATURES:* ]]; then
-  echo "  [AntiGravity Features ${AGY_TIP#AGY_FEATURES:} detected] Shared ~/.crossmem/memory.db + Core Daemon (39229) are active; no duplicate AntiGravity UI was added."
+  echo "  [AntiGravity Features ${AGY_TIP#AGY_FEATURES:} detected] Shared ~/.crossmem/memory.db + Core Daemon (${CORE_PORT}) are active; no duplicate AntiGravity UI was added."
 elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
   echo ""
   echo "  [Google AntiGravity detected — Unified Full UI Integration available]"
@@ -160,7 +162,7 @@ elif [ "$AGY_TIP" = "AGY_PLAIN" ]; then
 fi
 if [ -t 1 ] && [ -z "${CI:-}" ] && [ -z "${CROSSMEM_NON_INTERACTIVE:-}" ] && [ "${CROSSMEM_NO_OPEN:-}" != "1" ]; then
   if node "$APP_DIR/bin/crossmem.js" wizard --if-fresh 2>/dev/null | grep -q '"opened"[[:space:]]*:[[:space:]]*true'; then
-    echo "  4) Opened 1-minute Setup Wizard in your browser (http://127.0.0.1:39229/?view=wizard)!"
+    echo "  4) Opened 1-minute Setup Wizard in your browser (http://127.0.0.1:${CORE_PORT}/?view=wizard)!"
   fi
 fi
 echo ""

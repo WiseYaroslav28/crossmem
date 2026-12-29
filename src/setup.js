@@ -8,6 +8,7 @@ import { discoverSourceLocations, findClientExecutable, getCrossmemHome, getPath
 import { IDE_APP_KEYS, IDE_IDS, IDE_CAPABILITIES, PRIMARY_IDE_IDS, normalizeIdeId } from './ide_registry.js';
 import { patchOpenCodeDesktopAsar, unpatchOpenCodeDesktopAsar } from './asar_patcher.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
+import { resolveUserPorts } from './user_ports.js';
 import uiBundle from './ui_bundle.cjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -571,6 +572,8 @@ const CROSSMEM_NODE = ${JSON.stringify(nodeExe)};
 const CROSSMEM_BIN = ${JSON.stringify(binScript)};
 const CROSSMEM_INJECT_MODE = '${cleanMode}';
 const CROSSMEM_RECORD_ENABLED = ${recordEnabled ? 'true' : 'false'};
+const CROSSMEM_DEFAULT_CORE_PORT = ${Number(resolveUserPorts().corePort) || 39229};
+const CROSSMEM_OWNER_ID = ${JSON.stringify(resolveUserPorts().ownerId || 'legacy-default')};
 
 // V2 places its native summary in the first model message. Only collapse
 // an entire, unchanged, previously approved handoff that appears there as
@@ -652,10 +655,34 @@ async function triggerStopCrystallizer(payload) {
   }
 }
 
-function ensureCoreDaemonInBackground() {
+function readActiveCorePort() {
   try {
-    fetch('http://127.0.0.1:39229/api/daemon/health', { cache: 'no-store' })
-      .then((r) => { if (!r.ok) throw new Error('down'); })
+    const lockFile = path.join(process.env.CROSSMEM_HOME || path.join(os.homedir(), '.crossmem'), 'locks', 'core-daemon.json');
+    if (fs.existsSync(lockFile)) {
+      const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+      const p = Number(lock?.port || 0);
+      if (p >= 1024 && p <= 65535 && (!lock?.ownerId || CROSSMEM_OWNER_ID === 'legacy-default' || lock.ownerId === CROSSMEM_OWNER_ID)) {
+        return p;
+      }
+    }
+  } catch {}
+  return Number(process.env.CROSSMEM_DAEMON_PORT || CROSSMEM_DEFAULT_CORE_PORT) || 39229;
+}
+
+function ensureCoreDaemonInBackground() {
+  if (process.env.CROSSMEM_NO_DAEMON === '1') return;
+  try {
+    const port = readActiveCorePort();
+    fetch(\`http://127.0.0.1:\${port}/api/daemon/health\`, { cache: 'no-store' })
+      .then((r) => {
+        if (!r || !r.ok) throw new Error('down');
+        return typeof r.json === 'function' ? r.json().catch(() => null) : null;
+      })
+      .then((d) => {
+        if (d && (d.ok === false || (d.ownerId && CROSSMEM_OWNER_ID !== 'legacy-default' && d.ownerId !== CROSSMEM_OWNER_ID))) {
+          throw new Error('foreign_or_down');
+        }
+      })
       .catch(() => {
         try {
           const child = spawn(CROSSMEM_NODE, ['--no-warnings', CROSSMEM_BIN, 'daemon', 'start'], {

@@ -121,12 +121,13 @@ import {
 import { desktopBookmarkRequest, listBookmarks } from './bookmarks.js';
 import { mergeOpenCodeQuotaContextUsage, readCodexLiveQuota, readCodexLiveQuotaAsync, scheduleCodexQuotaRpcRefresh, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
+import { resolveActiveCoreDaemonPort, resolveUserPorts } from './user_ports.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-export const DEFAULT_CODEX_CDP_PORT = 39235;
+export const DEFAULT_CODEX_CDP_PORT = resolveUserPorts().codexCdpPort;
 const SCRUBBED_ELECTRON_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS'];
 const CODEX_LAUNCH_LOCK_STALE_MS = 65_000;
 
@@ -976,7 +977,7 @@ export function createCrossmemHostBridge(opts = {}) {
       }
 
       case 'openWrapped': {
-        const webPort = Number(opts.webPort || 39229);
+        const webPort = Number(opts.webPort || resolveActiveCoreDaemonPort());
         const pingUrl = `http://127.0.0.1:${webPort}/api/wrapped/ping`;
         let alive = false;
         try {
@@ -2150,7 +2151,7 @@ export function getHostWidgetBundleMeta(hostSource = 'opencode', opts = {}) {
  */
 export function buildHttpHostTopbarBundle(hostSource = 'opencode', opts = {}) {
   const host = normalizeIdeProfileKey(hostSource) || 'opencode';
-  const daemonPort = Number(opts.port) || 39229;
+  const daemonPort = Number(opts.port) || resolveActiveCoreDaemonPort();
   const cached = opts.customI18nSrc ? undefined : HOST_WIDGET_CACHE.get(host);
   let mtimeSig, corePayload;
   try {
@@ -3118,7 +3119,7 @@ export function createMacCodexAppBundle(opts = {}) {
   };
 }
 
-const CODEX_SHORTCUT_HEAL_SCHEMA = 'codex-crossmem-ico-v1';
+const CODEX_SHORTCUT_HEAL_SCHEMA = 'codex-crossmem-ico-v2';
 
 /**
  * Resolves the highest-resolution unplated PNG or executable icon source from an installed
@@ -3403,7 +3404,26 @@ export function createCodexDesktopShortcut(opts = {}) {
       `$aumid = '${msixAumid.replace(/'/g, "''")}'`,
       '$iconChanged = $false',
       '$out = @()',
-      'if ($aumid) {',
+      'foreach ($lnk in $targets) {',
+      '  try {',
+      '    $existed = Test-Path $lnk',
+      '    $dir = Split-Path -Parent $lnk',
+      '    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }',
+      '    $s = $ws.CreateShortcut($lnk)',
+      '    $prevIcon = [string]$s.IconLocation',
+      "    $s.TargetPath = 'wscript.exe'",
+      `    $s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
+      `    $s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
+      "    $s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
+      '    if ($desiredIcon) {',
+      '      if (-not $existed -or $prevIcon -ne $desiredIcon) { $iconChanged = $true }',
+      '      $s.IconLocation = $desiredIcon',
+      '    }',
+      '    $s.Save()',
+      '    $out += $lnk',
+      '  } catch {}',
+      '}',
+      'if ($aumid -and $out.Count -gt 0) {',
       '  try {',
       '    Add-Type -TypeDefinition @"',
       'using System;',
@@ -3446,28 +3466,11 @@ export function createCodexDesktopShortcut(opts = {}) {
       '  }',
       '}',
       '"@ -ErrorAction SilentlyContinue',
-      '  } catch {}',
-      '}',
-      'foreach ($lnk in $targets) {',
-      '  try {',
-      '    $existed = Test-Path $lnk',
-      '    $dir = Split-Path -Parent $lnk',
-      '    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }',
-      '    $s = $ws.CreateShortcut($lnk)',
-      '    $prevIcon = [string]$s.IconLocation',
-      "    $s.TargetPath = 'wscript.exe'",
-      `    $s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
-      `    $s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
-      "    $s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
-      '    if ($desiredIcon) {',
-      '      if (-not $existed -or $prevIcon -ne $desiredIcon) { $iconChanged = $true }',
-      '      $s.IconLocation = $desiredIcon',
+      '    if ("CmLnkAumid" -as [type]) {',
+      '      foreach ($lnk in $out) {',
+      '        try { [void][CmLnkAumid]::SetAumid($lnk, $aumid) } catch {}',
+      '      }',
       '    }',
-      '    $s.Save()',
-      '    if ($aumid -and ("CmLnkAumid" -as [type])) {',
-      '      try { [void][CmLnkAumid]::SetAumid($lnk, $aumid) } catch {}',
-      '    }',
-      '    $out += $lnk',
       '  } catch {}',
       '}',
       `if ($iconChanged -or $${opts.refreshShellCache ? 'true' : 'false'}) {`,
@@ -3489,7 +3492,7 @@ export function createCodexDesktopShortcut(opts = {}) {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
-        timeout: 12000,
+        timeout: 30000,
       }).trim();
       if (rawOut) {
         const parsed = JSON.parse(rawOut);
@@ -3498,10 +3501,56 @@ export function createCodexDesktopShortcut(opts = {}) {
         iconRefreshed = Boolean(parsed?.iconChanged || opts.refreshShellCache);
       }
     } catch {}
+    if (!created.length && !updateExistingOnly) {
+      // Lightweight COM-only fallback without C# Add-Type so slow/blocked csc.exe never prevents .lnk creation.
+      const fallbackLines = [
+        '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+        '$ws = New-Object -ComObject WScript.Shell',
+        `$deskDir = ${deskExpr}`,
+        `$progsDir = ${progsExpr}`,
+        `$tbDir = ${tbDirExpr}`,
+        `$desiredIcon = '${iconLoc.replace(/'/g, "''")}'`,
+        '$targets = @()',
+        'if ($deskDir) { $targets += (Join-Path $deskDir "Codex (CrossMem).lnk") }',
+        'if ($progsDir) { $targets += (Join-Path $progsDir "Codex (CrossMem).lnk") }',
+        'if ($tbDir) { $tbLnk = Join-Path $tbDir "Codex (CrossMem).lnk"; if (Test-Path $tbLnk) { $targets += $tbLnk } }',
+        '$out = @()',
+        'foreach ($lnk in $targets) {',
+        '  try {',
+        '    $dir = Split-Path -Parent $lnk',
+        '    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }',
+        '    $s = $ws.CreateShortcut($lnk)',
+        "    $s.TargetPath = 'wscript.exe'",
+        `    $s.Arguments = '"${vbsPath.replace(/'/g, "''")}"'`,
+        `    $s.WorkingDirectory = '${REPO_ROOT.replace(/'/g, "''")}'`,
+        "    $s.Description = 'Launch Codex Desktop with CrossMem 1-in-1 Topbar'",
+        '    if ($desiredIcon) { $s.IconLocation = $desiredIcon }',
+        '    $s.Save()',
+        '    $out += $lnk',
+        '  } catch {}',
+        '}',
+        '@{ shortcuts = $out } | ConvertTo-Json -Compress',
+      ];
+      try {
+        const fbEncoded = Buffer.from(fallbackLines.join('\n'), 'utf16le').toString('base64');
+        const fbRaw = execFileSync('powershell.exe', [...BACKGROUND_PS_ARGS, '-EncodedCommand', fbEncoded], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          timeout: 15000,
+        }).trim();
+        if (fbRaw) {
+          const parsed = JSON.parse(fbRaw);
+          const list = Array.isArray(parsed?.shortcuts) ? parsed.shortcuts : (typeof parsed?.shortcuts === 'string' ? [parsed.shortcuts] : []);
+          created.push(...list);
+        }
+      } catch {}
+    }
     try {
       const markerPath = path.join(locksDir, 'codex-shortcut-heal.json');
       fs.writeFileSync(markerPath, JSON.stringify({
         schema: CODEX_SHORTCUT_HEAL_SCHEMA,
+        port,
         icoPath: permanentIco || '',
         iconLocation: iconLoc,
         aumid: msixAumid,
@@ -3544,11 +3593,13 @@ export function healWindowsCodexShortcutsIfNeeded(opts = {}) {
     if (!opts.force && !opts.createIfMissing && !fs.existsSync(vbsPath)) {
       return { ok: true, skipped: true, reason: 'no-launcher-installed' };
     }
+    const desiredPort = Number(opts.port) || DEFAULT_CODEX_CDP_PORT;
     if (!opts.force && fs.existsSync(icoPath) && fs.existsSync(vbsPath) && fs.existsSync(markerPath)) {
       try {
         const st = fs.statSync(icoPath);
         const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
-        if (st.size >= 2048 && marker?.schema === CODEX_SHORTCUT_HEAL_SCHEMA) {
+        const portOk = !marker?.port || Number(marker.port) === desiredPort;
+        if (st.size >= 2048 && marker?.schema === CODEX_SHORTCUT_HEAL_SCHEMA && portOk) {
           return { ok: true, skipped: true, reason: 'already-healed', icoPath };
         }
       } catch {}

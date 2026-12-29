@@ -14,12 +14,13 @@ import {
   stopOpenCodeDesktopProcess,
 } from './asar_patcher.js';
 import { detectOpenCodeDesktopExe } from './setup.js';
+import { resolveUserPorts } from './user_ports.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-export const DEFAULT_OPENCODE_CDP_PORT = 39236;
+export const DEFAULT_OPENCODE_CDP_PORT = resolveUserPorts().opencodeCdpPort;
 const SCRUBBED_ELECTRON_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ASAR', 'NODE_OPTIONS'];
 
 function buildScrubbedOpenCodeEnv(userDataDir = '') {

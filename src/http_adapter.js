@@ -136,7 +136,8 @@ function createCrossmemHttpAdapter(api, origin = '') {
       if (typeof EventSource !== 'function') return () => {};
       let es = null;
       try {
-        es = new EventSource(origin + '/api/events');
+        const base = typeof origin === 'function' ? origin() : origin;
+        es = new EventSource(base + '/api/events');
         es.addEventListener('db_change', () => onEvent('db_change'));
         es.addEventListener('chronicle_change', () => onEvent('chronicle_change'));
         es.addEventListener('history_sync', () => onEvent('history_sync'));

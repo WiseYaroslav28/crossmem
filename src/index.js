@@ -251,6 +251,21 @@ export {
   startCrossmemCoreDaemon,
   stopCoreDaemon,
 } from './core_daemon.js';
+export {
+  computeOwnerIdFromKey,
+  computeUserPortSetForStep,
+  fnv1a32,
+  getCandidateUserPortSets,
+  isForeignOwnerId,
+  LEGACY_PORTS,
+  readActiveUserPortsLock,
+  resolveActiveAgyDaemonPort,
+  resolveActiveCoreDaemonPort,
+  resolveOsUserKey,
+  resolveUserPorts,
+  USER_PORT_BASE,
+  writeActiveUserPortsLock,
+} from './user_ports.js';
 export { createCrossmemServer, CROSSMEM_APP_MIME, CROSSMEM_APP_URI, CROSSMEM_VERSION, startStdioMcpServer } from './mcp_server.js';
 export { createWebUiServer, DEFAULT_WEBUI_PORT, startWebUiServer } from './webui.js';
 export { createHudServer, DEFAULT_HUD_PORT, getHudStatus, readLiveCodexActiveRoute, readLiveCodexThreads, readRolloutLastTokenUsage, spawnWindowsHudCompanion, startHudServer, stopHudInstance } from './hud.js';

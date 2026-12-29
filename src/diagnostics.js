@@ -22,11 +22,18 @@ import {
 } from './setup.js';
 import { getCurrentCrossmemVersion } from './updater.js';
 import { getVectorStatus, normalizeEmbeddingProvider, startVectorInstallAndIndex, syncVectorIndex } from './vectors.js';
+import {
+  isForeignOwnerId,
+  resolveActiveAgyDaemonPort,
+  resolveActiveCoreDaemonPort,
+  resolveUserPorts,
+} from './user_ports.js';
 
 export const DEFAULT_GITHUB_REPO = 'https://github.com/WiseYaroslav28/crossmem';
 export const DEFAULT_AGY_GITHUB_REPO = 'https://github.com/WiseYaroslav28/antigravity-features-v2';
-export const DEFAULT_AGY_DAEMON_PORT = 39228;
-export const DEFAULT_CORE_DAEMON_PORT = 39229;
+export const DEFAULT_AGY_DAEMON_PORT = resolveUserPorts().agyPort;
+export const DEFAULT_CORE_DAEMON_PORT = resolveUserPorts().corePort;
+const CURRENT_OWNER_ID = resolveUserPorts().ownerId;
 export const MAX_DIAG_LOG_LINES = 25;
 
 // The daemon must not call its own HTTP endpoint. Scope the same health
@@ -1555,8 +1562,9 @@ export async function runSelfDiagnostics(opts = {}) {
     : rawCfg;
   const db = opts.db || null;
   const dbPath = opts.dbPath || getPaths().dbPath;
-  const agyPort = Number(opts.agyPort || DEFAULT_AGY_DAEMON_PORT);
-  const corePort = Number(opts.corePort || DEFAULT_CORE_DAEMON_PORT);
+  const agyPort = Number(opts.agyPort || resolveActiveAgyDaemonPort());
+  const corePort = Number(opts.corePort || resolveActiveCoreDaemonPort());
+  const expectedOwnerId = opts.ownerId !== undefined ? String(opts.ownerId || '') : resolveUserPorts().ownerId;
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
   const probeTimeoutMs = Number(opts.probeTimeoutMs || 1400);
 
@@ -1598,6 +1606,18 @@ export async function runSelfDiagnostics(opts = {}) {
   ]);
 
   let daemonCheck;
+  const coreForeign = Boolean(coreProbe.ok && isForeignOwnerId(coreProbe.data?.ownerId, expectedOwnerId));
+  const agyForeign = Boolean(agyProbe.ok && isForeignOwnerId(agyProbe.data?.ownerId, expectedOwnerId));
+  if (coreForeign) {
+    coreProbe.ok = false;
+    coreProbe.status = 409;
+    coreProbe.error = 'foreign_user_port_conflict';
+  }
+  if (agyForeign) {
+    agyProbe.ok = false;
+    agyProbe.status = 409;
+    agyProbe.error = 'foreign_user_port_conflict';
+  }
   const coreOk = Boolean(coreProbe.ok && coreProbe.data?.ok);
   const agyOk = Boolean(agyProbe.ok && agyProbe.data && typeof agyProbe.data.version === 'string' && agyProbe.data.version);
   const agyFailure = agyProbe.error || (agyProbe.ok ? 'invalid /status' : 'HTTP ' + agyProbe.status);
@@ -1833,7 +1853,7 @@ export async function runSelfRepair(opts = {}) {
   const hostSource = String(opts.hostSource || 'webui').toLowerCase();
   const hostNorm = normalizeIdeId(hostSource);
   const cfg = hostNorm ? resolveEffectiveConfig(rawCfg, hostNorm) : rawCfg;
-  const agyPort = Number(opts.agyPort || DEFAULT_AGY_DAEMON_PORT);
+  const agyPort = Number(opts.agyPort || resolveActiveAgyDaemonPort());
   const fetchImpl = opts.fetchImpl || globalThis.fetch;
 
   // 1. Clean stale dead-PID boot lockfiles (>15s old)
@@ -1912,8 +1932,9 @@ export async function runSelfRepair(opts = {}) {
     } catch {}
   }
 
-  // 3b. Ensure CrossMem Core daemon (:39229) is running when unreachable (crossmem#18)
-  const corePort = Number(opts.corePort || DEFAULT_CORE_DAEMON_PORT);
+  // 3b. Ensure CrossMem Core daemon is running when unreachable (crossmem#18)
+  const corePort = Number(opts.corePort || resolveActiveCoreDaemonPort());
+  const expectedOwnerId = opts.ownerId !== undefined ? String(opts.ownerId || '') : (CURRENT_OWNER_ID || resolveUserPorts().ownerId);
   const skipCoreSpawn = Boolean(
     opts.inCoreDaemon
     || opts.skipDaemonSpawn
@@ -1922,7 +1943,8 @@ export async function runSelfRepair(opts = {}) {
   if (!skipCoreSpawn) {
     try {
       const coreProbe = await probeLocalJson(`http://127.0.0.1:${corePort}/api/daemon/health`, 800, fetchImpl);
-      if (!(coreProbe.ok && coreProbe.data?.ok)) {
+      const coreOkNow = Boolean(coreProbe.ok && coreProbe.data?.ok && !isForeignOwnerId(coreProbe.data?.ownerId, expectedOwnerId));
+      if (!coreOkNow) {
         const startedCore = await tryStartCoreDaemon({
           corePort,
           fetchImpl,
@@ -1940,7 +1962,7 @@ export async function runSelfRepair(opts = {}) {
   if (hostSource === 'agy' || opts.reloadAgy) {
     try {
       const probe = await probeLocalJson(`http://127.0.0.1:${agyPort}/status`, 1000, fetchImpl);
-      if (probe.ok) {
+      if (probe.ok && !isForeignOwnerId(probe.data?.ownerId, expectedOwnerId)) {
         const ctrl = new AbortController();
         const tm = setTimeout(() => ctrl.abort(), 1500);
         try {

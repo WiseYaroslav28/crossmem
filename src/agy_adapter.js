@@ -6,8 +6,12 @@ function mountAgyCrossmemPanel(native) {
     const { toolkit, getActiveConversationId, getUrlConversationId, getSavedLanguage,
         isViewingBtwBranch, exportActiveChatMarkdown, tk } = native;
     const strings = () => window.CROSSMEM_I18N.strings[getSavedLanguage()] || window.CROSSMEM_I18N.strings.en;
-    const coreOrigin = 'http://127.0.0.1:39229';
-    const hostOrigin = 'http://127.0.0.1:39228';
+    const getCoreOrigin = () => (typeof window.__agy_get_core_origin === 'function'
+        ? window.__agy_get_core_origin()
+        : ('http://127.0.0.1:' + (Number(window.__AGY_RUNTIME_PORTS__?.corePort) || 39229)));
+    const getHostOrigin = () => (typeof window.__agy_get_host_origin === 'function'
+        ? window.__agy_get_host_origin()
+        : ('http://127.0.0.1:' + (Number(window.__AGY_RUNTIME_PORTS__?.agyPort) || 39228)));
     // AGY exposes sshRemote in BOTH local and SSH windows. The isolated
     // preload sees the Electron switch, the main world sees the API kind.
     const remoteSsh = window.sshRemote?.kind === 'ssh' ||
@@ -188,7 +192,7 @@ function mountAgyCrossmemPanel(native) {
         const data = await res.json();
         return res.ok ? data : { ok: false, error: data.error || ('HTTP ' + res.status) };
     }
-    const shared = createCrossmemHttpAdapter((...args) => request(coreOrigin, ...args), coreOrigin);
+    const shared = createCrossmemHttpAdapter((...args) => request(getCoreOrigin(), ...args), () => getCoreOrigin());
     // One Core event stream serves the badge and the currently visible panel.
     let onPanelChange;
     const stopEvents = shared.subscribeEvents(event => {
@@ -199,7 +203,7 @@ function mountAgyCrossmemPanel(native) {
             onPanelChange?.(event);
         }
     });
-    const hostApi = (path, data, onProgress) => request(hostOrigin, '/api/' + path, data ? 'POST' : 'GET', data, onProgress);
+    const hostApi = (path, data, onProgress) => request(getHostOrigin(), '/api/' + path, data ? 'POST' : 'GET', data, onProgress);
     const prefs = {
         showSearchButton:'showSearchButton', showMemoryButton:'showMemoryButton',
         showBookmarksButton:'showBookmarksButton', showContextButton:'showContextButton',
@@ -443,7 +447,7 @@ function mountAgyCrossmemPanel(native) {
 
     // Do not run extra receipt/job probes on the diagnostics page when the
     // Core bridge is blocked. Explicit navigation to memory still retries.
-    const coreDiagnosticsBlocked = () => unreachable.has(coreOrigin) &&
+    const coreDiagnosticsBlocked = () => unreachable.has(getCoreOrigin()) &&
         controller?.state.view === 'settings' && controller.state.settingsTab === 'maintenance';
     const adapter = {
         ...shared, getOverview, saveUiPrefs, saveConfig, renderAgyChatSettings,
@@ -463,7 +467,7 @@ function mountAgyCrossmemPanel(native) {
         },
         renderContextBranches, refreshChatContext: toolkit.refreshChatContext,
         openExternal: native.openExternalUrl,
-        openWrapped: ({ query }) => native.openExternalUrl((toolkit.usesCoreSettings() ? coreOrigin : hostOrigin) + '/wrapped?' + query),
+        openWrapped: ({ query }) => native.openExternalUrl((toolkit.usesCoreSettings() ? getCoreOrigin() : getHostOrigin()) + '/wrapped?' + query),
         openSearchResult: hit => toolkit.openSearchHit(hit, controller.state.searchQuery),
         exportChatMarkdown: () => exportActiveChatMarkdown({ returnData: true }),
         async getChatReceiptData() {
@@ -476,7 +480,7 @@ function mountAgyCrossmemPanel(native) {
                 turns: active?.turnCount || userMsgs + aiMsgs, userMsgs, aiMsgs, totalChars: out.markdown.length,
                 contextPct: toolkit.getLastContextData()?.percent || 0, generatedAt: new Date().toISOString() };
         },
-        mediaThumbUrl: sha => coreOrigin + shared.mediaThumbUrl(sha),
+        mediaThumbUrl: sha => getCoreOrigin() + shared.mediaThumbUrl(sha),
         async compactAnalyze(payload, onProgress) {
             const uid = sessionUid();
             if (!uid || activeUid !== uid || payload.sessionUid !== uid) return { ok: false, error: strings().cmCtxTitle };
@@ -593,7 +597,7 @@ function mountAgyCrossmemPanel(native) {
             return report;
         },
         get repairDiagnostics() {
-            return unreachable.has(hostOrigin) ? undefined : d => hostApi('diagnostics/repair', d);
+            return unreachable.has(getHostOrigin()) ? undefined : d => hostApi('diagnostics/repair', d);
         },
         buildBugReport: d => hostApi('diagnostics/report-bundle', d),
         submitBugReport: d => hostApi('diagnostics/submit', d),
@@ -720,7 +724,7 @@ function mountAgyCrossmemPanel(native) {
 
     window.addEventListener('resize', position, { signal: events.signal });
     return { open, close, isOpen, onRouteChange, syncLanguage, refreshContext,
-        remoteSsh: !!remoteSsh, setHostReachable: available => setReachable(hostOrigin, available),
+        remoteSsh: !!remoteSsh, setHostReachable: available => setReachable(getHostOrigin(), available),
         knownTitle: id => titleParent === getUrlConversationId() && knownTitles.get(id),
         settingsTab: () => controller?.state.settingsTab,
         refreshCompactAction: () => controller?.refreshCompactAction?.(),

@@ -85,6 +85,7 @@ import {
   ensureCoreDaemonRunning,
   startCoreDaemonLeaseClient,
 } from './core_daemon.js';
+import { resolveActiveCoreDaemonPort } from './user_ports.js';
 import {
   applyCrossmemUpdate,
   checkCrossmemUpdate,
@@ -262,7 +263,7 @@ export function createCrossmemServer(opts = {}) {
       const hasAi = hasCompactProvider(resolveEffectiveConfig(rawCfg, h));
       if (hasAi) return text;
       patchConfig({ ui: { cliOnboardingNotifiedAt: Date.now() } });
-      const port = Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT) || DEFAULT_CORE_DAEMON_PORT;
+      const port = resolveActiveCoreDaemonPort({ port: opts.coreDaemonPort });
       const wizUrl = `http://127.0.0.1:${port}/?view=wizard&host=${encodeURIComponent(h)}`;
       if (typeof opts.openBrowserImpl === 'function') {
         void Promise.resolve(opts.openBrowserImpl(wizUrl, { view: 'wizard', hostSource: h })).catch(() => {});
@@ -780,7 +781,7 @@ export function createCrossmemServer(opts = {}) {
       // An overview refresh can echo the last session's source as its host.
       // Wrapped needs the actual MCP client, or all IDEs when that is unknown.
       wrappedHost: detectMcpHostSource('') || '',
-      wrappedPort: Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT) || DEFAULT_CORE_DAEMON_PORT,
+      wrappedPort: resolveActiveCoreDaemonPort({ port: opts.coreDaemonPort }),
       contextUsage,
       updateState,
       database: dbStats,
@@ -1837,7 +1838,7 @@ export async function startStdioMcpServer(opts = {}) {
   if (shouldUseCoreDaemon) {
     try {
       daemonLease = startCoreDaemonLeaseClient({
-        port: Number(opts.coreDaemonPort || process.env.CROSSMEM_DAEMON_PORT || DEFAULT_CORE_DAEMON_PORT),
+        ...(opts.coreDaemonPort ? { port: Number(opts.coreDaemonPort) } : {}),
         binScript: BIN_SCRIPT_PATH,
         clientKind: opts.clientKind || detectMcpClientKind(),
         host: opts.host || '',

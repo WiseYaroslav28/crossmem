@@ -63,12 +63,20 @@ import { disposeLoadedPipeline, getOnnxIndexLockStatus, maybeAutoBootstrapDefaul
 import { checkSubmittedBugReportsStatus } from './diagnostics.js';
 import { recordUsageEvent } from './usage_value.js';
 import { patchConfig } from './config.js';
+import {
+  getCandidateUserPortSets,
+  isForeignOwnerId,
+  resolveActiveCoreDaemonPort,
+  resolveUserPorts,
+  writeActiveUserPortsLock,
+} from './user_ports.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-export const DEFAULT_CORE_DAEMON_PORT = 39229; // Single canonical CrossMem Core & Web UI port (avoids ESM circular TDZ)
+export const DEFAULT_CORE_DAEMON_PORT = resolveUserPorts().corePort; // Per-OS-user canonical CrossMem Core & Web UI port
+const CURRENT_OWNER_ID = resolveUserPorts().ownerId;
 const DEFAULT_LEASE_TTL_MS = 90_000;
 const DEFAULT_IDLE_GRACE_MS = 50_000;
 const DEFAULT_WATCHDOG_INTERVAL_MS = 10_000;
@@ -297,8 +305,9 @@ function removeDaemonLockIfOwner() {
 /**
  * Probes the single shared CrossMem Core Daemon on `127.0.0.1:<port>`.
  */
-export async function getCoreDaemonStatus(port = DEFAULT_CORE_DAEMON_PORT) {
-  const p = Number(port) || DEFAULT_CORE_DAEMON_PORT;
+export async function getCoreDaemonStatus(port = undefined, opts = {}) {
+  const p = Number(port) || resolveActiveCoreDaemonPort(opts);
+  const expectedOwnerId = opts.ownerId !== undefined ? String(opts.ownerId || '') : resolveUserPorts(opts).ownerId;
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 1400);
@@ -307,6 +316,9 @@ export async function getCoreDaemonStatus(port = DEFAULT_CORE_DAEMON_PORT) {
     if (!r.ok) return { running: false, port: p };
     const data = await r.json();
     if (data && data.ok && data.daemon === 'crossmem-core') {
+      if (isForeignOwnerId(data.ownerId, expectedOwnerId)) {
+        return { running: false, foreignOwner: true, port: p, ownerId: data.ownerId };
+      }
       return { running: true, ...data };
     }
     return { running: false, port: p };
@@ -322,28 +334,46 @@ export async function getCoreDaemonStatus(port = DEFAULT_CORE_DAEMON_PORT) {
  * and Claude never race or spawn duplicate processes.
  */
 export async function ensureCoreDaemonRunning(opts = {}) {
-  const port = Number(opts.port) || DEFAULT_CORE_DAEMON_PORT;
+  const hasExplicitPort = opts.port !== undefined && opts.port !== null && opts.port !== '' && opts.allowPortStep !== true;
+  const candidatePorts = [];
+  if (hasExplicitPort) {
+    candidatePorts.push(Number(opts.port));
+  } else {
+    const active = resolveActiveCoreDaemonPort(opts);
+    candidatePorts.push(active);
+    for (const c of getCandidateUserPortSets(opts, 8)) {
+      if (!candidatePorts.includes(c.corePort)) candidatePorts.push(c.corePort);
+    }
+  }
+  let port = candidatePorts[0] || DEFAULT_CORE_DAEMON_PORT;
   const timeoutMs = Math.max(1500, Number(opts.timeoutMs || 8000));
   const deadline = Date.now() + timeoutMs;
 
-  const existing = await getCoreDaemonStatus(port);
-  if (existing.running) {
-    return { ok: true, alreadyRunning: true, ...existing };
+  let chosenPort = 0;
+  for (const cand of candidatePorts) {
+    const existing = await getCoreDaemonStatus(cand, opts);
+    if (existing.running) {
+      return { ok: true, alreadyRunning: true, ...existing };
+    }
+    if (!existing.foreignOwner && !chosenPort) {
+      chosenPort = cand;
+    }
   }
+  port = chosenPort || port;
 
   let lock = tryAcquireBootLock(port);
   if (!lock.acquired) {
     // Another IDE / CLI process is booting the single shared daemon right now — yield and wait for it.
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 150));
-      const st = await getCoreDaemonStatus(port);
+      const st = await getCoreDaemonStatus(port, opts);
       if (st.running) return { ok: true, alreadyRunning: true, awaitedPeer: true, ...st };
       // If peer finished or failed and released the lock, try acquiring once to recover.
       lock = tryAcquireBootLock(port);
       if (lock.acquired) break;
     }
     if (!lock.acquired) {
-      const finalSt = await getCoreDaemonStatus(port);
+      const finalSt = await getCoreDaemonStatus(port, opts);
       if (finalSt.running) return { ok: true, alreadyRunning: true, awaitedPeer: true, ...finalSt };
       return { ok: false, port, error: `CrossMem Core Daemon did not start on 127.0.0.1:${port} while waiting for peer boot.` };
     }
@@ -351,13 +381,18 @@ export async function ensureCoreDaemonRunning(opts = {}) {
 
   try {
     // Double-check after acquiring boot lock
-    const recheck = await getCoreDaemonStatus(port);
+    const recheck = await getCoreDaemonStatus(port, opts);
     if (recheck.running) {
       return { ok: true, alreadyRunning: true, ...recheck };
     }
 
     const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
-    const spawnArgs = [binScript, 'daemon', 'run', '--port', String(port)];
+    const spawnArgs = [binScript, 'daemon', 'run'];
+    if (hasExplicitPort) {
+      spawnArgs.push('--port', String(port));
+    } else if (port !== DEFAULT_CORE_DAEMON_PORT) {
+      spawnArgs.push('--port', String(port));
+    }
     if (opts.host) spawnArgs.push('--host', String(opts.host));
     if (opts.autoShutdown === false) spawnArgs.push('--no-auto-shutdown');
     if (Number.isFinite(Number(opts.idleGraceMs)) && Number(opts.idleGraceMs) > 0) {
@@ -376,8 +411,13 @@ export async function ensureCoreDaemonRunning(opts = {}) {
 
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 150));
-      const st = await getCoreDaemonStatus(port);
+      const checkPort = hasExplicitPort ? port : resolveActiveCoreDaemonPort(opts);
+      const st = await getCoreDaemonStatus(checkPort, opts);
       if (st.running) return { ok: true, alreadyRunning: false, spawnedPid: child.pid, ...st };
+      if (checkPort !== port) {
+        const stOrig = await getCoreDaemonStatus(port, opts);
+        if (stOrig.running) return { ok: true, alreadyRunning: false, spawnedPid: child.pid, ...stOrig };
+      }
     }
     return { ok: false, port, error: `CrossMem Core Daemon did not start on 127.0.0.1:${port} within timeout.` };
   } finally {
@@ -394,7 +434,8 @@ export async function ensureCoreDaemonRunning(opts = {}) {
  * - Cleanly releases the lease on `stop()` so the daemon auto-exits when the last IDE closes.
  */
 export function startCoreDaemonLeaseClient(opts = {}) {
-  const port = Number(opts.port) || DEFAULT_CORE_DAEMON_PORT;
+  const explicitPort = opts.port !== undefined && opts.port !== null && opts.port !== '' ? Number(opts.port) : 0;
+  let port = explicitPort || resolveActiveCoreDaemonPort(opts);
   const binScript = opts.binScript || path.join(REPO_ROOT, 'bin', 'crossmem.js');
   const clientKind = String(opts.clientKind || detectMcpClientKind()).trim().slice(0, 48) || 'mcp-stdio';
   const host = String(opts.host || '').trim().slice(0, 32);
@@ -428,7 +469,7 @@ export function startCoreDaemonLeaseClient(opts = {}) {
     try {
       const r = await fetch(`http://127.0.0.1:${port}/api/daemon/lease`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-crossmem-owner': CURRENT_OWNER_ID },
         body: JSON.stringify({ clientId, pid, kind: clientKind, host, ttlMs }),
         signal: ctrl.signal,
       });
@@ -436,6 +477,9 @@ export function startCoreDaemonLeaseClient(opts = {}) {
       if (!r.ok) return { ok: false, status: r.status };
       const data = await r.json().catch(() => null);
       if (data && data.ok) {
+        if (isForeignOwnerId(data.ownerId, CURRENT_OWNER_ID)) {
+          return { ok: false, foreignOwner: true, status: 409 };
+        }
         state.active = true;
         state.daemonPid = Number(data.daemonPid || 0);
         state.activeLeases = Number(data.activeLeases || 1);
@@ -455,6 +499,13 @@ export function startCoreDaemonLeaseClient(opts = {}) {
     if (inFlight) return inFlight;
     inFlight = (async () => {
       try {
+        if (!explicitPort) {
+          const activeNow = resolveActiveCoreDaemonPort(opts);
+          if (activeNow && activeNow !== port) {
+            port = activeNow;
+            state.port = activeNow;
+          }
+        }
         const direct = await postLeaseOnce();
         if (direct.ok) return direct;
 
@@ -465,7 +516,7 @@ export function startCoreDaemonLeaseClient(opts = {}) {
         }
 
         const ensured = await ensureCoreDaemonRunning({
-          port,
+          ...(explicitPort ? { port: explicitPort } : {}),
           binScript,
           idleGraceMs: opts.idleGraceMs,
           watchdogIntervalMs: opts.watchdogIntervalMs,
@@ -477,6 +528,10 @@ export function startCoreDaemonLeaseClient(opts = {}) {
           state.active = false;
           state.lastError = ensured.error || 'daemon_start_failed';
           return { ok: false, error: state.lastError };
+        }
+        if (Number(ensured.port) > 0 && ensured.port !== port) {
+          port = Number(ensured.port);
+          state.port = port;
         }
         if (isHeartbeat && !ensured.alreadyRunning) {
           state.respawns += 1;
@@ -533,7 +588,7 @@ export function startCoreDaemonLeaseClient(opts = {}) {
  * (AntiGravity Features, Codex++, CLI, etc.).
  */
 export async function callCoreDaemonBridge(method, params = {}, opts = {}) {
-  const port = Number(opts.port) || DEFAULT_CORE_DAEMON_PORT;
+  const port = Number(opts.port) || resolveActiveCoreDaemonPort(opts);
   const hostSource = opts.hostSource || params?.hostSource || 'codex';
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs || 25_000));
@@ -556,12 +611,21 @@ export async function callCoreDaemonBridge(method, params = {}, opts = {}) {
 /**
  * Stops a running CrossMem Core Daemon cleanly via its loopback control endpoint.
  */
-export async function stopCoreDaemon(port = DEFAULT_CORE_DAEMON_PORT) {
-  const p = Number(port) || DEFAULT_CORE_DAEMON_PORT;
+export async function stopCoreDaemon(port = undefined, opts = {}) {
+  const p = Number(port) || resolveActiveCoreDaemonPort(opts);
+  const expectedOwnerId = opts.ownerId !== undefined ? String(opts.ownerId || '') : resolveUserPorts(opts).ownerId;
+  const st = await getCoreDaemonStatus(p, { ...opts, ownerId: expectedOwnerId });
+  if (st.foreignOwner) {
+    return { ok: false, foreignOwner: true, port: p, error: 'Refused to stop foreign OS user daemon.' };
+  }
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 2500);
-    const r = await fetch(`http://127.0.0.1:${p}/api/daemon/stop`, { method: 'POST', signal: ctrl.signal });
+    const r = await fetch(`http://127.0.0.1:${p}/api/daemon/stop`, {
+      method: 'POST',
+      headers: { 'x-crossmem-owner': expectedOwnerId || CURRENT_OWNER_ID },
+      signal: ctrl.signal,
+    });
     clearTimeout(t);
     return await r.json().catch(() => ({ ok: r.ok }));
   } catch {
@@ -607,7 +671,9 @@ async function checkAntigravityFeaturesUpdateSafe(cfg) {
  *  - Centralized Background Auto-Updater (CrossMem + AntiGravity Features status + skill sync + live Codex hot-reinject)
  */
 export async function startCrossmemCoreDaemon(opts = {}) {
-  const requestedPort = (opts.port === 0 || opts.port === '0') ? 0 : (Number(opts.port) || DEFAULT_CORE_DAEMON_PORT);
+  const hasExplicitPort = opts.port !== undefined && opts.port !== null && opts.port !== '';
+  const requestedPort = (opts.port === 0 || opts.port === '0') ? 0 : (Number(opts.port) || resolveActiveCoreDaemonPort(opts));
+  const ownerId = opts.ownerId !== undefined ? String(opts.ownerId || '') : resolveUserPorts(opts).ownerId;
   let actualPort = requestedPort;
   const startedAt = Date.now();
   const bootVersion = getCurrentCrossmemVersion();
@@ -695,6 +761,8 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     return {
       ts: Date.now(),
       pid: process.pid,
+      port: actualPort,
+      ownerId,
       version: getCurrentCrossmemVersion(),
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
       rssMB,
@@ -769,7 +837,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         const shouldRespawn = listActiveLeases().length > 0 || resident;
         appendResourceAlert(`Version drift detected (${bootVersion} -> ${diskVersion}); restarting Core Daemon cleanly.`);
         await shutdown();
-        if (shouldRespawn && actualPort === DEFAULT_CORE_DAEMON_PORT) {
+        if (shouldRespawn && actualPort > 0) {
           try {
             spawn(process.execPath, ['--no-warnings', path.join(REPO_ROOT, 'bin', 'crossmem.js'), 'daemon', 'run', '--port', String(actualPort)], {
               detached: true, stdio: 'ignore', windowsHide: true, shell: false,
@@ -1078,6 +1146,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         daemon: 'crossmem-core',
         pid: process.pid,
         port: actualPort,
+        ownerId,
         version: bootVersion,
         diskVersion: getCurrentCrossmemVersion(),
         versionDrift: Boolean(bootVersion && bootVersion !== getCurrentCrossmemVersion()),
@@ -1153,6 +1222,7 @@ export async function startCrossmemCoreDaemon(opts = {}) {
         lease: entry,
         activeLeases: leases.size,
         daemonPid: process.pid,
+        ownerId,
       });
       return true;
     }
@@ -1421,7 +1491,12 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     }
 
     if (method === 'POST' && pathname === '/api/daemon/stop') {
-      sendJson(res, 200, { ok: true, stopping: true, pid: process.pid });
+      const reqOwner = String(req.headers['x-crossmem-owner'] || '').trim();
+      if (isForeignOwnerId(reqOwner, ownerId)) {
+        sendJson(res, 403, { ok: false, error: 'foreign_owner', ownerId });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, stopping: true, pid: process.pid, ownerId });
       setTimeout(() => { void shutdown(); }, 80);
       return true;
     }
@@ -1452,10 +1527,49 @@ export async function startCrossmemCoreDaemon(opts = {}) {
   }
 
   const bindHost = resolveWebBindHost(opts.host);
-  await new Promise((resolve, reject) => {
-    webuiHandle.server.once('error', reject);
-    webuiHandle.server.listen(requestedPort, bindHost, resolve);
-  });
+  const allowStep = (!hasExplicitPort || opts.allowPortStep === true) && requestedPort !== 0;
+  const candidatePorts = [requestedPort];
+  if (allowStep) {
+    for (const c of getCandidateUserPortSets(opts, 8)) {
+      if (!candidatePorts.includes(c.corePort)) candidatePorts.push(c.corePort);
+    }
+  }
+  let listenErr = null;
+  let bound = false;
+  for (let i = 0; i < candidatePorts.length; i++) {
+    const candidatePort = candidatePorts[i];
+    try {
+      await new Promise((resolve, reject) => {
+        const onErr = (err) => {
+          webuiHandle.server.off('listening', onOk);
+          reject(err);
+        };
+        const onOk = () => {
+          webuiHandle.server.off('error', onErr);
+          resolve();
+        };
+        webuiHandle.server.once('error', onErr);
+        webuiHandle.server.once('listening', onOk);
+        webuiHandle.server.listen(candidatePort, bindHost);
+      });
+      bound = true;
+      break;
+    } catch (err) {
+      listenErr = err;
+      const retryable = err && (err.code === 'EADDRINUSE' || err.code === 'EACCES');
+      if (!allowStep || !retryable || i === candidatePorts.length - 1) {
+        throw err;
+      }
+      if (err.code === 'EADDRINUSE') {
+        const st = await getCoreDaemonStatus(candidatePort, { ...opts, ownerId });
+        if (st.running) {
+          throw err;
+        }
+      }
+      log(`[CrossMem Core] Port ${candidatePort} unavailable (${err.code}); trying next user port slot...`);
+    }
+  }
+  if (!bound && listenErr) throw listenErr;
   const unregisterCodexHealth = registerCodexHealthProvider(webuiHandle.db, readCodexHealth);
   if (opts.disableChronicleWatcher !== true && process.env.CROSSMEM_NO_AUTO_SYNC !== '1') {
     chronicleWatcher = createChronicleWatcher({
@@ -1475,10 +1589,16 @@ export async function startCrossmemCoreDaemon(opts = {}) {
     writeDaemonLock({
       pid: process.pid,
       port: actualPort,
+      ownerId,
       version: getCurrentCrossmemVersion(),
       startedAt,
       cardVectors: Boolean(cardVectors),
       token,
+    });
+    writeActiveUserPortsLock({
+      ownerId,
+      corePort: actualPort,
+      corePid: process.pid,
     });
   }
 

@@ -3,8 +3,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveActiveCoreDaemonPort, resolveUserPorts } from './user_ports.js';
 
-export const DEFAULT_CROSSMEM_CORE_PORT = 39229;
+export const DEFAULT_CROSSMEM_CORE_PORT = resolveUserPorts().corePort;
 export const OPENCODE_LOADER_BEGIN = '<!-- BEGIN CROSSMEM OPENCODE LOADER -->';
 export const OPENCODE_LOADER_END = '<!-- END CROSSMEM OPENCODE LOADER -->';
 const OPENCODE_INDEX_REL = 'out/renderer/index.html';
@@ -202,7 +203,7 @@ export function patchAsarFileEntries(asarPath, replacements = {}, opts = {}) {
 }
 
 export function buildOpenCodeLoaderSnippet(opts = {}) {
-  const port = Number(opts.port) || DEFAULT_CROSSMEM_CORE_PORT;
+  const port = Number(opts.port) || resolveActiveCoreDaemonPort();
   const host = 'opencode';
   const baseUrl = `http://127.0.0.1:${port}`;
   return [
@@ -414,7 +415,7 @@ export function patchOpenCodeDesktopAsar(opts = {}) {
     return { ok: false, found: true, patched: false, asarPath, error: `${OPENCODE_INDEX_REL} not found inside OpenCode app.asar.` };
   }
   const currentHtml = htmlEntry.content.toString('utf8');
-  const nextHtml = injectOpenCodeLoaderIntoHtml(currentHtml, { port: opts.port || DEFAULT_CROSSMEM_CORE_PORT });
+  const nextHtml = injectOpenCodeLoaderIntoHtml(currentHtml, { port: opts.port || resolveActiveCoreDaemonPort() });
 
   if (currentHtml === nextHtml && !opts.force) {
     return {

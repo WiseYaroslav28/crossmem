@@ -27,11 +27,12 @@ import {
 } from './providers.js';
 import { configureAntigravityRadarHook, getAntigravityRadarHookStatus } from './setup.js';
 import { searchMemory } from './search.js';
+import { resolveUserPorts } from './user_ports.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const DEFAULT_HUD_PORT = 39230;
+export const DEFAULT_HUD_PORT = resolveUserPorts().hudPort;
 const MAX_BODY_BYTES = 512 * 1024;
 const ALLOWED_MODELS = new Set([
   'auto',

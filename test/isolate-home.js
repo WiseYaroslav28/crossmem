@@ -17,6 +17,7 @@ process.env.CROSSMEM_NO_AUTO_SYNC = '1';
 // in via its own environment. The daemon lifecycle test starts its own
 // server explicitly on a private port and relies on idle shutdown.
 process.env.CROSSMEM_NO_DAEMON = '1';
+process.env.CROSSMEM_FIXED_DEFAULT_PORTS = '1';
 process.env.CROSSMEM_DAEMON_AUTO_SHUTDOWN = '1';
 process.env.CROSSMEM_NO_ACTIVATE_WINDOW = '1';
 process.env.CROSSMEM_TEST_NO_APPX = '1';
