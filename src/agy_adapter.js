@@ -283,18 +283,31 @@ function mountAgyCrossmemPanel(native) {
         return titleText(branches[idx]?.[1]) || strings().cmCtxBranchSide + (idx >= 0 ? ' ' + (idx + 1) : '');
     }
 
+    function tryAdoptRuntimePorts(rp) {
+        if (!rp || typeof rp !== 'object') return false;
+        if (typeof window.__agy_adopt_runtime_ports === 'function') {
+            try { return Boolean(window.__agy_adopt_runtime_ports(rp)); } catch {}
+        }
+        return false;
+    }
+
     function getChatContext() {
         const convId = getActiveConversationId();
         const last = toolkit.getLastContextData();
-        const data = convId && last?.convId === convId ? last : null;
+        const nativeData = convId && last?.convId === convId ? last : null;
+        const ov = controller?.state.overview;
+        const coreData = (!nativeData?.available && convId && ov?.activeSession?.sessionUid === 'agy:' + convId && ov?.contextUsage?.available)
+            ? ov.contextUsage
+            : null;
+        const data = nativeData?.available ? nativeData : (coreData || nativeData);
         return {
             ...data, convId, available: !!data?.available,
             chatTitle: chatTitle(convId), isSideChat: isViewingBtwBranch(),
             hasBranches: !!convId && toolkit.getContextBranches().length > 0,
-            loading: !!convId && toolkit.isContextLoading(),
+            loading: !!convId && !data?.available && toolkit.isContextLoading(),
             threshold: toolkit.getSettings().contextThreshold,
             xray: data?.xray ? { ...data.xray, estimated: true } : undefined,
-            tokensUsed: data?.contextUsed, modelName: data?.model,
+            tokensUsed: data?.tokensUsed ?? data?.contextUsed, modelName: data?.modelName || data?.model,
         };
     }
 
@@ -313,12 +326,18 @@ function mountAgyCrossmemPanel(native) {
     // The AGY monitor works independently of the Core daemon. Show the local
     // snapshot immediately, then load provider metadata for the Compact action.
     function nativeOverview(uid, response = { ok: true }) {
+        if (response?.runtimePorts) tryAdoptRuntimePorts(response.runtimePorts);
         // /status can otherwise select a recent chat while the current AGY
         // session has not yet reached the index. Never attach another chat.
         if (!uid || response.activeSession?.sessionUid !== uid) {
             response.activeSession = uid ? { sessionUid: uid, source: 'agy' } :
                 { sessionUid: '', source: 'agy', isNewEmptyChat: true };
             response.contextUsage = null;
+        }
+        const nativeLast = toolkit.getLastContextData();
+        const activeConv = getActiveConversationId();
+        if (uid && uid === sessionUid() && (!nativeLast?.available || nativeLast.convId !== activeConv) && response.contextUsage?.available) {
+            toolkit.adoptCoreContextUsage?.(activeConv, response.contextUsage);
         }
         const ctx = getChatContext();
         if (uid === sessionUid() && ctx.available) response.contextUsage = ctx;
@@ -460,6 +479,18 @@ function mountAgyCrossmemPanel(native) {
             else return {ok:false};
             return {ok:true};
         },
+        isTopbarToolMissing(tool) {
+            if (tool === 'context') {
+                return Boolean(getActiveConversationId() && !document.getElementById('agy-ctx-mini-bar')?.classList.contains('visible'));
+            }
+            return false;
+        },
+        async reconnectHost() {
+            const ov = await shared.getOverview({ hostSource: 'agy', sessionUid: sessionUid() }).catch(() => null);
+            if (ov?.runtimePorts) tryAdoptRuntimePorts(ov.runtimePorts);
+            const ok = await native.reconnectHost?.();
+            return { ok: Boolean(ok) };
+        },
         getChatContext() {
             const ctx = getChatContext();
             drawnContext = contextKey(ctx);
@@ -578,10 +609,18 @@ function mountAgyCrossmemPanel(native) {
         checkUpdate: native.checkUpdate,
         applyUpdate: native.applyUpdate,
         async getDiagnostics() {
-            // Features normally proxies Core. If its daemon is down, Core can
-            // still identify the offline service and a missing MCP registration.
+            // Features normally proxies Core. If its daemon is down or moved to a
+            // new per-user port, try adopting runtimePorts from Core before
+            // surfacing a clear local-window host-offline diagnostic error.
             let report;
             try { report = await hostApi('diagnostics'); } catch {}
+            if (!report?.ok && !remoteSsh && typeof window.__agy_adopt_runtime_ports === 'function') {
+                const ov = await shared.getOverview({ hostSource: 'agy', sessionUid: sessionUid() }).catch(() => null);
+                if (ov?.runtimePorts && tryAdoptRuntimePorts(ov.runtimePorts)) {
+                    try { await native.reconnectHost?.(); } catch {}
+                    try { report = await hostApi('diagnostics'); } catch {}
+                }
+            }
             if (!report?.ok) {
                 try { report = await shared.getDiagnostics({ hostSource: 'agy' }); }
                 catch (err) {
@@ -591,6 +630,24 @@ function mountAgyCrossmemPanel(native) {
                     report = { ok: true, overall: 'warn', summary: { ok: 0, warn: 1, error: 0 },
                         checks: [{ id: 'daemons', status: 'warn', summaryKey: 'agySshBridge',
                             summary: strings().agySshBridge, fixable: false }] };
+                }
+                if (!remoteSsh && report?.ok) {
+                    const hostErrCheck = {
+                        id: 'daemons',
+                        status: 'error',
+                        summaryKey: 'agyHostOfflineSum',
+                        summary: strings().agyHostOfflineSum || 'AntiGravity Features service is not responding to this window.',
+                        fixable: true,
+                        actionKind: 'reconnect_host',
+                    };
+                    const rest = Array.isArray(report.checks) ? report.checks.filter(c => c && c.id !== 'daemons') : [];
+                    const checks = [hostErrCheck, ...rest];
+                    const summary = {
+                        ok: checks.filter(c => c.status === 'ok').length,
+                        warn: checks.filter(c => c.status === 'warn').length,
+                        error: checks.filter(c => c.status === 'error').length,
+                    };
+                    report = { ...report, overall: 'error', summary, checks };
                 }
             }
             native.onDiagnostic(report);
@@ -719,6 +776,10 @@ function mountAgyCrossmemPanel(native) {
 
     async function open(view, trigger, options = {}) {
         const nextTrigger = trigger || document.getElementById('antigravity-version-btn');
+        if (view === 'settings' && controller && native.isHostOffline?.()) {
+            controller.state.settingsDiagRequested = false;
+            controller.state.diagDismissedSig = '';
+        }
         return shell.open(view, nextTrigger, options);
     }
 

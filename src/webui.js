@@ -103,7 +103,7 @@ import {
 import { CROSSMEM_VERSION } from './mcp_server.js';
 import { mergeOpenCodeQuotaContextUsage, readOpenCodeLiveQuota } from './quota.js';
 import { renderBrowserI18nScript } from './ui_i18n.js';
-import { resolveUserPorts } from './user_ports.js';
+import { resolveActiveAgyDaemonPort, resolveActiveCoreDaemonPort, resolveUserPorts } from './user_ports.js';
 import { buildWrappedStats, getWrappedProgress, IDE_META, listWrappedChats } from './wrapped.js';
 import {
   applyCrossmemUpdate,
@@ -749,6 +749,11 @@ export function createWebUiServer(opts = {}) {
           curatedCliModels: CURATED_CLI_MODELS,
           toolkitSecretsFound: detectToolkitSecretsCandidates(),
           submittedReports: getSubmittedBugReportsSummary(),
+          runtimePorts: {
+            corePort: resolveActiveCoreDaemonPort(),
+            agyPort: resolveActiveAgyDaemonPort(),
+            ownerId: resolveUserPorts().ownerId,
+          },
         });
       }
 
@@ -1830,12 +1835,44 @@ export async function startWebUiServer(opts = {}) {
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;
+  // Best-effort non-fatal bridge on legacy port 39229 so un-restarted <= v1.12.31 windows stay online
+  // without breaking multi-user (#42) isolation (silently ignored if 39229 is occupied).
+  let legacyCompatServer = null;
+  if (
+    host === '127.0.0.1'
+    && Number(actualPort) >= 39300
+    && Number(actualPort) !== 39229
+    && Number(port) >= 39300
+    && !opts.explicitPort
+    && process.env.CROSSMEM_FIXED_DEFAULT_PORTS !== '1'
+    && process.env.CROSSMEM_NO_LEGACY_BRIDGE !== '1'
+  ) {
+    try {
+      const reqHandler = server.listeners('request')[0];
+      if (typeof reqHandler === 'function') {
+        const compat = http.createServer(reqHandler);
+        compat.on('error', () => {
+          if (legacyCompatServer === compat) legacyCompatServer = null;
+        });
+        compat.listen(39229, '127.0.0.1', () => {
+          legacyCompatServer = compat;
+        });
+      }
+    } catch {}
+  }
   let closingPromise = null;
   const close = () => {
     if (closingPromise) return closingPromise;
     closingPromise = new Promise((resolve) => {
       if (startedBroker) {
         try { stopHotCliBroker(); } catch {}
+      }
+      if (legacyCompatServer) {
+        const c = legacyCompatServer;
+        legacyCompatServer = null;
+        try { c.closeIdleConnections?.(); } catch {}
+        try { c.closeAllConnections?.(); } catch {}
+        try { c.close(); } catch {}
       }
       try { server.closeIdleConnections?.(); } catch {}
       try { server.closeAllConnections?.(); } catch {}

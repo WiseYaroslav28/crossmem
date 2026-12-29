@@ -11648,3 +11648,23 @@ for (const [locale, row] of Object.entries({
 })) {
   row.split('|').forEach((label, i) => { UI_STRINGS[locale][honestStatusAndComp12LangKeys[i]] = label; });
 }
+
+const agyHostReconnect12LangKeys = [
+  'agyHostOfflineSum', 'diagReconnectBtn',
+];
+for (const [locale, row] of Object.entries({
+  en: 'AntiGravity Features service is not responding to this window (it may have updated in the background). Click Reconnect or restart AntiGravity.|Reconnect',
+  ru: 'Фоновая служба AntiGravity Features не отвечает этому окну (возможно, обновилась в фоне). Нажмите «Переподключить» или перезапустите окно AntiGravity.|Переподключить',
+  uk: 'Фонова служба AntiGravity Features не відповідає цьому вікну (можливо, оновилася у фоні). Натисніть «Перепідключити» або перезапустіть вікно AntiGravity.|Перепідключити',
+  de: 'Der Hintergrunddienst von AntiGravity Features antwortet diesem Fenster nicht (evtl. im Hintergrund aktualisiert). Klicke auf Neu verbinden oder starte AntiGravity neu.|Neu verbinden',
+  es: 'El servicio en segundo plano de AntiGravity Features no responde a esta ventana (pudo actualizarse en segundo plano). Pulsa Reconectar o reinicia AntiGravity.|Reconectar',
+  fr: 'Le service en arrière-plan AntiGravity Features ne répond pas à cette fenêtre (il s’est peut-être mis à jour). Cliquez sur Reconnecter ou redémarrez AntiGravity.|Reconnecter',
+  'pt-BR': 'O serviço em segundo plano do AntiGravity Features não responde a esta janela (pode ter sido atualizado em segundo plano). Clique em Reconectar ou reinicie o AntiGravity.|Reconectar',
+  tr: 'AntiGravity Features arka plan servisi bu pencereye yanıt vermiyor (arka planda güncellenmiş olabilir). Yeniden bağlan’a tıklayın veya AntiGravity’yi yeniden başlatın.|Yeniden bağlan',
+  'zh-CN': 'AntiGravity Features 后台服务未响应此窗口（可能已在后台更新）。请点击“重新连接”或重启 AntiGravity 窗口。|重新连接',
+  'zh-TW': 'AntiGravity Features 背景服務未回應此視窗（可能已在背景更新）。請點擊「重新連線」或重新啟動 AntiGravity 視窗。|重新連線',
+  ja: 'AntiGravity Features のバックグラウンドサービスがこのウィンドウに応答していません（バックグラウンドで更新された可能性があります）。「再接続」をクリックするか AntiGravity を再起動してください。|再接続',
+  ko: 'AntiGravity Features 백그라운드 서비스가 이 창에 응답하지 않습니다(백그라운드에서 업데이트되었을 수 있습니다). 다시 연결을 클릭하거나 AntiGravity를 재시작하세요.|다시 연결',
+})) {
+  row.split('|').forEach((label, i) => { UI_STRINGS[locale][agyHostReconnect12LangKeys[i]] = label; });
+}

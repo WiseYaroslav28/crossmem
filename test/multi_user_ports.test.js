@@ -174,3 +174,31 @@ test('Issue #42: Core Daemon detects foreign OS user on colliding port, steps to
   assert.equal(dm?.status, 'error');
   assert.ok(String(dm?.detail || '').includes('foreign_user_port_conflict'), `expected foreign_user_port_conflict in ${dm?.detail}`);
 });
+
+test('Shared UI defines SVG_ICONS.x for dismiss buttons and /api/status returns non-PII runtimePorts', async (t) => {
+  const uiSrc = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'unified_ui.js'), 'utf8');
+  assert.match(uiSrc, /\bx:\s*'<svg\b[^>]*>[\s\S]*?<\/svg>'/, 'SVG_ICONS.x must render a visible close icon');
+
+  const dir = mkTempDir(t);
+  const daemon = await startCrossmemCoreDaemon({
+    port: 0,
+    dbPath: path.join(dir, 'status.db'),
+    autoShutdown: false,
+    disableCliBroker: true,
+    disableKbWatcher: true,
+    disableChronicleWatcher: true,
+    disableCardVectors: true,
+    disableCodexAutoAttach: true,
+    skipSkillSync: true,
+  });
+  t.after(async () => { try { await daemon.shutdown(); } catch {} });
+
+  const resp = await fetch(`http://127.0.0.1:${daemon.port}/api/status?host=agy`);
+  assert.equal(resp.status, 200);
+  const body = await resp.json();
+  assert.equal(body.ok, true);
+  assert.ok(body.runtimePorts && typeof body.runtimePorts === 'object');
+  assert.ok(Number.isInteger(body.runtimePorts.corePort) && body.runtimePorts.corePort >= 1024);
+  assert.ok(Number.isInteger(body.runtimePorts.agyPort) && body.runtimePorts.agyPort >= 1024);
+  assert.match(String(body.runtimePorts.ownerId || ''), /^(?:legacy-default|[0-9a-f]{16})$/);
+});

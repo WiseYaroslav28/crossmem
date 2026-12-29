@@ -501,6 +501,32 @@
               text: state.diagLoading ? t('diagRunning') : t('diagRunBtn'),
               onclick: () => { state.diagDismissedSig = ''; void loadDiagnostics(false); },
             }));
+          } else if (kind === 'reconnect_host' && typeof adapter.reconnectHost === 'function') {
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-reconnect',
+              disabled: state.diagRepairing || state.diagLoading,
+              onclick: async () => {
+                if (state.diagRepairing) return;
+                state.diagDismissedSig = '';
+                state.diagRepairing = true;
+                render();
+                try {
+                  await adapter.reconnectHost();
+                } catch {}
+                try {
+                  await Promise.all([loadOverview(true), loadDiagnostics(false)]);
+                } finally {
+                  state.diagRepairing = false;
+                  render();
+                }
+              },
+            }, svgIcon('refresh'), el('span', { text: state.diagRepairing ? t('diagRunning') : t('diagReconnectBtn') })));
+            actions.push(el('button', {
+              type: 'button', class: 'cm-btn sm ghost', 'data-action': 'diag-banner-recheck',
+              disabled: state.diagRepairing || state.diagLoading || typeof adapter.getDiagnostics !== 'function',
+              text: state.diagLoading ? t('diagRunning') : t('diagRunBtn'),
+              onclick: () => { state.diagDismissedSig = ''; void loadDiagnostics(false); },
+            }));
           } else if (kind === 'open_models') {
             actions.push(el('button', {
               type: 'button', class: 'cm-btn sm primary', 'data-action': 'diag-banner-models',
@@ -646,7 +672,7 @@
           const suggestion = renderNewIdeBanner();
           if (suggestion) panel.append(suggestion);
         }
-        const hidden = buttons.filter(row => !visible(row) && row[2] !== 'languages');
+        const hidden = buttons.filter(row => row[2] !== 'languages' && (!visible(row) || (visible(row) && typeof adapter.isTopbarToolMissing === 'function' && adapter.isTopbarToolMissing(row[2]))));
         if (hidden.length) panel.append(note(t('prefHidden')),
           group(...hidden.map(([, label, tool, icon]) => item('hidden-' + tool, icon, label, () => openTool(tool)))));
         const curLang = UI_LANGS.find(l => l.code === state.lang) || UI_LANGS[0];
